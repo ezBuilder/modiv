@@ -1,6 +1,6 @@
 import CoreGraphics
 import Foundation
-import ModivBrokers
+@testable import ModivBrokers
 import ModivCore
 import XCTest
 
@@ -372,6 +372,44 @@ final class PopActionsRound23Tests: XCTestCase {
         XCTAssertTrue(decoded.replaceInPlaceWhenEditable)
         XCTAssertTrue(decoded.appOverrides.isEmpty)
         XCTAssertTrue(decoded.customActions.isEmpty)
+    }
+
+    // MARK: - AX Queueing
+
+    func testSelectionReadUsedByMouseGestureCompletes() {
+        let broker = PopActionsBroker()
+        broker.axReader = { bundleID, _ in
+            PopAXSelectionSnapshot(frontmostBundleID: bundleID, selectedText: "picked", isEditable: true)
+        }
+        let done = expectation(description: "snapshot delivered")
+        broker.requestSelectionSnapshot(frontmostBundleID: "com.example.editor") { snapshot in
+            XCTAssertEqual(snapshot.selectedText, "picked")
+            XCTAssertEqual(snapshot.frontmostBundleID, "com.example.editor")
+            done.fulfill()
+        }
+        wait(for: [done], timeout: 5)
+    }
+
+    func testUnresponsiveAppDoesNotBlockSynchronousRead() {
+        let broker = PopActionsBroker()
+        let release = DispatchSemaphore(value: 0)
+        broker.frontmostBundleIDProvider = { "com.example.hung" }
+        broker.axReader = { _, _ in
+            release.wait()
+            return nil
+        }
+        XCTAssertNil(broker.readSelectionSnapshotViaAX(timeoutSeconds: 0.05))
+        release.signal()
+    }
+
+    func testReplacementIsNeverWrittenAfterCallerGaveUp() {
+        let timedOut = PopReplaceGate()
+        XCTAssertTrue(timedOut.abandon())
+        XCTAssertFalse(timedOut.beginWrite())
+
+        let writing = PopReplaceGate()
+        XCTAssertTrue(writing.beginWrite())
+        XCTAssertFalse(writing.abandon())
     }
 
     // MARK: - Lifecycle Headless Cleanup
