@@ -675,6 +675,7 @@ public enum L10n {
             .merging(L10nClipboardTables.table(for: lang)) { _, clipboardValue in clipboardValue }
             .merging(L10nWindowTables.table(for: lang)) { _, windowValue in windowValue }
             .merging(L10nCaptureTables.table(for: lang)) { _, captureValue in captureValue }
+            .merging(L10nExpanderTables.table(for: lang)) { _, expanderValue in expanderValue }
     }
 
     private static func baseTable(for lang: ResolvedLanguage) -> [String: String] {
@@ -697,6 +698,7 @@ public enum L10n {
         if let hit = L10nClipboardTables.table(for: lang)[key]
             ?? L10nWindowTables.table(for: lang)[key]
             ?? L10nCaptureTables.table(for: lang)[key]
+            ?? L10nExpanderTables.table(for: lang)[key]
             ?? baseTable(for: lang)[key] {
             return hit
         }

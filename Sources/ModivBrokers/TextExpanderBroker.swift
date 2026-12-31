@@ -1,4 +1,5 @@
 import AppKit
+import ApplicationServices
 import Carbon
 import CoreGraphics
 import Foundation
@@ -35,10 +36,32 @@ public struct TextSnippet: Identifiable, Codable, Sendable, Equatable {
         self.usageCount = usageCount
     }
 
+    private enum CodingKeys: String, CodingKey {
+        case id, trigger, title, body, folder, enabled, caseSensitive, usageCount
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.id = try c.decodeIfPresent(UUID.self, forKey: .id) ?? UUID()
+        self.trigger = try c.decodeIfPresent(String.self, forKey: .trigger) ?? ""
+        self.title = try c.decodeIfPresent(String.self, forKey: .title) ?? ""
+        self.body = try c.decodeIfPresent(String.self, forKey: .body) ?? ""
+        self.folder = try c.decodeIfPresent(String.self, forKey: .folder) ?? "일반"
+        self.enabled = try c.decodeIfPresent(Bool.self, forKey: .enabled) ?? true
+        self.caseSensitive = try c.decodeIfPresent(Bool.self, forKey: .caseSensitive) ?? false
+        self.usageCount = try c.decodeIfPresent(Int.self, forKey: .usageCount) ?? 0
+    }
+
     public static let builtInDefaults: [TextSnippet] = [
         TextSnippet(trigger: ";today", title: "오늘 날짜 (YYYY-MM-DD)", body: "{{date}}", folder: "날짜·시간"),
         TextSnippet(trigger: ";now", title: "현재 날짜와 시각", body: "{{datetime}} ({{weekday_ko}})", folder: "날짜·시간"),
         TextSnippet(trigger: ";mail", title: "업무 이메일 인사말", body: "안녕하세요.\n\n{{cursor}}\n\n감사합니다.", folder: "업무"),
+        TextSnippet(
+            trigger: ";reply",
+            title: "맞춤 회신 템플릿 (입력칸)",
+            body: "안녕하세요, {{fill:수신자}}님.\n\n{{fill:요청 사항|검토 완료했습니다|multiline}}\n\n진행 상태: {{choice:상태|진행 중,완료,보류}}\n감사합니다.",
+            folder: "업무"
+        ),
         TextSnippet(trigger: ";meet", title: "회의 안건 템플릿", body: "## 회의 안건 ({{date}})\n- 참석자: \n- 핵심 논의: {{cursor}}\n- 다음 액션: ", folder: "업무"),
         TextSnippet(trigger: ";uuid", title: "UUID 생성", body: "{{uuid}}", folder: "개발"),
         TextSnippet(trigger: ";clip", title: "클립보드 인용 블록", body: "> {{clipboard}}", folder: "개발")
@@ -60,22 +83,87 @@ public struct TextExpanderSettings: Codable, Sendable, Equatable {
     public var excludedBundleIDs: [String]
     public var totalSavedKeystrokes: Int
     public var totalExpansions: Int
+    public var respectCJKIME: Bool
+    public var clipboardRestoreDelayMs: Int
 
     public init(
         enabled: Bool = true,
-        excludedBundleIDs: [String] = [
-            "com.1password.1password",
-            "com.apple.keychainaccess",
-            "com.bitwarden.desktop",
-            "com.apple.Terminal"
-        ],
+        excludedBundleIDs: [String] = ExpanderSecurityGuard.defaultExcludedBundleIDs,
         totalSavedKeystrokes: Int = 0,
-        totalExpansions: Int = 0
+        totalExpansions: Int = 0,
+        respectCJKIME: Bool = true,
+        clipboardRestoreDelayMs: Int = 220
     ) {
         self.enabled = enabled
         self.excludedBundleIDs = excludedBundleIDs
         self.totalSavedKeystrokes = totalSavedKeystrokes
         self.totalExpansions = totalExpansions
+        self.respectCJKIME = respectCJKIME
+        self.clipboardRestoreDelayMs = clipboardRestoreDelayMs
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case enabled
+        case excludedBundleIDs
+        case totalSavedKeystrokes
+        case totalExpansions
+        case respectCJKIME
+        case clipboardRestoreDelayMs
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.enabled = try c.decodeIfPresent(Bool.self, forKey: .enabled) ?? true
+        self.excludedBundleIDs = try c.decodeIfPresent([String].self, forKey: .excludedBundleIDs)
+            ?? ExpanderSecurityGuard.defaultExcludedBundleIDs
+        self.totalSavedKeystrokes = try c.decodeIfPresent(Int.self, forKey: .totalSavedKeystrokes) ?? 0
+        self.totalExpansions = try c.decodeIfPresent(Int.self, forKey: .totalExpansions) ?? 0
+        self.respectCJKIME = try c.decodeIfPresent(Bool.self, forKey: .respectCJKIME) ?? true
+        self.clipboardRestoreDelayMs = try c.decodeIfPresent(Int.self, forKey: .clipboardRestoreDelayMs) ?? 220
+    }
+}
+
+public struct TextExpanderRuntimeStatus: Sendable, Equatable {
+    public var secureInputActive: Bool
+    public var cjkIMEActive: Bool
+    public var compositionBlocked: Bool
+    public var frontmostExcluded: Bool
+
+    public init(
+        secureInputActive: Bool = false,
+        cjkIMEActive: Bool = false,
+        compositionBlocked: Bool = false,
+        frontmostExcluded: Bool = false
+    ) {
+        self.secureInputActive = secureInputActive
+        self.cjkIMEActive = cjkIMEActive
+        self.compositionBlocked = compositionBlocked
+        self.frontmostExcluded = frontmostExcluded
+    }
+}
+
+public struct ExpanderFillInRequest: Identifiable, Sendable, Equatable {
+    public let id: UUID
+    public let snippet: TextSnippet
+    public let fields: [ExpanderFillInField]
+    public let clipboardText: String
+    public let triggerDeletionCount: Int
+    public let previousAppPID: pid_t?
+
+    public init(
+        id: UUID = UUID(),
+        snippet: TextSnippet,
+        fields: [ExpanderFillInField],
+        clipboardText: String,
+        triggerDeletionCount: Int,
+        previousAppPID: pid_t?
+    ) {
+        self.id = id
+        self.snippet = snippet
+        self.fields = fields
+        self.clipboardText = clipboardText
+        self.triggerDeletionCount = triggerDeletionCount
+        self.previousAppPID = previousAppPID
     }
 }
 
@@ -107,13 +195,14 @@ public struct TextExpanderMatcher: Sendable {
         if buffer.count > maxBufferLength {
             buffer.removeFirst(buffer.count - maxBufferLength)
         }
+        let normalizedBuffer = buffer.precomposedStringWithCanonicalMapping
         for snippet in snippets where snippet.enabled && !snippet.trigger.isEmpty {
-            let trig = snippet.trigger
+            let trig = snippet.trigger.precomposedStringWithCanonicalMapping
             let matched: Bool
             if snippet.caseSensitive {
-                matched = buffer.hasSuffix(trig)
+                matched = normalizedBuffer.hasSuffix(trig)
             } else {
-                matched = buffer.lowercased().hasSuffix(trig.lowercased())
+                matched = normalizedBuffer.lowercased().hasSuffix(trig.lowercased())
             }
             if matched {
                 buffer.removeAll(keepingCapacity: true)
@@ -123,12 +212,13 @@ public struct TextExpanderMatcher: Sendable {
         return nil
     }
 
-    /// 동적 매크로 변수(`{{date}}`, `{{time}}`, `{{datetime}}`, `{{weekday_ko}}`, `{{clipboard}}`, `{{uuid}}`, `{{cursor}}`) 치환.
+    /// 동적 매크로 변수(`{{date}}`, `{{time}}`, `{{datetime}}`, `{{weekday_ko}}`, `{{clipboard}}`, `{{uuid}}`, `{{cursor}}`, `{{fill:...}}`, `{{choice:...}}`) 치환.
     public static func expand(
         snippet: TextSnippet,
         clipboardText: String = "",
         now: Date = Date(),
-        uuidString: String = UUID().uuidString.lowercased()
+        uuidString: String = UUID().uuidString.lowercased(),
+        fillInValues: [String: String]? = nil
     ) -> ExpandedSnippetOutput {
         let dateFmt = DateFormatter()
         dateFmt.locale = Locale(identifier: "ko_KR")
@@ -143,7 +233,12 @@ public struct TextExpanderMatcher: Sendable {
         wdFmt.locale = Locale(identifier: "ko_KR")
         wdFmt.dateFormat = "EEEE"
 
-        var out = snippet.body
+        var body = snippet.body
+        if let fillInValues {
+            body = ExpanderFillInParser.render(body: body, values: fillInValues)
+        }
+
+        var out = body
             .replacingOccurrences(of: "{{date}}", with: dateFmt.string(from: now))
             .replacingOccurrences(of: "{{time}}", with: timeFmt.string(from: now))
             .replacingOccurrences(of: "{{datetime}}", with: dtFmt.string(from: now))
@@ -154,7 +249,7 @@ public struct TextExpanderMatcher: Sendable {
         var backsteps = 0
         if let cursorRange = out.range(of: "{{cursor}}") {
             let suffix = out[cursorRange.upperBound...]
-            backsteps = suffix.count
+            backsteps = ExpanderCharacterMetrics.cursorBackstepCount(for: suffix)
             out.removeSubrange(cursorRange)
         }
         return ExpandedSnippetOutput(text: out, cursorBacksteps: backsteps)
@@ -211,14 +306,35 @@ public final class TextExpanderBroker: @unchecked Sendable {
     private static let ownerID = "modiv.expander"
     private static let syntheticTag: Int64 = 0x4D445645 // "MDVE"
 
+    /// Navigation & delimiter keycodes that invalidate the typing buffer.
+    private static let bufferResetKeyCodes: Set<Int64> = [
+        36,  // Return
+        48,  // Tab
+        53,  // Escape
+        76,  // Keypad Enter
+        115, // Home
+        116, // PageUp
+        117, // Forward Delete
+        119, // End
+        121, // PageDown
+        123, // Left Arrow
+        124, // Right Arrow
+        125, // Down Arrow
+        126  // Up Arrow
+    ]
+
     private let lock = NSLock()
     private var snippets: [TextSnippet] = TextSnippet.builtInDefaults
     private var settings = TextExpanderSettings()
     private var matcher = TextExpanderMatcher()
+    private var runtimeStatus = TextExpanderRuntimeStatus()
     private var tapToken: GlobalEventTapHub.SubscriptionToken?
+    private var pendingFillInActive: Bool = false
 
     public var onPersistState: (@Sendable (String) -> Void)?
     public var onSnippetExpanded: (@Sendable (TextSnippet, ExpandedSnippetOutput) -> Void)?
+    public var onFillInRequested: (@Sendable (ExpanderFillInRequest) -> Void)?
+    public var onRuntimeStatusChanged: (@Sendable (TextExpanderRuntimeStatus) -> Void)?
 
     public init() {}
 
@@ -243,6 +359,19 @@ public final class TextExpanderBroker: @unchecked Sendable {
         return settings
     }
 
+    public func currentRuntimeStatus() -> TextExpanderRuntimeStatus {
+        let secureNow = IsSecureEventInputEnabled()
+        lock.lock()
+        var status = runtimeStatus
+        status.secureInputActive = status.secureInputActive || secureNow
+        lock.unlock()
+        return status
+    }
+
+    public func currentConflicts() -> [ExpanderAbbreviationConflict] {
+        ExpanderConflictDetector.detectConflicts(in: currentSnippets())
+    }
+
     public func updateSnippets(_ updated: [TextSnippet]) {
         lock.lock()
         snippets = updated
@@ -257,6 +386,24 @@ public final class TextExpanderBroker: @unchecked Sendable {
         lock.unlock()
         persistNow()
         if enabled { start() } else { stop() }
+    }
+
+    public func addExcludedApp(_ bundleID: String) {
+        updateSettings { st in
+            st.excludedBundleIDs = ExpanderSecurityGuard.addExcludedBundle(bundleID, to: st.excludedBundleIDs)
+        }
+    }
+
+    public func removeExcludedApp(_ bundleID: String) {
+        updateSettings { st in
+            st.excludedBundleIDs = ExpanderSecurityGuard.removeExcludedBundle(bundleID, from: st.excludedBundleIDs)
+        }
+    }
+
+    public func resetExcludedAppsToDefaults() {
+        updateSettings { st in
+            st.excludedBundleIDs = ExpanderSecurityGuard.defaultExcludedBundleIDs
+        }
     }
 
     public func exportJSON() -> String {
@@ -284,6 +431,17 @@ public final class TextExpanderBroker: @unchecked Sendable {
         cb?(json)
     }
 
+    private func publishRuntimeStatus(_ next: TextExpanderRuntimeStatus) {
+        lock.lock()
+        let changed = (runtimeStatus != next)
+        runtimeStatus = next
+        let cb = onRuntimeStatusChanged
+        lock.unlock()
+        if changed {
+            cb?(next)
+        }
+    }
+
     public func start() {
         lock.lock()
         guard tapToken == nil, settings.enabled else {
@@ -306,6 +464,7 @@ public final class TextExpanderBroker: @unchecked Sendable {
         lock.lock()
         let token = tapToken
         tapToken = nil
+        pendingFillInActive = false
         matcher.reset()
         lock.unlock()
         if let token {
@@ -321,27 +480,128 @@ public final class TextExpanderBroker: @unchecked Sendable {
         lock.lock()
         let count = snippets.count
         lock.unlock()
-        return UInt64(12 * 1024 + count * 192)
+        return UInt64(16 * 1024 + count * 224)
     }
 
     public func execute(command: String, arguments: [String: String]) -> [String: Any] {
         switch command {
         case "expander.status":
             let st = currentSettings()
-            return ["ok": true, "enabled": st.enabled, "snippets": currentSnippets().count, "saved_keystrokes": st.totalSavedKeystrokes]
+            let rt = currentRuntimeStatus()
+            return [
+                "ok": true,
+                "enabled": st.enabled,
+                "snippets": currentSnippets().count,
+                "saved_keystrokes": st.totalSavedKeystrokes,
+                "secure_input_active": rt.secureInputActive,
+                "excluded_apps": st.excludedBundleIDs.count,
+                "conflicts": currentConflicts().count
+            ]
         default:
             return ["ok": false, "error": "unknown_expander_command", "command": command]
         }
     }
 
+    // MARK: - Fill-in Completion & Cancellation
+
+    /// Fill-in 창에서 사용자가 확인을 눌렀을 때 원래 앱으로 포커스를 되돌리고 확장 텍스트를 삽입한다.
+    public func completeFillIn(request: ExpanderFillInRequest, values: [String: String]) {
+        lock.lock()
+        pendingFillInActive = false
+        matcher.reset()
+        if let idx = snippets.firstIndex(where: { $0.id == request.snippet.id }) {
+            snippets[idx].usageCount += 1
+        }
+        settings.totalExpansions += 1
+        let expanded = TextExpanderMatcher.expand(
+            snippet: request.snippet,
+            clipboardText: request.clipboardText,
+            fillInValues: values
+        )
+        let saved = max(0, ExpanderCharacterMetrics.visualCharacterCount(expanded.text) - request.triggerDeletionCount)
+        settings.totalSavedKeystrokes += saved
+        let restoreDelayMs = settings.clipboardRestoreDelayMs
+        let cb = onSnippetExpanded
+        lock.unlock()
+
+        DispatchQueue.main.async {
+            if let pid = request.previousAppPID,
+               let targetApp = NSRunningApplication(processIdentifier: pid) {
+                targetApp.activate(options: [])
+            }
+            // 원래 앱이 키 포커스를 되찾을 짧은 시간 후 트리거 삭제 및 붙여넣기를 수행한다.
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.14) {
+                cb?(request.snippet, expanded)
+                self.injectExpansion(
+                    triggerDeletionCount: request.triggerDeletionCount,
+                    output: expanded,
+                    restoreDelayMs: restoreDelayMs
+                )
+                self.persistNow()
+            }
+        }
+    }
+
+    /// Fill-in 창에서 사용자가 Esc 또는 취소를 눌렀을 때 원래 앱으로 돌아가며, 입력해 둔 글자는 건드리지 않는다.
+    public func cancelFillIn(request: ExpanderFillInRequest) {
+        lock.lock()
+        pendingFillInActive = false
+        matcher.reset()
+        lock.unlock()
+
+        DispatchQueue.main.async {
+            if let pid = request.previousAppPID,
+               let targetApp = NSRunningApplication(processIdentifier: pid) {
+                targetApp.activate(options: [])
+            }
+        }
+    }
+
+    // MARK: - Key Event Processing
+
     private func handleKeyDown(_ event: CGEvent) {
         if event.getIntegerValueField(.eventSourceUserData) == Self.syntheticTag { return }
-        // 비밀번호 입력 필드 등 보안 입력 모드에서는 절대 버퍼링/확장하지 않음
-        if IsSecureEventInputEnabled() {
-            lock.lock()
-            matcher.reset()
-            lock.unlock()
+
+        lock.lock()
+        let isFillInOpen = pendingFillInActive
+        let currentSettings = settings
+        lock.unlock()
+        if isFillInOpen { return }
+
+        let secureEventInput = IsSecureEventInputEnabled()
+        if secureEventInput {
+            resetBufferAndUpdateStatus(
+                TextExpanderRuntimeStatus(secureInputActive: true, cjkIMEActive: false, compositionBlocked: false, frontmostExcluded: false)
+            )
             return
+        }
+
+        let frontApp = NSWorkspace.shared.frontmostApplication
+        let frontBundle = frontApp?.bundleIdentifier ?? ""
+        let focusedElement = copyFocusedAXElement()
+        let focusedSubrole = copyAXStringAttribute(focusedElement, attribute: kAXSubroleAttribute as CFString)
+
+        if let blockReason = ExpanderSecurityGuard.checkBlockReason(
+            enabled: currentSettings.enabled,
+            isSecureEventInput: false,
+            focusedAXSubrole: focusedSubrole,
+            frontmostBundleID: frontBundle,
+            excludedBundleIDs: currentSettings.excludedBundleIDs
+        ) {
+            switch blockReason {
+            case .disabled:
+                return
+            case .secureEventInput, .secureTextField:
+                resetBufferAndUpdateStatus(
+                    TextExpanderRuntimeStatus(secureInputActive: true, cjkIMEActive: false, compositionBlocked: false, frontmostExcluded: false)
+                )
+                return
+            case .excludedApp:
+                resetBufferAndUpdateStatus(
+                    TextExpanderRuntimeStatus(secureInputActive: false, cjkIMEActive: false, compositionBlocked: false, frontmostExcluded: true)
+                )
+                return
+            }
         }
 
         let flags = event.flags
@@ -353,6 +613,43 @@ public final class TextExpanderBroker: @unchecked Sendable {
         }
 
         let keyCode = event.getIntegerValueField(.keyboardEventKeycode)
+        if Self.bufferResetKeyCodes.contains(keyCode) {
+            lock.lock()
+            matcher.reset()
+            lock.unlock()
+            return
+        }
+
+        // CJK IME 입력 소스 및 조합 상태(markedText) 검사
+        let inputSource = Self.currentInputSourceInfo()
+        let compositionState = Self.compositionState(for: focusedElement, inputSource: inputSource)
+        let imeDecision = ExpanderIMEGuard.evaluate(
+            inputSource: inputSource,
+            compositionState: compositionState,
+            respectCJKIME: currentSettings.respectCJKIME
+        )
+
+        if imeDecision == .blockAndReset {
+            resetBufferAndUpdateStatus(
+                TextExpanderRuntimeStatus(
+                    secureInputActive: false,
+                    cjkIMEActive: inputSource.isCJKOrIME,
+                    compositionBlocked: true,
+                    frontmostExcluded: false
+                )
+            )
+            return
+        }
+
+        publishRuntimeStatus(
+            TextExpanderRuntimeStatus(
+                secureInputActive: false,
+                cjkIMEActive: inputSource.isCJKOrIME,
+                compositionBlocked: false,
+                frontmostExcluded: false
+            )
+        )
+
         if keyCode == 51 { // Backspace
             lock.lock()
             matcher.handleBackspace()
@@ -361,54 +658,107 @@ public final class TextExpanderBroker: @unchecked Sendable {
         }
 
         var len = 0
-        var chars = [UniChar](repeating: 0, count: 4)
-        event.keyboardGetUnicodeString(maxStringLength: 4, actualStringLength: &len, unicodeString: &chars)
-        guard len == 1, let scalar = UnicodeScalar(chars[0]) else { return }
-        let ch = Character(scalar)
-
-        let frontBundle = NSWorkspace.shared.frontmostApplication?.bundleIdentifier ?? ""
-        lock.lock()
-        guard settings.enabled, !settings.excludedBundleIDs.contains(frontBundle) else {
+        var chars = [UniChar](repeating: 0, count: 8)
+        event.keyboardGetUnicodeString(maxStringLength: 8, actualStringLength: &len, unicodeString: &chars)
+        guard let decoded = ExpanderCharacterMetrics.decodeUTF16(chars, length: len) else {
+            // 데드키 또는 조합 시작 키: 버퍼를 비워 오작동을 방지한다.
+            lock.lock()
+            matcher.reset()
             lock.unlock()
             return
         }
-        let matched = matcher.appendCharacter(ch, snippets: snippets)
-        if let m = matched, let idx = snippets.firstIndex(where: { $0.id == m.id }) {
-            snippets[idx].usageCount += 1
-            settings.totalExpansions += 1
-            settings.totalSavedKeystrokes += max(0, m.body.count - m.trigger.count)
+
+        var matched: TextSnippet?
+        lock.lock()
+        for ch in decoded {
+            if let hit = matcher.appendCharacter(ch, snippets: snippets) {
+                matched = hit
+                break
+            }
         }
+        guard let matched else {
+            lock.unlock()
+            return
+        }
+
+        let fillInFields = ExpanderFillInParser.parseFields(in: matched.body)
+        let deletionCount = ExpanderCharacterMetrics.triggerDeletionCount(for: matched.trigger)
+        let restoreDelayMs = settings.clipboardRestoreDelayMs
+
+        if !fillInFields.isEmpty {
+            pendingFillInActive = true
+            let fillInCallback = onFillInRequested
+            lock.unlock()
+
+            let previousPID = frontApp?.processIdentifier
+            DispatchQueue.main.async {
+                let clip = NSPasteboard.general.string(forType: .string) ?? ""
+                let req = ExpanderFillInRequest(
+                    snippet: matched,
+                    fields: fillInFields,
+                    clipboardText: clip,
+                    triggerDeletionCount: deletionCount,
+                    previousAppPID: previousPID
+                )
+                if let fillInCallback {
+                    fillInCallback(req)
+                } else {
+                    // Fill-in UI가 연결되지 않은 경우 기본값으로 안전하게 완료한다.
+                    self.completeFillIn(request: req, values: ExpanderFillInParser.defaultValues(for: fillInFields))
+                }
+            }
+            return
+        }
+
+        if let idx = snippets.firstIndex(where: { $0.id == matched.id }) {
+            snippets[idx].usageCount += 1
+        }
+        settings.totalExpansions += 1
         let cb = onSnippetExpanded
         lock.unlock()
 
-        if let matched {
-            DispatchQueue.main.async {
-                let clip = NSPasteboard.general.string(forType: .string) ?? ""
-                let expanded = TextExpanderMatcher.expand(snippet: matched, clipboardText: clip)
-                cb?(matched, expanded)
-                self.injectExpansion(triggerLength: matched.trigger.count, output: expanded)
-                self.persistNow()
-            }
+        DispatchQueue.main.async {
+            let clip = NSPasteboard.general.string(forType: .string) ?? ""
+            let expanded = TextExpanderMatcher.expand(snippet: matched, clipboardText: clip)
+            let saved = max(0, ExpanderCharacterMetrics.visualCharacterCount(expanded.text) - deletionCount)
+            self.lock.lock()
+            self.settings.totalSavedKeystrokes += saved
+            self.lock.unlock()
+
+            cb?(matched, expanded)
+            self.injectExpansion(
+                triggerDeletionCount: deletionCount,
+                output: expanded,
+                restoreDelayMs: restoreDelayMs
+            )
+            self.persistNow()
         }
     }
 
-    private func injectExpansion(triggerLength: Int, output: ExpandedSnippetOutput) {
-        let pb = NSPasteboard.general
-        let backup = pb.string(forType: .string)
-        for _ in 0..<triggerLength {
+    private func resetBufferAndUpdateStatus(_ status: TextExpanderRuntimeStatus) {
+        lock.lock()
+        matcher.reset()
+        lock.unlock()
+        publishRuntimeStatus(status)
+    }
+
+    // MARK: - Lossless Pasteboard Injection
+
+    private func injectExpansion(triggerDeletionCount: Int, output: ExpandedSnippetOutput, restoreDelayMs: Int) {
+        let backend = SystemExpanderPasteboardBackend(pasteboard: .general)
+        let transaction = ExpanderPasteboardTransaction(backend: backend, expansionText: output.text)
+
+        for _ in 0..<max(0, triggerDeletionCount) {
             postKey(51, flags: []) // Backspace
         }
-        pb.clearContents()
-        pb.setString(output.text, forType: .string)
         postKey(9, flags: .maskCommand) // Cmd+V
-        for _ in 0..<output.cursorBacksteps {
+        for _ in 0..<max(0, output.cursorBacksteps) {
             postKey(123, flags: []) // Left Arrow
         }
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.18) {
-            if let backup {
-                pb.clearContents()
-                pb.setString(backup, forType: .string)
-            }
+
+        let delaySeconds = max(0.16, Double(restoreDelayMs) / 1000.0)
+        DispatchQueue.main.asyncAfter(deadline: .now() + delaySeconds) {
+            transaction.restoreIfUnchanged()
         }
     }
 
@@ -421,5 +771,78 @@ public final class TextExpanderBroker: @unchecked Sendable {
         up.setIntegerValueField(.eventSourceUserData, value: Self.syntheticTag)
         down.post(tap: .cghidEventTap)
         up.post(tap: .cghidEventTap)
+    }
+
+    // MARK: - macOS TIS & AX Inspection Helpers
+
+    private static func currentInputSourceInfo() -> ExpanderInputSourceInfo {
+        guard let source = TISCopyCurrentKeyboardInputSource()?.takeRetainedValue() else {
+            return ExpanderInputSourceInfo(sourceID: "unknown", sourceType: "", languages: [], isASCIICapable: false)
+        }
+        let sourceID = tisStringProperty(source, key: kTISPropertyInputSourceID) ?? ""
+        let sourceType = tisStringProperty(source, key: kTISPropertyInputSourceType) ?? ""
+        let languages = tisLanguagesProperty(source)
+        let asciiCapable = tisBoolProperty(source, key: kTISPropertyInputSourceIsASCIICapable) ?? false
+        return ExpanderInputSourceInfo(
+            sourceID: sourceID,
+            sourceType: sourceType,
+            languages: languages,
+            isASCIICapable: asciiCapable
+        )
+    }
+
+    private static func tisStringProperty(_ source: TISInputSource, key: CFString) -> String? {
+        guard let raw = TISGetInputSourceProperty(source, key) else { return nil }
+        return Unmanaged<CFString>.fromOpaque(raw).takeUnretainedValue() as String
+    }
+
+    private static func tisBoolProperty(_ source: TISInputSource, key: CFString) -> Bool? {
+        guard let raw = TISGetInputSourceProperty(source, key) else { return nil }
+        return CFBooleanGetValue(Unmanaged<CFBoolean>.fromOpaque(raw).takeUnretainedValue())
+    }
+
+    private static func tisLanguagesProperty(_ source: TISInputSource) -> [String] {
+        guard let raw = TISGetInputSourceProperty(source, kTISPropertyInputSourceLanguages) else { return [] }
+        let cfArray = Unmanaged<CFArray>.fromOpaque(raw).takeUnretainedValue()
+        return (cfArray as? [String]) ?? []
+    }
+
+    private func copyFocusedAXElement() -> AXUIElement? {
+        let systemWide = AXUIElementCreateSystemWide()
+        var value: CFTypeRef?
+        let err = AXUIElementCopyAttributeValue(systemWide, kAXFocusedUIElementAttribute as CFString, &value)
+        guard err == .success, let value, CFGetTypeID(value) == AXUIElementGetTypeID() else {
+            return nil
+        }
+        return (value as! AXUIElement)
+    }
+
+    private func copyAXStringAttribute(_ element: AXUIElement?, attribute: CFString) -> String? {
+        guard let element else { return nil }
+        var value: CFTypeRef?
+        let err = AXUIElementCopyAttributeValue(element, attribute, &value)
+        guard err == .success, let str = value as? String else { return nil }
+        return str
+    }
+
+    private static func compositionState(
+        for focusedElement: AXUIElement?,
+        inputSource: ExpanderInputSourceInfo
+    ) -> ExpanderCompositionState {
+        guard let focusedElement else {
+            return inputSource.isCJKOrIME ? .unknown : .notComposing
+        }
+        var markedRef: CFTypeRef?
+        let err = AXUIElementCopyAttributeValue(focusedElement, "AXMarkedTextRange" as CFString, &markedRef)
+        if err == .success, let markedRef, CFGetTypeID(markedRef) == AXValueGetTypeID() {
+            let axVal = markedRef as! AXValue
+            var range = CFRange(location: 0, length: 0)
+            if AXValueGetValue(axVal, .cfRange, &range) {
+                return range.length > 0 ? .composing : .notComposing
+            }
+        }
+        // AXMarkedTextRange를 조회할 수 없는 앱(Electron, 커스텀 에디터 등):
+        // CJK IME 활성 상태라면 조합 상태를 확실히 알 수 없으므로 .unknown 반환 → 보수적 차단.
+        return inputSource.isCJKOrIME ? .unknown : .notComposing
     }
 }
