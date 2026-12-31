@@ -128,6 +128,50 @@ final class FlagshipProductivityDevTests: XCTestCase {
         XCTAssertFalse(safeEval.shouldBlock)
     }
 
+    func testClipboardExtendedPrivacyGuardsAndCaseInsensitiveBundles() {
+        for bundleID in ClipboardProBroker.extendedPasswordManagerBundles {
+            let eval = ClipboardProBroker.evaluatePrivacy(pasteboardTypeRawValues: ["public.utf8-plain-text"], sourceAppBundleID: bundleID.uppercased())
+            XCTAssertTrue(eval.shouldBlock, "확장 비밀번호 관리자 차단 실패: \(bundleID)")
+            XCTAssertTrue(eval.isPasswordManager)
+        }
+
+        for marker in [
+            "de.petermaurer.TransientPasteboardType",
+            "Pasteboard generator type",
+            "com.typeit4me.clipping",
+            "net.antelle.keeweb",
+            "com.agilebits.onepassword7"
+        ] {
+            let eval = ClipboardProBroker.evaluatePrivacy(pasteboardTypeRawValues: ["public.utf8-plain-text", marker], sourceAppBundleID: "com.apple.Safari")
+            XCTAssertTrue(eval.shouldBlock, "확장 프라이버시 마커 차단 실패: \(marker)")
+        }
+    }
+
+    func testClipboardLikeEscapeAndDuplicateFTS5SourceAppSync() throws {
+        XCTAssertEqual(ClipboardProBroker.escapeLikePattern("foo_bar%baz\\q"), "foo\\_bar\\%baz\\\\q")
+
+        let fm = FileManager.default
+        let tmp = fm.temporaryDirectory.appendingPathComponent("modiv-clip-fts-sync-\(UUID().uuidString)", isDirectory: true)
+        let dataDir = tmp.appendingPathComponent("data", isDirectory: true)
+        let cacheDir = tmp.appendingPathComponent("cache", isDirectory: true)
+        defer { try? fm.removeItem(at: tmp) }
+
+        let broker = ClipboardProBroker(vaultDataURL: dataDir, vaultCacheURL: cacheDir)
+        defer { broker.teardown() }
+
+        let first = try XCTUnwrap(broker.ingestText("token_exact_match", sourceAppBundleID: "com.apple.Notes", sourceAppName: "Notes"))
+        let second = try XCTUnwrap(broker.ingestText("token_exact_match", sourceAppBundleID: "com.microsoft.VSCode", sourceAppName: "VSCode"))
+        XCTAssertEqual(first.id, second.id)
+
+        let byNewApp = broker.search(query: "VSCode")
+        XCTAssertEqual(byNewApp.entries.first?.id, first.id)
+
+        let likeMismatch = broker.search(query: "tokenXexact")
+        XCTAssertTrue(likeMismatch.entries.isEmpty)
+        let wildcardLiteral = broker.search(query: "token_exact")
+        XCTAssertEqual(wildcardLiteral.entries.first?.id, first.id)
+    }
+
     // MARK: - #10 Calendar, MeetingBar, Focus & Soundscape Tests
 
     func testMeetingLinkParserCovers50PlusPlatforms() {
