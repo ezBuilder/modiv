@@ -101,6 +101,66 @@ struct MXVectorSilhouetteGlyph: View {
     }
 }
 
+// MARK: - 10-Language Localization Helpers for MXMouse Models
+
+extension MXWheelPhysicalMode {
+    func localizedTitle(lang: ResolvedLanguage) -> String {
+        switch self {
+        case .ratchet: return L10n.t("mxmouse.wheel_mode.ratchet", lang: lang)
+        case .freeSpin: return L10n.t("mxmouse.wheel_mode.freeSpin", lang: lang)
+        }
+    }
+}
+
+extension MXPointerCurveMode {
+    func localizedTitle(lang: ResolvedLanguage) -> String {
+        L10n.t("mxmouse.curve.\(rawValue)", lang: lang)
+    }
+}
+
+extension MXScrollEngineMode {
+    func localizedTitle(lang: ResolvedLanguage) -> String {
+        L10n.t("mxmouse.scroll_mode.\(rawValue)", lang: lang)
+    }
+}
+
+extension MXThumbWheelRole {
+    func localizedTitle(lang: ResolvedLanguage) -> String {
+        L10n.t("mxmouse.thumb_role.\(rawValue)", lang: lang)
+    }
+}
+
+extension MXButtonAction {
+    func localizedTitle(lang: ResolvedLanguage) -> String {
+        L10n.t("mxmouse.btn.\(rawValue)", lang: lang)
+    }
+}
+
+extension MXGlobalSettingChangeKey {
+    func localizedTitle(lang: ResolvedLanguage) -> String {
+        L10n.t("mxmouse.backup.change.\(rawValue)", lang: lang)
+    }
+}
+
+extension MXProfileBackupError {
+    func localizedMessage(lang: ResolvedLanguage) -> String {
+        switch self {
+        case .invalidJSON:
+            return L10n.t("mxmouse.backup.err.invalid_json", lang: lang)
+        case let .unsupportedFormat(found):
+            return L10n.tf("mxmouse.backup.err.unsupported_format", lang: lang, found)
+        case let .invalidSchemaVersion(found):
+            return L10n.tf("mxmouse.backup.err.invalid_schema", lang: lang, found)
+        case let .newerSchemaVersion(found, maxSupported):
+            return L10n.tf("mxmouse.backup.err.newer_schema", lang: lang, found, maxSupported)
+        case let .outOfRange(field, detail):
+            return L10n.tf("mxmouse.backup.err.out_of_range", lang: lang, field, detail)
+        case let .invalidProfile(detail):
+            return L10n.tf("mxmouse.backup.err.invalid_profile", lang: lang, detail)
+        }
+    }
+}
+
 // MARK: - Interactive Hotspots & Live Hardware Pulse
 
 enum MXHotspot: String, CaseIterable, Identifiable {
@@ -113,45 +173,43 @@ enum MXHotspot: String, CaseIterable, Identifiable {
 
     var id: String { rawValue }
 
-    func title(isKo: Bool) -> String {
+    func title(lang: ResolvedLanguage) -> String {
         switch self {
-        case .middleWheel: return isKo ? "휠 버튼 · 틸트" : "Wheel & Tilt"
-        case .modeShift: return isKo ? "맨 위 버튼" : "Top Mode-Shift"
-        case .thumbWheel: return isKo ? "엄지 휠" : "Thumb Wheel"
-        case .forwardButton: return isKo ? "앞으로 버튼" : "Forward Button"
-        case .backButton: return isKo ? "뒤로 버튼" : "Back Button"
-        case .thumbGesture: return isKo ? "엄지손가락 버튼" : "Gesture Button"
+        case .middleWheel: return L10n.t("mxmouse.hotspot.middle_wheel", lang: lang)
+        case .modeShift: return L10n.t("mxmouse.hotspot.mode_shift", lang: lang)
+        case .thumbWheel: return L10n.t("mxmouse.hotspot.thumb_wheel", lang: lang)
+        case .forwardButton: return L10n.t("mxmouse.hotspot.forward_button", lang: lang)
+        case .backButton: return L10n.t("mxmouse.hotspot.back_button", lang: lang)
+        case .thumbGesture: return L10n.t("mxmouse.hotspot.thumb_gesture", lang: lang)
         }
     }
 
-    func activeActionSummary(settings: MXMouseSettings, profile: MXAppProfile?, isKo: Bool) -> String {
+    func activeActionSummary(settings: MXMouseSettings, profile: MXAppProfile?, lang: ResolvedLanguage) -> String {
         switch self {
         case .middleWheel:
             let act = profile?.middleAction ?? settings.middleAction
             return act == .systemDefault
-                ? (isKo ? "가운데 버튼" : "Middle Click")
-                : (isKo ? act.titleKo : act.titleEn)
+                ? L10n.t("mxmouse.hotspot.middle_click_default", lang: lang)
+                : act.localizedTitle(lang: lang)
         case .modeShift:
             if settings.modeShiftAction == .toggleWheelMode {
-                let modeLabel = settings.wheelPhysicalMode == .freeSpin
-                    ? (isKo ? "프리 스핀" : "Free-Spin")
-                    : (isKo ? "래칫" : "Ratchet")
-                return isKo ? "휠 모드 전환 · \(modeLabel)" : "Mode-Shift · \(modeLabel)"
+                let modeLabel = settings.wheelPhysicalMode.localizedTitle(lang: lang)
+                return L10n.tf("mxmouse.hotspot.mode_shift_summary", lang: lang, modeLabel)
             }
-            return isKo ? settings.modeShiftAction.titleKo : settings.modeShiftAction.titleEn
+            return settings.modeShiftAction.localizedTitle(lang: lang)
         case .thumbWheel:
             let role = profile?.thumbWheelRole ?? settings.thumbWheelRole
-            return isKo ? role.titleKo : role.titleEn
+            return role.localizedTitle(lang: lang)
         case .forwardButton:
             let act = profile?.forwardAction ?? settings.forwardAction
-            return isKo ? act.titleKo : act.titleEn
+            return act.localizedTitle(lang: lang)
         case .backButton:
             let act = profile?.backAction ?? settings.backAction
-            return isKo ? act.titleKo : act.titleEn
+            return act.localizedTitle(lang: lang)
         case .thumbGesture:
             return settings.divertThumbGesture
-                ? (isKo ? "제스처 · 창 탐색" : "Gesture · Window Nav")
-                : (isKo ? "제스처 꺼짐" : "Gesture Off")
+                ? L10n.t("mxmouse.hotspot.gesture_nav", lang: lang)
+                : L10n.t("mxmouse.hotspot.gesture_off", lang: lang)
         }
     }
 }
@@ -163,7 +221,7 @@ struct MXMaster3HeroStageView: View {
     let activeProfile: MXAppProfile?
     let selectedHotspot: MXHotspot
     let pulsedHotspotID: String?
-    let isKo: Bool
+    let lang: ResolvedLanguage
     var onSelect: (MXHotspot) -> Void
 
     @Environment(\.colorScheme) private var scheme
@@ -338,11 +396,11 @@ struct MXMaster3HeroStageView: View {
             }
         } label: {
             VStack(alignment: alignTrailing ? .trailing : .leading, spacing: 2) {
-                Text(spot.title(isKo: isKo))
+                Text(spot.title(lang: lang))
                     .font(.system(size: 11, weight: .bold))
                     .foregroundStyle(selected || pulsed ? .white : M.ink)
                     .lineLimit(1)
-                Text(spot.activeActionSummary(settings: settings, profile: activeProfile, isKo: isKo))
+                Text(spot.activeActionSummary(settings: settings, profile: activeProfile, lang: lang))
                     .font(.system(size: 10.5, weight: .medium))
                     .foregroundStyle(selected || pulsed ? Color.white.opacity(0.86) : M.sub)
                     .lineLimit(1)
@@ -374,7 +432,7 @@ struct MXPointerCurveGraphView: View {
     let baseGain: Double
     let customSlope: Double
     let customThreshold: Double
-    let isKo: Bool
+    let lang: ResolvedLanguage
 
     var body: some View {
         let pts = MXPointerCurveProcessor.previewCurve(
@@ -386,12 +444,12 @@ struct MXPointerCurveGraphView: View {
         )
         return VStack(alignment: .leading, spacing: 8) {
             HStack {
-                Text(isKo ? "실시간 포인터 가속 응답 커브" : "Pointer Acceleration Curve")
+                Text(L10n.t("mxmouse.pointer.curve_title", lang: lang))
                     .font(M.Fonts.label)
                     .fontWeight(.semibold)
                     .foregroundStyle(M.ink)
                 Spacer()
-                Text(isKo ? mode.titleKo : mode.titleEn)
+                Text(mode.localizedTitle(lang: lang))
                     .font(M.Fonts.caption)
                     .foregroundStyle(M.accent)
             }
@@ -450,7 +508,7 @@ struct MXPointerCurveGraphView: View {
 // MARK: - Live Scroll Feel Calibration Sandbox
 
 struct MXScrollFeelTestPad: View {
-    let isKo: Bool
+    let lang: ResolvedLanguage
     let wheelMode: MXScrollEngineMode
     let speedMultiplier: Double
 
@@ -458,12 +516,12 @@ struct MXScrollFeelTestPad: View {
         VStack(alignment: .leading, spacing: 8) {
             HStack {
                 Glyph("scroll", 12.5).foregroundStyle(M.accent)
-                Text(isKo ? "실시간 휠 체감 테스트 (위에서 휠을 바로 굴려보세요)" : "Live Scroll Feel Sandbox")
+                Text(L10n.t("mxmouse.scroll.sandbox_title", lang: lang))
                     .font(M.Fonts.label)
                     .fontWeight(.semibold)
                     .foregroundStyle(M.ink)
                 Spacer()
-                Text("\(Int((speedMultiplier * 100).rounded()))%")
+                Text(verbatim: "\(Int((speedMultiplier * 100).rounded()))%")
                     .font(M.Fonts.metric)
                     .foregroundStyle(M.accent)
             }
@@ -476,9 +534,7 @@ struct MXScrollFeelTestPad: View {
                                 .font(M.Fonts.mono(10.5))
                                 .foregroundStyle(M.accent)
                                 .frame(width: 22, alignment: .trailing)
-                            Text(isKo
-                                 ? "MagSpeed 휠 감도 체감 라인 #\(row) · \(wheelMode.titleKo)"
-                                 : "MagSpeed feel line #\(row) · \(wheelMode.titleEn)")
+                            Text(L10n.tf("mxmouse.scroll.sandbox_line", lang: lang, row, wheelMode.localizedTitle(lang: lang)))
                                 .font(M.Fonts.caption)
                                 .foregroundStyle(M.ink)
                             Spacer()
@@ -503,18 +559,18 @@ struct MXScrollFeelTestPad: View {
 
 struct MXThumbGestureCompassView: View {
     @Binding var gestures: MXGestureMap
-    let isKo: Bool
+    let lang: ResolvedLanguage
     var onChange: () -> Void
 
     var body: some View {
         VStack(spacing: 8) {
-            gestureNode(icon: "arrow.up", label: isKo ? "위로 드래그" : "Swipe Up", selection: $gestures.swipeUp)
+            gestureNode(icon: "arrow.up", label: L10n.t("mxmouse.gesture.swipe_up", lang: lang), selection: $gestures.swipeUp)
             HStack(spacing: 8) {
-                gestureNode(icon: "arrow.left", label: isKo ? "왼쪽 드래그" : "Swipe Left", selection: $gestures.swipeLeft)
-                gestureNode(icon: "hand.tap.fill", label: isKo ? "단독 클릭" : "Single Tap", selection: $gestures.tap, accent: true)
-                gestureNode(icon: "arrow.right", label: isKo ? "오른쪽 드래그" : "Swipe Right", selection: $gestures.swipeRight)
+                gestureNode(icon: "arrow.left", label: L10n.t("mxmouse.gesture.swipe_left", lang: lang), selection: $gestures.swipeLeft)
+                gestureNode(icon: "hand.tap.fill", label: L10n.t("mxmouse.gesture.single_tap", lang: lang), selection: $gestures.tap, accent: true)
+                gestureNode(icon: "arrow.right", label: L10n.t("mxmouse.gesture.swipe_right", lang: lang), selection: $gestures.swipeRight)
             }
-            gestureNode(icon: "arrow.down", label: isKo ? "아래로 드래그" : "Swipe Down", selection: $gestures.swipeDown)
+            gestureNode(icon: "arrow.down", label: L10n.t("mxmouse.gesture.swipe_down", lang: lang), selection: $gestures.swipeDown)
         }
     }
 
@@ -540,7 +596,7 @@ struct MXThumbGestureCompassView: View {
                 }
             )) {
                 ForEach(MXButtonAction.allCases) { act in
-                    Text(isKo ? act.titleKo : act.titleEn).tag(act)
+                    Text(act.localizedTitle(lang: lang)).tag(act)
                 }
             }
             .labelsHidden()

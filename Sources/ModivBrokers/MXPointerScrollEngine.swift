@@ -215,10 +215,13 @@ public struct MXAppProfile: Identifiable, Codable, Sendable, Equatable {
     public var enabled: Bool
     public var scrollMode: MXScrollEngineMode?
     public var scrollSpeedMultiplier: Double?
-    public var thumbWheelRole: MXThumbWheelRole
-    public var backAction: MXButtonAction
-    public var forwardAction: MXButtonAction
-    public var middleAction: MXButtonAction
+    public var thumbWheelRole: MXThumbWheelRole?
+    public var backAction: MXButtonAction?
+    public var forwardAction: MXButtonAction?
+    public var middleAction: MXButtonAction?
+    public var tiltLeftAction: MXButtonAction?
+    public var tiltRightAction: MXButtonAction?
+    public var thumbGestures: MXGestureMap?
 
     public init(
         bundleID: String,
@@ -226,12 +229,15 @@ public struct MXAppProfile: Identifiable, Codable, Sendable, Equatable {
         enabled: Bool = true,
         scrollMode: MXScrollEngineMode? = nil,
         scrollSpeedMultiplier: Double? = nil,
-        thumbWheelRole: MXThumbWheelRole = .horizontalScroll,
-        backAction: MXButtonAction = .navigateBack,
-        forwardAction: MXButtonAction = .navigateForward,
-        middleAction: MXButtonAction = .systemDefault
+        thumbWheelRole: MXThumbWheelRole? = nil,
+        backAction: MXButtonAction? = nil,
+        forwardAction: MXButtonAction? = nil,
+        middleAction: MXButtonAction? = nil,
+        tiltLeftAction: MXButtonAction? = nil,
+        tiltRightAction: MXButtonAction? = nil,
+        thumbGestures: MXGestureMap? = nil
     ) {
-        self.bundleID = bundleID
+        self.bundleID = bundleID.trimmingCharacters(in: .whitespacesAndNewlines)
         self.appName = appName
         self.enabled = enabled
         self.scrollMode = scrollMode
@@ -240,50 +246,83 @@ public struct MXAppProfile: Identifiable, Codable, Sendable, Equatable {
         self.backAction = backAction
         self.forwardAction = forwardAction
         self.middleAction = middleAction
+        self.tiltLeftAction = tiltLeftAction
+        self.tiltRightAction = tiltRightAction
+        self.thumbGestures = thumbGestures
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case bundleID, appName, enabled
+        case scrollMode, scrollSpeedMultiplier
+        case thumbWheelRole
+        case backAction, forwardAction, middleAction
+        case tiltLeftAction, tiltRightAction
+        case thumbGestures
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.bundleID = try c.decode(String.self, forKey: .bundleID).trimmingCharacters(in: .whitespacesAndNewlines)
+        self.appName = try c.decodeIfPresent(String.self, forKey: .appName) ?? self.bundleID
+        self.enabled = try c.decodeIfPresent(Bool.self, forKey: .enabled) ?? true
+        self.scrollMode = try c.decodeIfPresent(MXScrollEngineMode.self, forKey: .scrollMode)
+        self.scrollSpeedMultiplier = try c.decodeIfPresent(Double.self, forKey: .scrollSpeedMultiplier)
+        self.thumbWheelRole = try c.decodeIfPresent(MXThumbWheelRole.self, forKey: .thumbWheelRole)
+        self.backAction = try c.decodeIfPresent(MXButtonAction.self, forKey: .backAction)
+        self.forwardAction = try c.decodeIfPresent(MXButtonAction.self, forKey: .forwardAction)
+        self.middleAction = try c.decodeIfPresent(MXButtonAction.self, forKey: .middleAction)
+        self.tiltLeftAction = try c.decodeIfPresent(MXButtonAction.self, forKey: .tiltLeftAction)
+        self.tiltRightAction = try c.decodeIfPresent(MXButtonAction.self, forKey: .tiltRightAction)
+        self.thumbGestures = try c.decodeIfPresent(MXGestureMap.self, forKey: .thumbGestures)
+    }
+
+    public static func normalizeBundleID(_ raw: String) -> String {
+        raw.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+    }
+
+    public var overrideCount: Int {
+        var count = 0
+        if scrollMode != nil { count += 1 }
+        if scrollSpeedMultiplier != nil { count += 1 }
+        if thumbWheelRole != nil { count += 1 }
+        if backAction != nil { count += 1 }
+        if forwardAction != nil { count += 1 }
+        if middleAction != nil { count += 1 }
+        if tiltLeftAction != nil { count += 1 }
+        if tiltRightAction != nil { count += 1 }
+        if thumbGestures != nil { count += 1 }
+        return count
     }
 
     public static let builtInDefaults: [MXAppProfile] = [
         MXAppProfile(
             bundleID: "com.apple.Safari",
             appName: "Safari",
-            thumbWheelRole: .switchTabs,
-            backAction: .navigateBack,
-            forwardAction: .navigateForward,
-            middleAction: .systemDefault
+            thumbWheelRole: .switchTabs
         ),
         MXAppProfile(
             bundleID: "com.google.Chrome",
             appName: "Google Chrome",
-            thumbWheelRole: .switchTabs,
-            backAction: .navigateBack,
-            forwardAction: .navigateForward,
-            middleAction: .systemDefault
+            thumbWheelRole: .switchTabs
         ),
         MXAppProfile(
             bundleID: "com.apple.dt.Xcode",
             appName: "Xcode",
             scrollMode: .crispLines,
-            thumbWheelRole: .horizontalScroll,
-            backAction: .navigateBack,
-            forwardAction: .navigateForward,
-            middleAction: .systemDefault
+            thumbWheelRole: .horizontalScroll
         ),
         MXAppProfile(
             bundleID: "com.microsoft.VSCode",
             appName: "VS Code",
             scrollMode: .crispLines,
-            thumbWheelRole: .switchTabs,
-            backAction: .navigateBack,
-            forwardAction: .navigateForward,
-            middleAction: .systemDefault
+            thumbWheelRole: .switchTabs
         ),
         MXAppProfile(
             bundleID: "com.figma.Desktop",
             appName: "Figma",
             thumbWheelRole: .zoomInOut,
             backAction: .undo,
-            forwardAction: .redo,
-            middleAction: .systemDefault
+            forwardAction: .redo
         )
     ]
 }
@@ -704,11 +743,13 @@ public final class MXPointerScrollEngine: @unchecked Sendable {
 
     private let lock = NSLock()
     private var settings = MXMouseSettings()
+    private var lookupTable: MXProfileLookupTable
+    private var activeEffectiveConfig: MXEffectiveMouseConfig
     private var pointerCurve = MXPointerCurveProcessor()
     private var scrollState = MXMagSpeedScrollState()
     private var gestureMachine = MXThumbGestureStateMachine()
     private var previousDivertedCIDs: Set<UInt16> = []
-    private var thumbAccumulator: Int = 0
+    private var thumbWheelAccumulator = MXThumbWheelAccumulator()
 
     private var eventTapToken: GlobalEventTapHub.SubscriptionToken?
     private var currentEventTapMask: CGEventMask = 0
@@ -728,7 +769,16 @@ public final class MXPointerScrollEngine: @unchecked Sendable {
     public var onActionFired: (@Sendable (String) -> Void)?
     public var onHardwareStateChanged: (@Sendable (MXMouseSettings, String?) -> Void)?
 
-    public init() {}
+    public init() {
+        let initialTable = MXProfileLookupTable(settings: MXMouseSettings())
+        self.lookupTable = initialTable
+        self.activeEffectiveConfig = initialTable.globalConfig
+    }
+
+    private func rebuildLookupLocked() {
+        lookupTable = MXProfileLookupTable(settings: settings)
+        activeEffectiveConfig = lookupTable.resolve(forBundleID: cachedFrontmostBundleID)
+    }
 
     /// Logi Options+ 공존 여부 (3초 캐시, 유휴 CPU 0%). 공존 중에는 이중 스크롤/이중 토글을 자동 차단한다.
     public func isCoexistingWithLogiOptions(forceRefresh: Bool = false) -> Bool {
@@ -781,6 +831,7 @@ public final class MXPointerScrollEngine: @unchecked Sendable {
         if settings.smartShiftEnabled {
             settings.wheelPhysicalMode = .ratchet
         }
+        rebuildLookupLocked()
         let copy = settings
         let persist = onPersistSettings
         let stateCB = onHardwareStateChanged
@@ -936,14 +987,101 @@ public final class MXPointerScrollEngine: @unchecked Sendable {
         }
         lock.lock()
         settings = decoded
+        rebuildLookupLocked()
         lock.unlock()
+    }
+
+    /// 사전 검증된 백업 미리보기를 소프트웨어 설정에만 적용한다(마우스 내장 메모리에는 절대 쓰지 않음).
+    public func applyValidatedBackup(_ preview: MXProfileBackupPreview) {
+        updateSettings({ s in
+            s = preview.archive.settings
+        }, syncHardware: false, applySystemPointer: false)
     }
 
     /// 현재 전면 앱에 해당하는 오버라이드 프로필 조회(순수 함수, 테스트 가능).
     public func effectiveProfile(forBundleID bundleID: String?) -> MXAppProfile? {
-        guard let bid = bundleID, !bid.isEmpty else { return nil }
+        guard let bid = bundleID else { return nil }
+        let norm = MXAppProfile.normalizeBundleID(bid)
+        guard !norm.isEmpty else { return nil }
         let cfg = currentSettings()
-        return cfg.appProfiles.first { $0.enabled && $0.bundleID == bid }
+        return cfg.appProfiles.first { $0.enabled && MXAppProfile.normalizeBundleID($0.bundleID) == norm }
+    }
+
+    /// 특정 앱(또는 전역)의 최종 합성 설정을 O(1) 조회한다.
+    public func effectiveConfig(forBundleID bundleID: String?) -> MXEffectiveMouseConfig {
+        lock.lock()
+        defer { lock.unlock() }
+        return lookupTable.resolve(forBundleID: bundleID)
+    }
+
+    /// 현재 캐시된 전면 앱 기준의 사전 계산 설정 스냅샷.
+    public func activeEffectiveConfigSnapshot() -> MXEffectiveMouseConfig {
+        lock.lock()
+        defer { lock.unlock() }
+        return activeEffectiveConfig
+    }
+
+    /// 전면 앱 전환 시 캐시·유효 설정을 갱신하고 부드러운 스크롤 관성 및 썸휠 누적값을 즉시 초기화해 다음 앱으로 새지 않게 한다.
+    public func handleFrontmostAppChanged(bundleID: String?) {
+        let normalizedNext = bundleID.map { MXAppProfile.normalizeBundleID($0) }
+        var dlToStop: CVDisplayLink?
+        var timerToCancel: DispatchSourceTimer?
+
+        lock.lock()
+        let normalizedPrev = cachedFrontmostBundleID.map { MXAppProfile.normalizeBundleID($0) }
+        cachedFrontmostBundleID = bundleID
+        activeEffectiveConfig = lookupTable.resolve(forBundleID: bundleID)
+        if normalizedPrev != normalizedNext {
+            scrollState = MXMagSpeedScrollState()
+            thumbWheelAccumulator.reset()
+            gestureMachine = MXThumbGestureStateMachine()
+            dlToStop = displayLink
+            displayLink = nil
+            timerToCancel = scrollTimer
+            scrollTimer = nil
+        }
+        lock.unlock()
+
+        if let dlToStop {
+            CVDisplayLinkStop(dlToStop)
+        }
+        timerToCancel?.cancel()
+    }
+
+    /// 단위 테스트 전용: 이벤트 탭 없이 부드러운 스크롤 관성 상태를 주입한다.
+    public func injectScrollImpulseForTesting(deltaY: Double, deltaX: Double = 0, now: TimeInterval = 1.0) {
+        lock.lock()
+        let speed = activeEffectiveConfig.scrollSpeedMultiplier
+        let smooth = settings.scrollSmoothness
+        scrollState.injectWheelTick(
+            deltaY: deltaY,
+            deltaX: deltaX,
+            now: now,
+            speedMultiplier: speed,
+            smoothness: smooth,
+            isHiRes: false
+        )
+        lock.unlock()
+    }
+
+    /// 단위 테스트 전용: 이벤트 탭/HID 없이 썸휠 누적기 상태를 주입해 스텝 수를 반환한다.
+    @discardableResult
+    public func injectThumbWheelRotationForTesting(rotation: Int) -> Int {
+        lock.lock()
+        defer { lock.unlock() }
+        return thumbWheelAccumulator.consume(rotation: rotation, thumbWheelSpeed: settings.thumbWheelSpeed)
+    }
+
+    public func currentScrollVelocityForTesting() -> (y: Double, x: Double) {
+        lock.lock()
+        defer { lock.unlock() }
+        return (scrollState.velocityY, scrollState.velocityX)
+    }
+
+    public func currentThumbResidualForTesting() -> Int {
+        lock.lock()
+        defer { lock.unlock() }
+        return thumbWheelAccumulator.residual
     }
 
     // MARK: - Start / Stop / Hardware Sync
@@ -957,7 +1095,7 @@ public final class MXPointerScrollEngine: @unchecked Sendable {
         // Logi 백그라운드 에이전트 유무와 무관하게 실시간으로 즉시 적용한다!
         // 반대로 네이티브 직결(.hiresRaw) + 50%(1.0x) + 비반전 + 기본 가로 휠일 때는 탭 자체를 등록하지 않는다(0ms 직결).
         let hasAppScrollOverride = cfg.appProfiles.contains {
-            $0.enabled && ($0.scrollMode != nil || $0.scrollSpeedMultiplier != nil || $0.thumbWheelRole != .horizontalScroll)
+            $0.enabled && ($0.scrollMode != nil || $0.scrollSpeedMultiplier != nil || $0.thumbWheelRole != nil)
         }
         let scrollGain = MXMagSpeedScrollState.logiScrollPercentToGain(cfg.scrollSpeedMultiplier)
         let needsScrollTap = (cfg.scrollEngineMode != .hiresRaw)
@@ -1026,8 +1164,8 @@ public final class MXPointerScrollEngine: @unchecked Sendable {
 
         // 전면 앱 Bundle ID를 이벤트 탭 핫패스에서 IPC 없이 나노초 조회하기 위해 알림으로 캐시
         let initialFront = NSWorkspace.shared.frontmostApplication?.bundleIdentifier
+        handleFrontmostAppChanged(bundleID: initialFront)
         lock.lock()
-        cachedFrontmostBundleID = initialFront
         let hasObserver = (workspaceObserver != nil)
         let hasToken = (eventTapToken != nil)
         lock.unlock()
@@ -1039,10 +1177,7 @@ public final class MXPointerScrollEngine: @unchecked Sendable {
                 queue: nil
             ) { [weak self] note in
                 let app = note.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication
-                guard let self else { return }
-                self.lock.lock()
-                self.cachedFrontmostBundleID = app?.bundleIdentifier
-                self.lock.unlock()
+                self?.handleFrontmostAppChanged(bundleID: app?.bundleIdentifier)
             }
             lock.lock()
             workspaceObserver = obs
@@ -1110,6 +1245,7 @@ public final class MXPointerScrollEngine: @unchecked Sendable {
         pointerCurve = MXPointerCurveProcessor()
         scrollState = MXMagSpeedScrollState()
         gestureMachine = MXThumbGestureStateMachine()
+        thumbWheelAccumulator.reset()
         previousDivertedCIDs.removeAll()
         processedEventsCount = 0
         lock.unlock()
@@ -1134,7 +1270,10 @@ public final class MXPointerScrollEngine: @unchecked Sendable {
         )
         // macOS 표준 HID 리포트(divert: false)에서 HiRes(0x02)를 켜면 8배속 폭주가 발생하므로 반드시 표준 1x(false)로 유지한다.
         let hrOK = hid.setHiResWheel(enabled: false, invert: false, divert: false)
-        let divertThumb = (target.thumbWheelRole != .horizontalScroll)
+        let hasAppThumbOverride = target.appProfiles.contains {
+            $0.enabled && ($0.thumbWheelRole ?? target.thumbWheelRole) != .horizontalScroll
+        }
+        let divertThumb = (target.thumbWheelRole != .horizontalScroll) || hasAppThumbOverride
         _ = hid.setThumbWheel(divert: divertThumb, invert: target.invertHorizontalWheel)
         _ = hid.setButtonDiversion(
             cid: .thumbGesture,
@@ -1142,6 +1281,8 @@ public final class MXPointerScrollEngine: @unchecked Sendable {
             rawXY: target.divertThumbGesture
         )
         // 상단 모드 전환 버튼(0x00C4)과 휠 틸트(0x005B/0x005D)도 실시간 동기화용으로 등록
+        let hasAppTiltLeft = target.appProfiles.contains { $0.enabled && $0.tiltLeftAction != nil && $0.tiltLeftAction != .systemDefault }
+        let hasAppTiltRight = target.appProfiles.contains { $0.enabled && $0.tiltRightAction != nil && $0.tiltRightAction != .systemDefault }
         _ = hid.setButtonDiversion(
             cid: .modeShiftTop,
             divert: target.modeShiftAction != .systemDefault,
@@ -1149,12 +1290,12 @@ public final class MXPointerScrollEngine: @unchecked Sendable {
         )
         _ = hid.setButtonDiversion(
             cid: .wheelTiltLeft,
-            divert: target.tiltLeftAction != .systemDefault,
+            divert: target.tiltLeftAction != .systemDefault || hasAppTiltLeft,
             rawXY: false
         )
         _ = hid.setButtonDiversion(
             cid: .wheelTiltRight,
-            divert: target.tiltRightAction != .systemDefault,
+            divert: target.tiltRightAction != .systemDefault || hasAppTiltRight,
             rawXY: false
         )
         return dpiOK || ssOK || hrOK
@@ -1233,17 +1374,18 @@ public final class MXPointerScrollEngine: @unchecked Sendable {
     }
 
     private func handleDivertedButtons(_ cids: [UInt16]) {
-        let cfg = currentSettings()
         lock.lock()
+        let cfg = settings
+        let effective = activeEffectiveConfig
         let prev = previousDivertedCIDs
         previousDivertedCIDs = Set(cids)
-        let gestureOutcome = gestureMachine.handleButtons(cids, thresholdPx: cfg.thumbGestures.thresholdPx)
+        let gestureOutcome = gestureMachine.handleButtons(cids, thresholdPx: effective.thumbGestures.thresholdPx)
         let stateCB = onHardwareStateChanged
         lock.unlock()
 
         if let outcome = gestureOutcome {
             stateCB?(cfg, "thumbGesture")
-            fireGestureOutcome(outcome, map: cfg.thumbGestures)
+            fireGestureOutcome(outcome, map: effective.thumbGestures)
         }
 
         // 물리 버튼 클릭 즉시 UI 하이라이트 + 무지연 양방향 동기화 (< 5ms)
@@ -1286,13 +1428,13 @@ public final class MXPointerScrollEngine: @unchecked Sendable {
         if newlyPressed.contains(MXControlID.wheelTiltLeft.rawValue) {
             stateCB?(cfg, "middleWheel")
             if !isCoexistingWithLogiOptions() {
-                executeAction(cfg.tiltLeftAction)
+                executeAction(effective.tiltLeftAction)
             }
         }
         if newlyPressed.contains(MXControlID.wheelTiltRight.rawValue) {
             stateCB?(cfg, "middleWheel")
             if !isCoexistingWithLogiOptions() {
-                executeAction(cfg.tiltRightAction)
+                executeAction(effective.tiltRightAction)
             }
         }
         if newlyPressed.contains(MXControlID.backButton.rawValue) {
@@ -1307,12 +1449,12 @@ public final class MXPointerScrollEngine: @unchecked Sendable {
     }
 
     private func handleRawXY(dx: Int, dy: Int) {
-        let cfg = currentSettings()
         lock.lock()
-        let outcome = gestureMachine.handleRawXY(dx: dx, dy: dy, thresholdPx: cfg.thumbGestures.thresholdPx)
+        let gestures = activeEffectiveConfig.thumbGestures
+        let outcome = gestureMachine.handleRawXY(dx: dx, dy: dy, thresholdPx: gestures.thresholdPx)
         lock.unlock()
         if let outcome {
-            fireGestureOutcome(outcome, map: cfg.thumbGestures)
+            fireGestureOutcome(outcome, map: gestures)
         }
     }
 
@@ -1333,22 +1475,11 @@ public final class MXPointerScrollEngine: @unchecked Sendable {
 
     private func handleDivertedThumbWheel(rotation: Int, singleTap: Bool) {
         guard rotation != 0 else { return }
-        let frontBundle = NSWorkspace.shared.frontmostApplication?.bundleIdentifier
-        let cfg = currentSettings()
-        let role = effectiveProfile(forBundleID: frontBundle)?.thumbWheelRole ?? cfg.thumbWheelRole
 
         lock.lock()
-        thumbAccumulator += rotation
-        let stepThreshold = max(12, Int(36.0 / max(0.3, cfg.thumbWheelSpeed)))
-        var steps = 0
-        while thumbAccumulator >= stepThreshold {
-            thumbAccumulator -= stepThreshold
-            steps += 1
-        }
-        while thumbAccumulator <= -stepThreshold {
-            thumbAccumulator += stepThreshold
-            steps -= 1
-        }
+        let cfg = settings
+        let role = activeEffectiveConfig.thumbWheelRole
+        let steps = thumbWheelAccumulator.consume(rotation: rotation, thumbWheelSpeed: cfg.thumbWheelSpeed)
         lock.unlock()
 
         guard steps != 0 else { return }
@@ -1427,13 +1558,12 @@ public final class MXPointerScrollEngine: @unchecked Sendable {
             return Unmanaged.passUnretained(event)
         }
 
-        let cfg = currentSettings()
         lock.lock()
-        let frontBundle = cachedFrontmostBundleID
+        let cfg = settings
+        let effective = activeEffectiveConfig
         lock.unlock()
-        let profile = effectiveProfile(forBundleID: frontBundle)
-        let mode = profile?.scrollMode ?? cfg.scrollEngineMode
-        let speedMult = profile?.scrollSpeedMultiplier ?? cfg.scrollSpeedMultiplier
+        let mode = effective.scrollMode
+        let speedMult = effective.scrollSpeedMultiplier
 
         let rawLineY = Double(event.getIntegerValueField(.scrollWheelEventDeltaAxis1))
         let rawLineX = Double(event.getIntegerValueField(.scrollWheelEventDeltaAxis2))
@@ -1445,7 +1575,7 @@ public final class MXPointerScrollEngine: @unchecked Sendable {
 
         // 가로 썸 휠이 표준 이벤트로 들어올 때 앱별 역할 처리
         if rawLineY == 0 && (rawLineX != 0 || rawPtX != 0) {
-            let role = profile?.thumbWheelRole ?? cfg.thumbWheelRole
+            let role = effective.thumbWheelRole
             if role != .horizontalScroll {
                 let forward = (rawLineX != 0 ? rawLineX : rawPtX) > 0
                 switch role {
@@ -1582,34 +1712,34 @@ public final class MXPointerScrollEngine: @unchecked Sendable {
 
     private func handleOtherMouseButton(_ event: CGEvent) -> Unmanaged<CGEvent>? {
         let btn = event.getIntegerValueField(.mouseEventButtonNumber)
-        let cfg = currentSettings()
         lock.lock()
-        let frontBundle = cachedFrontmostBundleID
+        let cfg = settings
+        let effective = activeEffectiveConfig
+        let stateCB = onHardwareStateChanged
         lock.unlock()
-        let profile = effectiveProfile(forBundleID: frontBundle)
         let action: MXButtonAction
         let hotspotTag: String?
         switch btn {
         case 2:
-            action = profile?.middleAction ?? cfg.middleAction
+            action = effective.middleAction
             hotspotTag = "middleWheel"
         case 3:
-            action = profile?.backAction ?? cfg.backAction
+            action = effective.backAction
             hotspotTag = "backButton"
         case 4:
-            action = profile?.forwardAction ?? cfg.forwardAction
+            action = effective.forwardAction
             hotspotTag = "forwardButton"
         case 5:
-            action = cfg.tiltLeftAction
+            action = effective.tiltLeftAction
             hotspotTag = "magSpeedWheel"
         case 6:
-            action = cfg.tiltRightAction
+            action = effective.tiltRightAction
             hotspotTag = "magSpeedWheel"
         default:
             return Unmanaged.passUnretained(event)
         }
         if let tag = hotspotTag {
-            onHardwareStateChanged?(cfg, tag)
+            stateCB?(cfg, tag)
         }
         guard action != .systemDefault else { return Unmanaged.passUnretained(event) }
 
