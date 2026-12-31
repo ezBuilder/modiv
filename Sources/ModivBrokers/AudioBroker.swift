@@ -148,6 +148,7 @@ public final class AudioBroker: @unchecked Sendable {
     private var lastInterventionAt: Date?
     private var onGuardIntervention: (@Sendable (String) -> Void)?
     private var onDevicesChanged: (@Sendable () -> Void)?
+    private var deviceListObservers: [String: @Sendable () -> Void] = [:]
 
     // Software input mute fallback when hardware input lacks settable kAudioDevicePropertyMute
     private var softwareInputMuted: Bool = false
@@ -383,7 +384,7 @@ public final class AudioBroker: @unchecked Sendable {
         if let onDevicesChanged {
             self.onDevicesChanged = onDevicesChanged
         }
-        let needListeners = enabled || !priorityRules.isEmpty || self.onDevicesChanged != nil
+        let needListeners = enabled || !priorityRules.isEmpty || self.onDevicesChanged != nil || !deviceListObservers.isEmpty
         lock.unlock()
 
         if needListeners {
@@ -465,12 +466,30 @@ public final class AudioBroker: @unchecked Sendable {
         ]
     }
 
+    /// Registers or removes a named CoreAudio device-list change observer without colliding with other callers.
+    public func setDeviceListObserver(id: String, handler: (@Sendable () -> Void)?) {
+        lock.lock()
+        if let handler {
+            deviceListObservers[id] = handler
+        } else {
+            deviceListObservers.removeValue(forKey: id)
+        }
+        let needListeners = btGuardEnabled || !priorityRules.isEmpty || onDevicesChanged != nil || !deviceListObservers.isEmpty
+        lock.unlock()
+
+        if needListeners {
+            installCoreAudioListenersIfNeeded()
+        } else {
+            removeCoreAudioListeners()
+        }
+    }
+
     // MARK: - Device Connection Priority Rules
 
     public func setPriorityRules(_ rules: [DevicePriorityRule]) {
         lock.lock()
         priorityRules = rules.sorted { $0.priority < $1.priority }
-        let needListeners = btGuardEnabled || !priorityRules.isEmpty || onDevicesChanged != nil
+        let needListeners = btGuardEnabled || !priorityRules.isEmpty || onDevicesChanged != nil || !deviceListObservers.isEmpty
         lock.unlock()
 
         if needListeners {
@@ -573,11 +592,15 @@ public final class AudioBroker: @unchecked Sendable {
             self.lock.lock()
             let guardOn = self.btGuardEnabled
             let cb = self.onDevicesChanged
+            let observers = Array(self.deviceListObservers.values)
             self.lock.unlock()
             if guardOn {
                 _ = self.enforceBluetoothMicGuard()
             }
             cb?()
+            for observer in observers {
+                observer()
+            }
         }
 
         let devicesBlock: AudioObjectPropertyListenerBlock = { [weak self] _, _ in
@@ -586,6 +609,7 @@ public final class AudioBroker: @unchecked Sendable {
             let hasRules = !self.priorityRules.isEmpty
             let guardOn = self.btGuardEnabled
             let cb = self.onDevicesChanged
+            let observers = Array(self.deviceListObservers.values)
             self.lock.unlock()
             if hasRules {
                 _ = self.applyDevicePriorityRules()
@@ -593,6 +617,9 @@ public final class AudioBroker: @unchecked Sendable {
                 _ = self.enforceBluetoothMicGuard()
             }
             cb?()
+            for observer in observers {
+                observer()
+            }
         }
 
         defaultInputListener = inputBlock
@@ -627,6 +654,7 @@ public final class AudioBroker: @unchecked Sendable {
         deviceListListener = nil
         onGuardIntervention = nil
         onDevicesChanged = nil
+        deviceListObservers.removeAll()
         lock.unlock()
 
         if let inBlock {

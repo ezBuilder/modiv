@@ -9,7 +9,7 @@ struct PowerFlowCanvas: View {
     let lang: ResolvedLanguage
     @Environment(\.savingMemory) private var savingMemory
 
-    private var isKo: Bool { lang == .ko }
+    private func t(_ key: String) -> String { L10n.t(key, lang: lang) }
 
     var body: some View {
         let flow = snapshot.powerFlow
@@ -41,7 +41,9 @@ struct PowerFlowCanvas: View {
                         )
 
                         // Conduit 2: Adapter -> Battery (Charging) or Sailing Standby
-                        let isGuardHolding = snapshot.chargeGuard.shouldInhibitCharging && snapshot.isPluggedIn
+                        let isGuardHolding = snapshot.chargeGuard.isHardwareLimitingActive
+                            && snapshot.chargeGuard.shouldInhibitCharging
+                            && snapshot.isPluggedIn
                         drawFlowConduit(
                             ctx: &ctx,
                             from: leftAnchor,
@@ -151,11 +153,11 @@ struct PowerFlowCanvas: View {
                 .frame(width: 34, height: 34)
                 .background((active ? FlagshipPalette.primary : M.quiet).opacity(0.14), in: M.shape(10))
 
-            Text(isKo ? "어댑터" : "Adapter")
+            Text(t("power.flow.adapter"))
                 .font(M.Fonts.caption)
                 .foregroundStyle(M.sub)
 
-            Text(active ? String(format: "%.1f W", snapshot.powerFlow.adapterInputWatts) : (isKo ? "분리됨" : "Unplugged"))
+            Text(active ? String(format: "%.1f W", snapshot.powerFlow.adapterInputWatts) : t("power.flow.unplugged"))
                 .font(M.Fonts.small.monospacedDigit())
                 .fontWeight(.bold)
                 .foregroundStyle(active ? M.ink : M.quiet)
@@ -176,14 +178,14 @@ struct PowerFlowCanvas: View {
         VStack(spacing: 3) {
             HStack(spacing: 5) {
                 Glyph("laptopcomputer", 13).foregroundStyle(FlagshipPalette.primary)
-                Text(isKo ? "시스템 소비" : "System Load")
+                Text(t("power.flow.system_load"))
                     .font(M.Fonts.caption)
                     .foregroundStyle(M.sub)
             }
             Text(String(format: "%.1f W", snapshot.powerFlow.systemLoadWatts))
                 .font(.system(size: 16, weight: .bold).monospacedDigit())
                 .foregroundStyle(M.ink)
-            Text(snapshot.isLowPowerModeEnabled ? (isKo ? "저전력 모드" : "Low Power") : (isKo ? "표준 성능" : "Normal"))
+            Text(snapshot.isLowPowerModeEnabled ? t("power.flow.low_power") : t("power.flow.normal_perf"))
                 .font(.system(size: 9.5, weight: .medium))
                 .foregroundStyle(snapshot.isLowPowerModeEnabled ? FlagshipPalette.amber : M.quiet)
         }
@@ -196,6 +198,9 @@ struct PowerFlowCanvas: View {
     private var batteryNode: some View {
         let netW = snapshot.powerFlow.batteryNetWatts
         let tint: Color = {
+            if snapshot.chargeGuard.shouldInhibitCharging && !snapshot.chargeGuard.isHardwareLimitingActive {
+                return snapshot.chargeGuard.controlStatus == .failed ? M.danger : FlagshipPalette.amber
+            }
             switch snapshot.chargeGuard.mode {
             case .heatPaused: return M.danger
             case .sailing, .limiting: return FlagshipPalette.indigo
@@ -204,6 +209,10 @@ struct PowerFlowCanvas: View {
             case .normal: return FlagshipPalette.secondary
             }
         }()
+
+        let tempLabel = snapshot.chargeGuard.temperatureSensorAvailable
+            ? String(format: "%.1f°C", snapshot.temperatureC)
+            : "--"
 
         return VStack(spacing: 4) {
             HStack(spacing: 5) {
@@ -223,7 +232,7 @@ struct PowerFlowCanvas: View {
             }
             .frame(height: 5)
 
-            Text(String(format: "%+.1f W · %.1f°C", netW, snapshot.temperatureC))
+            Text(String(format: "%+.1f W · %@", netW, tempLabel))
                 .font(.system(size: 10, weight: .semibold).monospacedDigit())
                 .foregroundStyle(tint)
         }
@@ -234,28 +243,45 @@ struct PowerFlowCanvas: View {
     }
 
     private var centerFlowPill: some View {
-        let mode = snapshot.chargeGuard.mode
+        let guardEval = snapshot.chargeGuard
         let label: String
         let tone: StatusPill.Tone
-        switch mode {
-        case .heatPaused:
-            label = isKo ? "과열 차단" : "Heat Pause"
-            tone = .danger
-        case .sailing:
-            label = isKo ? "세일링 대기" : "Sailing"
-            tone = .accent
-        case .limiting:
-            label = isKo ? "상한 유지" : "Limit Hold"
-            tone = .accent
-        case .topUp:
-            label = "Top Up 100%"
-            tone = .ok
-        case .discharging:
-            label = isKo ? "배터리 방전" : "On Battery"
-            tone = .warn
-        case .normal:
-            label = snapshot.isCharging ? (isKo ? "충전 중" : "Charging") : (isKo ? "AC 직결" : "AC Direct")
-            tone = .ok
+        if !guardEval.isHardwareLimitingActive && guardEval.controlStatus != .ready && snapshot.isPluggedIn {
+            switch guardEval.controlStatus {
+            case .unsupported:
+                label = t("power.flow.monitor_only")
+                tone = .neutral
+            case .privilegeRequired:
+                label = t("power.guard.status.privilege_required")
+                tone = .warn
+            case .failed:
+                label = t("power.guard.status.failed")
+                tone = .danger
+            case .ready, .applied:
+                label = snapshot.isCharging ? t("power.flow.charging") : t("power.flow.ac_direct")
+                tone = .ok
+            }
+        } else {
+            switch guardEval.mode {
+            case .heatPaused:
+                label = t("power.flow.heat_pause")
+                tone = .danger
+            case .sailing:
+                label = t("power.flow.sailing")
+                tone = .accent
+            case .limiting:
+                label = t("power.flow.limit_hold")
+                tone = .accent
+            case .topUp:
+                label = t("power.flow.top_up")
+                tone = .ok
+            case .discharging:
+                label = t("power.flow.on_battery")
+                tone = .warn
+            case .normal:
+                label = snapshot.isCharging ? t("power.flow.charging") : t("power.flow.ac_direct")
+                tone = .ok
+            }
         }
         return StatusPill(label: label, tone: tone)
     }

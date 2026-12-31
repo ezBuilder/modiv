@@ -9,11 +9,10 @@ enum PowerStudioTab: String, CaseIterable, Hashable {
     case diagnostics
 
     func label(lang: ResolvedLanguage) -> String {
-        let isKo = lang == .ko
         switch self {
-        case .flowGuard: return isKo ? "전력 흐름 · 충전 보호" : "Power Flow & Guard"
-        case .keepAwakeTriggers: return isKo ? "스마트 잠자기 방지" : "Smart Keep Awake"
-        case .diagnostics: return isKo ? "배터리 진단 · 보정" : "Battery Diagnostics"
+        case .flowGuard: return L10n.t("power.tab.flow_guard", lang: lang)
+        case .keepAwakeTriggers: return L10n.t("power.tab.keep_awake", lang: lang)
+        case .diagnostics: return L10n.t("power.tab.diagnostics", lang: lang)
         }
     }
 }
@@ -28,6 +27,7 @@ final class PowerViewModel: ObservableObject {
     @Published var snapshot: PowerSnapshot
     @Published var selectedTab: PowerStudioTab = .flowGuard
     @Published var chargeConfig: ChargeGuardConfig
+    @Published var calibrationState: BatteryCalibrationState = .idle
     @Published var triggerRules: [KeepAwakeTriggerRule] = []
     @Published var allowDisplaySleepOnly: Bool = false
     @Published var mountedExternalVolumes: [String] = []
@@ -43,6 +43,7 @@ final class PowerViewModel: ObservableObject {
     private weak var boundHost: PluginHost?
     private let broker: PowerBroker
     private let scheduler: DemandDrivenScheduler
+    private let previewMode: Bool
     private var isActivated = false
     private var cachedMenuBarSummary: String = "100%"
 
@@ -54,15 +55,33 @@ final class PowerViewModel: ObservableObject {
     ) {
         self.broker = broker
         self.scheduler = scheduler
+        self.previewMode = false
         self.chargeConfig = broker.currentChargeGuardConfig()
         let initial = broker.snapshot()
         self.snapshot = initial
         self.cachedMenuBarSummary = Self.formatSummary(initial)
     }
 
+    init(
+        previewSnapshot: PowerSnapshot,
+        chargeConfig: ChargeGuardConfig,
+        calibrationState: BatteryCalibrationState = .idle,
+        selectedTab: PowerStudioTab = .flowGuard
+    ) {
+        self.broker = .shared
+        self.scheduler = .shared
+        self.previewMode = true
+        self.snapshot = previewSnapshot
+        self.chargeConfig = chargeConfig
+        self.calibrationState = calibrationState
+        self.selectedTab = selectedTab
+        self.cachedMenuBarSummary = Self.formatSummary(previewSnapshot)
+    }
+
     // MARK: - Flagship Lifecycle
 
     func activate(host: PluginHost) {
+        guard !previewMode else { return }
         boundHost = host
         loadFromVault(host: host)
 
@@ -73,11 +92,13 @@ final class PowerViewModel: ObservableObject {
     }
 
     func suspend() {
+        guard !previewMode else { return }
         isActivated = false
         scheduler.unregister(owner: Self.pluginID)
     }
 
     func teardown() {
+        guard !previewMode else { return }
         isActivated = false
         scheduler.unregister(owner: Self.pluginID)
         broker.teardownAll()
@@ -85,6 +106,7 @@ final class PowerViewModel: ObservableObject {
     }
 
     func onStudioAppear(host: PluginHost) {
+        guard !previewMode else { return }
         if !isActivated { activate(host: host) }
         else { boundHost = host }
         scheduler.setActiveForegroundOwner(Self.pluginID)
@@ -93,6 +115,7 @@ final class PowerViewModel: ObservableObject {
     }
 
     func onStudioDisappear() {
+        guard !previewMode else { return }
         if scheduler.currentForegroundOwner() == Self.pluginID {
             scheduler.setActiveForegroundOwner(nil)
         }
@@ -109,6 +132,7 @@ final class PowerViewModel: ObservableObject {
     // MARK: - Refresh & Mutations
 
     func refreshSnapshotAsync() {
+        guard !previewMode else { return }
         let pBroker = broker
         Task { @MainActor [weak self] in
             let (snap, extVols) = await Task.detached(priority: .utility) {
@@ -119,7 +143,115 @@ final class PowerViewModel: ObservableObject {
             self.snapshot = snap
             self.mountedExternalVolumes = extVols
             self.cachedMenuBarSummary = Self.formatSummary(snap)
+            self.advanceCalibrationIfActive(with: snap)
         }
+    }
+
+    func calibrationEligibility() -> BatteryCalibrationStartEligibility {
+        BatteryCalibrationMachine.canStart(
+            state: calibrationState,
+            hasBattery: snapshot.hasBattery,
+            isPluggedIn: snapshot.isPluggedIn,
+            temperatureC: snapshot.temperatureC,
+            heatLimitCelsius: chargeConfig.heatLimitCelsius,
+            smcCapability: snapshot.smcCapability
+        )
+    }
+
+    @discardableResult
+    func startCalibration() -> BatteryCalibrationStartEligibility {
+        let result = BatteryCalibrationMachine.start(
+            state: calibrationState,
+            currentChargeConfig: chargeConfig,
+            calibrationConfig: calibrationState.config,
+            percentage: snapshot.percentage,
+            hasBattery: snapshot.hasBattery,
+            isPluggedIn: snapshot.isPluggedIn,
+            temperatureC: snapshot.temperatureC,
+            smcCapability: snapshot.smcCapability
+        )
+        guard result.eligibility.isAllowed else {
+            return result.eligibility
+        }
+        calibrationState = result.state
+        persistCalibrationState()
+        if !previewMode {
+            let ok = broker.executeCalibrationCommand(result.command, smcCapability: snapshot.smcCapability)
+            if !ok {
+                let aborted = BatteryCalibrationMachine.tick(
+                    state: calibrationState,
+                    percentage: snapshot.percentage,
+                    isPluggedIn: snapshot.isPluggedIn,
+                    temperatureC: snapshot.temperatureC,
+                    smcCapability: snapshot.smcCapability,
+                    smcWriteSucceeded: false
+                )
+                calibrationState = aborted.state
+                persistCalibrationState()
+                if case let .restoreChargeConfig(orig) = aborted.command {
+                    applyChargeConfig(orig)
+                }
+            } else {
+                refreshSnapshotAsync()
+            }
+        }
+        return .allowed
+    }
+
+    func cancelCalibration() {
+        let result = BatteryCalibrationMachine.cancel(state: calibrationState)
+        calibrationState = result.state
+        persistCalibrationState()
+        if case let .restoreChargeConfig(orig) = result.command {
+            if previewMode {
+                chargeConfig = orig
+            } else {
+                applyChargeConfig(orig)
+            }
+        }
+    }
+
+    private func advanceCalibrationIfActive(with snap: PowerSnapshot) {
+        guard calibrationState.phase.isActive else { return }
+        let step = BatteryCalibrationMachine.tick(
+            state: calibrationState,
+            percentage: snap.percentage,
+            isPluggedIn: snap.isPluggedIn,
+            temperatureC: snap.temperatureC,
+            smcCapability: snap.smcCapability
+        )
+        calibrationState = step.state
+        persistCalibrationState()
+        switch step.command {
+        case .none:
+            break
+        case .inhibitCharging, .allowFullCharge:
+            let ok = broker.executeCalibrationCommand(step.command, smcCapability: snap.smcCapability)
+            if !ok {
+                let failed = BatteryCalibrationMachine.tick(
+                    state: calibrationState,
+                    percentage: snap.percentage,
+                    isPluggedIn: snap.isPluggedIn,
+                    temperatureC: snap.temperatureC,
+                    smcCapability: snap.smcCapability,
+                    smcWriteSucceeded: false
+                )
+                calibrationState = failed.state
+                persistCalibrationState()
+                if case let .restoreChargeConfig(orig) = failed.command {
+                    applyChargeConfig(orig)
+                }
+            }
+        case let .restoreChargeConfig(orig):
+            applyChargeConfig(orig)
+        }
+    }
+
+    private func persistCalibrationState() {
+        guard !previewMode,
+              let data = try? JSONEncoder().encode(calibrationState),
+              let json = String(data: data, encoding: .utf8) else { return }
+        persistKV("calibration_state_json", json)
     }
 
     func applyChargeConfig(_ updated: ChargeGuardConfig) {
@@ -156,20 +288,19 @@ final class PowerViewModel: ObservableObject {
     }
 
     func addTriggerRule(lang: ResolvedLanguage) {
-        let isKo = lang == .ko
         let name: String
         switch newRuleKind {
         case .appRunning:
             let cleanID = newRuleAppBundleID.trimmingCharacters(in: .whitespacesAndNewlines)
             guard !cleanID.isEmpty else { return }
             let appLabel = NSRunningApplication.runningApplications(withBundleIdentifier: cleanID).first?.localizedName ?? cleanID
-            name = isKo ? "\(appLabel) 실행 중" : "While \(appLabel) runs"
+            name = L10n.tf("power.triggers.name.app", lang: lang, appLabel)
         case .onACPower:
-            name = isKo ? "AC 어댑터 연결 시" : "On AC Power"
+            name = L10n.t("power.triggers.name.ac", lang: lang)
         case .batteryAbove:
-            name = isKo ? "배터리 \(Int(newRuleMinBattery))% 이상" : "Battery >= \(Int(newRuleMinBattery))%"
+            name = L10n.tf("power.triggers.name.battery", lang: lang, Int(newRuleMinBattery))
         case .externalDisplayConnected:
-            name = isKo ? "외장 모니터 연결 시" : "External Display Connected"
+            name = L10n.t("power.triggers.name.display", lang: lang)
         }
 
         let rule = KeepAwakeTriggerRule(
@@ -214,22 +345,29 @@ final class PowerViewModel: ObservableObject {
     // MARK: - Vault KV Helpers
 
     private func loadFromVault(host: PluginHost) {
-        var cfg = ChargeGuardConfig()
-        if let raw = try? host.vault.getKV(pluginID: Self.pluginID, key: "charge_guard_enabled") {
-            cfg.enabled = (raw == "true")
+        var kv: [String: String] = [:]
+        for key in ["charge_guard_enabled", "charge_limit_pct", "sailing_delta_pct", "heat_guard_enabled", "heat_limit_c"] {
+            if let raw = try? host.vault.getKV(pluginID: Self.pluginID, key: key) {
+                kv[key] = raw
+            }
         }
-        if let raw = try? host.vault.getKV(pluginID: Self.pluginID, key: "charge_limit_pct"), let v = Int(raw) {
-            cfg.limitPercent = v
+        var cfg = ChargeGuardLegacyStore.decodeConfig(from: kv)
+
+        // 앱 재시작 시 진행 중이던 배터리 캘리브레이션이 있으면 안전 중단하고 원래 충전 제한으로 복귀
+        if let rawCal = try? host.vault.getKV(pluginID: Self.pluginID, key: "calibration_state_json"),
+           let data = rawCal.data(using: .utf8),
+           let decodedCal = try? JSONDecoder().decode(BatteryCalibrationState.self, from: data) {
+            let recovered = BatteryCalibrationMachine.recoverOnAppRestart(persisted: decodedCal)
+            calibrationState = recovered.state
+            if let orig = recovered.restoreConfig {
+                cfg = orig
+                if let enc = try? JSONEncoder().encode(recovered.state),
+                   let json = String(data: enc, encoding: .utf8) {
+                    try? host.vault.setKV(pluginID: Self.pluginID, key: "calibration_state_json", value: json)
+                }
+            }
         }
-        if let raw = try? host.vault.getKV(pluginID: Self.pluginID, key: "sailing_delta_pct"), let v = Int(raw) {
-            cfg.sailingDeltaPercent = v
-        }
-        if let raw = try? host.vault.getKV(pluginID: Self.pluginID, key: "heat_guard_enabled") {
-            cfg.heatProtectionEnabled = (raw != "false")
-        }
-        if let raw = try? host.vault.getKV(pluginID: Self.pluginID, key: "heat_limit_c"), let v = Double(raw) {
-            cfg.heatLimitCelsius = v
-        }
+
         chargeConfig = cfg
         _ = broker.updateChargeGuardConfig(cfg)
 
@@ -385,8 +523,12 @@ struct PowerStudioView: View {
     @ObservedObject var appState: ModivAppState
     let availableWidth: CGFloat
 
-    private var isKo: Bool { appState.lang == .ko }
+    private var lang: ResolvedLanguage { appState.lang }
     private var compact: Bool { availableWidth < 700 }
+    private func t(_ key: String) -> String { L10n.t(key, lang: lang) }
+    private func tf(_ key: String, _ args: CVarArg...) -> String {
+        String(format: L10n.t(key, lang: lang), arguments: args)
+    }
 
     var body: some View {
         ScrollView(.vertical, showsIndicators: false) {
@@ -394,20 +536,20 @@ struct PowerStudioView: View {
                 HStack(spacing: 10) {
                     ScrollView(.horizontal, showsIndicators: false) {
                         FlagshipTabBar(items: PowerStudioTab.allCases, selection: $viewModel.selectedTab) { tab in
-                            tab.label(lang: appState.lang)
+                            tab.label(lang: lang)
                         }
                     }
                     Spacer(minLength: 4)
                     if viewModel.snapshot.keepAwakeActive {
                         StatusPill(
                             label: viewModel.snapshot.awakeRemainingMinutes > 0
-                                ? (isKo ? "잠자기 방지 \(viewModel.snapshot.awakeRemainingMinutes)분" : "Awake \(viewModel.snapshot.awakeRemainingMinutes)m")
-                                : (isKo ? "잠자기 방지 활성" : "Keep Awake On"),
+                                ? tf("power.awake_remaining", viewModel.snapshot.awakeRemainingMinutes)
+                                : t("power.awake_on"),
                             icon: "cup.and.saucer.fill",
                             tone: .accent
                         )
                     }
-                    Tool("arrow.clockwise", isKo ? "새로고침" : "Refresh", side: 28) {
+                    Tool("arrow.clockwise", t("power.refresh"), side: 28) {
                         viewModel.refreshSnapshotAsync()
                     }
                 }
@@ -437,7 +579,7 @@ struct PowerStudioView: View {
 
         return VStack(alignment: .leading, spacing: 14) {
             FlagshipSectionCard(
-                title: isKo ? "실시간 전력 흐름 (Power Flow)" : "Live Power Flow",
+                title: t("power.flow.title"),
                 icon: "bolt.horizontal.circle.fill",
                 tint: FlagshipPalette.primary,
                 headerTrailing: {
@@ -450,68 +592,81 @@ struct PowerStudioView: View {
                             )
                         }
                         StatusPill(
-                            label: isKo ? guardEval.statusMessageKo : guardEval.statusMessageEn,
-                            tone: guardEval.mode == .heatPaused ? .danger : (guardEval.shouldInhibitCharging ? .accent : .ok)
+                            label: localizedGuardEvalLabel(guardEval, config: viewModel.chargeConfig),
+                            tone: guardEvalTone(guardEval)
                         )
                     }
                 }
             ) {
-                PowerFlowCanvas(snapshot: snap, lang: appState.lang)
+                PowerFlowCanvas(snapshot: snap, lang: lang)
             }
 
             LazyVGrid(columns: kpiCols, spacing: 10) {
                 FlagshipKPITile(
                     icon: "heart.fill",
                     tint: FlagshipPalette.secondary,
-                    title: isKo ? "배터리 건강도" : "Battery Health",
+                    title: t("power.kpi.health"),
                     value: "\(snap.healthPercent)%",
-                    subtitle: "\(snap.cycleCount) \(isKo ? "사이클" : "cycles")",
+                    subtitle: tf("power.kpi.cycles", snap.cycleCount),
                     progress: Double(snap.healthPercent)
                 )
                 FlagshipKPITile(
                     icon: "thermometer.medium",
-                    tint: snap.temperatureC >= viewModel.chargeConfig.heatLimitCelsius ? M.danger : FlagshipPalette.amber,
-                    title: isKo ? "배터리 온도" : "Battery Temp",
-                    value: String(format: "%.1f°C", snap.temperatureC),
-                    subtitle: String(format: "%@ %.0f°C", isKo ? "과열 한계" : "Limit", viewModel.chargeConfig.heatLimitCelsius)
+                    tint: (guardEval.temperatureSensorAvailable && snap.temperatureC >= viewModel.chargeConfig.heatLimitCelsius) ? M.danger : FlagshipPalette.amber,
+                    title: t("power.kpi.temp"),
+                    value: guardEval.temperatureSensorAvailable ? String(format: "%.1f°C", snap.temperatureC) : "--",
+                    subtitle: guardEval.temperatureSensorAvailable
+                        ? tf("power.kpi.temp_limit", viewModel.chargeConfig.heatLimitCelsius)
+                        : t("power.kpi.temp_unavailable")
                 )
                 FlagshipKPITile(
                     icon: "bolt.batteryblock.fill",
                     tint: FlagshipPalette.primary,
-                    title: isKo ? "전압 · 전류" : "Voltage & Current",
+                    title: t("power.kpi.voltage_current"),
                     value: String(format: "%.2f V", Double(snap.voltageMv) / 1000.0),
                     subtitle: "\(snap.amperageMa) mA"
                 )
                 FlagshipKPITile(
                     icon: "battery.100percent",
                     tint: FlagshipPalette.indigo,
-                    title: isKo ? "실측 최대 용량" : "Max Capacity",
+                    title: t("power.kpi.max_capacity"),
                     value: snap.maxCapacityMah > 0 ? "\(snap.maxCapacityMah) mAh" : "--",
-                    subtitle: snap.designCapacityMah > 0 ? "\(isKo ? "설계" : "Design") \(snap.designCapacityMah) mAh" : (isKo ? "AC 데스크톱" : "Desktop AC")
+                    subtitle: snap.designCapacityMah > 0 ? tf("power.kpi.design_capacity", snap.designCapacityMah) : t("power.kpi.desktop_ac")
                 )
             }
 
             // Charge Guard Control Panel (AlDente Pro)
             FlagshipSectionCard(
-                title: isKo ? "충전 상한 · 세일링 · 과열 보호 제어판" : "Charge Limit · Sailing · Heat Protection",
+                title: t("power.guard.title"),
                 icon: "shield.lefthalf.filled.badge.checkmark",
                 tint: FlagshipPalette.indigo,
                 headerTrailing: {
                     StatusPill(
-                        label: snap.smcCapability.canWrite
-                            ? (isKo ? "SMC 하드웨어 쓰기 활성" : "SMC Write Active")
-                            : (isKo ? "비특권 알림 폴백" : "Unprivileged Fallback"),
-                        icon: snap.smcCapability.canWrite ? "cpu" : "bell.badge",
-                        tone: snap.smcCapability.canWrite ? .ok : .neutral
+                        label: controlStatusLabel(guardEval.controlStatus),
+                        icon: controlStatusIcon(guardEval.controlStatus),
+                        tone: controlStatusTone(guardEval.controlStatus)
                     )
                 }
             ) {
+                HStack(alignment: .top, spacing: 8) {
+                    Glyph(controlStatusIcon(guardEval.controlStatus), 13)
+                        .foregroundStyle(controlStatusTint(guardEval.controlStatus))
+                        .padding(.top, 1)
+                    Text(controlStatusBanner(guardEval.controlStatus))
+                        .font(M.Fonts.caption)
+                        .foregroundStyle(M.sub)
+                        .fixedSize(horizontal: false, vertical: true)
+                    Spacer(minLength: 0)
+                }
+                .padding(.horizontal, 11)
+                .padding(.vertical, 8)
+                .background(M.over, in: M.shape(10))
+
                 FlagshipToggleRow(
                     icon: "battery.75percent",
                     tint: FlagshipPalette.primary,
-                    title: isKo ? "배터리 수명 보호 가드 활성화" : "Enable Battery Charge Guard",
-                    subtitle: isKo ? "클램쉘/상시 어댑터 사용 시 리튬이온 과충전 열화를 방지합니다."
-                        : "Prevents Li-ion wear during continuous AC/clamshell operation.",
+                    title: t("power.guard.enable_title"),
+                    subtitle: t("power.guard.enable_subtitle"),
                     isOn: Binding(
                         get: { viewModel.chargeConfig.enabled },
                         set: { next in
@@ -525,7 +680,7 @@ struct PowerStudioView: View {
                 FlagshipSliderRow(
                     icon: "gauge.with.needle.fill",
                     tint: FlagshipPalette.primary,
-                    title: isKo ? "충전 상한 (권장 80%)" : "Charge Limit (80% Recommended)",
+                    title: t("power.guard.limit_title"),
                     valueLabel: "\(viewModel.chargeConfig.limitPercent)%",
                     value: Binding(
                         get: { Double(viewModel.chargeConfig.limitPercent) },
@@ -540,7 +695,7 @@ struct PowerStudioView: View {
                 )
 
                 HStack(spacing: 10) {
-                    Text(isKo ? "세일링 자연 방전 폭" : "Sailing Hysteresis")
+                    Text(t("power.guard.sailing_title"))
                         .font(M.Fonts.label)
                         .foregroundStyle(M.sub)
                     Spacer()
@@ -566,9 +721,8 @@ struct PowerStudioView: View {
                 FlagshipToggleRow(
                     icon: "flame.fill",
                     tint: M.danger,
-                    title: isKo ? "과열 충전 보호 (Heat Protection)" : "Heat Protection",
-                    subtitle: isKo ? "배터리 온도가 임계치를 넘으면 충전을 자동 일시 중지합니다."
-                        : "Automatically pauses charging if battery exceeds threshold temperature.",
+                    title: t("power.guard.heat_title"),
+                    subtitle: t("power.guard.heat_subtitle"),
                     isOn: Binding(
                         get: { viewModel.chargeConfig.heatProtectionEnabled },
                         set: { next in
@@ -583,7 +737,7 @@ struct PowerStudioView: View {
                     FlagshipSliderRow(
                         icon: "thermometer.high",
                         tint: FlagshipPalette.amber,
-                        title: isKo ? "과열 차단 임계 온도" : "Heat Cutoff Temperature",
+                        title: t("power.guard.heat_cutoff"),
                         valueLabel: String(format: "%.0f°C", viewModel.chargeConfig.heatLimitCelsius),
                         value: Binding(
                             get: { viewModel.chargeConfig.heatLimitCelsius },
@@ -602,32 +756,25 @@ struct PowerStudioView: View {
                     Action(
                         "bolt.fill",
                         viewModel.chargeConfig.topUpActive
-                            ? (isKo ? "Top Up 중지" : "Stop Top Up")
-                            : (isKo ? "원클릭 Top Up (100%)" : "One-Click Top Up (100%)"),
+                            ? t("power.guard.top_up_stop")
+                            : t("power.guard.top_up_start"),
                         kind: viewModel.chargeConfig.topUpActive ? .primary : .selected
                     ) {
                         viewModel.toggleTopUp()
                         appState.showToast(
                             viewModel.chargeConfig.topUpActive
-                                ? (isKo ? "100% 급속 충전(Top Up) 시작" : "Top Up to 100% enabled")
-                                : (isKo ? "충전 상한 \(viewModel.chargeConfig.limitPercent)% 복귀" : "Returned to \(viewModel.chargeConfig.limitPercent)% limit")
+                                ? t("power.guard.top_up_on_toast")
+                                : tf("power.guard.top_up_off_toast", viewModel.chargeConfig.limitPercent)
                         )
                     }
 
                     Spacer()
-
-                    if !snap.smcCapability.canWrite {
-                        Text(isKo ? "비특권 실행: 상한 도달 알림 + macOS 최적 충전 폴백"
-                             : "Unprivileged: limit alert + macOS Optimized Charging fallback")
-                            .font(M.Fonts.caption)
-                            .foregroundStyle(M.quiet)
-                    }
                 }
             }
 
             LazyVGrid(columns: twoCols, spacing: 12) {
                 FlagshipSectionCard(
-                    title: isKo ? "시스템 소비전력 추이 (60샘플)" : "System Load History (60 samples)",
+                    title: t("power.history.load_title"),
                     icon: "waveform.path.ecg",
                     tint: FlagshipPalette.primary,
                     headerTrailing: {
@@ -641,11 +788,11 @@ struct PowerStudioView: View {
                 }
 
                 FlagshipSectionCard(
-                    title: isKo ? "배터리 온도 추이 (60샘플)" : "Battery Temperature History",
+                    title: t("power.history.temp_title"),
                     icon: "thermometer.medium",
                     tint: FlagshipPalette.amber,
                     headerTrailing: {
-                        Text(String(format: "%.1f°C", snap.temperatureC))
+                        Text(guardEval.temperatureSensorAvailable ? String(format: "%.1f°C", snap.temperatureC) : "--")
                             .font(M.Fonts.metric)
                             .foregroundStyle(FlagshipPalette.amber)
                     }
@@ -662,22 +809,22 @@ struct PowerStudioView: View {
     private var keepAwakeAndTriggersTab: some View {
         let snap = viewModel.snapshot
         let timers: [(String, Int)] = [
-            (isKo ? "끄기" : "Off", -1),
+            (t("power.awake.off"), -1),
             ("15m", 15),
             ("30m", 30),
             ("1h", 60),
             ("3h", 180),
-            (isKo ? "무제한" : "Forever", 0)
+            (t("power.awake.forever"), 0)
         ]
 
         return VStack(alignment: .leading, spacing: 14) {
             FlagshipSectionCard(
-                title: isKo ? "수동 잠자기 방지 타이머 (IOPMAssertion)" : "Quick Keep Awake Timer (IOPMAssertion)",
+                title: t("power.awake.timer_title"),
                 icon: "cup.and.saucer.fill",
                 tint: FlagshipPalette.primary,
                 headerTrailing: {
                     StatusPill(
-                        label: snap.keepAwakeActive ? (isKo ? "활성" : "Active") : (isKo ? "꺼짐" : "Off"),
+                        label: snap.keepAwakeActive ? t("power.awake.active") : t("power.awake.off"),
                         tone: snap.keepAwakeActive ? .ok : .neutral
                     )
                 }
@@ -702,9 +849,8 @@ struct PowerStudioView: View {
                 FlagshipToggleRow(
                     icon: "display",
                     tint: FlagshipPalette.secondary,
-                    title: isKo ? "화면만 절전 · 시스템 작업 유지" : "Allow Display Sleep (Keep System Awake)",
-                    subtitle: isKo ? "긴 Xcode 빌드·대용량 업로드 중 화면은 끄고 프로세스만 깨워둡니다."
-                        : "Lets display turn off while keeping builds and uploads alive.",
+                    title: t("power.awake.allow_display_title"),
+                    subtitle: t("power.awake.allow_display_subtitle"),
                     isOn: $viewModel.allowDisplaySleepOnly
                 ) { _ in
                     if viewModel.snapshot.keepAwakeActive {
@@ -715,21 +861,20 @@ struct PowerStudioView: View {
 
             // Conditional Trigger Builder (Amphetamine)
             FlagshipSectionCard(
-                title: isKo ? "조건부 스마트 잠자기 방지 트리거 빌더" : "Conditional Keep Awake Trigger Builder",
+                title: t("power.triggers.title"),
                 icon: "bolt.badge.automatic",
                 tint: FlagshipPalette.indigo,
                 headerTrailing: {
                     if !snap.activeTriggerNames.isEmpty {
                         StatusPill(
-                            label: isKo ? "트리거 \(snap.activeTriggerNames.count)개 동작 중" : "\(snap.activeTriggerNames.count) triggers active",
+                            label: tf("power.triggers.active_count", snap.activeTriggerNames.count),
                             tone: .ok
                         )
                     }
                 }
             ) {
                 if viewModel.triggerRules.isEmpty {
-                    Text(isKo ? "특정 앱 실행, AC 전원 연결, 배터리 잔량, 외장 모니터 연결 조건에 따라 자동으로 잠자기를 방지합니다."
-                         : "Automatically keep your Mac awake when chosen apps run, on AC power, above a battery floor, or with external displays.")
+                    Text(t("power.triggers.empty"))
                         .font(M.Fonts.caption)
                         .foregroundStyle(M.sub)
                 } else {
@@ -746,10 +891,10 @@ struct PowerStudioView: View {
                                             .fontWeight(.medium)
                                             .foregroundStyle(M.ink)
                                         if isMatched {
-                                            StatusPill(label: isKo ? "동작 중" : "Matched", tone: .ok)
+                                            StatusPill(label: t("power.triggers.matched"), tone: .ok)
                                         }
                                     }
-                                    Text(rule.allowDisplaySleep ? (isKo ? "화면 절전 허용 · 시스템 유지" : "Display sleep allowed") : (isKo ? "화면+시스템 유지" : "Display + System awake"))
+                                    Text(rule.allowDisplaySleep ? t("power.triggers.display_allowed") : t("power.triggers.display_awake"))
                                         .font(M.Fonts.caption)
                                         .foregroundStyle(M.quiet)
                                 }
@@ -760,7 +905,7 @@ struct PowerStudioView: View {
                                     ModivSwitch(isOn: rule.enabled)
                                 }
                                 .buttonStyle(.plain)
-                                Tool("trash", isKo ? "규칙 삭제" : "Delete Rule", side: 24) {
+                                Tool("trash", t("power.triggers.delete"), side: 24) {
                                     viewModel.deleteTriggerRule(rule.id)
                                 }
                             }
@@ -773,7 +918,7 @@ struct PowerStudioView: View {
 
                 // Inline Add Trigger Form
                 VStack(alignment: .leading, spacing: 10) {
-                    Text(isKo ? "새 자동 트리거 추가" : "Add Conditional Trigger")
+                    Text(t("power.triggers.add_title"))
                         .font(M.Fonts.label)
                         .fontWeight(.semibold)
                         .foregroundStyle(M.ink)
@@ -784,7 +929,7 @@ struct PowerStudioView: View {
 
                     if viewModel.newRuleKind == .appRunning {
                         Field(
-                            hint: isKo ? "앱 번들 ID (예: com.apple.dt.Xcode)" : "App Bundle ID (e.g. com.apple.dt.Xcode)",
+                            hint: t("power.triggers.bundle_hint"),
                             value: $viewModel.newRuleAppBundleID,
                             icon: "app.badge"
                         )
@@ -802,7 +947,7 @@ struct PowerStudioView: View {
                         FlagshipSliderRow(
                             icon: "battery.50percent",
                             tint: FlagshipPalette.secondary,
-                            title: isKo ? "최소 배터리 잔량 조건" : "Minimum Battery Percent",
+                            title: t("power.triggers.min_battery"),
                             valueLabel: "\(Int(viewModel.newRuleMinBattery))%",
                             value: $viewModel.newRuleMinBattery,
                             range: 15...90,
@@ -817,7 +962,7 @@ struct PowerStudioView: View {
                             HStack(spacing: 6) {
                                 Glyph(viewModel.newRuleAllowDisplaySleep ? "checkmark.circle.fill" : "circle", 14)
                                     .foregroundStyle(viewModel.newRuleAllowDisplaySleep ? FlagshipPalette.primary : M.quiet)
-                                Text(isKo ? "이 트리거에서 화면 절전 허용" : "Allow display sleep for this rule")
+                                Text(t("power.triggers.allow_display_rule"))
                                     .font(M.Fonts.caption)
                                     .foregroundStyle(M.sub)
                             }
@@ -826,9 +971,9 @@ struct PowerStudioView: View {
 
                         Spacer()
 
-                        Primary(title: isKo ? "트리거 추가" : "Add Trigger", icon: "plus") {
-                            viewModel.addTriggerRule(lang: appState.lang)
-                            appState.showToast(isKo ? "자동 잠자기 방지 트리거가 추가되었습니다" : "Added Keep Awake trigger")
+                        Primary(title: t("power.triggers.add_button"), icon: "plus") {
+                            viewModel.addTriggerRule(lang: lang)
+                            appState.showToast(t("power.triggers.added_toast"))
                         }
                     }
                 }
@@ -838,22 +983,21 @@ struct PowerStudioView: View {
 
             // Drive Alive Panel
             FlagshipSectionCard(
-                title: isKo ? "외장 디스크 Drive Alive (절전 스핀다운 방지)" : "Drive Alive (Prevent External Disk Spin-Down)",
+                title: t("power.drive.title"),
                 icon: "externaldrive.fill",
                 tint: FlagshipPalette.cyan,
                 headerTrailing: {
-                    Action("wave.3.right", isKo ? "지금 핑" : "Ping Now", kind: .soft) {
+                    Action("wave.3.right", t("power.drive.ping_now"), kind: .soft) {
                         let count = viewModel.pingDriveAliveNow()
-                        appState.showToast(isKo ? "외장 볼륨 \(count)개 경량 핑 완료 (쓰기 0B)" : "Pinged \(count) external volumes (0B written)")
+                        appState.showToast(tf("power.drive.ping_toast", count))
                     }
                 }
             ) {
                 FlagshipToggleRow(
                     icon: "externaldrive.badge.checkmark",
                     tint: FlagshipPalette.cyan,
-                    title: isKo ? "외장 HDD/SSD 주기적 읽기 전용 핑 활성화" : "Enable Read-Only External Volume Keep-Alive",
-                    subtitle: isKo ? "4분마다 statfs 경량 메타 조회로 외장 드라이브 절전 끊김을 방지합니다(쓰기 0)."
-                        : "Runs lightweight read-only statfs every 4 min with zero disk writes.",
+                    title: t("power.drive.enable_title"),
+                    subtitle: t("power.drive.enable_subtitle"),
                     isOn: Binding(
                         get: { viewModel.driveAliveEnabled },
                         set: { viewModel.updateDriveAlive(enabled: $0, paths: viewModel.selectedDriveVolumes) }
@@ -861,8 +1005,7 @@ struct PowerStudioView: View {
                 )
 
                 if viewModel.mountedExternalVolumes.isEmpty {
-                    Text(isKo ? "현재 연결된 외장 볼륨이 없습니다. USB/Thunderbolt 드라이브를 연결하면 여기에 표시됩니다."
-                         : "No external volumes mounted. Connect a USB or Thunderbolt drive to select it here.")
+                    Text(t("power.drive.empty"))
                         .font(M.Fonts.caption)
                         .foregroundStyle(M.sub)
                 } else {
@@ -894,29 +1037,38 @@ struct PowerStudioView: View {
         }
     }
 
-    // MARK: - Tab 3: Battery Diagnostics & Calibration Guide
+    // MARK: - Tab 3: Battery Diagnostics & Calibration Controller
 
     private var diagnosticsTab: some View {
         let snap = viewModel.snapshot
+        let guardEval = snap.chargeGuard
+        let smcReadStr = snap.smcCapability.canRead ? t("power.diag.smc_ok") : t("power.diag.smc_no")
+        let smcWriteStr: String = {
+            if snap.smcCapability.canWrite { return t("power.diag.smc_ok") }
+            return snap.smcCapability.requiresPrivilegedHelper ? t("power.diag.smc_priv") : t("power.diag.smc_no")
+        }()
         let rows: [(String, String, String)] = [
-            (isKo ? "충전량" : "Charge Level", "\(snap.percentage)%", "battery.100percent"),
-            (isKo ? "배터리 건강도" : "Health", "\(snap.healthPercent)%", "heart.fill"),
-            (isKo ? "충전 사이클 수" : "Cycle Count", "\(snap.cycleCount)", "arrow.triangle.2.circlepath"),
-            (isKo ? "현재 실측 용량" : "Current Capacity", "\(snap.currentCapacityMah) mAh", "bolt.batteryblock"),
-            (isKo ? "최대 충전 용량" : "Full Charge Capacity", "\(snap.maxCapacityMah) mAh", "battery.75percent"),
-            (isKo ? "공장 설계 용량" : "Design Capacity", "\(snap.designCapacityMah) mAh", "wrench"),
-            (isKo ? "실시간 전압" : "Voltage", "\(snap.voltageMv) mV", "bolt.fill"),
-            (isKo ? "실시간 전류" : "Instant Amperage", "\(snap.amperageMa) mA", "waveform"),
-            (isKo ? "배터리 온도" : "Battery Temperature", String(format: "%.1f°C", snap.temperatureC), "thermometer.medium"),
-            (isKo ? "어댑터 정격 출력" : "Adapter Rating", snap.adapterWatts > 0 ? "\(snap.adapterWatts) W" : (isKo ? "미연결" : "Unplugged"), "powerplug.fill"),
-            (isKo ? "AppleSMC 읽기 / 쓰기" : "AppleSMC Read / Write", "\(snap.smcCapability.canRead ? "OK" : "NO") / \(snap.smcCapability.canWrite ? "OK" : "Fallback")", "cpu"),
-            (isKo ? "macOS 저전력 모드" : "Low Power Mode", snap.isLowPowerModeEnabled ? "ON" : "OFF", "leaf.arrow.circlepath")
+            (t("power.diag.charge_level"), "\(snap.percentage)%", "battery.100percent"),
+            (t("power.diag.health"), "\(snap.healthPercent)%", "heart.fill"),
+            (t("power.diag.cycle_count"), "\(snap.cycleCount)", "arrow.triangle.2.circlepath"),
+            (t("power.diag.current_capacity"), "\(snap.currentCapacityMah) mAh", "bolt.batteryblock"),
+            (t("power.diag.full_capacity"), "\(snap.maxCapacityMah) mAh", "battery.75percent"),
+            (t("power.diag.design_capacity"), "\(snap.designCapacityMah) mAh", "wrench"),
+            (t("power.diag.voltage"), "\(snap.voltageMv) mV", "bolt.fill"),
+            (t("power.diag.amperage"), "\(snap.amperageMa) mA", "waveform"),
+            (t("power.diag.temperature"), guardEval.temperatureSensorAvailable ? String(format: "%.1f°C", snap.temperatureC) : "--", "thermometer.medium"),
+            (t("power.diag.adapter_rating"), snap.adapterWatts > 0 ? "\(snap.adapterWatts) W" : t("power.flow.unplugged"), "powerplug.fill"),
+            (t("power.diag.smc_rw"), "\(smcReadStr) / \(smcWriteStr)", "cpu"),
+            (t("power.diag.low_power"), snap.isLowPowerModeEnabled ? t("power.diag.on") : t("power.diag.off"), "leaf.arrow.circlepath")
         ]
         let cols = Array(repeating: GridItem(.flexible(minimum: 0), spacing: 8), count: compact ? 1 : 2)
+        let calState = viewModel.calibrationState
+        let eligibility = viewModel.calibrationEligibility()
+        let targetPct = calState.config.targetDischargePercent
 
         return VStack(alignment: .leading, spacing: 14) {
             FlagshipSectionCard(
-                title: isKo ? "AppleSmartBattery 정밀 텔레메트리" : "AppleSmartBattery Precision Telemetry",
+                title: t("power.diag.telemetry_title"),
                 icon: "list.clipboard.fill",
                 tint: FlagshipPalette.primary
             ) {
@@ -928,32 +1080,92 @@ struct PowerStudioView: View {
             }
 
             FlagshipSectionCard(
-                title: isKo ? "리튬이온 배터리 보정(Calibration) 가이드" : "Battery Calibration Guide",
+                title: t("power.cal.title"),
                 icon: "checkmark.seal.fill",
-                tint: FlagshipPalette.secondary
+                tint: FlagshipPalette.secondary,
+                headerTrailing: {
+                    StatusPill(
+                        label: calibrationPhaseLabel(calState),
+                        tone: calibrationPhaseTone(calState.phase)
+                    )
+                }
             ) {
-                let steps: [(String, String)] = isKo
-                    ? [
-                        ("1단계 · Top Up 100%", "월 1회 '원클릭 Top Up (100%)'을 눌러 100% 도달 후 1시간 유지합니다."),
-                        ("2단계 · 자연 방전 15%", "어댑터를 분리하고 일상 작업으로 15~20% 구간까지 자연 방전합니다."),
-                        ("3단계 · 상한 80% 복귀", "다시 100%까지 완충한 뒤 상한 가드(80% · 세일링 5%)로 되돌립니다.")
-                    ]
-                    : [
-                        ("Step 1 · Top Up to 100%", "Once a month, enable Top Up to reach 100% and hold for 1 hour."),
-                        ("Step 2 · Discharge to 15%", "Unplug AC power and discharge naturally down to 15-20%."),
-                        ("Step 3 · Re-arm 80% Limit", "Charge back up and re-enable the 80% limit with 5% sailing delta.")
-                    ]
+                Text(tf("power.cal.subtitle", targetPct))
+                    .font(M.Fonts.caption)
+                    .foregroundStyle(M.sub)
+                    .fixedSize(horizontal: false, vertical: true)
+
+                if let blockReason = eligibility.blockReason, !calState.phase.isActive {
+                    HStack(alignment: .top, spacing: 8) {
+                        Glyph("exclamationmark.triangle.fill", 13)
+                            .foregroundStyle(FlagshipPalette.amber)
+                            .padding(.top, 1)
+                        Text(calibrationBlockMessage(blockReason))
+                            .font(M.Fonts.caption)
+                            .foregroundStyle(M.sub)
+                            .fixedSize(horizontal: false, vertical: true)
+                        Spacer(minLength: 0)
+                    }
+                    .padding(.horizontal, 11)
+                    .padding(.vertical, 8)
+                    .background(M.over, in: M.shape(10))
+                } else if calState.phase == .aborted, let abortReason = calState.lastAbortReason {
+                    HStack(alignment: .top, spacing: 8) {
+                        Glyph("info.circle.fill", 13)
+                            .foregroundStyle(FlagshipPalette.amber)
+                            .padding(.top, 1)
+                        Text(calibrationAbortMessage(abortReason))
+                            .font(M.Fonts.caption)
+                            .foregroundStyle(M.sub)
+                            .fixedSize(horizontal: false, vertical: true)
+                        Spacer(minLength: 0)
+                    }
+                    .padding(.horizontal, 11)
+                    .padding(.vertical, 8)
+                    .background(M.over, in: M.shape(10))
+                }
+
+                HStack(spacing: 8) {
+                    if calState.phase.isActive {
+                        Action("xmark.circle.fill", t("power.cal.cancel"), kind: .selected) {
+                            viewModel.cancelCalibration()
+                        }
+                    } else {
+                        Action(
+                            "play.fill",
+                            t("power.cal.start"),
+                            kind: eligibility.isAllowed ? .primary : .soft
+                        ) {
+                            _ = viewModel.startCalibration()
+                        }
+                        .disabled(!eligibility.isAllowed)
+                        .opacity(eligibility.isAllowed ? 1.0 : 0.48)
+                    }
+                    Spacer()
+                }
+
+                let steps: [(String, String, BatteryCalibrationPhase)] = [
+                    (tf("power.cal.step1_title", targetPct), tf("power.cal.step1_desc", targetPct), .dischargingToTarget),
+                    (t("power.cal.step2_title"), t("power.cal.step2_desc"), .chargingToFull),
+                    (t("power.cal.step3_title"), t("power.cal.step3_desc"), .holdingAtFull)
+                ]
                 VStack(spacing: 8) {
                     ForEach(Array(steps.enumerated()), id: \.offset) { idx, st in
+                        let isCurrent = calState.phase == st.2
                         HStack(alignment: .top, spacing: 10) {
                             Text("\(idx + 1)")
                                 .font(M.Fonts.metric)
                                 .foregroundStyle(.white)
                                 .frame(width: 22, height: 22)
-                                .background(FlagshipPalette.secondary, in: Circle())
+                                .background(isCurrent ? FlagshipPalette.primary : FlagshipPalette.secondary, in: Circle())
                             VStack(alignment: .leading, spacing: 2) {
-                                Text(st.0).font(M.Fonts.label).fontWeight(.semibold).foregroundStyle(M.ink)
-                                Text(st.1).font(M.Fonts.caption).foregroundStyle(M.sub)
+                                Text(st.0)
+                                    .font(M.Fonts.label)
+                                    .fontWeight(.semibold)
+                                    .foregroundStyle(isCurrent ? FlagshipPalette.primary : M.ink)
+                                Text(st.1)
+                                    .font(M.Fonts.caption)
+                                    .foregroundStyle(M.sub)
                             }
                             Spacer()
                         }
@@ -967,6 +1179,144 @@ struct PowerStudioView: View {
 
     // MARK: - Helpers
 
+    private func localizedGuardEvalLabel(_ eval: ChargeGuardEvaluation, config: ChargeGuardConfig) -> String {
+        if !eval.isHardwareLimitingActive && eval.controlStatus != .ready {
+            switch eval.controlStatus {
+            case .unsupported: return t("power.guard.eval.unsupported")
+            case .privilegeRequired: return t("power.guard.eval.privilege_required")
+            case .failed: return t("power.guard.eval.failed")
+            case .ready, .applied: break
+            }
+        }
+        switch eval.mode {
+        case .normal:
+            return config.enabled ? tf("power.guard.eval.charging_to_limit", config.limitPercent) : t("power.guard.eval.normal_ac")
+        case .discharging:
+            return t("power.guard.eval.on_battery")
+        case .topUp:
+            return t("power.guard.eval.top_up")
+        case .heatPaused:
+            return tf("power.guard.eval.heat_paused", config.heatLimitCelsius)
+        case .limiting:
+            return tf("power.guard.eval.limiting", config.limitPercent)
+        case .sailing:
+            let floorPct = max(50, config.limitPercent - config.sailingDeltaPercent)
+            return tf("power.guard.eval.sailing", floorPct, config.limitPercent)
+        }
+    }
+
+    private func guardEvalTone(_ eval: ChargeGuardEvaluation) -> StatusPill.Tone {
+        if !eval.isHardwareLimitingActive && eval.controlStatus != .ready {
+            switch eval.controlStatus {
+            case .unsupported: return .neutral
+            case .privilegeRequired: return .warn
+            case .failed: return .danger
+            case .ready, .applied: break
+            }
+        }
+        if eval.mode == .heatPaused { return .danger }
+        if eval.shouldInhibitCharging { return .accent }
+        return .ok
+    }
+
+    private func controlStatusLabel(_ status: ChargeGuardControlStatus) -> String {
+        switch status {
+        case .unsupported: return t("power.guard.status.unsupported")
+        case .privilegeRequired: return t("power.guard.status.privilege_required")
+        case .ready: return t("power.guard.status.ready")
+        case .applied: return t("power.guard.status.applied")
+        case .failed: return t("power.guard.status.failed")
+        }
+    }
+
+    private func controlStatusBanner(_ status: ChargeGuardControlStatus) -> String {
+        switch status {
+        case .unsupported: return t("power.guard.banner.unsupported")
+        case .privilegeRequired: return t("power.guard.banner.privilege_required")
+        case .ready: return t("power.guard.banner.ready")
+        case .applied: return t("power.guard.banner.applied")
+        case .failed: return t("power.guard.banner.failed")
+        }
+    }
+
+    private func controlStatusIcon(_ status: ChargeGuardControlStatus) -> String {
+        switch status {
+        case .unsupported: return "desktopcomputer"
+        case .privilegeRequired: return "lock.shield"
+        case .ready: return "cpu"
+        case .applied: return "checkmark.shield.fill"
+        case .failed: return "exclamationmark.triangle.fill"
+        }
+    }
+
+    private func controlStatusTone(_ status: ChargeGuardControlStatus) -> StatusPill.Tone {
+        switch status {
+        case .unsupported: return .neutral
+        case .privilegeRequired: return .warn
+        case .ready: return .accent
+        case .applied: return .ok
+        case .failed: return .danger
+        }
+    }
+
+    private func controlStatusTint(_ status: ChargeGuardControlStatus) -> Color {
+        switch status {
+        case .unsupported: return M.quiet
+        case .privilegeRequired: return FlagshipPalette.amber
+        case .ready: return FlagshipPalette.primary
+        case .applied: return FlagshipPalette.secondary
+        case .failed: return M.danger
+        }
+    }
+
+    private func calibrationPhaseLabel(_ state: BatteryCalibrationState) -> String {
+        switch state.phase {
+        case .idle:
+            return t("power.cal.phase.idle")
+        case .dischargingToTarget:
+            return tf("power.cal.phase.discharging", state.config.targetDischargePercent)
+        case .chargingToFull:
+            return t("power.cal.phase.charging")
+        case .holdingAtFull:
+            let remMin = max(1, Int(ceil(state.remainingHoldSeconds() / 60.0)))
+            return tf("power.cal.phase.holding", remMin)
+        case .completed:
+            return t("power.cal.phase.completed")
+        case .aborted:
+            return t("power.cal.phase.aborted")
+        }
+    }
+
+    private func calibrationPhaseTone(_ phase: BatteryCalibrationPhase) -> StatusPill.Tone {
+        switch phase {
+        case .idle: return .neutral
+        case .dischargingToTarget, .chargingToFull, .holdingAtFull: return .accent
+        case .completed: return .ok
+        case .aborted: return .warn
+        }
+    }
+
+    private func calibrationBlockMessage(_ reason: BatteryCalibrationBlockReason) -> String {
+        switch reason {
+        case .noBattery: return t("power.cal.block.no_battery")
+        case .smcUnsupported: return t("power.cal.block.smc_unsupported")
+        case .privilegeRequired: return t("power.cal.block.privilege_required")
+        case .acNotConnected: return t("power.cal.block.ac_not_connected")
+        case .overheated: return t("power.cal.block.overheated")
+        case .alreadyRunning: return t("power.cal.block.already_running")
+        }
+    }
+
+    private func calibrationAbortMessage(_ reason: BatteryCalibrationAbortReason) -> String {
+        switch reason {
+        case .userCancelled: return t("power.cal.abort.user_cancelled")
+        case .acDisconnected: return t("power.cal.abort.ac_disconnected")
+        case .overheated: return t("power.cal.abort.overheated")
+        case .appRestarted: return t("power.cal.abort.app_restarted")
+        case .hardwareControlUnavailable: return t("power.cal.abort.hardware_unavailable")
+        }
+    }
+
     private func iconForTrigger(_ kind: KeepAwakeTriggerKind) -> String {
         switch kind {
         case .appRunning: return "app.badge"
@@ -978,18 +1328,18 @@ struct PowerStudioView: View {
 
     private func labelForTrigger(_ kind: KeepAwakeTriggerKind) -> String {
         switch kind {
-        case .appRunning: return isKo ? "앱 실행" : "App Running"
-        case .onACPower: return isKo ? "AC 전원" : "AC Power"
-        case .batteryAbove: return isKo ? "배터리 %" : "Battery %"
-        case .externalDisplayConnected: return isKo ? "외장 모니터" : "Ext Display"
+        case .appRunning: return t("power.triggers.kind.app")
+        case .onACPower: return t("power.triggers.kind.ac")
+        case .batteryAbove: return t("power.triggers.kind.battery")
+        case .externalDisplayConnected: return t("power.triggers.kind.display")
         }
     }
 
     private func formatMinutes(_ minutes: Int) -> String {
         let h = minutes / 60
         let m = minutes % 60
-        if h > 0 { return isKo ? "\(h)시간 \(m)분 남음" : "\(h)h \(m)m left" }
-        return isKo ? "\(m)분 남음" : "\(m)m left"
+        if h > 0 { return tf("power.time_left_hm", h, m) }
+        return tf("power.time_left_m", m)
     }
 
     private func runningRegularApps() -> [(name: String, bundleID: String)] {
@@ -1011,10 +1361,25 @@ struct PowerPopoverCompactView: View {
     @ObservedObject var host: PluginHost
     @ObservedObject var appState: ModivAppState
 
-    private var isKo: Bool { appState.lang == .ko }
+    private var lang: ResolvedLanguage { appState.lang }
+    private func t(_ key: String) -> String { L10n.t(key, lang: lang) }
+    private func tf(_ key: String, _ args: CVarArg...) -> String {
+        String(format: L10n.t(key, lang: lang), arguments: args)
+    }
 
     var body: some View {
         let snap = viewModel.snapshot
+        let guardEval = snap.chargeGuard
+        let tempText = guardEval.temperatureSensorAvailable ? String(format: "%.1f°C", snap.temperatureC) : "--"
+        let guardSub: String = {
+            switch guardEval.controlStatus {
+            case .unsupported: return t("power.guard.status.unsupported")
+            case .privilegeRequired: return t("power.guard.status.privilege_required")
+            case .failed: return t("power.guard.status.failed")
+            case .ready: return t("power.guard.status.ready")
+            case .applied: return t("power.guard.status.applied")
+            }
+        }()
 
         ScrollView(.vertical, showsIndicators: false) {
             VStack(alignment: .leading, spacing: 10) {
@@ -1027,7 +1392,7 @@ struct PowerPopoverCompactView: View {
                             .foregroundStyle(M.ink)
                         Spacer()
                         StatusPill(
-                            label: String(format: "%.1f W · %.1f°C", snap.powerFlow.systemLoadWatts, snap.temperatureC),
+                            label: String(format: "%.1f W · %@", snap.powerFlow.systemLoadWatts, tempText),
                             tone: .accent
                         )
                     }
@@ -1035,7 +1400,7 @@ struct PowerPopoverCompactView: View {
                         Text(String(format: "AC %.1fW", snap.powerFlow.adapterInputWatts))
                         Text(String(format: "Bat %+.1fW", snap.powerFlow.batteryNetWatts))
                         Spacer()
-                        Text("\(isKo ? "건강도" : "Health") \(snap.healthPercent)%")
+                        Text(tf("power.popover.health", snap.healthPercent))
                     }
                     .font(M.Fonts.caption.monospacedDigit())
                     .foregroundStyle(M.sub)
@@ -1046,8 +1411,8 @@ struct PowerPopoverCompactView: View {
                 FlagshipToggleRow(
                     icon: "shield.lefthalf.filled",
                     tint: FlagshipPalette.indigo,
-                    title: isKo ? "충전 상한 \(viewModel.chargeConfig.limitPercent)% 가드" : "Charge Limit \(viewModel.chargeConfig.limitPercent)%",
-                    subtitle: isKo ? snap.chargeGuard.statusMessageKo : snap.chargeGuard.statusMessageEn,
+                    title: tf("power.popover.limit_title", viewModel.chargeConfig.limitPercent),
+                    subtitle: guardSub,
                     isOn: Binding(
                         get: { viewModel.chargeConfig.enabled },
                         set: { next in
@@ -1060,7 +1425,7 @@ struct PowerPopoverCompactView: View {
 
                 Action(
                     "bolt.fill",
-                    viewModel.chargeConfig.topUpActive ? (isKo ? "Top Up 중지" : "Stop Top Up") : (isKo ? "원클릭 Top Up (100%)" : "Top Up to 100%"),
+                    viewModel.chargeConfig.topUpActive ? t("power.guard.top_up_stop") : t("power.guard.top_up_start"),
                     kind: viewModel.chargeConfig.topUpActive ? .primary : .selected,
                     expand: true
                 ) {
@@ -1069,16 +1434,16 @@ struct PowerPopoverCompactView: View {
 
                 VStack(alignment: .leading, spacing: 7) {
                     HStack {
-                        Text(isKo ? "스마트 잠자기 방지" : "Keep Awake")
+                        Text(t("power.popover.keep_awake"))
                             .font(M.Fonts.label).fontWeight(.semibold).foregroundStyle(M.ink)
                         Spacer()
                         StatusPill(
-                            label: snap.keepAwakeActive ? (isKo ? "활성" : "Active") : (isKo ? "꺼짐" : "Off"),
+                            label: snap.keepAwakeActive ? t("power.awake.active") : t("power.awake.off"),
                             tone: snap.keepAwakeActive ? .ok : .neutral
                         )
                     }
                     HStack(spacing: 6) {
-                        Action("", isKo ? "끄기" : "Off", kind: snap.keepAwakeActive ? .soft : .selected, expand: true) {
+                        Action("", t("power.awake.off"), kind: snap.keepAwakeActive ? .soft : .selected, expand: true) {
                             viewModel.setKeepAwake(enabled: false)
                         }
                         Action("", "15m", kind: .soft, expand: true) {
@@ -1087,7 +1452,7 @@ struct PowerPopoverCompactView: View {
                         Action("", "1h", kind: .soft, expand: true) {
                             viewModel.setKeepAwake(enabled: true, minutes: 60)
                         }
-                        Action("", isKo ? "계속" : "On", kind: .soft, expand: true) {
+                        Action("", t("power.awake.on_short"), kind: .soft, expand: true) {
                             viewModel.setKeepAwake(enabled: true, minutes: 0)
                         }
                     }
@@ -1098,5 +1463,36 @@ struct PowerPopoverCompactView: View {
         }
         .onAppear { viewModel.onStudioAppear(host: host) }
         .onDisappear { viewModel.onStudioDisappear() }
+    }
+}
+
+// MARK: - Read-Only Preview Fixtures (Safe PNG Verification)
+
+@MainActor
+enum PowerStudioPreviewFixture {
+    static func makeGuardViewModel(
+        controlStatus: ChargeGuardControlStatus = .privilegeRequired
+    ) -> PowerViewModel {
+        let snap = PowerSnapshot.previewFixture(controlStatus: controlStatus)
+        let cfg = ChargeGuardConfig(
+            enabled: true,
+            limitPercent: 80,
+            sailingDeltaPercent: 5,
+            heatProtectionEnabled: true,
+            heatLimitCelsius: 39.0,
+            topUpActive: false
+        )
+        return PowerViewModel(
+            previewSnapshot: snap,
+            chargeConfig: cfg,
+            calibrationState: .idle,
+            selectedTab: .flowGuard
+        )
+    }
+
+    static func makeDiagnosticsViewModel() -> PowerViewModel {
+        let vm = makeGuardViewModel(controlStatus: .privilegeRequired)
+        vm.selectedTab = .diagnostics
+        return vm
     }
 }

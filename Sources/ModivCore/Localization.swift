@@ -681,6 +681,7 @@ public enum L10n {
             .merging(L10nShelfTables.table(for: lang)) { _, shelfValue in shelfValue }
             .merging(L10nStatsTables.table(for: lang)) { _, statsValue in statsValue }
             .merging(L10nAudioTables.table(for: lang)) { _, audioValue in audioValue }
+            .merging(L10nPowerTables.table(for: lang)) { _, powerValue in powerValue }
     }
 
     private static func baseTable(for lang: ResolvedLanguage) -> [String: String] {
@@ -700,18 +701,17 @@ public enum L10n {
 
     public static func t(_ key: String, lang: ResolvedLanguage) -> String {
         // Runs for every label on every render, so look tables up directly instead of merging them.
-        if let hit = L10nClipboardTables.table(for: lang)[key]
-            ?? L10nWindowTables.table(for: lang)[key]
-            ?? L10nCaptureTables.table(for: lang)[key]
-            ?? L10nAutoFolderTables.table(for: lang)[key]
-            ?? L10nExpanderTables.table(for: lang)[key]
-            ?? L10nCleanerTables.table(for: lang)[key]
-            ?? L10nShelfTables.table(for: lang)[key]
-            ?? L10nStatsTables.table(for: lang)[key]
-            ?? L10nAudioTables.table(for: lang)[key]
-            ?? baseTable(for: lang)[key] {
-            return hit
-        }
+        if let hit = L10nPowerTables.table(for: lang)[key] { return hit }
+        if let hit = L10nAudioTables.table(for: lang)[key] { return hit }
+        if let hit = L10nClipboardTables.table(for: lang)[key] { return hit }
+        if let hit = L10nWindowTables.table(for: lang)[key] { return hit }
+        if let hit = L10nCaptureTables.table(for: lang)[key] { return hit }
+        if let hit = L10nAutoFolderTables.table(for: lang)[key] { return hit }
+        if let hit = L10nExpanderTables.table(for: lang)[key] { return hit }
+        if let hit = L10nCleanerTables.table(for: lang)[key] { return hit }
+        if let hit = L10nShelfTables.table(for: lang)[key] { return hit }
+        if let hit = L10nStatsTables.table(for: lang)[key] { return hit }
+        if let hit = baseTable(for: lang)[key] { return hit }
         return enTable[key] ?? koTable[key] ?? key
     }
 

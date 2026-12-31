@@ -1,0 +1,416 @@
+import Foundation
+
+// MARK: - Honest Hardware Control Status
+
+/// SMC 충전 제어의 정직한 실제 적용 상태.
+/// 하드웨어 제어가 불가능하거나 쓰기가 실패했을 때 제한 중으로 오인하지 않도록 분리한다.
+public enum ChargeGuardControlStatus: String, Sendable, Codable, Equatable {
+    /// 배터리 없음(데스크톱 맥) 또는 AppleSMC 서비스 미지원/열기 불가
+    case unsupported
+    /// AppleSMC 읽기는 가능하지만 쓰기에 특권 도우미/루트 권한 필요
+    case privilegeRequired
+    /// 하드웨어 제어 가능하지만 현재 쓰기 대기(가드 꺼짐 또는 방전 중)
+    case ready
+    /// 하드웨어 SMC 쓰기를 시도했고 성공함
+    case applied
+    /// 하드웨어 SMC 쓰기를 시도했으나 실패함
+    case failed
+
+    public static func resolve(
+        hasBattery: Bool,
+        smcCapability: PrivateAPIGuards.SMCCapability,
+        writeAttempted: Bool,
+        writeSucceeded: Bool
+    ) -> ChargeGuardControlStatus {
+        guard hasBattery && smcCapability.canRead else {
+            return .unsupported
+        }
+        guard smcCapability.canWrite else {
+            return smcCapability.requiresPrivilegedHelper ? .privilegeRequired : .unsupported
+        }
+        if writeAttempted {
+            return writeSucceeded ? .applied : .failed
+        }
+        return .ready
+    }
+}
+
+// MARK: - Legacy Vault KV Compatibility
+
+/// 기존 사용자 Vault KV 저장값(charge_guard_enabled, charge_limit_pct, sailing_delta_pct 등) 호환 디코더.
+public enum ChargeGuardLegacyStore {
+    public static func decodeConfig(from kv: [String: String]) -> ChargeGuardConfig {
+        var enabled = false
+        if let raw = kv["charge_guard_enabled"] {
+            enabled = (raw == "true" || raw == "1")
+        }
+        let limitPct = kv["charge_limit_pct"].flatMap(Int.init) ?? 80
+        let sailingDelta = kv["sailing_delta_pct"].flatMap(Int.init) ?? 5
+        let heatEnabled: Bool
+        if let raw = kv["heat_guard_enabled"] {
+            heatEnabled = (raw != "false" && raw != "0")
+        } else {
+            heatEnabled = true
+        }
+        let heatLimit = kv["heat_limit_c"].flatMap(Double.init) ?? 39.0
+        return ChargeGuardConfig(
+            enabled: enabled,
+            limitPercent: limitPct,
+            sailingDeltaPercent: sailingDelta,
+            heatProtectionEnabled: heatEnabled,
+            heatLimitCelsius: heatLimit,
+            topUpActive: false
+        )
+    }
+
+    /// 구형/부분 JSON으로 저장된 ChargeGuardConfig도 기본값으로 안전하게 디코드한다.
+    public static func decodeJSONCompatible(from json: String) -> ChargeGuardConfig {
+        guard let data = json.data(using: .utf8),
+              let dict = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
+            return ChargeGuardConfig()
+        }
+        let enabled = (dict["enabled"] as? Bool) ?? false
+        let limitPct = (dict["limitPercent"] as? Int) ?? (dict["limit_percent"] as? Int) ?? 80
+        let sailingDelta = (dict["sailingDeltaPercent"] as? Int) ?? (dict["sailing_delta_pct"] as? Int) ?? 5
+        let heatEnabled = (dict["heatProtectionEnabled"] as? Bool) ?? (dict["heat_protection_enabled"] as? Bool) ?? true
+        let heatLimit = (dict["heatLimitCelsius"] as? Double) ?? (dict["heat_limit_c"] as? Double) ?? 39.0
+        return ChargeGuardConfig(
+            enabled: enabled,
+            limitPercent: limitPct,
+            sailingDeltaPercent: sailingDelta,
+            heatProtectionEnabled: heatEnabled,
+            heatLimitCelsius: heatLimit,
+            topUpActive: false
+        )
+    }
+}
+
+// MARK: - Battery Calibration Pure State Machine
+
+public enum BatteryCalibrationPhase: String, Sendable, Codable, Equatable {
+    case idle
+    case dischargingToTarget
+    case chargingToFull
+    case holdingAtFull
+    case completed
+    case aborted
+
+    public var isActive: Bool {
+        switch self {
+        case .dischargingToTarget, .chargingToFull, .holdingAtFull:
+            return true
+        case .idle, .completed, .aborted:
+            return false
+        }
+    }
+}
+
+public enum BatteryCalibrationAbortReason: String, Sendable, Codable, Equatable {
+    case userCancelled
+    case acDisconnected
+    case overheated
+    case appRestarted
+    case hardwareControlUnavailable
+}
+
+public enum BatteryCalibrationBlockReason: String, Sendable, Codable, Equatable {
+    case noBattery
+    case smcUnsupported
+    case privilegeRequired
+    case acNotConnected
+    case overheated
+    case alreadyRunning
+}
+
+public enum BatteryCalibrationStartEligibility: Sendable, Equatable {
+    case allowed
+    case blocked(BatteryCalibrationBlockReason)
+
+    public var isAllowed: Bool {
+        if case .allowed = self { return true }
+        return false
+    }
+
+    public var blockReason: BatteryCalibrationBlockReason? {
+        if case let .blocked(reason) = self { return reason }
+        return nil
+    }
+}
+
+public struct BatteryCalibrationConfig: Sendable, Codable, Equatable {
+    public var targetDischargePercent: Int
+    public var holdDurationSeconds: TimeInterval
+
+    public static let `default` = BatteryCalibrationConfig(
+        targetDischargePercent: 15,
+        holdDurationSeconds: 3600
+    )
+
+    public init(
+        targetDischargePercent: Int = 15,
+        holdDurationSeconds: TimeInterval = 3600
+    ) {
+        self.targetDischargePercent = min(30, max(10, targetDischargePercent))
+        self.holdDurationSeconds = min(7200, max(300, holdDurationSeconds))
+    }
+}
+
+public struct BatteryCalibrationState: Sendable, Codable, Equatable {
+    public var phase: BatteryCalibrationPhase
+    public var config: BatteryCalibrationConfig
+    public var originalChargeConfig: ChargeGuardConfig?
+    public var startedAt: Date?
+    public var holdStartedAt: Date?
+    public var endedAt: Date?
+    public var lastAbortReason: BatteryCalibrationAbortReason?
+
+    public static let idle = BatteryCalibrationState()
+
+    public init(
+        phase: BatteryCalibrationPhase = .idle,
+        config: BatteryCalibrationConfig = .default,
+        originalChargeConfig: ChargeGuardConfig? = nil,
+        startedAt: Date? = nil,
+        holdStartedAt: Date? = nil,
+        endedAt: Date? = nil,
+        lastAbortReason: BatteryCalibrationAbortReason? = nil
+    ) {
+        self.phase = phase
+        self.config = config
+        self.originalChargeConfig = originalChargeConfig
+        self.startedAt = startedAt
+        self.holdStartedAt = holdStartedAt
+        self.endedAt = endedAt
+        self.lastAbortReason = lastAbortReason
+    }
+
+    public func remainingHoldSeconds(at now: Date = Date()) -> TimeInterval {
+        guard phase == .holdingAtFull, let holdStartedAt else { return 0 }
+        return max(0, config.holdDurationSeconds - now.timeIntervalSince(holdStartedAt))
+    }
+}
+
+public enum BatteryCalibrationCommand: Sendable, Equatable {
+    case none
+    case inhibitCharging
+    case allowFullCharge
+    case restoreChargeConfig(ChargeGuardConfig)
+}
+
+/// 캘리브레이션 순서(목표까지 방전 -> 100% 충전 -> 유지 -> 원래 제한 복귀) 순수 상태 기계.
+/// 기본 꺼짐, 사용자 명시 시작, 언제든 취소, 전원 분리·과열·앱 재시작·하드웨어 실패 시 안전 정지 및 원래 제한 복귀.
+public enum BatteryCalibrationMachine {
+    public static func isValidTemperature(_ temperatureC: Double) -> Bool {
+        temperatureC.isFinite && temperatureC > 0.0 && temperatureC < 120.0
+    }
+
+    public static func canStart(
+        state: BatteryCalibrationState,
+        hasBattery: Bool,
+        isPluggedIn: Bool,
+        temperatureC: Double,
+        heatLimitCelsius: Double,
+        smcCapability: PrivateAPIGuards.SMCCapability
+    ) -> BatteryCalibrationStartEligibility {
+        if state.phase.isActive {
+            return .blocked(.alreadyRunning)
+        }
+        guard hasBattery else {
+            return .blocked(.noBattery)
+        }
+        guard smcCapability.canRead else {
+            return .blocked(.smcUnsupported)
+        }
+        guard smcCapability.canWrite else {
+            return .blocked(smcCapability.requiresPrivilegedHelper ? .privilegeRequired : .smcUnsupported)
+        }
+        guard isPluggedIn else {
+            return .blocked(.acNotConnected)
+        }
+        if isValidTemperature(temperatureC) && temperatureC >= heatLimitCelsius {
+            return .blocked(.overheated)
+        }
+        return .allowed
+    }
+
+    public static func start(
+        state: BatteryCalibrationState,
+        currentChargeConfig: ChargeGuardConfig,
+        calibrationConfig: BatteryCalibrationConfig = .default,
+        percentage: Int,
+        hasBattery: Bool,
+        isPluggedIn: Bool,
+        temperatureC: Double,
+        smcCapability: PrivateAPIGuards.SMCCapability,
+        at now: Date = Date()
+    ) -> (state: BatteryCalibrationState, command: BatteryCalibrationCommand, eligibility: BatteryCalibrationStartEligibility) {
+        let eligibility = canStart(
+            state: state,
+            hasBattery: hasBattery,
+            isPluggedIn: isPluggedIn,
+            temperatureC: temperatureC,
+            heatLimitCelsius: currentChargeConfig.heatLimitCelsius,
+            smcCapability: smcCapability
+        )
+        guard eligibility.isAllowed else {
+            return (state, .none, eligibility)
+        }
+
+        let cleanConfig = BatteryCalibrationConfig(
+            targetDischargePercent: calibrationConfig.targetDischargePercent,
+            holdDurationSeconds: calibrationConfig.holdDurationSeconds
+        )
+        let savedOriginal = ChargeGuardConfig(
+            enabled: currentChargeConfig.enabled,
+            limitPercent: currentChargeConfig.limitPercent,
+            sailingDeltaPercent: currentChargeConfig.sailingDeltaPercent,
+            heatProtectionEnabled: currentChargeConfig.heatProtectionEnabled,
+            heatLimitCelsius: currentChargeConfig.heatLimitCelsius,
+            topUpActive: false
+        )
+
+        if percentage <= cleanConfig.targetDischargePercent {
+            let next = BatteryCalibrationState(
+                phase: .chargingToFull,
+                config: cleanConfig,
+                originalChargeConfig: savedOriginal,
+                startedAt: now,
+                holdStartedAt: nil,
+                endedAt: nil,
+                lastAbortReason: nil
+            )
+            return (next, .allowFullCharge, .allowed)
+        }
+
+        let next = BatteryCalibrationState(
+            phase: .dischargingToTarget,
+            config: cleanConfig,
+            originalChargeConfig: savedOriginal,
+            startedAt: now,
+            holdStartedAt: nil,
+            endedAt: nil,
+            lastAbortReason: nil
+        )
+        return (next, .inhibitCharging, .allowed)
+    }
+
+    public static func tick(
+        state: BatteryCalibrationState,
+        percentage: Int,
+        isPluggedIn: Bool,
+        temperatureC: Double,
+        smcCapability: PrivateAPIGuards.SMCCapability,
+        smcWriteSucceeded: Bool = true,
+        at now: Date = Date()
+    ) -> (state: BatteryCalibrationState, command: BatteryCalibrationCommand) {
+        guard state.phase.isActive else {
+            return (state, .none)
+        }
+
+        let original = state.originalChargeConfig ?? ChargeGuardConfig()
+
+        // 1. 전원 분리 시 안전 중단 및 원래 제한 복귀
+        guard isPluggedIn else {
+            return abort(state: state, reason: .acDisconnected, original: original, at: now)
+        }
+
+        // 2. 하드웨어 제어 불가 또는 SMC 쓰기 실패 시 안전 중단
+        guard smcCapability.canWrite && smcWriteSucceeded else {
+            return abort(state: state, reason: .hardwareControlUnavailable, original: original, at: now)
+        }
+
+        // 3. 과열 시 안전 중단 (유효 온도 센서가 있을 때만 판정)
+        if original.heatProtectionEnabled,
+           isValidTemperature(temperatureC),
+           temperatureC >= original.heatLimitCelsius {
+            return abort(state: state, reason: .overheated, original: original, at: now)
+        }
+
+        switch state.phase {
+        case .dischargingToTarget:
+            if percentage <= state.config.targetDischargePercent {
+                var next = state
+                next.phase = .chargingToFull
+                return (next, .allowFullCharge)
+            }
+            return (state, .inhibitCharging)
+
+        case .chargingToFull:
+            if percentage >= 100 {
+                var next = state
+                next.phase = .holdingAtFull
+                next.holdStartedAt = now
+                return (next, .allowFullCharge)
+            }
+            return (state, .allowFullCharge)
+
+        case .holdingAtFull:
+            let holdStart = state.holdStartedAt ?? now
+            if now.timeIntervalSince(holdStart) >= state.config.holdDurationSeconds {
+                var next = state
+                next.phase = .completed
+                next.endedAt = now
+                next.lastAbortReason = nil
+                return (next, .restoreChargeConfig(original))
+            }
+            var next = state
+            if next.holdStartedAt == nil {
+                next.holdStartedAt = holdStart
+            }
+            return (next, .allowFullCharge)
+
+        case .idle, .completed, .aborted:
+            return (state, .none)
+        }
+    }
+
+    public static func cancel(
+        state: BatteryCalibrationState,
+        at now: Date = Date()
+    ) -> (state: BatteryCalibrationState, command: BatteryCalibrationCommand) {
+        guard state.phase.isActive else {
+            return (state, .none)
+        }
+        let original = state.originalChargeConfig ?? ChargeGuardConfig()
+        return abort(state: state, reason: .userCancelled, original: original, at: now)
+    }
+
+    /// 앱 재시작 시 이전 실행에서 진행 중이던 캘리브레이션이 있으면 안전하게 멈추고 원래 제한을 복귀시킨다.
+    public static func recoverOnAppRestart(
+        persisted: BatteryCalibrationState?,
+        at now: Date = Date()
+    ) -> (state: BatteryCalibrationState, restoreConfig: ChargeGuardConfig?) {
+        guard let persisted, persisted.phase.isActive else {
+            return (.idle, nil)
+        }
+        let original = persisted.originalChargeConfig ?? ChargeGuardConfig()
+        let next = BatteryCalibrationState(
+            phase: .aborted,
+            config: persisted.config,
+            originalChargeConfig: original,
+            startedAt: persisted.startedAt,
+            holdStartedAt: persisted.holdStartedAt,
+            endedAt: now,
+            lastAbortReason: .appRestarted
+        )
+        return (next, original)
+    }
+
+    private static func abort(
+        state: BatteryCalibrationState,
+        reason: BatteryCalibrationAbortReason,
+        original: ChargeGuardConfig,
+        at now: Date
+    ) -> (state: BatteryCalibrationState, command: BatteryCalibrationCommand) {
+        let next = BatteryCalibrationState(
+            phase: .aborted,
+            config: state.config,
+            originalChargeConfig: original,
+            startedAt: state.startedAt,
+            holdStartedAt: state.holdStartedAt,
+            endedAt: now,
+            lastAbortReason: reason
+        )
+        return (next, .restoreChargeConfig(original))
+    }
+}
