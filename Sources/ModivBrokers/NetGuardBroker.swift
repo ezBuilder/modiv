@@ -133,6 +133,7 @@ public struct PersistenceItem: Identifiable, Sendable, Equatable {
 }
 
 public struct WiFiDiagnosticsSnapshot: Sendable, Equatable {
+    /// 위치 권한이 없어 이름을 읽지 못하면 빈 문자열.
     public let ssid: String
     public let channel: Int
     public let bandLabel: String
@@ -140,6 +141,7 @@ public struct WiFiDiagnosticsSnapshot: Sendable, Equatable {
     public let noiseDBm: Int
     public let snrDB: Int
     public let transmitRateMbps: Double
+    /// 화면에서 `L10n.t`로 옮기는 문구 키.
     public let securityLabel: String
     public let qualityLabelKo: String
 
@@ -768,13 +770,13 @@ public final class NetGuardBroker: @unchecked Sendable {
         }
         let sec: String
         switch iface.security() {
-        case .wpa3Personal, .wpa3Enterprise, .wpa3Transition: sec = "WPA3 (안전)"
-        case .wpa2Personal, .wpa2Enterprise: sec = "WPA2 (양호)"
-        case .none: sec = "개방형 (주의)"
-        default: sec = "표준 암호화"
+        case .wpa3Personal, .wpa3Enterprise, .wpa3Transition: sec = "netguard.wifi.sec_wpa3"
+        case .wpa2Personal, .wpa2Enterprise: sec = "netguard.wifi.sec_wpa2"
+        case .none: sec = "netguard.wifi.sec_open"
+        default: sec = "netguard.wifi.sec_other"
         }
         return WiFiDiagnosticsSnapshot(
-            ssid: iface.ssid() ?? "Wi-Fi 연결됨",
+            ssid: iface.ssid() ?? "",
             channel: ch?.channelNumber ?? 0,
             bandLabel: band,
             rssiDBm: iface.rssiValue(),

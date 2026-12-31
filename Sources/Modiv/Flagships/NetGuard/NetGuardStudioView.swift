@@ -610,12 +610,12 @@ struct NetGuardStudioView: View {
         ) {
             if let w = wifi {
                 VStack(spacing: 8) {
-                    FlagshipMetricRow(label: "SSID", value: w.ssid, monospaced: false)
+                    FlagshipMetricRow(label: "SSID", value: w.ssid.isEmpty ? L10n.t("netguard.wifi.connected", lang: lang) : w.ssid, monospaced: false)
                     FlagshipMetricRow(label: L10n.t("netguard.wifi.channel_band", lang: lang), value: "Ch \(w.channel) · \(w.bandLabel)")
                     FlagshipMetricRow(label: L10n.t("netguard.wifi.rssi", lang: lang), value: "\(w.rssiDBm) dBm")
                     FlagshipMetricRow(label: L10n.t("netguard.wifi.noise_snr", lang: lang), value: "\(w.noiseDBm) dBm / \(w.snrDB) dB (\(L10n.t(w.qualityKey, lang: lang)))")
                     FlagshipMetricRow(label: L10n.t("netguard.wifi.tx_rate", lang: lang), value: String(format: "%.0f Mbps", w.transmitRateMbps))
-                    FlagshipMetricRow(label: L10n.t("netguard.wifi.security", lang: lang), value: w.securityLabel, monospaced: false)
+                    FlagshipMetricRow(label: L10n.t("netguard.wifi.security", lang: lang), value: L10n.t(w.securityLabel, lang: lang), monospaced: false)
                 }
             } else {
                 Text(L10n.t("netguard.wifi.no_interface", lang: lang))
@@ -722,7 +722,7 @@ struct NetGuardPopoverCompactView: View {
                     StatusPill(label: "\(wifi.snrDB) dB", tone: .ok)
                 }
             }
-            Text(wifi.map { "\($0.bandLabel) · \($0.securityLabel)" } ?? L10n.t("netguard.popover.standby", lang: lang))
+            Text(wifi.map { "\($0.bandLabel) · \(L10n.t($0.securityLabel, lang: lang))" } ?? L10n.t("netguard.popover.standby", lang: lang))
                 .font(M.Fonts.caption)
                 .foregroundStyle(M.sub)
         }
