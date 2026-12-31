@@ -679,6 +679,7 @@ public enum L10n {
             .merging(L10nExpanderTables.table(for: lang)) { _, expanderValue in expanderValue }
             .merging(L10nCleanerTables.table(for: lang)) { _, cleanerValue in cleanerValue }
             .merging(L10nShelfTables.table(for: lang)) { _, shelfValue in shelfValue }
+            .merging(L10nStatsTables.table(for: lang)) { _, statsValue in statsValue }
     }
 
     private static func baseTable(for lang: ResolvedLanguage) -> [String: String] {
@@ -705,6 +706,7 @@ public enum L10n {
             ?? L10nExpanderTables.table(for: lang)[key]
             ?? L10nCleanerTables.table(for: lang)[key]
             ?? L10nShelfTables.table(for: lang)[key]
+            ?? L10nStatsTables.table(for: lang)[key]
             ?? baseTable(for: lang)[key] {
             return hit
         }

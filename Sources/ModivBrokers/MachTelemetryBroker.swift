@@ -291,6 +291,18 @@ public struct MachLightTelemetry: Sendable {
     public let diskTotalGB: Double
     public let chipName: String
     public let cpuHistory: [Double]
+
+    public func toTelemetrySample(at timestamp: Date = Date()) -> StatsTelemetrySample {
+        StatsTelemetrySample(
+            timestamp: timestamp,
+            cpuPercent: cpuPercent,
+            memoryPressurePercent: memoryPressurePercent,
+            memoryUsedGB: memoryUsedGB,
+            memoryTotalGB: memoryTotalGB,
+            diskFreeGB: diskFreeGB,
+            diskTotalGB: diskTotalGB
+        )
+    }
 }
 
 public struct MachTelemetrySnapshot: Sendable {
@@ -386,6 +398,24 @@ public struct MachTelemetrySnapshot: Sendable {
         if h > 0 { return "\(h)h \(m)m" }
         return "\(m)m"
     }
+
+    public func toTelemetrySample(at timestamp: Date = Date()) -> StatsTelemetrySample {
+        StatsTelemetrySample(
+            timestamp: timestamp,
+            cpuPercent: cpuPercent,
+            memoryPressurePercent: memoryPressurePercent,
+            memoryUsedGB: memoryUsedGB,
+            memoryTotalGB: memoryTotalGB,
+            diskFreeGB: diskFreeGB,
+            diskTotalGB: diskTotalGB,
+            networkDownloadMBps: network.downloadMBps,
+            networkUploadMBps: network.uploadMBps,
+            diskReadMBps: diskIO.readMBps,
+            diskWriteMBps: diskIO.writeMBps,
+            packagePowerW: powerThermal.isIOReportLive ? powerThermal.packagePowerW : nil,
+            cpuTempC: powerThermal.cpuTempC
+        )
+    }
 }
 
 /// 60샘플 고정 크기 링버퍼 기반 시스템 텔레메트리 브로커.
@@ -425,6 +455,11 @@ public final class MachTelemetryBroker: @unchecked Sendable {
     private var diskReadRing: [Double] = []
     private var diskWriteRing: [Double] = []
     private var powerRing: [Double] = []
+
+    // Multi-tier bounded history (live / 1h / 24h) & sampling counters
+    public let historyStore = StatsHistoryStore()
+    private var _fullSnapshotCount: Int = 0
+    private var _lightSnapshotCount: Int = 0
 
     // Network delta tracking
     private var prevNetTimestamp: CFAbsoluteTime = 0
@@ -490,15 +525,52 @@ public final class MachTelemetryBroker: @unchecked Sendable {
         powerRing.removeAll(keepingCapacity: false)
         prevProcCPU.removeAll(keepingCapacity: false)
         lock.unlock()
+        historyStore.reset()
+    }
+
+    public var fullSnapshotCount: Int {
+        lock.lock()
+        defer { lock.unlock() }
+        return _fullSnapshotCount
+    }
+
+    public var lightSnapshotCount: Int {
+        lock.lock()
+        defer { lock.unlock() }
+        return _lightSnapshotCount
+    }
+
+    public func resetSampleCounts() {
+        lock.lock()
+        _fullSnapshotCount = 0
+        _lightSnapshotCount = 0
+        lock.unlock()
+    }
+
+    public func historySeries(for metric: StatsHistoryMetric, range: StatsHistoryRange) -> [Double] {
+        historyStore.series(for: metric, range: range)
+    }
+
+    public func historyOptionalSeries(for metric: StatsHistoryMetric, range: StatsHistoryRange) -> [Double?] {
+        historyStore.optionalSeries(for: metric, range: range)
+    }
+
+    public func historyBucketCount(for range: StatsHistoryRange) -> Int {
+        historyStore.bucketCount(for: range)
+    }
+
+    public func historyStoredPointCount() -> Int {
+        historyStore.totalStoredPoints
     }
 
     /// 인메모리 링버퍼·상태 캐시 추정 바이트.
     public func estimatedCacheBytes() -> UInt64 {
         lock.lock()
-        defer { lock.unlock() }
         let ringDoubles = cpuRing.count + pCoreRing.count + eCoreRing.count + memRing.count
             + netDownRing.count + netUpRing.count + diskReadRing.count + diskWriteRing.count + powerRing.count
-        return UInt64(ringDoubles * MemoryLayout<Double>.stride + prevProcCPU.count * 24 + 4096)
+        let baseBytes = UInt64(ringDoubles * MemoryLayout<Double>.stride + prevProcCPU.count * 24 + 4096)
+        lock.unlock()
+        return baseBytes &+ historyStore.estimatedBytes()
     }
 
     /// 현재 프로세스의 task_vm_info.phys_footprint(바이트) 조회
@@ -515,7 +587,10 @@ public final class MachTelemetryBroker: @unchecked Sendable {
     }
 
     /// 메뉴바·홈 카드용 초경량 스냅샷 (proc_listpids·IOReport 생략, 디스크 10초 캐시, ~0.1ms)
-    public func lightSnapshot() -> MachLightTelemetry {
+    public func lightSnapshot(at timestamp: Date = Date()) -> MachLightTelemetry {
+        lock.lock()
+        _lightSnapshotCount += 1
+        lock.unlock()
         let cpu = sampleCPUBreakdown(includePerCore: false).totalPercent
         let mem = sampleMemoryBreakdown()
         let now = CFAbsoluteTimeGetCurrent()
@@ -547,7 +622,7 @@ public final class MachTelemetryBroker: @unchecked Sendable {
         }
         let hist = Array(cpuRing.suffix(24))
         lock.unlock()
-        return MachLightTelemetry(
+        let light = MachLightTelemetry(
             cpuPercent: cpu,
             memoryUsedGB: mem.usedGB,
             memoryTotalGB: mem.totalGB,
@@ -560,10 +635,15 @@ public final class MachTelemetryBroker: @unchecked Sendable {
             chipName: cachedChipName,
             cpuHistory: hist
         )
+        historyStore.record(light.toTelemetrySample(at: timestamp))
+        return light
     }
 
     /// 온디맨드 시스템 텔레메트리 스냅샷 (P/E 코어, IOReport 전력/온도/팬, 네트워크 MB/s, SSD R/W, 60샘플 링버퍼)
-    public func snapshot() -> MachTelemetrySnapshot {
+    public func snapshot(at timestamp: Date = Date()) -> MachTelemetrySnapshot {
+        lock.lock()
+        _fullSnapshotCount += 1
+        lock.unlock()
         let cpuBreakdown = sampleCPUBreakdown(includePerCore: true)
         let mem = sampleMemoryBreakdown()
         let swap = sampleSwap()
@@ -615,7 +695,7 @@ public final class MachTelemetryBroker: @unchecked Sendable {
         let powerHist = powerRing
         lock.unlock()
 
-        return MachTelemetrySnapshot(
+        let result = MachTelemetrySnapshot(
             cpuPercent: cpuBreakdown.totalPercent,
             pClusterPercent: cpuBreakdown.pClusterPercent,
             eClusterPercent: cpuBreakdown.eClusterPercent,
@@ -655,6 +735,8 @@ public final class MachTelemetryBroker: @unchecked Sendable {
             network: netSnap,
             diskIO: diskSnap
         )
+        historyStore.record(result.toTelemetrySample(at: timestamp))
+        return result
     }
 
     private func appendRing(_ ring: inout [Double], _ value: Double) {
