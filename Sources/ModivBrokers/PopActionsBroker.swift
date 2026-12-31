@@ -4,215 +4,72 @@ import AVFoundation
 import Carbon
 import Foundation
 
-// MARK: - PopActions Models (#24 PopClip + Easydict Replacement)
+// MARK: - AX Selection Snapshot
 
-public enum PopActionKind: String, Codable, CaseIterable, Sendable, Identifiable {
-    case copy
-    case webSearch
-    case smartCalc
-    case uppercase
-    case lowercase
-    case titleCase
-    case stripFormatting
-    case cleanURL
-    case wordCount
-    case speakTTS
+public struct PopAXSelectionSnapshot: Sendable, Equatable {
+    public let frontmostBundleID: String?
+    public let selectedText: String
+    public let isEditable: Bool
 
-    public var id: String { rawValue }
-
-    public var titleKo: String {
-        switch self {
-        case .copy: return "복사"
-        case .webSearch: return "웹 검색"
-        case .smartCalc: return "즉시 계산"
-        case .uppercase: return "대문자"
-        case .lowercase: return "소문자"
-        case .titleCase: return "타이틀 케이스"
-        case .stripFormatting: return "서식 제거"
-        case .cleanURL: return "URL 세탁"
-        case .wordCount: return "글자·단어 수"
-        case .speakTTS: return "음성 읽기"
-        }
-    }
-
-    public var titleEn: String {
-        switch self {
-        case .copy: return "Copy"
-        case .webSearch: return "Web Search"
-        case .smartCalc: return "Smart Calc"
-        case .uppercase: return "UPPER"
-        case .lowercase: return "lower"
-        case .titleCase: return "Title Case"
-        case .stripFormatting: return "Plain Text"
-        case .cleanURL: return "Clean URL"
-        case .wordCount: return "Word Count"
-        case .speakTTS: return "Speak"
-        }
-    }
-
-    public var iconSymbol: String {
-        switch self {
-        case .copy: return "doc.on.doc"
-        case .webSearch: return "magnifyingglass"
-        case .smartCalc: return "function"
-        case .uppercase: return "textformat.size.larger"
-        case .lowercase: return "textformat.size.smaller"
-        case .titleCase: return "textformat"
-        case .stripFormatting: return "sparkles"
-        case .cleanURL: return "link"
-        case .wordCount: return "number"
-        case .speakTTS: return "speaker.wave.2.fill"
-        }
+    public init(frontmostBundleID: String?, selectedText: String, isEditable: Bool) {
+        self.frontmostBundleID = frontmostBundleID
+        self.selectedText = selectedText
+        self.isEditable = isEditable
     }
 }
 
-public struct PopActionsSettings: Codable, Sendable, Equatable {
-    public var enabled: Bool
-    public var enabledActions: [PopActionKind]
-    public var excludedBundleIDs: [String]
-    public var autoHideSeconds: Double
-
-    public init(
-        enabled: Bool = false,
-        enabledActions: [PopActionKind] = PopActionKind.allCases,
-        excludedBundleIDs: [String] = [
-            "com.1password.1password",
-            "com.bitwarden.desktop",
-            "com.apple.keychainaccess",
-            "com.apple.Terminal",
-            "com.mitchellh.ghostty"
-        ],
-        autoHideSeconds: Double = 4.5
-    ) {
-        self.enabled = enabled
-        self.enabledActions = enabledActions
-        self.excludedBundleIDs = excludedBundleIDs
-        self.autoHideSeconds = autoHideSeconds
-    }
-}
-
-public struct PopActionExecutionResult: Identifiable, Sendable, Equatable {
-    public let id: UUID
-    public let action: PopActionKind
-    public let inputPreview: String
-    public let outputText: String
-    public let summary: String
-    public let copiedToClipboard: Bool
-    public let timestamp: Date
-
-    public init(
-        id: UUID = UUID(),
-        action: PopActionKind,
-        inputPreview: String,
-        outputText: String,
-        summary: String,
-        copiedToClipboard: Bool,
-        timestamp: Date = Date()
-    ) {
-        self.id = id
-        self.action = action
-        self.inputPreview = inputPreview
-        self.outputText = outputText
-        self.summary = summary
-        self.copiedToClipboard = copiedToClipboard
-        self.timestamp = timestamp
-    }
-}
-
-// MARK: - Pure Testable Text Transform & Context Filter Engine
-
-public enum PopTextTransformEngine {
-    public static func availableActions(for text: String, enabledActions: [PopActionKind]) -> [PopActionKind] {
-        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty else { return [] }
-        let isURL = trimmed.lowercased().hasPrefix("http://") || trimmed.lowercased().hasPrefix("https://")
-        let calcEval = SmartMathEngine.shared.evaluateSheet(content: trimmed).lines.first
-        let hasMathResult = (calcEval?.numericValue != nil && !(calcEval?.formatted.isEmpty ?? true))
-
-        return enabledActions.filter { action in
-            switch action {
-            case .cleanURL:
-                return isURL
-            case .smartCalc:
-                return hasMathResult
-            default:
-                return true
-            }
-        }
-    }
-
-    public static func apply(_ action: PopActionKind, to text: String) -> PopActionExecutionResult {
-        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        let preview = String(trimmed.prefix(48))
-        switch action {
-        case .copy:
-            return PopActionExecutionResult(action: action, inputPreview: preview, outputText: trimmed, summary: "클립보드 복사", copiedToClipboard: true)
-        case .webSearch:
-            let encoded = trimmed.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? trimmed
-            let url = "https://www.google.com/search?q=\(encoded)"
-            return PopActionExecutionResult(action: action, inputPreview: preview, outputText: url, summary: "웹 검색 URL 생성", copiedToClipboard: false)
-        case .smartCalc:
-            let eval = SmartMathEngine.shared.evaluateSheet(content: trimmed).lines.first
-            let out = (eval?.formatted.isEmpty == false) ? (eval?.formatted ?? trimmed) : trimmed
-            return PopActionExecutionResult(action: action, inputPreview: preview, outputText: out, summary: "계산 결과: \(out)", copiedToClipboard: true)
-        case .uppercase:
-            let out = trimmed.uppercased()
-            return PopActionExecutionResult(action: action, inputPreview: preview, outputText: out, summary: "대문자 변환", copiedToClipboard: true)
-        case .lowercase:
-            let out = trimmed.lowercased()
-            return PopActionExecutionResult(action: action, inputPreview: preview, outputText: out, summary: "소문자 변환", copiedToClipboard: true)
-        case .titleCase:
-            let out = trimmed.localizedCapitalized
-            return PopActionExecutionResult(action: action, inputPreview: preview, outputText: out, summary: "타이틀 케이스 변환", copiedToClipboard: true)
-        case .stripFormatting:
-            let collapsed = trimmed
-                .replacingOccurrences(of: "<[^>]+>", with: "", options: .regularExpression)
-                .replacingOccurrences(of: "\\s+", with: " ", options: .regularExpression)
-                .trimmingCharacters(in: .whitespacesAndNewlines)
-            return PopActionExecutionResult(action: action, inputPreview: preview, outputText: collapsed, summary: "서식 · 태그 제거", copiedToClipboard: true)
-        case .cleanURL:
-            let res = LinkRouterBroker.cleanTrackingParameters(urlString: trimmed)
-            return PopActionExecutionResult(
-                action: action,
-                inputPreview: preview,
-                outputText: res.cleaned,
-                summary: "트래커 \(res.stripped.count)건 제거",
-                copiedToClipboard: true
-            )
-        case .wordCount:
-            let words = trimmed.split { $0.isWhitespace || $0.isNewline }.count
-            let chars = trimmed.count
-            let bytes = trimmed.utf8.count
-            let out = "\(chars)자 · \(words)단어 · \(bytes)B"
-            return PopActionExecutionResult(action: action, inputPreview: preview, outputText: out, summary: out, copiedToClipboard: false)
-        case .speakTTS:
-            return PopActionExecutionResult(action: action, inputPreview: preview, outputText: trimmed, summary: "음성 읽기 시작", copiedToClipboard: false)
-        }
-    }
-}
-
-// MARK: - PopActionsBroker
+// MARK: - PopActionsBroker (#24 PopClip Replacement)
 
 public final class PopActionsBroker: @unchecked Sendable {
     public static let shared = PopActionsBroker()
     private static let ownerID = "modiv.popactions"
 
     private let lock = NSLock()
+    private let axQueue = DispatchQueue(label: "com.modiv.popactions.ax", qos: .userInitiated)
     private var settings = PopActionsSettings()
     private var recentResults: [PopActionExecutionResult] = []
     private var tapToken: GlobalEventTapHub.SubscriptionToken?
     private var mouseDownPoint: CGPoint?
     private var floatingPanel: NSPanel?
+    private var activePanelFrame: CGRect?
+    private var lastPanelDismissTimestamp: CFAbsoluteTime = 0
     private var autoHideWorkItem: DispatchWorkItem?
+    private var globalDismissMonitor: Any?
+    private var localDismissMonitor: Any?
+    private var appSwitchObserver: NSObjectProtocol?
     private let synthesizer = AVSpeechSynthesizer()
 
     public var onPersistSettings: (@Sendable (String) -> Void)?
+    public var localizeString: (@Sendable (String) -> String)?
+    public var onActionFeedback: (@Sendable (PopActionExecutionResult) -> Void)?
+
+    // Injectable side-effect & environment providers for deterministic headless testing
+    public var clipboardWriter: @Sendable (String) -> Void = { text in
+        ClipboardProBroker.shared.copyPlainString(text)
+    }
+    public var urlOpener: @Sendable (URL) -> Bool = { url in
+        NSWorkspace.shared.open(url)
+    }
+    public var ttsSpeaker: (@Sendable (String) -> Void)?
+    public var accessibilityCheckProvider: @Sendable () -> Bool = {
+        AXIsProcessTrusted()
+    }
+    public var eventTapActiveProvider: @Sendable () -> Bool = {
+        GlobalEventTapHub.shared.isTapActive
+    }
+    public var frontmostBundleIDProvider: @Sendable () -> String? = {
+        NSWorkspace.shared.frontmostApplication?.bundleIdentifier
+    }
+    public var axSnapshotProvider: (@Sendable () -> PopAXSelectionSnapshot?)?
+    public var axReplaceProvider: (@Sendable (_ expectedBundleID: String?, _ expectedText: String, _ replacement: String) -> PopInPlaceReplaceStatus)?
 
     public init() {}
 
     deinit {
         teardown()
     }
+
+    // MARK: - Settings & Status
 
     public func currentSettings() -> PopActionsSettings {
         lock.lock()
@@ -241,13 +98,35 @@ public final class PopActionsBroker: @unchecked Sendable {
     }
 
     public func exportSettingsJSON() -> String {
-        guard let data = try? JSONEncoder().encode(currentSettings()), let s = String(data: data, encoding: .utf8) else { return "{}" }
+        guard let data = try? JSONEncoder().encode(currentSettings()),
+              let s = String(data: data, encoding: .utf8) else { return "{}" }
         return s
     }
 
     public func isExcludedApp(bundleID: String) -> Bool {
-        let cur = currentSettings()
-        return cur.excludedBundleIDs.contains { $0.caseInsensitiveCompare(bundleID) == .orderedSame }
+        currentSettings().effectiveActions(for: bundleID) == nil
+    }
+
+    public func runtimeStatus() -> PopActionsRuntimeStatus {
+        let cfg = currentSettings()
+        guard cfg.enabled else { return .disabled }
+        guard accessibilityCheckProvider() else { return .missingAccessibility }
+        guard eventTapActiveProvider() else { return .tapFailed }
+        return .active
+    }
+
+    public func runningApplications() -> [PopRunningAppInfo] {
+        var seen: Set<String> = []
+        var items: [PopRunningAppInfo] = []
+        for app in NSWorkspace.shared.runningApplications {
+            guard app.activationPolicy == .regular,
+                  let bid = app.bundleIdentifier, !bid.isEmpty else { continue }
+            let key = bid.lowercased()
+            guard seen.insert(key).inserted else { continue }
+            let name = app.localizedName?.trimmingCharacters(in: .whitespacesAndNewlines)
+            items.append(PopRunningAppInfo(bundleID: bid, name: (name?.isEmpty == false ? name! : bid)))
+        }
+        return items.sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
     }
 
     public func recentExecutions(limit: Int = 12) -> [PopActionExecutionResult] {
@@ -256,31 +135,146 @@ public final class PopActionsBroker: @unchecked Sendable {
         return Array(recentResults.suffix(limit).reversed())
     }
 
+    // MARK: - Execution
+
+    private func localized(_ key: String, fallback: String) -> String {
+        localizeString?(key) ?? fallback
+    }
+
+    public func localizedTitle(for action: PopActionKind) -> String {
+        localizeString?(action.localizationKey) ?? action.titleKo
+    }
+
     @discardableResult
-    public func executeAction(_ action: PopActionKind, on text: String, performSideEffects: Bool = true) -> PopActionExecutionResult {
-        let res = PopTextTransformEngine.apply(action, to: text)
-        lock.lock()
-        recentResults.append(res)
-        if recentResults.count > 40 { recentResults.removeFirst(recentResults.count - 40) }
-        lock.unlock()
+    public func executeAction(
+        _ action: PopActionKind,
+        on text: String,
+        performSideEffects: Bool = true,
+        selectionContext: PopAXSelectionSnapshot? = nil
+    ) -> PopActionExecutionResult {
+        let cfg = currentSettings()
+        let base = PopTextTransformEngine.apply(action, to: text, localize: localizeString)
+        var finalResult = base
 
         if performSideEffects {
-            if res.copiedToClipboard {
-                ClipboardProBroker.shared.copyPlainString(res.outputText)
+            if let ctx = selectionContext,
+               cfg.replaceInPlaceWhenEditable,
+               action.supportsInPlaceReplace {
+                let replaceStatus = attemptInPlaceReplace(
+                    expectedBundleID: ctx.frontmostBundleID,
+                    expectedText: ctx.selectedText,
+                    replacement: base.outputText
+                )
+                switch replaceStatus {
+                case .replacedInPlace:
+                    // Do NOT overwrite user clipboard when in-place replacement succeeded.
+                    finalResult = PopActionExecutionResult(
+                        action: action,
+                        inputPreview: base.inputPreview,
+                        outputText: base.outputText,
+                        summary: localized("popactions.summary.replaced_in_place", fallback: "선택 텍스트를 제자리 교체함"),
+                        copiedToClipboard: false,
+                        replacedInPlace: true,
+                        replaceStatus: .replacedInPlace
+                    )
+                case .contextChanged:
+                    // Frontmost app or selection changed: abort safely without modifying selection or clipboard.
+                    finalResult = PopActionExecutionResult(
+                        action: action,
+                        inputPreview: base.inputPreview,
+                        outputText: base.outputText,
+                        summary: localized("popactions.summary.context_changed", fallback: "앞 앱 또는 선택이 변경되어 교체를 취소함"),
+                        copiedToClipboard: false,
+                        replacedInPlace: false,
+                        replaceStatus: .contextChanged
+                    )
+                case .fallbackCopiedToClipboard, .notApplicable:
+                    clipboardWriter(base.outputText)
+                    finalResult = PopActionExecutionResult(
+                        action: action,
+                        inputPreview: base.inputPreview,
+                        outputText: base.outputText,
+                        summary: localized("popactions.summary.fallback_copied", fallback: "편집 불가 영역 · 클립보드에 복사함"),
+                        copiedToClipboard: true,
+                        replacedInPlace: false,
+                        replaceStatus: .fallbackCopiedToClipboard
+                    )
+                }
+            } else {
+                if base.copiedToClipboard {
+                    clipboardWriter(base.outputText)
+                }
+                if action == .webSearch, let url = URL(string: base.outputText) {
+                    _ = urlOpener(url)
+                }
+                if action == .speakTTS {
+                    speak(base.outputText)
+                }
             }
-            if action == .webSearch, let url = URL(string: res.outputText) {
-                NSWorkspace.shared.open(url)
-            }
-            if action == .speakTTS {
-                speak(res.outputText)
-            }
+        }
+
+        recordResult(finalResult)
+        if performSideEffects {
+            onActionFeedback?(finalResult)
+        }
+        return finalResult
+    }
+
+    @discardableResult
+    public func executeCustomAction(
+        _ custom: PopCustomAction,
+        on text: String,
+        performSideEffects: Bool = true
+    ) -> PopActionExecutionResult {
+        let preview = String(text.trimmingCharacters(in: .whitespacesAndNewlines).prefix(48))
+        guard let url = PopCustomActionValidator.buildURL(template: custom.urlTemplate, text: text) else {
+            let res = PopActionExecutionResult(
+                action: .webSearch,
+                customActionName: custom.name,
+                inputPreview: preview,
+                outputText: "",
+                summary: localized("popactions.summary.custom_invalid", fallback: "허용되지 않은 URL 형식입니다"),
+                copiedToClipboard: false
+            )
+            recordResult(res)
+            return res
+        }
+
+        if performSideEffects {
+            _ = urlOpener(url)
+        }
+        let fmt = localized("popactions.summary.custom_opened_fmt", fallback: "사용자 액션 열기: %@")
+        let res = PopActionExecutionResult(
+            action: .webSearch,
+            customActionName: custom.name,
+            inputPreview: preview,
+            outputText: url.absoluteString,
+            summary: String(format: fmt, custom.name),
+            copiedToClipboard: false
+        )
+        recordResult(res)
+        if performSideEffects {
+            onActionFeedback?(res)
         }
         return res
     }
 
+    private func recordResult(_ res: PopActionExecutionResult) {
+        lock.lock()
+        recentResults.append(res)
+        if recentResults.count > 40 { recentResults.removeFirst(recentResults.count - 40) }
+        lock.unlock()
+    }
+
+    // MARK: - TTS
+
     public func speak(_ text: String) {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return }
+        if let customSpeaker = ttsSpeaker {
+            customSpeaker(trimmed)
+            return
+        }
         if synthesizer.isSpeaking {
             synthesizer.stopSpeaking(at: .immediate)
         }
@@ -295,18 +289,124 @@ public final class PopActionsBroker: @unchecked Sendable {
         }
     }
 
-    public func readSelectedTextViaAX() -> String? {
-        let systemWide = AXUIElementCreateSystemWide()
-        var focusedObj: CFTypeRef?
-        guard AXUIElementCopyAttributeValue(systemWide, kAXFocusedUIElementAttribute as CFString, &focusedObj) == .success,
-              let focused = focusedObj else { return nil }
-        let focusedElement = unsafeBitCast(focused, to: AXUIElement.self)
-        var selectedObj: CFTypeRef?
-        guard AXUIElementCopyAttributeValue(focusedElement, kAXSelectedTextAttribute as CFString, &selectedObj) == .success,
-              let text = selectedObj as? String else { return nil }
-        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        return trimmed.isEmpty ? nil : trimmed
+    // MARK: - Safe Off-Main-Thread AX Reading & In-Place Replacement
+
+    public func readSelectedTextViaAX(timeoutSeconds: TimeInterval = 0.20) -> String? {
+        readSelectionSnapshotViaAX(timeoutSeconds: timeoutSeconds)?.selectedText
     }
+
+    public func readSelectionSnapshotViaAX(timeoutSeconds: TimeInterval = 0.20) -> PopAXSelectionSnapshot? {
+        if let injected = axSnapshotProvider {
+            return injected()
+        }
+        let frontBundle = frontmostBundleIDProvider()
+        let sem = DispatchSemaphore(value: 0)
+        var snapshot: PopAXSelectionSnapshot?
+
+        axQueue.async {
+            snapshot = Self.performSafeAXRead(frontmostBundleID: frontBundle, messagingTimeout: Float(timeoutSeconds))
+            sem.signal()
+        }
+
+        let waitResult = sem.wait(timeout: .now() + timeoutSeconds)
+        guard waitResult == .success else { return nil }
+        return snapshot
+    }
+
+    private static func copyFocusedAXElement(messagingTimeout: Float) -> AXUIElement? {
+        let systemWide = AXUIElementCreateSystemWide()
+        AXUIElementSetMessagingTimeout(systemWide, messagingTimeout)
+        var focusedObj: CFTypeRef?
+        let err = AXUIElementCopyAttributeValue(systemWide, kAXFocusedUIElementAttribute as CFString, &focusedObj)
+        guard err == .success, let focused = focusedObj else { return nil }
+        guard CFGetTypeID(focused) == AXUIElementGetTypeID() else { return nil }
+        let element = unsafeBitCast(focused, to: AXUIElement.self)
+        AXUIElementSetMessagingTimeout(element, messagingTimeout)
+        return element
+    }
+
+    private static func isAXElementEditable(_ element: AXUIElement) -> Bool {
+        var settable: DarwinBoolean = false
+        let err = AXUIElementIsAttributeSettable(element, kAXSelectedTextAttribute as CFString, &settable)
+        guard err == .success, settable.boolValue else { return false }
+
+        var roleObj: CFTypeRef?
+        if AXUIElementCopyAttributeValue(element, kAXRoleAttribute as CFString, &roleObj) == .success,
+           let role = roleObj as? String {
+            if role == (kAXStaticTextRole as String) || role == "AXWebArea" {
+                return false
+            }
+        }
+        return true
+    }
+
+    private static func performSafeAXRead(frontmostBundleID: String?, messagingTimeout: Float) -> PopAXSelectionSnapshot? {
+        guard let element = copyFocusedAXElement(messagingTimeout: messagingTimeout) else { return nil }
+        var selectedObj: CFTypeRef?
+        guard AXUIElementCopyAttributeValue(element, kAXSelectedTextAttribute as CFString, &selectedObj) == .success,
+              let text = selectedObj as? String else { return nil }
+        // Preserve leading/trailing whitespace as-is; only ignore whitespace-only selections.
+        guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return nil }
+        let editable = isAXElementEditable(element)
+        return PopAXSelectionSnapshot(frontmostBundleID: frontmostBundleID, selectedText: text, isEditable: editable)
+    }
+
+    private func attemptInPlaceReplace(
+        expectedBundleID: String?,
+        expectedText: String,
+        replacement: String,
+        timeoutSeconds: TimeInterval = 0.25
+    ) -> PopInPlaceReplaceStatus {
+        if let injected = axReplaceProvider {
+            return injected(expectedBundleID, expectedText, replacement)
+        }
+
+        let currentBundle = frontmostBundleIDProvider()
+        if let expectedBundleID, !expectedBundleID.isEmpty {
+            guard let currentBundle, currentBundle.caseInsensitiveCompare(expectedBundleID) == .orderedSame else {
+                return .contextChanged
+            }
+        }
+
+        let sem = DispatchSemaphore(value: 0)
+        var outcome: PopInPlaceReplaceStatus = .fallbackCopiedToClipboard
+
+        axQueue.async {
+            guard let element = Self.copyFocusedAXElement(messagingTimeout: Float(timeoutSeconds)) else {
+                outcome = .fallbackCopiedToClipboard
+                sem.signal()
+                return
+            }
+
+            var currentSelectedObj: CFTypeRef?
+            guard AXUIElementCopyAttributeValue(element, kAXSelectedTextAttribute as CFString, &currentSelectedObj) == .success,
+                  let currentSelected = currentSelectedObj as? String else {
+                outcome = .contextChanged
+                sem.signal()
+                return
+            }
+            guard currentSelected == expectedText else {
+                outcome = .contextChanged
+                sem.signal()
+                return
+            }
+            guard Self.isAXElementEditable(element) else {
+                outcome = .fallbackCopiedToClipboard
+                sem.signal()
+                return
+            }
+
+            let setErr = AXUIElementSetAttributeValue(element, kAXSelectedTextAttribute as CFString, replacement as CFTypeRef)
+            outcome = (setErr == .success) ? .replacedInPlace : .fallbackCopiedToClipboard
+            sem.signal()
+        }
+
+        let waitResult = sem.wait(timeout: .now() + timeoutSeconds)
+        guard waitResult == .success else { return .fallbackCopiedToClipboard }
+        return outcome
+    }
+
+    // MARK: - Lifecycle
 
     public func start() {
         reconcileEventTap(enabled: currentSettings().enabled)
@@ -315,8 +415,14 @@ public final class PopActionsBroker: @unchecked Sendable {
     public func stop() {
         reconcileEventTap(enabled: false)
         stopSpeaking()
-        DispatchQueue.main.async { [weak self] in
-            self?.closeFloatingPanelOnMain()
+        if Thread.isMainThread {
+            MainActor.assumeIsolated {
+                self.closeFloatingPanelOnMain()
+            }
+        } else {
+            DispatchQueue.main.async { [weak self] in
+                self?.closeFloatingPanelOnMain()
+            }
         }
     }
 
@@ -335,11 +441,22 @@ public final class PopActionsBroker: @unchecked Sendable {
         switch command {
         case "popactions.status":
             let st = currentSettings()
-            return ["ok": true, "enabled": st.enabled, "actions_count": st.enabledActions.count]
+            let status = runtimeStatus()
+            return [
+                "ok": true,
+                "enabled": st.enabled,
+                "runtime_status": status.rawValue,
+                "accessibility_granted": accessibilityCheckProvider(),
+                "event_tap_active": eventTapActiveProvider(),
+                "actions_count": st.enabledActions.count,
+                "custom_actions_count": st.customActions.count
+            ]
         default:
             return ["ok": false, "error": "unknown_popactions_command", "command": command]
         }
     }
+
+    // MARK: - Global Event Tap & Rapid Double-Click Guard
 
     private func reconcileEventTap(enabled: Bool) {
         lock.lock()
@@ -363,6 +480,26 @@ public final class PopActionsBroker: @unchecked Sendable {
         }
     }
 
+    /// Evaluates whether a mouseUp gesture should be suppressed because the click occurred inside
+    /// an active floating panel or within the post-dismiss cooldown (prevents rapid double-click respawn).
+    public func shouldSuppressPopupTrigger(
+        appKitMousePoint: CGPoint,
+        now: CFAbsoluteTime = CFAbsoluteTimeGetCurrent()
+    ) -> Bool {
+        lock.lock()
+        let panelFrame = activePanelFrame
+        let lastDismiss = lastPanelDismissTimestamp
+        lock.unlock()
+
+        if let panelFrame, panelFrame.insetBy(dx: -4, dy: -4).contains(appKitMousePoint) {
+            return true
+        }
+        if now - lastDismiss < 0.25 {
+            return true
+        }
+        return false
+    }
+
     private func handleMouseEvent(type: CGEventType, event: CGEvent) {
         if type == .leftMouseDown {
             lock.lock()
@@ -382,29 +519,160 @@ public final class PopActionsBroker: @unchecked Sendable {
         guard dragDist >= 12.0 || clicks >= 2 else { return }
         guard !IsSecureEventInputEnabled() else { return }
 
+        let mouseNow = NSEvent.mouseLocation
+        if shouldSuppressPopupTrigger(appKitMousePoint: mouseNow) {
+            return
+        }
+
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.08) { [weak self] in
             guard let self else { return }
-            if let frontID = NSWorkspace.shared.frontmostApplication?.bundleIdentifier, self.isExcludedApp(bundleID: frontID) {
+            let anchorPoint = NSEvent.mouseLocation
+            if self.shouldSuppressPopupTrigger(appKitMousePoint: anchorPoint) {
                 return
             }
-            guard let selected = self.readSelectedTextViaAX() else { return }
+            let frontID = self.frontmostBundleIDProvider()
             let cfg = self.currentSettings()
-            let actions = PopTextTransformEngine.availableActions(for: selected, enabledActions: cfg.enabledActions)
-            guard !actions.isEmpty else { return }
-            self.showFloatingPanelOnMain(selectedText: selected, actions: Array(actions.prefix(6)), autoHideSeconds: cfg.autoHideSeconds)
+            guard let allowedActions = cfg.effectiveActions(for: frontID) else {
+                return
+            }
+
+            self.axQueue.async { [weak self] in
+                guard let self else { return }
+                guard let snapshot = self.readSelectionSnapshotViaAX(timeoutSeconds: 0.20) else { return }
+                let items = PopTextTransformEngine.availableBarItems(
+                    for: snapshot.selectedText,
+                    enabledActions: allowedActions,
+                    customActions: cfg.customActions
+                )
+                guard !items.isEmpty else { return }
+                DispatchQueue.main.async { [weak self] in
+                    self?.showFloatingPanelOnMain(
+                        snapshot: snapshot,
+                        items: items,
+                        anchor: anchorPoint,
+                        autoHideSeconds: cfg.autoHideSeconds
+                    )
+                }
+            }
         }
     }
 
+    // MARK: - Floating Popup Panel (Screen-Clamped, Overflow Menu, Auto-Dismiss)
+
     @MainActor
-    private func showFloatingPanelOnMain(selectedText: String, actions: [PopActionKind], autoHideSeconds: Double) {
-        closeFloatingPanelOnMain()
-        let mouse = NSEvent.mouseLocation
-        let width = CGFloat(actions.count) * 76 + 16
+    public func buildFloatingBarView(
+        items: [PopBarActionItem],
+        onSelectBuiltIn: @escaping (PopActionKind) -> Void,
+        onSelectCustom: @escaping (PopCustomAction) -> Void
+    ) -> (view: NSView, size: CGSize) {
+        let partition = PopActionLayout.partition(items: items, maxVisibleSlots: 6)
+        let slotCount = partition.primary.count + (partition.hasOverflow ? 1 : 0)
+        let buttonWidth: CGFloat = 84
+        let spacing: CGFloat = 4
+        let horizontalInset: CGFloat = 8
+        let width = max(140, CGFloat(slotCount) * buttonWidth + CGFloat(max(0, slotCount - 1)) * spacing + horizontalInset * 2)
         let height: CGFloat = 38
-        let origin = CGPoint(x: mouse.x - width / 2, y: mouse.y + 16)
+
+        let container = NSView(frame: CGRect(origin: .zero, size: CGSize(width: width, height: height)))
+        container.appearance = NSAppearance(named: .darkAqua)
+        container.wantsLayer = true
+        container.layer?.backgroundColor = NSColor(srgbRed: 0.09, green: 0.13, blue: 0.22, alpha: 0.95).cgColor
+        container.layer?.cornerRadius = 11
+        container.layer?.borderColor = NSColor.white.withAlphaComponent(0.14).cgColor
+        container.layer?.borderWidth = 1
+
+        let stack = NSStackView(frame: container.bounds.insetBy(dx: horizontalInset, dy: 4))
+        stack.orientation = .horizontal
+        stack.spacing = spacing
+        stack.distribution = .fillEqually
+        stack.autoresizingMask = [.width, .height]
+
+        for item in partition.primary {
+            let title: String
+            let handler: () -> Void
+            switch item {
+            case .builtIn(let kind):
+                title = localizedTitle(for: kind)
+                handler = { onSelectBuiltIn(kind) }
+            case .custom(let custom):
+                title = custom.name
+                handler = { onSelectCustom(custom) }
+            }
+            let btn = PopActionCallbackButton(title: title, action: handler)
+            btn.bezelStyle = .recessed
+            btn.font = NSFont.systemFont(ofSize: 11, weight: .semibold)
+            btn.contentTintColor = .white
+            btn.lineBreakMode = .byTruncatingTail
+            stack.addArrangedSubview(btn)
+        }
+
+        if partition.hasOverflow {
+            let moreTitle = localized("popactions.popup.more", fallback: "더보기") + " ▾"
+            let overflowItems = partition.overflow
+            var moreBtnRef: PopActionCallbackButton?
+            let moreBtn = PopActionCallbackButton(title: moreTitle) { [weak self] in
+                guard let self, let anchorButton = moreBtnRef else { return }
+                let menu = NSMenu()
+                for overflowItem in overflowItems {
+                    switch overflowItem {
+                    case .builtIn(let kind):
+                        let mi = PopActionCallbackMenuItem(title: self.localizedTitle(for: kind)) {
+                            onSelectBuiltIn(kind)
+                        }
+                        menu.addItem(mi)
+                    case .custom(let custom):
+                        let mi = PopActionCallbackMenuItem(title: custom.name) {
+                            onSelectCustom(custom)
+                        }
+                        menu.addItem(mi)
+                    }
+                }
+                menu.popUp(positioning: nil, at: NSPoint(x: 0, y: anchorButton.bounds.height + 4), in: anchorButton)
+            }
+            moreBtn.bezelStyle = .recessed
+            moreBtn.font = NSFont.systemFont(ofSize: 11, weight: .semibold)
+            moreBtn.contentTintColor = .white
+            moreBtn.lineBreakMode = .byTruncatingTail
+            moreBtnRef = moreBtn
+            stack.addArrangedSubview(moreBtn)
+        }
+
+        container.addSubview(stack)
+        return (container, CGSize(width: width, height: height))
+    }
+
+    @MainActor
+    private func showFloatingPanelOnMain(
+        snapshot: PopAXSelectionSnapshot,
+        items: [PopBarActionItem],
+        anchor: CGPoint,
+        autoHideSeconds: Double
+    ) {
+        closeFloatingPanelOnMain(recordDismissTimestamp: false)
+
+        let built = buildFloatingBarView(
+            items: items,
+            onSelectBuiltIn: { [weak self] kind in
+                guard let self else { return }
+                self.closeFloatingPanelOnMain(recordDismissTimestamp: true)
+                _ = self.executeAction(kind, on: snapshot.selectedText, performSideEffects: true, selectionContext: snapshot)
+            },
+            onSelectCustom: { [weak self] custom in
+                guard let self else { return }
+                self.closeFloatingPanelOnMain(recordDismissTimestamp: true)
+                _ = self.executeCustomAction(custom, on: snapshot.selectedText, performSideEffects: true)
+            }
+        )
+
+        let screenFrames = NSScreen.screens.map(\.visibleFrame)
+        let clampedRect = PopPopupGeometry.clampedFrame(
+            anchor: anchor,
+            panelSize: built.size,
+            screenVisibleFrames: screenFrames
+        )
 
         let panel = NSPanel(
-            contentRect: CGRect(origin: origin, size: CGSize(width: width, height: height)),
+            contentRect: clampedRect,
             styleMask: [.borderless, .nonactivatingPanel],
             backing: .buffered,
             defer: false
@@ -414,59 +682,123 @@ public final class PopActionsBroker: @unchecked Sendable {
         panel.backgroundColor = .clear
         panel.hasShadow = true
         panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .ignoresCycle, .transient]
-
-        let container = NSView(frame: CGRect(origin: .zero, size: CGSize(width: width, height: height)))
-        container.wantsLayer = true
-        container.layer?.backgroundColor = NSColor(srgbRed: 0.09, green: 0.13, blue: 0.22, alpha: 0.94).cgColor
-        container.layer?.cornerRadius = 11
-
-        let stack = NSStackView(frame: container.bounds.insetBy(dx: 8, dy: 4))
-        stack.orientation = .horizontal
-        stack.spacing = 4
-        stack.distribution = .fillEqually
-
-        for act in actions {
-            let btn = PopActionCallbackButton(title: act.titleKo) { [weak self] in
-                _ = self?.executeAction(act, on: selectedText, performSideEffects: true)
-                self?.closeFloatingPanelOnMain()
-            }
-            btn.bezelStyle = .recessed
-            btn.font = NSFont.systemFont(ofSize: 11, weight: .semibold)
-            btn.contentTintColor = .white
-            stack.addArrangedSubview(btn)
-        }
-        container.addSubview(stack)
-        panel.contentView = container
+        panel.contentView = built.view
         panel.orderFrontRegardless()
-        floatingPanel = panel
 
-        autoHideWorkItem?.cancel()
+        floatingPanel = panel
+        lock.lock()
+        activePanelFrame = clampedRect
+        lock.unlock()
+
+        installDismissMonitorsOnMain(panel: panel)
+
         let work = DispatchWorkItem { [weak self] in
-            self?.closeFloatingPanelOnMain()
+            self?.closeFloatingPanelOnMain(recordDismissTimestamp: false)
         }
         autoHideWorkItem = work
         DispatchQueue.main.asyncAfter(deadline: .now() + max(1.5, autoHideSeconds), execute: work)
     }
 
     @MainActor
-    private func closeFloatingPanelOnMain() {
+    private func installDismissMonitorsOnMain(panel: NSPanel) {
+        removeDismissMonitorsOnMain()
+
+        let dismissMask: NSEvent.EventTypeMask = [.leftMouseDown, .rightMouseDown, .keyDown, .scrollWheel]
+        globalDismissMonitor = NSEvent.addGlobalMonitorForEvents(matching: dismissMask) { [weak self] event in
+            DispatchQueue.main.async {
+                guard let self, let currentPanel = self.floatingPanel else { return }
+                if event.type == .leftMouseDown || event.type == .rightMouseDown {
+                    if currentPanel.frame.contains(NSEvent.mouseLocation) {
+                        return
+                    }
+                }
+                self.closeFloatingPanelOnMain(recordDismissTimestamp: true)
+            }
+        }
+
+        localDismissMonitor = NSEvent.addLocalMonitorForEvents(matching: dismissMask) { [weak self] event in
+            guard let self, let currentPanel = self.floatingPanel else { return event }
+            if event.type == .leftMouseDown || event.type == .rightMouseDown {
+                if currentPanel.frame.contains(NSEvent.mouseLocation) {
+                    return event
+                }
+            }
+            self.closeFloatingPanelOnMain(recordDismissTimestamp: true)
+            return event
+        }
+
+        appSwitchObserver = NSWorkspace.shared.notificationCenter.addObserver(
+            forName: NSWorkspace.didActivateApplicationNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            MainActor.assumeIsolated {
+                self?.closeFloatingPanelOnMain(recordDismissTimestamp: true)
+            }
+        }
+    }
+
+    @MainActor
+    private func removeDismissMonitorsOnMain() {
+        if let monitor = globalDismissMonitor {
+            NSEvent.removeMonitor(monitor)
+            globalDismissMonitor = nil
+        }
+        if let monitor = localDismissMonitor {
+            NSEvent.removeMonitor(monitor)
+            localDismissMonitor = nil
+        }
+        if let observer = appSwitchObserver {
+            NSWorkspace.shared.notificationCenter.removeObserver(observer)
+            appSwitchObserver = nil
+        }
+    }
+
+    @MainActor
+    private func closeFloatingPanelOnMain(recordDismissTimestamp: Bool = true) {
         autoHideWorkItem?.cancel()
+        autoHideWorkItem = nil
+        removeDismissMonitorsOnMain()
+        let wasVisible = floatingPanel != nil
         floatingPanel?.orderOut(nil)
-        floatingPanel?.contentView = nil
-        floatingPanel?.close()
         floatingPanel = nil
+        lock.lock()
+        activePanelFrame = nil
+        if recordDismissTimestamp && wasVisible {
+            lastPanelDismissTimestamp = CFAbsoluteTimeGetCurrent()
+        }
+        lock.unlock()
     }
 }
 
 private final class PopActionCallbackButton: NSButton {
     private let handler: () -> Void
-    init(title: String, handler: @escaping () -> Void) {
-        self.handler = handler
+
+    init(title: String, action: @escaping () -> Void) {
+        self.handler = action
         super.init(frame: .zero)
         self.title = title
         self.target = self
-        self.action = #selector(runHandler)
+        self.action = #selector(didTap)
     }
-    required init?(coder: NSCoder) { nil }
-    @objc private func runHandler() { handler() }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError() }
+
+    @objc private func didTap() { handler() }
+}
+
+private final class PopActionCallbackMenuItem: NSMenuItem {
+    private let handler: () -> Void
+
+    init(title: String, action: @escaping () -> Void) {
+        self.handler = action
+        super.init(title: title, action: #selector(didSelect), keyEquivalent: "")
+        self.target = self
+    }
+
+    @available(*, unavailable)
+    required init(coder: NSCoder) { fatalError() }
+
+    @objc private func didSelect() { handler() }
 }

@@ -1302,6 +1302,28 @@ public final class PDFStudioBroker: @unchecked Sendable {
         }
     }
 
+    public func isRestrictionOnlyEncryptedDocument(url: URL) -> Bool {
+        guard let doc = PDFDocument(url: url) else { return false }
+        return doc.isEncrypted && !doc.isLocked
+    }
+
+    public func willStripEncryptionOrRestrictions(
+        urls: [URL],
+        operation: PDFUnencryptedOutputOperation,
+        password: String? = nil
+    ) -> Bool {
+        let hasPassword = !(password?.isEmpty ?? true)
+        switch operation {
+        case .merge, .exportPNG:
+            return hasPassword || containsEncryptedDocument(urls: urls)
+        case .compressPreserveText:
+            return false
+        case .extractPages, .watermark, .organizePages, .compressRasterize:
+            if hasPassword { return false }
+            return urls.contains { isRestrictionOnlyEncryptedDocument(url: $0) }
+        }
+    }
+
     // MARK: - Private Helpers
 
     private func preservedEncryptionOptions(for src: PDFDocument, password: String?) -> [PDFDocumentWriteOption: Any] {

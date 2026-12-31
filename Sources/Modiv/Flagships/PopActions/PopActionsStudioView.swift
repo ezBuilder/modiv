@@ -3,7 +3,7 @@ import ModivBrokers
 import ModivCore
 import SwiftUI
 
-// MARK: - PopActionsFlagshipModule (#24 PopClip + Easydict Replacement)
+// MARK: - PopActionsFlagshipModule (#24 PopClip Replacement)
 
 @MainActor
 public struct PopActionsFlagshipModule: FlagshipStudioModule {
@@ -20,8 +20,15 @@ public struct PopActionsFlagshipModule: FlagshipStudioModule {
     }
 
     public func liveMenuBarSummary() -> String {
-        let on = PopActionsBroker.shared.currentSettings().enabled
-        return on ? "팝업 액션 ON" : "팝업 액션"
+        let lang = AppLanguage.system.resolved()
+        switch PopActionsBroker.shared.runtimeStatus() {
+        case .active:
+            return L10n.t("popactions.menubar.on", lang: lang)
+        case .missingAccessibility, .tapFailed:
+            return L10n.t("popactions.menubar.attention", lang: lang)
+        case .disabled:
+            return L10n.t("popactions.menubar.off", lang: lang)
+        }
     }
 
     public func estimatedMemoryBytes() -> UInt64 {
@@ -31,6 +38,9 @@ public struct PopActionsFlagshipModule: FlagshipStudioModule {
     public func activate(host: PluginHost) {
         let vault = host.vault
         let pid = Self.pluginID
+        PopActionsBroker.shared.localizeString = { key in
+            L10n.t(key, lang: AppLanguage.system.resolved())
+        }
         PopActionsBroker.shared.onPersistSettings = { json in
             try? vault.setKV(pluginID: pid, key: "popactions_settings_json", value: json)
         }
@@ -52,174 +62,511 @@ struct PopActionsStudioView: View {
     let availableWidth: CGFloat
 
     @State private var settings: PopActionsSettings = PopActionsBroker.shared.currentSettings()
+    @State private var runtimeStatus: PopActionsRuntimeStatus = PopActionsBroker.shared.runtimeStatus()
     @State private var sampleText: String = "https://modiv.ezbuilder.app/store?utm_source=demo&fbclid=abc123"
     @State private var lastResult: PopActionExecutionResult?
-    @State private var newExcludedBundleID: String = ""
+    @State private var newBundleID: String = ""
+    @State private var runningApps: [PopRunningAppInfo] = []
 
-    private var isKo: Bool { appState.lang == .ko }
+    @State private var newCustomName: String = ""
+    @State private var newCustomTemplate: String = ""
+    @State private var customValidationError: String = ""
+
+    private var lang: ResolvedLanguage { appState.lang }
 
     var body: some View {
-        let available = PopTextTransformEngine.availableActions(for: sampleText, enabledActions: settings.enabledActions)
+        let barItems = PopTextTransformEngine.availableBarItems(
+            for: sampleText,
+            enabledActions: settings.enabledActions,
+            customActions: settings.customActions
+        )
+
         ScrollView(.vertical, showsIndicators: false) {
             VStack(alignment: .leading, spacing: 14) {
-                HStack(spacing: 12) {
-                    FlagshipKPITile(
-                        icon: "cursorarrow.click.2",
-                        tint: M.accent,
-                        title: isKo ? "활성 팝업 액션" : "Active Actions",
-                        value: "\(settings.enabledActions.count)종",
-                        subtitle: settings.enabled ? (isKo ? "드래그 선택 시 자동 팝업" : "Live on drag-select") : (isKo ? "대기 중" : "Standby")
-                    )
-                    FlagshipKPITile(
-                        icon: "lock.shield.fill",
-                        tint: M.ok,
-                        title: isKo ? "보안 · 제외 앱" : "Protected Apps",
-                        value: "\(settings.excludedBundleIDs.count)개",
-                        subtitle: isKo ? "비밀번호 입력 자동 차단" : "Secure input blocked"
-                    )
-                }
+                kpiRow
+                runtimeAlertBanner
+                toggleSection
+                sandboxSection(barItems: barItems)
+                actionOrderSection
+                customActionsSection
+                perAppAndExcludedSection
+            }
+            .padding(.bottom, 16)
+        }
+        .onAppear {
+            syncLocalizer()
+            refreshState()
+        }
+        .onChange(of: appState.lang) { _, _ in
+            syncLocalizer()
+        }
+    }
 
-                FlagshipToggleRow(
-                    icon: "sparkles.rectangle.stack",
-                    title: isKo ? "텍스트 드래그 선택 시 팝업 액션 바 표시 (PopClip 대체)" : "Show Floating Action Bar on Text Selection",
-                    subtitle: isKo ? "손쉬운 사용 AXUIElement 기반 · 비밀번호 앱 자동 제외" : "Accessibility AX-powered · Auto-excluded in password apps",
-                    isOn: Binding(
-                        get: { settings.enabled },
-                        set: { v in update { $0.enabled = v } }
-                    )
+    // MARK: - KPI & Runtime Status
+
+    private var kpiRow: some View {
+        HStack(spacing: 12) {
+            FlagshipKPITile(
+                icon: "cursorarrow.click.2",
+                tint: M.accent,
+                title: L10n.t("popactions.kpi.active_title", lang: lang),
+                value: L10n.tf("popactions.kpi.actions_count_fmt", lang: lang, settings.enabledActions.count + settings.customActions.filter(\.enabled).count),
+                subtitle: runtimeStatusLabel(runtimeStatus)
+            )
+            FlagshipKPITile(
+                icon: "lock.shield.fill",
+                tint: M.ok,
+                title: L10n.t("popactions.kpi.protected_title", lang: lang),
+                value: L10n.tf("popactions.kpi.apps_count_fmt", lang: lang, settings.excludedBundleIDs.count),
+                subtitle: L10n.t("popactions.kpi.secure_blocked", lang: lang)
+            )
+        }
+    }
+
+    @ViewBuilder
+    private var runtimeAlertBanner: some View {
+        if runtimeStatus == .missingAccessibility || runtimeStatus == .tapFailed {
+            HStack(spacing: 10) {
+                Glyph("exclamationmark.triangle.fill", 15)
+                    .foregroundStyle(M.warn)
+                Text(
+                    runtimeStatus == .missingAccessibility
+                        ? L10n.t("popactions.status.banner_missing_ax", lang: lang)
+                        : L10n.t("popactions.status.banner_tap_failed", lang: lang)
                 )
-
-                // 실시간 선택 텍스트 액션 테스트 샌드박스
-                FlagshipSectionCard(
-                    title: isKo ? "실시간 선택 텍스트 액션 테스트 샌드박스" : "Live Selection Action Sandbox",
-                    icon: "text.badge.checkmark",
-                    tint: M.accent
-                ) {
-                    VStack(alignment: .leading, spacing: 10) {
-                        HStack(spacing: 6) {
-                            samplePresetChip(isKo ? "URL 세탁 샘플" : "URL Sample", "https://modiv.ezbuilder.app/store?utm_source=demo&fbclid=abc123")
-                            samplePresetChip(isKo ? "즉시 계산 샘플" : "Math Sample", "199 USD to KRW")
-                            samplePresetChip(isKo ? "영문 텍스트 샘플" : "Text Sample", "modiv zero residue native macos studio")
-                            Spacer()
-                        }
-
-                        TextField(isKo ? "테스트할 텍스트를 입력하거나 붙여넣으세요..." : "Type or paste sample text...", text: $sampleText)
-                            .textFieldStyle(.roundedBorder)
-
-                        ScrollView(.horizontal, showsIndicators: false) {
-                            HStack(spacing: 6) {
-                                ForEach(available) { act in
-                                    Button {
-                                        lastResult = PopActionsBroker.shared.executeAction(act, on: sampleText, performSideEffects: true)
-                                        if let res = lastResult {
-                                            appState.showToast(res.summary)
-                                        }
-                                    } label: {
-                                        HStack(spacing: 5) {
-                                            Glyph(act.iconSymbol, 11)
-                                            Text(isKo ? act.titleKo : act.titleEn)
-                                                .font(M.Fonts.label)
-                                                .fontWeight(.semibold)
-                                        }
-                                        .foregroundStyle(.white)
-                                        .padding(.horizontal, 11)
-                                        .frame(height: 30)
-                                        .background(M.primaryFill, in: M.shape(9))
-                                    }
-                                    .buttonStyle(.plain)
-                                }
-                            }
-                        }
-
-                        if let res = lastResult {
-                            VStack(alignment: .leading, spacing: 4) {
-                                HStack {
-                                    StatusPill(label: res.summary, tone: .ok)
-                                    if res.copiedToClipboard {
-                                        StatusPill(label: isKo ? "클립보드 복사됨" : "Copied", tone: .accent)
-                                    }
-                                }
-                                Text(res.outputText)
-                                    .font(M.Fonts.mono(11.5))
-                                    .foregroundStyle(M.ink)
-                                    .textSelection(.enabled)
-                            }
-                            .padding(10)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                            .background(M.over, in: M.shape(10))
-                        }
+                .font(M.Fonts.caption)
+                .foregroundStyle(M.ink)
+                .fixedSize(horizontal: false, vertical: true)
+                Spacer(minLength: 8)
+                Action("gearshape", L10n.t("popactions.status.open_ax_settings", lang: lang), kind: .soft) {
+                    if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility") {
+                        NSWorkspace.shared.open(url)
                     }
                 }
+            }
+            .padding(12)
+            .background(M.over, in: M.shape(12))
+        }
+    }
 
-                // 10종 액션 활성화 그리드
-                FlagshipSectionCard(
-                    title: isKo ? "팝업 바 액션 구성 (10종)" : "Action Bar Configuration",
-                    icon: "square.grid.2x2",
-                    tint: FlagshipPalette.indigo
-                ) {
-                    LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible())], spacing: 8) {
-                        ForEach(PopActionKind.allCases) { act in
-                            let active = settings.enabledActions.contains(act)
+    // MARK: - Main Toggles
+
+    private var toggleSection: some View {
+        VStack(spacing: 10) {
+            FlagshipToggleRow(
+                icon: "sparkles.rectangle.stack",
+                title: L10n.t("popactions.toggle.enable_title", lang: lang),
+                subtitle: L10n.t("popactions.toggle.enable_subtitle", lang: lang),
+                isOn: Binding(
+                    get: { settings.enabled },
+                    set: { v in update { $0.enabled = v } }
+                )
+            )
+            FlagshipToggleRow(
+                icon: "text.cursor",
+                title: L10n.t("popactions.toggle.inplace_title", lang: lang),
+                subtitle: L10n.t("popactions.toggle.inplace_subtitle", lang: lang),
+                isOn: Binding(
+                    get: { settings.replaceInPlaceWhenEditable },
+                    set: { v in update { $0.replaceInPlaceWhenEditable = v } }
+                )
+            )
+        }
+    }
+
+    // MARK: - Sandbox
+
+    private func sandboxSection(barItems: [PopBarActionItem]) -> some View {
+        FlagshipSectionCard(
+            title: L10n.t("popactions.sandbox.title", lang: lang),
+            icon: "text.badge.checkmark",
+            tint: M.accent
+        ) {
+            VStack(alignment: .leading, spacing: 10) {
+                HStack(spacing: 6) {
+                    samplePresetChip(L10n.t("popactions.sandbox.preset_url", lang: lang), "https://modiv.ezbuilder.app/store?utm_source=demo&fbclid=abc123")
+                    samplePresetChip(L10n.t("popactions.sandbox.preset_math", lang: lang), "199 USD to KRW")
+                    samplePresetChip(L10n.t("popactions.sandbox.preset_text", lang: lang), "modiv zero residue native macos studio")
+                    Spacer()
+                }
+
+                TextField(L10n.t("popactions.sandbox.placeholder", lang: lang), text: $sampleText)
+                    .textFieldStyle(.roundedBorder)
+
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 6) {
+                        ForEach(barItems) { item in
                             Button {
-                                update { st in
-                                    if st.enabledActions.contains(act) {
-                                        st.enabledActions.removeAll { $0 == act }
-                                    } else {
-                                        st.enabledActions.append(act)
-                                    }
+                                switch item {
+                                case .builtIn(let act):
+                                    lastResult = PopActionsBroker.shared.executeAction(act, on: sampleText, performSideEffects: true)
+                                case .custom(let custom):
+                                    lastResult = PopActionsBroker.shared.executeCustomAction(custom, on: sampleText, performSideEffects: true)
+                                }
+                                if let res = lastResult {
+                                    appState.showToast(res.summary)
                                 }
                             } label: {
-                                HStack(spacing: 8) {
-                                    Glyph(act.iconSymbol, 12).foregroundStyle(active ? .white : M.accent)
-                                    Text(isKo ? act.titleKo : act.titleEn).font(M.Fonts.label).fontWeight(.semibold)
-                                    Spacer()
-                                    Glyph(active ? "checkmark.circle.fill" : "circle", 12)
+                                HStack(spacing: 5) {
+                                    Glyph(item.iconSymbol, 11)
+                                    Text(itemTitle(item))
+                                        .font(M.Fonts.label)
+                                        .fontWeight(.semibold)
+                                        .lineLimit(1)
                                 }
-                                .foregroundStyle(active ? .white : M.ink)
+                                .foregroundStyle(.white)
                                 .padding(.horizontal, 11)
-                                .frame(height: 34)
-                                .background(active ? M.primaryFill : M.over, in: M.shape(10))
+                                .frame(height: 30)
+                                .background(M.primaryFill, in: M.shape(9))
                             }
                             .buttonStyle(.plain)
                         }
                     }
                 }
 
-                // 제외 앱 관리
-                FlagshipSectionCard(
-                    title: isKo ? "팝업 제외 앱 (Bundle ID)" : "Excluded Applications",
-                    icon: "nosign",
-                    tint: FlagshipPalette.amber
-                ) {
-                    VStack(alignment: .leading, spacing: 8) {
-                        HStack(spacing: 8) {
-                            TextField("com.example.app", text: $newExcludedBundleID)
-                                .textFieldStyle(.roundedBorder)
-                            Action("plus", isKo ? "제외 추가" : "Exclude", kind: .soft) {
-                                let b = newExcludedBundleID.trimmingCharacters(in: .whitespacesAndNewlines)
-                                guard !b.isEmpty else { return }
-                                update { if !$0.excludedBundleIDs.contains(b) { $0.excludedBundleIDs.append(b) } }
-                                newExcludedBundleID = ""
+                if let res = lastResult {
+                    VStack(alignment: .leading, spacing: 4) {
+                        HStack(spacing: 6) {
+                            StatusPill(label: res.summary, tone: .ok)
+                            if res.replacedInPlace {
+                                StatusPill(label: L10n.t("popactions.sandbox.replaced_pill", lang: lang), tone: .accent)
+                            } else if res.copiedToClipboard {
+                                StatusPill(label: L10n.t("popactions.sandbox.copied_pill", lang: lang), tone: .accent)
                             }
                         }
-                        ForEach(settings.excludedBundleIDs, id: \.self) { bid in
-                            HStack {
-                                Text(bid).font(M.Fonts.mono(11)).foregroundStyle(M.ink)
-                                Spacer()
-                                Tool("trash", isKo ? "제외 목록에서 삭제" : "Remove Excluded App", side: 24) {
-                                    update { $0.excludedBundleIDs.removeAll { $0 == bid } }
-                                }
-                            }
-                            .padding(.horizontal, 10)
-                            .padding(.vertical, 6)
-                            .background(M.over, in: M.shape(8))
+                        if !res.outputText.isEmpty {
+                            Text(res.outputText)
+                                .font(M.Fonts.mono(11.5))
+                                .foregroundStyle(M.ink)
+                                .textSelection(.enabled)
                         }
                     }
+                    .padding(10)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background(M.over, in: M.shape(10))
                 }
             }
-            .padding(.bottom, 16)
         }
-        .onAppear { settings = PopActionsBroker.shared.currentSettings() }
+    }
+
+    // MARK: - Action Ordering & Visibility
+
+    private var actionOrderSection: some View {
+        let disabledActions = PopActionKind.allCases.filter { !settings.enabledActions.contains($0) }
+        return FlagshipSectionCard(
+            title: L10n.t("popactions.config.title", lang: lang),
+            icon: "list.bullet.indent",
+            tint: FlagshipPalette.indigo
+        ) {
+            VStack(alignment: .leading, spacing: 6) {
+                ForEach(Array(settings.enabledActions.enumerated()), id: \.element.id) { index, act in
+                    HStack(spacing: 8) {
+                        Text("\(index + 1)")
+                            .font(M.Fonts.mono(11))
+                            .foregroundStyle(M.sub)
+                            .frame(width: 20, alignment: .trailing)
+                        Glyph(act.iconSymbol, 12).foregroundStyle(M.accent)
+                        Text(L10n.t(act.localizationKey, lang: lang))
+                            .font(M.Fonts.label)
+                            .fontWeight(.semibold)
+                            .foregroundStyle(M.ink)
+                        Spacer()
+                        Tool("chevron.up", L10n.t("popactions.config.move_up", lang: lang), side: 24) {
+                            update { $0.moveAction(act, by: -1) }
+                        }
+                        .disabled(index == 0)
+                        Tool("chevron.down", L10n.t("popactions.config.move_down", lang: lang), side: 24) {
+                            update { $0.moveAction(act, by: 1) }
+                        }
+                        .disabled(index == settings.enabledActions.count - 1)
+                        Tool("checkmark.circle.fill", L10n.t(act.localizationKey, lang: lang), side: 24) {
+                            update { $0.enabledActions.removeAll { $0 == act } }
+                        }
+                    }
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 6)
+                    .background(M.over, in: M.shape(8))
+                }
+
+                if !disabledActions.isEmpty {
+                    LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible())], spacing: 6) {
+                        ForEach(disabledActions) { act in
+                            Button {
+                                update { st in
+                                    if !st.enabledActions.contains(act) {
+                                        st.enabledActions.append(act)
+                                    }
+                                }
+                            } label: {
+                                HStack(spacing: 8) {
+                                    Glyph(act.iconSymbol, 12).foregroundStyle(M.sub)
+                                    Text(L10n.t(act.localizationKey, lang: lang))
+                                        .font(M.Fonts.label)
+                                        .foregroundStyle(M.sub)
+                                    Spacer()
+                                    Glyph("plus.circle", 12).foregroundStyle(M.accent)
+                                }
+                                .padding(.horizontal, 10)
+                                .frame(height: 32)
+                                .background(M.over, in: M.shape(8))
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    }
+                    .padding(.top, 4)
+                }
+            }
+        }
+    }
+
+    // MARK: - Custom URL Actions
+
+    private var customActionsSection: some View {
+        FlagshipSectionCard(
+            title: L10n.t("popactions.custom.title", lang: lang),
+            icon: "link.badge.plus",
+            tint: M.accent
+        ) {
+            VStack(alignment: .leading, spacing: 8) {
+                HStack(spacing: 6) {
+                    Glyph("info.circle", 12).foregroundStyle(M.sub)
+                    Text(L10n.t("popactions.custom.privacy_notice", lang: lang))
+                        .font(M.Fonts.caption)
+                        .foregroundStyle(M.sub)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+
+                HStack(spacing: 8) {
+                    TextField(L10n.t("popactions.custom.name_placeholder", lang: lang), text: $newCustomName)
+                        .textFieldStyle(.roundedBorder)
+                        .frame(maxWidth: 180)
+                    TextField(L10n.t("popactions.custom.url_placeholder", lang: lang), text: $newCustomTemplate)
+                        .textFieldStyle(.roundedBorder)
+                    Action("plus", L10n.t("popactions.custom.add", lang: lang), kind: .soft) {
+                        addCustomAction()
+                    }
+                }
+
+                if !customValidationError.isEmpty {
+                    Text(customValidationError)
+                        .font(M.Fonts.caption)
+                        .foregroundStyle(M.danger)
+                }
+
+                ForEach(settings.customActions) { custom in
+                    HStack(spacing: 8) {
+                        Glyph(custom.iconSymbol, 12).foregroundStyle(M.accent)
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(custom.name)
+                                .font(M.Fonts.label)
+                                .fontWeight(.semibold)
+                                .foregroundStyle(M.ink)
+                            Text(custom.urlTemplate)
+                                .font(M.Fonts.mono(10.5))
+                                .foregroundStyle(M.sub)
+                                .lineLimit(1)
+                        }
+                        Spacer()
+                        Tool("trash", L10n.t("popactions.custom.remove", lang: lang), side: 24) {
+                            update { $0.customActions.removeAll { $0.id == custom.id } }
+                        }
+                    }
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 6)
+                    .background(M.over, in: M.shape(8))
+                }
+            }
+        }
+    }
+
+    // MARK: - Per-App Rules & Excluded Apps
+
+    private var perAppAndExcludedSection: some View {
+        FlagshipSectionCard(
+            title: L10n.t("popactions.apps.title", lang: lang),
+            icon: "nosign",
+            tint: FlagshipPalette.amber
+        ) {
+            VStack(alignment: .leading, spacing: 8) {
+                HStack(spacing: 8) {
+                    TextField(L10n.t("popactions.apps.bundle_placeholder", lang: lang), text: $newBundleID)
+                        .textFieldStyle(.roundedBorder)
+
+                    Menu {
+                        ForEach(runningApps) { app in
+                            Button("\(app.name) (\(app.bundleID))") {
+                                newBundleID = app.bundleID
+                            }
+                        }
+                    } label: {
+                        HStack(spacing: 4) {
+                            Glyph("macwindow", 11)
+                            Text(L10n.t("popactions.apps.running_picker", lang: lang))
+                                .font(M.Fonts.caption)
+                                .fontWeight(.semibold)
+                        }
+                        .padding(.horizontal, 8)
+                        .frame(height: 28)
+                        .background(M.over, in: M.shape(8))
+                    }
+                    .menuStyle(.borderlessButton)
+                    .fixedSize()
+
+                    Action("nosign", L10n.t("popactions.apps.exclude_add", lang: lang), kind: .soft) {
+                        let b = newBundleID.trimmingCharacters(in: .whitespacesAndNewlines)
+                        guard !b.isEmpty else { return }
+                        update { st in
+                            if !st.excludedBundleIDs.contains(where: { $0.caseInsensitiveCompare(b) == .orderedSame }) {
+                                st.excludedBundleIDs.append(b)
+                            }
+                        }
+                        newBundleID = ""
+                    }
+
+                    Action("slider.horizontal.3", L10n.t("popactions.apps.override_add", lang: lang), kind: .soft) {
+                        let b = newBundleID.trimmingCharacters(in: .whitespacesAndNewlines)
+                        guard !b.isEmpty else { return }
+                        let display = runningApps.first(where: { $0.bundleID.caseInsensitiveCompare(b) == .orderedSame })?.name
+                        update { st in
+                            if !st.appOverrides.contains(where: { $0.bundleID.caseInsensitiveCompare(b) == .orderedSame }) {
+                                st.appOverrides.append(PopAppOverride(bundleID: b, displayName: display, disabled: false, customActions: st.enabledActions))
+                            }
+                        }
+                        newBundleID = ""
+                    }
+                }
+
+                ForEach(settings.excludedBundleIDs, id: \.self) { bid in
+                    HStack {
+                        Text(bid).font(M.Fonts.mono(11)).foregroundStyle(M.ink)
+                        Spacer()
+                        Tool("trash", L10n.t("popactions.apps.remove_excluded", lang: lang), side: 24) {
+                            update { $0.excludedBundleIDs.removeAll { $0 == bid } }
+                        }
+                    }
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 6)
+                    .background(M.over, in: M.shape(8))
+                }
+
+                ForEach(settings.appOverrides) { rule in
+                    VStack(alignment: .leading, spacing: 6) {
+                        HStack {
+                            VStack(alignment: .leading, spacing: 1) {
+                                Text(rule.displayName ?? rule.bundleID)
+                                    .font(M.Fonts.label)
+                                    .fontWeight(.semibold)
+                                    .foregroundStyle(M.ink)
+                                Text(rule.bundleID)
+                                    .font(M.Fonts.mono(10.5))
+                                    .foregroundStyle(M.sub)
+                            }
+                            Spacer()
+                            Toggle(
+                                L10n.t("popactions.apps.override_disabled", lang: lang),
+                                isOn: Binding(
+                                    get: { rule.disabled },
+                                    set: { val in
+                                        update { st in
+                                            if let idx = st.appOverrides.firstIndex(where: { $0.id == rule.id }) {
+                                                st.appOverrides[idx].disabled = val
+                                            }
+                                        }
+                                    }
+                                )
+                            )
+                            .toggleStyle(.switch)
+                            .controlSize(.small)
+
+                            Tool("trash", L10n.t("popactions.apps.override_remove", lang: lang), side: 24) {
+                                update { $0.appOverrides.removeAll { $0.id == rule.id } }
+                            }
+                        }
+
+                        if !rule.disabled {
+                            let selectedForApp = rule.customActions ?? settings.enabledActions
+                            ScrollView(.horizontal, showsIndicators: false) {
+                                HStack(spacing: 5) {
+                                    ForEach(PopActionKind.allCases) { act in
+                                        let on = selectedForApp.contains(act)
+                                        Button {
+                                            update { st in
+                                                guard let idx = st.appOverrides.firstIndex(where: { $0.id == rule.id }) else { return }
+                                                var list = st.appOverrides[idx].customActions ?? st.enabledActions
+                                                if list.contains(act) {
+                                                    list.removeAll { $0 == act }
+                                                } else {
+                                                    list.append(act)
+                                                }
+                                                st.appOverrides[idx].customActions = list
+                                            }
+                                        } label: {
+                                            Text(L10n.t(act.localizationKey, lang: lang))
+                                                .font(M.Fonts.caption)
+                                                .fontWeight(.semibold)
+                                                .foregroundStyle(on ? Color.white : M.sub)
+                                                .padding(.horizontal, 8)
+                                                .frame(height: 24)
+                                                .background(on ? M.primaryFill : M.card, in: Capsule())
+                                        }
+                                        .buttonStyle(.plain)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    .padding(10)
+                    .background(M.over, in: M.shape(10))
+                }
+            }
+        }
+    }
+
+    // MARK: - Helpers
+
+    private func addCustomAction() {
+        let name = newCustomName.trimmingCharacters(in: .whitespacesAndNewlines)
+        let template = newCustomTemplate.trimmingCharacters(in: .whitespacesAndNewlines)
+        switch PopCustomActionValidator.validate(name: name, urlTemplate: template) {
+        case .success:
+            customValidationError = ""
+            update { st in
+                st.customActions.append(PopCustomAction(name: name, urlTemplate: template))
+            }
+            newCustomName = ""
+            newCustomTemplate = ""
+        case .failure(let err):
+            switch err {
+            case .emptyName:
+                customValidationError = L10n.t("popactions.custom.err_empty_name", lang: lang)
+            case .emptyTemplate:
+                customValidationError = L10n.t("popactions.custom.err_empty_template", lang: lang)
+            case .missingPlaceholder:
+                customValidationError = L10n.t("popactions.custom.err_missing_placeholder", lang: lang)
+            case .unsupportedScheme:
+                customValidationError = L10n.t("popactions.custom.err_unsupported_scheme", lang: lang)
+            case .invalidURL:
+                customValidationError = L10n.t("popactions.custom.err_invalid_url", lang: lang)
+            }
+        }
+    }
+
+    private func itemTitle(_ item: PopBarActionItem) -> String {
+        switch item {
+        case .builtIn(let kind):
+            return L10n.t(kind.localizationKey, lang: lang)
+        case .custom(let custom):
+            return custom.name
+        }
+    }
+
+    private func runtimeStatusLabel(_ status: PopActionsRuntimeStatus) -> String {
+        switch status {
+        case .active: return L10n.t("popactions.status.active", lang: lang)
+        case .disabled: return L10n.t("popactions.status.disabled", lang: lang)
+        case .missingAccessibility: return L10n.t("popactions.status.missing_accessibility", lang: lang)
+        case .tapFailed: return L10n.t("popactions.status.tap_failed", lang: lang)
+        }
     }
 
     private func samplePresetChip(_ title: String, _ text: String) -> some View {
@@ -238,9 +585,22 @@ struct PopActionsStudioView: View {
         .buttonStyle(.plain)
     }
 
+    private func syncLocalizer() {
+        let currentLang = appState.lang
+        PopActionsBroker.shared.localizeString = { key in
+            L10n.t(key, lang: currentLang)
+        }
+    }
+
+    private func refreshState() {
+        settings = PopActionsBroker.shared.currentSettings()
+        runtimeStatus = PopActionsBroker.shared.runtimeStatus()
+        runningApps = PopActionsBroker.shared.runningApplications()
+    }
+
     private func update(_ mutate: (inout PopActionsSettings) -> Void) {
         PopActionsBroker.shared.updateSettings(mutate)
-        settings = PopActionsBroker.shared.currentSettings()
+        refreshState()
     }
 }
 
@@ -248,27 +608,55 @@ struct PopActionsPopoverCompactView: View {
     @ObservedObject var host: PluginHost
     @ObservedObject var appState: ModivAppState
     @State private var settings = PopActionsBroker.shared.currentSettings()
+    @State private var runtimeStatus = PopActionsBroker.shared.runtimeStatus()
 
-    private var isKo: Bool { appState.lang == .ko }
+    private var lang: ResolvedLanguage { appState.lang }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             HStack {
                 Glyph("cursorarrow.click.2", 15).foregroundStyle(M.accent)
-                Text(isKo ? "선택 텍스트 팝업 액션" : "Pop Actions").font(M.Fonts.title).foregroundStyle(M.ink)
+                Text(L10n.t("popactions.compact.title", lang: lang))
+                    .font(M.Fonts.title)
+                    .foregroundStyle(M.ink)
                 Spacer()
+                StatusPill(label: statusLabel, tone: statusTone)
             }
             FlagshipToggleRow(
                 icon: "sparkles.rectangle.stack",
-                title: isKo ? "드래그 팝업 바" : "Selection Bar",
-                subtitle: "\(settings.enabledActions.count)종 활성",
+                title: L10n.t("popactions.compact.toggle_title", lang: lang),
+                subtitle: L10n.tf("popactions.compact.active_count_fmt", lang: lang, settings.enabledActions.count),
                 isOn: Binding(
                     get: { settings.enabled },
-                    set: { v in PopActionsBroker.shared.updateSettings { $0.enabled = v }; settings = PopActionsBroker.shared.currentSettings() }
+                    set: { v in
+                        PopActionsBroker.shared.updateSettings { $0.enabled = v }
+                        settings = PopActionsBroker.shared.currentSettings()
+                        runtimeStatus = PopActionsBroker.shared.runtimeStatus()
+                    }
                 )
             )
         }
         .padding(14)
-        .onAppear { settings = PopActionsBroker.shared.currentSettings() }
+        .onAppear {
+            settings = PopActionsBroker.shared.currentSettings()
+            runtimeStatus = PopActionsBroker.shared.runtimeStatus()
+        }
+    }
+
+    private var statusLabel: String {
+        switch runtimeStatus {
+        case .active: return L10n.t("popactions.status.active", lang: lang)
+        case .disabled: return L10n.t("popactions.status.disabled", lang: lang)
+        case .missingAccessibility: return L10n.t("popactions.status.missing_accessibility", lang: lang)
+        case .tapFailed: return L10n.t("popactions.status.tap_failed", lang: lang)
+        }
+    }
+
+    private var statusTone: StatusPill.Tone {
+        switch runtimeStatus {
+        case .active: return .ok
+        case .disabled: return .neutral
+        case .missingAccessibility, .tapFailed: return .warn
+        }
     }
 }

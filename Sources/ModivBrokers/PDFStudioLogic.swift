@@ -32,6 +32,16 @@ public struct PDFCompressionSettings: Codable, Sendable, Equatable {
     }
 }
 
+public enum PDFUnencryptedOutputOperation: String, Sendable, Equatable {
+    case merge
+    case exportPNG
+    case extractPages
+    case watermark
+    case organizePages
+    case compressPreserveText
+    case compressRasterize
+}
+
 public enum PDFOperationStatus: String, Codable, Sendable, Equatable {
     case completed
     case partial

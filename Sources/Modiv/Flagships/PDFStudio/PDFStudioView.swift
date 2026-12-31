@@ -75,9 +75,22 @@ struct PDFStudioView: View {
     @State private var activeCancelToken: PDFCancellationToken?
     @State private var pendingUnencryptedAction: PendingUnencryptedAction?
 
-    private enum PendingUnencryptedAction {
+    private enum PendingUnencryptedAction: Equatable {
         case merge
         case exportPNG
+        case extractPages
+        case watermark
+        case organizePages(inputURL: URL, plan: [PDFPageDraft])
+        case compress
+
+        var isRestrictionOnlyNotice: Bool {
+            switch self {
+            case .merge, .exportPNG:
+                return false
+            case .extractPages, .watermark, .organizePages, .compress:
+                return true
+            }
+        }
     }
 
     private var lang: ResolvedLanguage { appState.lang }
@@ -120,7 +133,9 @@ struct PDFStudioView: View {
             activeCancelToken?.cancel()
         }
         .alert(
-            L10n.t("pdfstudio.alert.unencrypted_title", lang: lang),
+            pendingUnencryptedAction?.isRestrictionOnlyNotice == true
+                ? L10n.t("pdfstudio.alert.unencrypted_restrictions_title", lang: lang)
+                : L10n.t("pdfstudio.alert.unencrypted_title", lang: lang),
             isPresented: Binding(
                 get: { pendingUnencryptedAction != nil },
                 set: { if !$0 { pendingUnencryptedAction = nil } }
@@ -137,16 +152,20 @@ struct PDFStudioView: View {
                     performMerge()
                 case .exportPNG:
                     performExportPNGs()
+                case .extractPages:
+                    performExtractPages()
+                case .watermark:
+                    performWatermark()
+                case .organizePages(let inputURL, let plan):
+                    performSavePageOrder(inputURL: inputURL, plan: plan)
+                case .compress:
+                    performCompress()
                 case .none:
                     break
                 }
             }
         } message: {
-            Text(
-                pendingUnencryptedAction == .merge
-                    ? L10n.t("pdfstudio.alert.unencrypted_merge_message", lang: lang)
-                    : L10n.t("pdfstudio.alert.unencrypted_png_message", lang: lang)
-            )
+            Text(unencryptedAlertMessage(for: pendingUnencryptedAction))
         }
     }
 
@@ -518,9 +537,22 @@ struct PDFStudioView: View {
         }
     }
 
+    private func unencryptedAlertMessage(for action: PendingUnencryptedAction?) -> String {
+        switch action {
+        case .merge:
+            return L10n.t("pdfstudio.alert.unencrypted_merge_message", lang: lang)
+        case .exportPNG:
+            return L10n.t("pdfstudio.alert.unencrypted_png_message", lang: lang)
+        case .extractPages, .watermark, .organizePages, .compress:
+            return L10n.t("pdfstudio.alert.unencrypted_restrictions_message", lang: lang)
+        case .none:
+            return ""
+        }
+    }
+
     private func runMerge() {
         guard !selectedURLs.isEmpty else { return }
-        if activeDocumentPassword != nil || summary?.isEncrypted == true || PDFStudioBroker.shared.containsEncryptedDocument(urls: selectedURLs) {
+        if summary?.isEncrypted == true || PDFStudioBroker.shared.willStripEncryptionOrRestrictions(urls: selectedURLs, operation: .merge, password: activeDocumentPassword) {
             pendingUnencryptedAction = .merge
             return
         }
@@ -563,7 +595,7 @@ struct PDFStudioView: View {
             reportStatus(L10n.t("pdfstudio.toast.select_first", lang: lang), tone: .warn)
             return
         }
-        if activeDocumentPassword != nil || summary?.isEncrypted == true || PDFStudioBroker.shared.containsEncryptedDocument(urls: [first]) {
+        if summary?.isEncrypted == true || PDFStudioBroker.shared.willStripEncryptionOrRestrictions(urls: [first], operation: .exportPNG, password: activeDocumentPassword) {
             pendingUnencryptedAction = .exportPNG
             return
         }
@@ -640,6 +672,19 @@ struct PDFStudioView: View {
             reportStatus(L10n.t("pdfstudio.toast.select_first", lang: lang), tone: .warn)
             return
         }
+        let op: PDFUnencryptedOutputOperation = (compressionMode == .preserveText) ? .compressPreserveText : .compressRasterize
+        if PDFStudioBroker.shared.willStripEncryptionOrRestrictions(urls: [first], operation: op, password: activeDocumentPassword) {
+            pendingUnencryptedAction = .compress
+            return
+        }
+        performCompress()
+    }
+
+    private func performCompress() {
+        guard let first = selectedURLs.first else {
+            reportStatus(L10n.t("pdfstudio.toast.select_first", lang: lang), tone: .warn)
+            return
+        }
         let out = first.deletingLastPathComponent().appendingPathComponent("\(first.deletingPathExtension().lastPathComponent)_compressed.pdf")
         let chosenPreset = preset
         let chosenMode = compressionMode
@@ -690,6 +735,18 @@ struct PDFStudioView: View {
             reportStatus(L10n.t("pdfstudio.toast.select_first", lang: lang), tone: .warn)
             return
         }
+        if PDFStudioBroker.shared.willStripEncryptionOrRestrictions(urls: [first], operation: .extractPages, password: activeDocumentPassword) {
+            pendingUnencryptedAction = .extractPages
+            return
+        }
+        performExtractPages()
+    }
+
+    private func performExtractPages() {
+        guard let first = selectedURLs.first else {
+            reportStatus(L10n.t("pdfstudio.toast.select_first", lang: lang), tone: .warn)
+            return
+        }
         let out = first.deletingLastPathComponent().appendingPathComponent("\(first.deletingPathExtension().lastPathComponent)_extract.pdf")
         let expr = rangeExpr
         let deg = rotateDeg
@@ -719,6 +776,18 @@ struct PDFStudioView: View {
     }
 
     private func runWatermark() {
+        guard let first = selectedURLs.first else {
+            reportStatus(L10n.t("pdfstudio.toast.select_first", lang: lang), tone: .warn)
+            return
+        }
+        if PDFStudioBroker.shared.willStripEncryptionOrRestrictions(urls: [first], operation: .watermark, password: activeDocumentPassword) {
+            pendingUnencryptedAction = .watermark
+            return
+        }
+        performWatermark()
+    }
+
+    private func performWatermark() {
         guard let first = selectedURLs.first else {
             reportStatus(L10n.t("pdfstudio.toast.select_first", lang: lang), tone: .warn)
             return
@@ -775,6 +844,14 @@ struct PDFStudioView: View {
     }
 
     private func runSavePageOrder(inputURL: URL, plan: [PDFPageDraft]) {
+        if PDFStudioBroker.shared.willStripEncryptionOrRestrictions(urls: [inputURL], operation: .organizePages, password: activeDocumentPassword) {
+            pendingUnencryptedAction = .organizePages(inputURL: inputURL, plan: plan)
+            return
+        }
+        performSavePageOrder(inputURL: inputURL, plan: plan)
+    }
+
+    private func performSavePageOrder(inputURL: URL, plan: [PDFPageDraft]) {
         let out = inputURL.deletingLastPathComponent().appendingPathComponent("\(inputURL.deletingPathExtension().lastPathComponent)_organized.pdf")
         let pw = activeDocumentPassword
 

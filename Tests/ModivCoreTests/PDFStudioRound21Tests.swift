@@ -615,4 +615,102 @@ final class PDFStudioRound21Tests: XCTestCase {
         let compRasterURL = try XCTUnwrap(compRasterRes.outputURL)
         try assertLockedWithPassword(compRasterURL, expectedPages: 3, context: "compress_rasterizeImages")
     }
+
+    func testOwnerPasswordOnlyPDFRestrictionWarningAndActualPDFKitBehavior() throws {
+        let plain = tempRoot.appendingPathComponent("owner_plain.pdf")
+        let restricted = tempRoot.appendingPathComponent("owner_restricted.pdf")
+        let userLocked = tempRoot.appendingPathComponent("owner_user_locked.pdf")
+        let userPassword = "user-secret-r23"
+        try makeTextPDF(
+            at: plain,
+            pageTexts: ["Restricted Page 1", "Restricted Page 2"],
+            embedLargeImage: true
+        )
+
+        let srcDoc = try XCTUnwrap(PDFDocument(url: plain))
+        let ownerOnlyOpts: [PDFDocumentWriteOption: Any] = [
+            .ownerPasswordOption: "owner-only-r23",
+            PDFDocumentWriteOption(rawValue: kCGPDFContextAllowsCopying as String): false,
+            PDFDocumentWriteOption(rawValue: kCGPDFContextAllowsPrinting as String): false
+        ]
+        XCTAssertTrue(srcDoc.write(to: restricted, withOptions: ownerOnlyOpts))
+
+        let broker = PDFStudioBroker()
+        let protRes = broker.protectPDFDetailed(inputURL: plain, outputURL: userLocked, newPassword: userPassword)
+        XCTAssertEqual(protRes.status, .completed)
+
+        let origRestricted = try XCTUnwrap(PDFDocument(url: restricted))
+        XCTAssertTrue(origRestricted.isEncrypted)
+        XCTAssertFalse(origRestricted.isLocked)
+        XCTAssertFalse(origRestricted.allowsCopying)
+        XCTAssertTrue(broker.isRestrictionOnlyEncryptedDocument(url: restricted))
+        XCTAssertFalse(broker.isRestrictionOnlyEncryptedDocument(url: plain))
+        XCTAssertFalse(broker.isRestrictionOnlyEncryptedDocument(url: userLocked))
+
+        // 1. Plain PDF must never trigger warning
+        let allOps: [PDFUnencryptedOutputOperation] = [
+            .merge, .exportPNG, .extractPages, .watermark, .organizePages, .compressPreserveText, .compressRasterize
+        ]
+        for op in allOps {
+            XCTAssertFalse(broker.willStripEncryptionOrRestrictions(urls: [plain], operation: op, password: nil), "Plain PDF should not warn for \(op)")
+        }
+
+        // 2. Owner-password-only PDF without password: warns on paths that drop restrictions, NOT on preserveText compression
+        XCTAssertTrue(broker.willStripEncryptionOrRestrictions(urls: [restricted], operation: .watermark, password: nil))
+        XCTAssertTrue(broker.willStripEncryptionOrRestrictions(urls: [restricted], operation: .extractPages, password: nil))
+        XCTAssertTrue(broker.willStripEncryptionOrRestrictions(urls: [restricted], operation: .organizePages, password: nil))
+        XCTAssertTrue(broker.willStripEncryptionOrRestrictions(urls: [restricted], operation: .compressRasterize, password: nil))
+        XCTAssertTrue(broker.willStripEncryptionOrRestrictions(urls: [restricted], operation: .merge, password: nil))
+        XCTAssertTrue(broker.willStripEncryptionOrRestrictions(urls: [restricted], operation: .exportPNG, password: nil))
+        XCTAssertFalse(broker.willStripEncryptionOrRestrictions(urls: [restricted], operation: .compressPreserveText, password: nil))
+
+        // 3. User-locked PDF with known opening password: encryption is preserved on single-source paths, so no warning there; still warns on merge/PNG
+        XCTAssertFalse(broker.willStripEncryptionOrRestrictions(urls: [userLocked], operation: .watermark, password: userPassword))
+        XCTAssertFalse(broker.willStripEncryptionOrRestrictions(urls: [userLocked], operation: .extractPages, password: userPassword))
+        XCTAssertFalse(broker.willStripEncryptionOrRestrictions(urls: [userLocked], operation: .organizePages, password: userPassword))
+        XCTAssertFalse(broker.willStripEncryptionOrRestrictions(urls: [userLocked], operation: .compressRasterize, password: userPassword))
+        XCTAssertFalse(broker.willStripEncryptionOrRestrictions(urls: [userLocked], operation: .compressPreserveText, password: userPassword))
+        XCTAssertTrue(broker.willStripEncryptionOrRestrictions(urls: [userLocked], operation: .merge, password: userPassword))
+        XCTAssertTrue(broker.willStripEncryptionOrRestrictions(urls: [userLocked], operation: .exportPNG, password: userPassword))
+
+        // 4. User-locked PDF without password: single-source ops fail cleanly before writing, so no restriction-loss prompt
+        XCTAssertFalse(broker.willStripEncryptionOrRestrictions(urls: [userLocked], operation: .watermark, password: nil))
+        XCTAssertFalse(broker.willStripEncryptionOrRestrictions(urls: [userLocked], operation: .extractPages, password: nil))
+        XCTAssertFalse(broker.willStripEncryptionOrRestrictions(urls: [userLocked], operation: .organizePages, password: nil))
+        XCTAssertFalse(broker.willStripEncryptionOrRestrictions(urls: [userLocked], operation: .compressRasterize, password: nil))
+
+        // 5. Verify empirical PDFKit behavior matches the warning matrix
+        let wmOut = tempRoot.appendingPathComponent("owner_wm.pdf")
+        let wmRes = broker.addWatermarkDetailed(inputURL: restricted, outputURL: wmOut, text: "WM", password: nil)
+        XCTAssertEqual(wmRes.status, .completed)
+        let wmDoc = try XCTUnwrap(PDFDocument(url: wmOut))
+        XCTAssertFalse(wmDoc.isEncrypted)
+
+        let extOut = tempRoot.appendingPathComponent("owner_ext.pdf")
+        let extRes = broker.extractPagesDetailed(from: restricted, rangeExpression: "1", outputURL: extOut, password: nil)
+        XCTAssertEqual(extRes.status, .completed)
+        let extDoc = try XCTUnwrap(PDFDocument(url: extOut))
+        XCTAssertFalse(extDoc.isEncrypted)
+
+        let orgOut = tempRoot.appendingPathComponent("owner_org.pdf")
+        var state = PDFPageOrganizerState(pageCount: 2)
+        XCTAssertTrue(state.movePage(id: state.pages[0].id, by: 1))
+        let orgRes = broker.applyPagePlanDetailed(inputURL: restricted, outputURL: orgOut, plan: state.pages, password: nil)
+        XCTAssertEqual(orgRes.status, .completed)
+        let orgDoc = try XCTUnwrap(PDFDocument(url: orgOut))
+        XCTAssertFalse(orgDoc.isEncrypted)
+
+        let compTextOut = tempRoot.appendingPathComponent("owner_comp_text.pdf")
+        let compTextRes = broker.compressPDFDetailed(inputURL: restricted, outputURL: compTextOut, preset: .screen72, mode: .preserveText, password: nil)
+        XCTAssertEqual(compTextRes.status, .completed)
+        let compTextDoc = try XCTUnwrap(PDFDocument(url: try XCTUnwrap(compTextRes.outputURL)))
+        XCTAssertTrue(compTextDoc.isEncrypted, "preserveText compression must preserve owner-password restrictions")
+        XCTAssertFalse(compTextDoc.allowsCopying)
+
+        let compRasterOut = tempRoot.appendingPathComponent("owner_comp_raster.pdf")
+        let compRasterRes = broker.compressPDFDetailed(inputURL: restricted, outputURL: compRasterOut, preset: .screen72, mode: .rasterizeImages, password: nil)
+        XCTAssertEqual(compRasterRes.status, .completed)
+        let compRasterDoc = try XCTUnwrap(PDFDocument(url: try XCTUnwrap(compRasterRes.outputURL)))
+        XCTAssertFalse(compRasterDoc.isEncrypted)
+    }
 }
