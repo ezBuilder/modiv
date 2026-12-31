@@ -13,6 +13,8 @@ final class WindowOverlayController: ObservableObject {
     @Published var selectedIndex: Int = 0
     @Published var query: String = ""
     @Published var isAltTabVisible: Bool = false
+    var commitOnOptionRelease: Bool = false
+    var isSearchFieldFocused: Bool = false
 
     @Published var loopOrigin: CGPoint = .zero
     @Published var loopCursor: CGPoint = .zero
@@ -29,15 +31,22 @@ final class WindowOverlayController: ObservableObject {
 
     // MARK: - AltTab Live Switcher
 
-    func showAltTabSwitcher(lang: ResolvedLanguage, backward: Bool = false) {
+    func showAltTabSwitcher(lang: ResolvedLanguage, backward: Bool = false, fromOptionTab: Bool = false) {
         ghostHideTask?.cancel()
         if isAltTabVisible {
+            if fromOptionTab {
+                commitOnOptionRelease = true
+                WindowSwitcherEngine.shared.setAltTabSessionActive(true)
+            }
             cycleSelection(backward: backward)
             return
         }
 
         query = ""
         isAltTabVisible = true
+        commitOnOptionRelease = fromOptionTab
+        isSearchFieldFocused = false
+        WindowSwitcherEngine.shared.setAltTabSessionActive(fromOptionTab)
         liveCards = WindowSwitcherEngine.shared.enumerateCGWindows()
         selectedIndex = WindowSwitcherLogic.initialSelectedIndex(count: liveCards.count, backward: backward)
 
@@ -92,6 +101,45 @@ final class WindowOverlayController: ObservableObject {
         )
     }
 
+    func handleOptionReleased() {
+        guard isAltTabVisible else { return }
+        let action = WindowSwitcherKeyboardNavigator.resolveAction(
+            input: WindowSwitcherKeyInput(key: .optionReleased),
+            isSearchFieldFocused: isSearchFieldFocused,
+            isIMEComposing: false,
+            commitOnOptionRelease: commitOnOptionRelease
+        )
+        if action == .commit {
+            commitSelectedWindow()
+        }
+    }
+
+    func handleKeyboardAction(_ action: WindowSwitcherKeyboardAction) {
+        guard isAltTabVisible else { return }
+        switch action {
+        case .moveNext:
+            cycleSelection(backward: false)
+        case .movePrevious:
+            cycleSelection(backward: true)
+        case .commit:
+            commitSelectedWindow()
+        case .cancel:
+            dismiss()
+        case .minimizeSelected:
+            let items = filteredCards
+            if items.indices.contains(selectedIndex) {
+                minimizeCard(items[selectedIndex])
+            }
+        case .closeSelected:
+            let items = filteredCards
+            if items.indices.contains(selectedIndex) {
+                closeCard(items[selectedIndex])
+            }
+        case .passthrough:
+            break
+        }
+    }
+
     func commitSelectedWindow() {
         let items = filteredCards
         guard items.indices.contains(selectedIndex) else {
@@ -100,13 +148,15 @@ final class WindowOverlayController: ObservableObject {
         }
         let target = items[selectedIndex]
         dismiss()
-        _ = WindowBroker.shared.raiseWindow(pid: target.pid, windowTitle: target.title)
+        _ = WindowBroker.shared.raiseWindow(pid: target.pid, windowTitle: target.title, targetFrame: target.frame)
     }
 
     func minimizeCard(_ card: LiveWindowCard) {
         let prevID = filteredCards.indices.contains(selectedIndex) ? filteredCards[selectedIndex].id : nil
         let prevIdx = selectedIndex
-        _ = WindowBroker.shared.minimizeWindow(pid: card.pid, windowTitle: card.title)
+        guard WindowBroker.shared.minimizeWindow(pid: card.pid, windowTitle: card.title, targetFrame: card.frame) else {
+            return
+        }
         liveCards.removeAll { $0.id == card.id }
         selectedIndex = WindowSwitcherLogic.reconcileSelectedIndex(
             previousSelectedID: prevID,
@@ -118,7 +168,9 @@ final class WindowOverlayController: ObservableObject {
     func closeCard(_ card: LiveWindowCard) {
         let prevID = filteredCards.indices.contains(selectedIndex) ? filteredCards[selectedIndex].id : nil
         let prevIdx = selectedIndex
-        _ = WindowBroker.shared.closeWindow(pid: card.pid, windowTitle: card.title)
+        guard WindowBroker.shared.closeWindow(pid: card.pid, windowTitle: card.title, targetFrame: card.frame) else {
+            return
+        }
         liveCards.removeAll { $0.id == card.id }
         selectedIndex = WindowSwitcherLogic.reconcileSelectedIndex(
             previousSelectedID: prevID,
@@ -252,6 +304,9 @@ final class WindowOverlayController: ObservableObject {
     func dismiss() {
         ghostHideTask?.cancel()
         isAltTabVisible = false
+        commitOnOptionRelease = false
+        isSearchFieldFocused = false
+        WindowSwitcherEngine.shared.setAltTabSessionActive(false)
         ghostPreset = nil
         liveCards = []
         OverlayPanelManager.shared.hide(slot: .windowOverlay)
@@ -282,7 +337,11 @@ struct AltTabLiveSwitcherView: View {
                     value: $controller.query
                 )
                 .frame(width: 240)
-                .onChange(of: controller.query) { _, _ in
+                .onChange(of: controller.query) { _, newValue in
+                    if !newValue.isEmpty {
+                        controller.commitOnOptionRelease = false
+                        WindowSwitcherEngine.shared.setAltTabSessionActive(false)
+                    }
                     controller.reconcileSelectionAfterQueryChange()
                 }
 
@@ -306,18 +365,27 @@ struct AltTabLiveSwitcherView: View {
                 )
                 .frame(maxHeight: .infinity)
             } else {
-                ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(spacing: 12) {
-                        ForEach(Array(cards.enumerated()), id: \.element.id) { idx, card in
-                            let selected = idx == controller.selectedIndex
-                            switcherCard(card, selected: selected)
-                                .onTapGesture {
-                                    controller.selectedIndex = idx
-                                    controller.commitSelectedWindow()
-                                }
+                ScrollViewReader { proxy in
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        HStack(spacing: 12) {
+                            ForEach(Array(cards.enumerated()), id: \.element.id) { idx, card in
+                                let selected = idx == controller.selectedIndex
+                                switcherCard(card, selected: selected)
+                                    .id(card.id)
+                                    .onTapGesture {
+                                        controller.selectedIndex = idx
+                                        controller.commitSelectedWindow()
+                                    }
+                            }
+                        }
+                        .padding(.vertical, 4)
+                    }
+                    .onChange(of: controller.selectedIndex) { _, newIndex in
+                        guard cards.indices.contains(newIndex) else { return }
+                        withAnimation(.easeOut(duration: 0.14)) {
+                            proxy.scrollTo(cards[newIndex].id, anchor: .center)
                         }
                     }
-                    .padding(.vertical, 4)
                 }
                 .frame(maxHeight: .infinity)
             }
@@ -342,6 +410,7 @@ struct AltTabLiveSwitcherView: View {
         .padding(18)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .crystal(.floating, 24)
+        .modifier(WindowSwitcherKeyboardMonitorModifier(controller: controller))
     }
 
     private func switcherCard(_ card: LiveWindowCard, selected: Bool) -> some View {
@@ -534,5 +603,75 @@ struct LoopRadialWheelCanvas: View {
                     .foregroundStyle(.white.opacity(0.9))
             }
         }
+    }
+}
+
+
+// MARK: - AltTab Switcher Local Keyboard Monitor (IME- & Search-Safe)
+
+private struct WindowSwitcherKeyboardMonitorModifier: ViewModifier {
+    let controller: WindowOverlayController
+    @State private var monitor: Any?
+    @State private var host = WindowSwitcherHostViewBox()
+
+    func body(content: Content) -> some View {
+        content
+            .background(WindowSwitcherHostViewReader(box: host))
+            .onAppear {
+                guard monitor == nil else { return }
+                monitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
+                    guard let window = host.view?.window, event.window === window else { return event }
+                    let firstResponder = window.firstResponder
+                    let textView = firstResponder as? NSTextView
+                    let isSearchFocused = (textView != nil)
+                    let isIMEComposing = (textView?.hasMarkedText() == true)
+                    controller.isSearchFieldFocused = isSearchFocused
+
+                    let flags = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
+                    var modifiers: WindowSwitcherKeyModifiers = []
+                    if flags.contains(.option) { modifiers.insert(.option) }
+                    if flags.contains(.shift) { modifiers.insert(.shift) }
+                    if flags.contains(.command) { modifiers.insert(.command) }
+                    if flags.contains(.control) { modifiers.insert(.control) }
+
+                    let key = WindowSwitcherKeyboardNavigator.keyForKeyCode(
+                        event.keyCode,
+                        charactersIgnoringModifiers: event.charactersIgnoringModifiers
+                    )
+                    let action = WindowSwitcherKeyboardNavigator.resolveAction(
+                        input: WindowSwitcherKeyInput(key: key, modifiers: modifiers),
+                        isSearchFieldFocused: isSearchFocused,
+                        isIMEComposing: isIMEComposing,
+                        commitOnOptionRelease: controller.commitOnOptionRelease
+                    )
+                    guard action != .passthrough else { return event }
+                    controller.handleKeyboardAction(action)
+                    return nil
+                }
+            }
+            .onDisappear {
+                if let existing = monitor {
+                    NSEvent.removeMonitor(existing)
+                    monitor = nil
+                }
+            }
+    }
+}
+
+private final class WindowSwitcherHostViewBox {
+    weak var view: NSView?
+}
+
+private struct WindowSwitcherHostViewReader: NSViewRepresentable {
+    let box: WindowSwitcherHostViewBox
+
+    func makeNSView(context: Context) -> NSView {
+        let view = NSView()
+        box.view = view
+        return view
+    }
+
+    func updateNSView(_ nsView: NSView, context: Context) {
+        box.view = nsView
     }
 }

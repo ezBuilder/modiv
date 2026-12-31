@@ -287,6 +287,7 @@ public final class WindowSwitcherEngine: @unchecked Sendable {
     private let lock = NSLock()
     private var settings = WindowSwitcherSettings()
     private var eventTapToken: GlobalEventTapHub.SubscriptionToken?
+    private var altTabSessionActive: Bool = false
     private var loopActive: Bool = false
     private var loopOrigin: CGPoint = .zero
     private var lastLoopPreset: String = "maximize"
@@ -303,6 +304,7 @@ public final class WindowSwitcherEngine: @unchecked Sendable {
     private var dragSnapCancelledByEsc: Bool = false
 
     public var onAltTabRequested: (@Sendable (_ backward: Bool) -> Void)?
+    public var onAltTabOptionReleased: (@Sendable () -> Void)?
     public var onLoopSessionUpdated: (@Sendable (_ origin: CGPoint, _ cursor: CGPoint, _ resolution: LoopRadialResolution) -> Void)?
     public var onLoopSessionCommitted: (@Sendable (_ preset: String) -> Void)?
     public var onDragSnapPreviewChanged: (@Sendable (_ displayIndex: Int?, _ preset: String?) -> Void)?
@@ -691,6 +693,12 @@ public final class WindowSwitcherEngine: @unchecked Sendable {
 
     // MARK: - GlobalEventTapHub Integration (Drag-to-Edge, Global Shortcuts, Option+Tab & Loop)
 
+    public func setAltTabSessionActive(_ active: Bool) {
+        lock.lock()
+        altTabSessionActive = active
+        lock.unlock()
+    }
+
     public func startEventTap() {
         lock.lock()
         guard eventTapToken == nil else {
@@ -725,6 +733,7 @@ public final class WindowSwitcherEngine: @unchecked Sendable {
         lock.lock()
         let token = eventTapToken
         eventTapToken = nil
+        altTabSessionActive = false
         loopActive = false
         dragCandidatePID = 0
         dragStartFrame = nil
@@ -745,9 +754,11 @@ public final class WindowSwitcherEngine: @unchecked Sendable {
         let cfg = settings
         let isLoop = loopActive
         let origin = loopOrigin
+        let isAltTabActive = altTabSessionActive
         lock.unlock()
 
         // 0. Rectangle 표준 전역 스냅 단축키 (⌃⌥←/→/↑/↓/↩/C/⌫/U/I/J/K/D/F/G/E/T, ⌃⌥⌘←/→)
+        // 같은 1/2 단축키를 반복해서 누르면 1/2 -> 2/3 -> 1/3 순으로 순환한다.
         if type == .keyDown && cfg.globalShortcutsEnabled {
             let keyCode = event.getIntegerValueField(.keyboardEventKeycode)
             if let action = Self.resolveGlobalSnapShortcut(keyCode: keyCode, flags: event.flags) {
@@ -757,8 +768,9 @@ public final class WindowSwitcherEngine: @unchecked Sendable {
                     guard let frontPID = NSWorkspace.shared.frontmostApplication?.processIdentifier else { return }
                     switch action {
                     case .snap(let preset):
-                        if WindowBroker.shared.snapWindow(pid: frontPID, preset: preset), showGhost {
-                            cb?(preset)
+                        if let applied = WindowBroker.shared.snapWindowWithCycling(pid: frontPID, basePreset: preset),
+                           showGhost {
+                            cb?(applied)
                         }
                     case .restore:
                         _ = WindowBroker.shared.restorePreSnapFrame(pid: frontPID)
@@ -770,16 +782,26 @@ public final class WindowSwitcherEngine: @unchecked Sendable {
             }
         }
 
-        // 1. AltTab: Option+Tab (keyCode 48)
+        // 1. AltTab: Option+Tab (keyCode 48) 및 Option 키 해제 확정
         if type == .keyDown && cfg.altTabEnabled {
             let keyCode = event.getIntegerValueField(.keyboardEventKeycode)
             let flags = event.flags
             if keyCode == 48 && flags.contains(.maskAlternate) && !flags.contains(.maskCommand) {
                 let backward = flags.contains(.maskShift)
+                lock.lock()
+                altTabSessionActive = true
+                lock.unlock()
                 let cb = onAltTabRequested
                 DispatchQueue.main.async { cb?(backward) }
                 return nil
             }
+        }
+        if type == .flagsChanged && isAltTabActive && !event.flags.contains(.maskAlternate) {
+            lock.lock()
+            altTabSessionActive = false
+            let cb = onAltTabOptionReleased
+            lock.unlock()
+            DispatchQueue.main.async { cb?() }
         }
 
         // 2. Drag-to-Edge Window Snap (가장자리 머무름 딜레이 후 글래스 프리뷰 + Esc 취소 지원)

@@ -211,10 +211,12 @@ public enum WindowDisplayPlanner {
         let halfGap = min(g, max(0, inner.width - 2.0))
         let halfVGap = min(g, max(0, inner.height - 2.0))
         let thirdGap = min(g, max(0, (inner.width - 3.0) / 2.0))
+        let thirdVGap = min(g, max(0, (inner.height - 3.0) / 2.0))
 
         let halfW = max(1, (inner.width - halfGap) / 2.0)
         let halfH = max(1, (inner.height - halfVGap) / 2.0)
         let thirdW = max(1, (inner.width - thirdGap * 2.0) / 3.0)
+        let thirdH = max(1, (inner.height - thirdVGap * 2.0) / 3.0)
 
         switch preset {
         case "left":
@@ -243,6 +245,14 @@ public enum WindowDisplayPlanner {
             return CGRect(x: inner.minX, y: inner.minY, width: thirdW * 2.0 + thirdGap, height: inner.height)
         case "right_two_thirds":
             return CGRect(x: inner.minX + thirdW + thirdGap, y: inner.minY, width: thirdW * 2.0 + thirdGap, height: inner.height)
+        case "top_third":
+            return CGRect(x: inner.minX, y: inner.minY, width: inner.width, height: thirdH)
+        case "bottom_third":
+            return CGRect(x: inner.minX, y: inner.minY + (thirdH + thirdVGap) * 2.0, width: inner.width, height: thirdH)
+        case "top_two_thirds":
+            return CGRect(x: inner.minX, y: inner.minY, width: inner.width, height: thirdH * 2.0 + thirdVGap)
+        case "bottom_two_thirds":
+            return CGRect(x: inner.minX, y: inner.minY + thirdH + thirdVGap, width: inner.width, height: thirdH * 2.0 + thirdVGap)
         case "sixth_1":
             return CGRect(x: inner.minX, y: inner.minY, width: thirdW, height: halfH)
         case "sixth_2":

@@ -61,7 +61,16 @@ public struct WindowFlagshipModule: FlagshipStudioModule {
 
         WindowSwitcherEngine.shared.onAltTabRequested = { backward in
             Task { @MainActor in
-                WindowOverlayController.shared.showAltTabSwitcher(lang: host.language.resolved(), backward: backward)
+                WindowOverlayController.shared.showAltTabSwitcher(
+                    lang: host.language.resolved(),
+                    backward: backward,
+                    fromOptionTab: true
+                )
+            }
+        }
+        WindowSwitcherEngine.shared.onAltTabOptionReleased = {
+            Task { @MainActor in
+                WindowOverlayController.shared.handleOptionReleased()
             }
         }
         WindowSwitcherEngine.shared.onLoopSessionUpdated = { origin, cursor, res in
@@ -631,7 +640,7 @@ struct WindowStudioView: View {
                                         .font(M.Fonts.mono(10.5))
                                         .foregroundStyle(M.sub)
                                     Action("arrow.up.forward.app", L10n.t("window.switcher.focus", lang: appState.lang), kind: .selected) {
-                                        _ = WindowBroker.shared.raiseWindow(pid: win.pid, windowTitle: win.title)
+                                        _ = WindowBroker.shared.raiseWindow(pid: win.pid, windowTitle: win.title, targetFrame: win.frame)
                                     }
                                     Tool("rectangle.lefthalf.filled", L10n.t("window.switcher.left_half", lang: appState.lang), side: 26) {
                                         _ = WindowBroker.shared.snapWindow(pid: win.pid, preset: "left")
@@ -640,7 +649,7 @@ struct WindowStudioView: View {
                                         _ = WindowBroker.shared.snapWindow(pid: win.pid, preset: "right")
                                     }
                                     Tool("minus", L10n.t("window.switcher.minimize", lang: appState.lang), side: 26) {
-                                        _ = WindowBroker.shared.minimizeWindow(pid: win.pid, windowTitle: win.title)
+                                        _ = WindowBroker.shared.minimizeWindow(pid: win.pid, windowTitle: win.title, targetFrame: win.frame)
                                         refreshAll()
                                     }
                                 }
@@ -953,7 +962,7 @@ struct WindowPopoverCompactView: View {
                 VStack(spacing: 5) {
                     ForEach(windows.prefix(5)) { win in
                         Button {
-                            _ = WindowBroker.shared.raiseWindow(pid: win.pid, windowTitle: win.title)
+                            _ = WindowBroker.shared.raiseWindow(pid: win.pid, windowTitle: win.title, targetFrame: win.frame)
                         } label: {
                             HStack(spacing: 8) {
                                 AppGlyph(bundle: win.bundleID, size: 16)

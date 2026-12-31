@@ -242,10 +242,12 @@ public final class WindowBroker: @unchecked Sendable {
     private let lock = NSLock()
     private var _windowGapPx: Double = 8.0
     private var stashedRecords: [Int32: StashedWindowRecord] = [:]
-    private var preSnapFrames: [Int32: CGRect] = [:]
+    private var preSnapStore = PreSnapFrameStore()
+    private var snapCycleTracker = SnapCycleTracker()
     private var workspaces: [WorkspaceSnapshot] = []
     private var appRules: [AppWindowRule] = []
     private var launchObserver: NSObjectProtocol?
+    private var terminateObserver: NSObjectProtocol?
 
     public var onPersistGap: (@Sendable (Double) -> Void)?
     public var onPersistWorkspaces: (@Sendable (String) -> Void)?
@@ -359,13 +361,13 @@ public final class WindowBroker: @unchecked Sendable {
     }
 
     @discardableResult
-    public func raiseWindow(pid: Int32, windowTitle: String? = nil) -> Bool {
+    public func raiseWindow(pid: Int32, windowTitle: String? = nil, targetFrame: CGRect? = nil) -> Bool {
         if let app = NSRunningApplication(processIdentifier: pid), app.isHidden {
             app.unhide()
         }
         let activated = focusApp(pid: pid)
         guard AXIsProcessTrusted() else { return activated }
-        guard let win = resolveAXWindow(pid: pid, matchingTitle: windowTitle) else { return activated }
+        guard let win = resolveAXWindow(pid: pid, matchingTitle: windowTitle, targetFrame: targetFrame) else { return activated }
         // 최소화되어 있으면 복원
         var minRef: CFTypeRef?
         if AXUIElementCopyAttributeValue(win, kAXMinimizedAttribute as CFString, &minRef) == .success,
@@ -377,16 +379,18 @@ public final class WindowBroker: @unchecked Sendable {
     }
 
     @discardableResult
-    public func minimizeWindow(pid: Int32, windowTitle: String? = nil) -> Bool {
-        guard AXIsProcessTrusted(), let win = resolveAXWindow(pid: pid, matchingTitle: windowTitle) else {
+    public func minimizeWindow(pid: Int32, windowTitle: String? = nil, targetFrame: CGRect? = nil) -> Bool {
+        guard AXIsProcessTrusted(),
+              let win = resolveAXWindow(pid: pid, matchingTitle: windowTitle, targetFrame: targetFrame) else {
             return false
         }
         return AXUIElementSetAttributeValue(win, kAXMinimizedAttribute as CFString, kCFBooleanTrue) == .success
     }
 
     @discardableResult
-    public func closeWindow(pid: Int32, windowTitle: String? = nil) -> Bool {
-        guard AXIsProcessTrusted(), let win = resolveAXWindow(pid: pid, matchingTitle: windowTitle) else {
+    public func closeWindow(pid: Int32, windowTitle: String? = nil, targetFrame: CGRect? = nil) -> Bool {
+        guard AXIsProcessTrusted(),
+              let win = resolveAXWindow(pid: pid, matchingTitle: windowTitle, targetFrame: targetFrame, strictUnique: true) else {
             return false
         }
         var closeBtnRef: CFTypeRef?
@@ -418,19 +422,81 @@ public final class WindowBroker: @unchecked Sendable {
         }
         guard let screen = targetScreen else { return false }
 
-        // 최초 스냅 전 원본 크기를 보존해 언스냅(드래그 복원 / ⌃⌥⌫) 시 원래 크기로 되돌린다.
+        let key = windowFrameKey(pid: pid, element: windowElement)
+        // 최초 스냅 전 원본 크기를 창별로 보존해 언스냅(드래그 복원 / ⌃⌥⌫) 시 원래 크기로 되돌린다.
         if let cur = readAXFrame(of: windowElement) {
             lock.lock()
-            if preSnapFrames[pid] == nil {
-                preSnapFrames[pid] = cur
-            }
+            preSnapStore.saveIfAbsent(for: key, frame: cur)
             lock.unlock()
         }
 
         let axVisible = axVisibleFrame(for: screen)
         let gap = gapOverride ?? CGFloat(windowGapPx)
         let rect = targetRect(for: preset, visibleBounds: axVisible, gap: gap)
-        return applyAXFrame(rect, to: windowElement)
+        let applied = applyAXFrame(rect, to: windowElement)
+        if applied {
+            lock.lock()
+            snapCycleTracker.reset(windowKey: key)
+            lock.unlock()
+        }
+        return applied
+    }
+
+    /// Rectangle-style repeated snap shortcut execution (`1/2 -> 2/3 -> 1/3 -> 1/2`).
+    /// Returns the applied preset ID (or `nil` if the snap failed).
+    @discardableResult
+    public func snapWindowWithCycling(
+        pid: Int32,
+        basePreset: String,
+        gapOverride: CGFloat? = nil,
+        displayIndex: Int? = nil,
+        now: TimeInterval = ProcessInfo.processInfo.systemUptime
+    ) -> String? {
+        guard AXIsProcessTrusted(),
+              let windowElement = resolveAXWindow(pid: pid, matchingTitle: nil) else {
+            return nil
+        }
+        let screens = NSScreen.screens
+        let targetScreen: NSScreen?
+        if let displayIndex, displayIndex >= 0, displayIndex < screens.count {
+            targetScreen = screens[displayIndex]
+        } else {
+            targetScreen = screenContainingWindow(windowElement) ?? NSScreen.main ?? screens.first
+        }
+        guard let screen = targetScreen else { return nil }
+
+        let key = windowFrameKey(pid: pid, element: windowElement)
+        let currentFrame = readAXFrame(of: windowElement)
+
+        lock.lock()
+        if let cur = currentFrame {
+            preSnapStore.saveIfAbsent(for: key, frame: cur)
+        }
+        let cycle = snapCycleTracker.nextPreset(
+            for: basePreset,
+            windowKey: key,
+            currentFrame: currentFrame,
+            now: now
+        )
+        lock.unlock()
+
+        let axVisible = axVisibleFrame(for: screen)
+        let gap = gapOverride ?? CGFloat(windowGapPx)
+        let rect = targetRect(for: cycle.preset, visibleBounds: axVisible, gap: gap)
+        guard applyAXFrame(rect, to: windowElement) else { return nil }
+
+        let actualFrame = readAXFrame(of: windowElement)
+        lock.lock()
+        snapCycleTracker.recordApplied(
+            windowKey: key,
+            basePreset: basePreset,
+            stepIndex: cycle.stepIndex,
+            requestedFrame: rect,
+            actualFrame: actualFrame,
+            now: now
+        )
+        lock.unlock()
+        return cycle.preset
     }
 
     /// 현재 전면/특정 PID 창의 AX 프레임을 읽기 전용으로 조회한다(드래그-투-에지 감지용).
@@ -442,42 +508,48 @@ public final class WindowBroker: @unchecked Sendable {
         return readAXFrame(of: win)
     }
 
-    /// 스냅 이전의 원본 크기로 창을 복원한다 (`⌃⌥⌫` 또는 언스냅).
+    /// 스냅 이전의 원본 크기로 현재 창을 복원한다 (`⌃⌥⌫` 또는 언스냅).
     @discardableResult
     public func restorePreSnapFrame(pid: Int32) -> Bool {
-        lock.lock()
-        let saved = preSnapFrames.removeValue(forKey: pid)
-        lock.unlock()
-        guard let saved, AXIsProcessTrusted(),
+        guard AXIsProcessTrusted(),
               let win = resolveAXWindow(pid: pid, matchingTitle: nil) else {
             return false
         }
+        let key = windowFrameKey(pid: pid, element: win)
+        lock.lock()
+        let saved = preSnapStore.take(for: key)
+        snapCycleTracker.reset(windowKey: key)
+        lock.unlock()
+        guard let saved else { return false }
         return applyAXFrame(saved, to: win)
     }
 
     /// 스냅되어 있던 창을 사용자가 다시 타이틀바로 드래그하기 시작할 때 원래 크기로 자연스럽게 언스냅한다.
     @discardableResult
     public func unsnapWindowOnDragIfNeeded(pid: Int32, cursorAX: CGPoint) -> Bool {
-        lock.lock()
-        guard let saved = preSnapFrames[pid] else {
-            lock.unlock()
-            return false
-        }
-        lock.unlock()
         guard AXIsProcessTrusted(),
               let win = resolveAXWindow(pid: pid, matchingTitle: nil),
               let cur = readAXFrame(of: win) else {
             return false
         }
+        let key = windowFrameKey(pid: pid, element: win)
+        lock.lock()
+        guard let saved = preSnapStore.frame(for: key) else {
+            lock.unlock()
+            return false
+        }
+        lock.unlock()
         // 이미 원래 크기와 거의 같으면 불필요한 리사이즈 생략
         if abs(cur.width - saved.width) < 12 && abs(cur.height - saved.height) < 12 {
             lock.lock()
-            preSnapFrames.removeValue(forKey: pid)
+            preSnapStore.remove(for: key)
+            snapCycleTracker.reset(windowKey: key)
             lock.unlock()
             return false
         }
         lock.lock()
-        preSnapFrames.removeValue(forKey: pid)
+        preSnapStore.remove(for: key)
+        snapCycleTracker.reset(windowKey: key)
         lock.unlock()
         let restoredX = (cursorAX.x - saved.width * 0.5).rounded()
         let restoredRect = CGRect(x: restoredX, y: cur.origin.y, width: saved.width, height: saved.height)
@@ -784,18 +856,41 @@ public final class WindowBroker: @unchecked Sendable {
             }
         }
 
+        let termToken = NSWorkspace.shared.notificationCenter.addObserver(
+            forName: NSWorkspace.didTerminateApplicationNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] note in
+            guard let self,
+                  let app = note.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication else {
+                return
+            }
+            let pid = app.processIdentifier
+            self.lock.lock()
+            self.preSnapStore.removeAll(forPID: pid)
+            self.snapCycleTracker.removeAll(forPID: pid)
+            self.stashedRecords.removeValue(forKey: pid)
+            self.lock.unlock()
+        }
+
         lock.lock()
         launchObserver = token
+        terminateObserver = termToken
         lock.unlock()
     }
 
     public func stopAppRuleObserver() {
         lock.lock()
         let token = launchObserver
+        let termToken = terminateObserver
         launchObserver = nil
+        terminateObserver = nil
         lock.unlock()
         if let token {
             NSWorkspace.shared.notificationCenter.removeObserver(token)
+        }
+        if let termToken {
+            NSWorkspace.shared.notificationCenter.removeObserver(termToken)
         }
     }
 
@@ -883,7 +978,7 @@ public final class WindowBroker: @unchecked Sendable {
 
     public func estimatedMemoryBytes() -> UInt64 {
         lock.lock()
-        let count = workspaces.count + appRules.count + stashedRecords.count
+        let count = workspaces.count + appRules.count + stashedRecords.count + preSnapStore.count
         lock.unlock()
         return UInt64(32_768 + count * 512)
     }
@@ -892,23 +987,64 @@ public final class WindowBroker: @unchecked Sendable {
         stopAppRuleObserver()
         lock.lock()
         stashedRecords.removeAll()
+        preSnapStore.removeAll()
+        snapCycleTracker.removeAll()
         lock.unlock()
     }
 
     // MARK: - AX Helpers
 
-    private func resolveAXWindow(pid: Int32, matchingTitle: String?) -> AXUIElement? {
+    private func windowFrameKey(pid: Int32, element: AXUIElement) -> WindowFrameKey {
+        WindowFrameKey(pid: pid, windowHash: UInt(CFHash(element)))
+    }
+
+    private func resolveAXWindow(
+        pid: Int32,
+        matchingTitle: String?,
+        targetFrame: CGRect? = nil,
+        strictUnique: Bool = false
+    ) -> AXUIElement? {
         let appElement = AXUIElementCreateApplication(pid)
-        if let matchingTitle, !matchingTitle.isEmpty {
+        let hasTarget = (matchingTitle?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false) || (targetFrame != nil)
+
+        if hasTarget {
             var windowsRef: CFTypeRef?
             if AXUIElementCopyAttributeValue(appElement, kAXWindowsAttribute as CFString, &windowsRef) == .success,
                let list = windowsRef as? [AXUIElement] {
-                if let exact = list.first(where: { readAXTitle(of: $0) == matchingTitle }) {
-                    return exact
+                let descriptors = list.enumerated().map { idx, win in
+                    AXWindowDescriptor(
+                        index: idx,
+                        title: readAXTitle(of: win),
+                        frame: readAXFrame(of: win)
+                    )
                 }
-                if let partial = list.first(where: { (readAXTitle(of: $0) ?? "").localizedCaseInsensitiveContains(matchingTitle) }) {
-                    return partial
+                if strictUnique {
+                    guard let idx = WindowAXMatcher.uniqueIndexForClose(
+                        in: descriptors,
+                        matchingTitle: matchingTitle,
+                        targetFrame: targetFrame
+                    ) else {
+                        return nil
+                    }
+                    return list[idx]
                 }
+                switch WindowAXMatcher.selectWindow(
+                    in: descriptors,
+                    matchingTitle: matchingTitle,
+                    targetFrame: targetFrame
+                ) {
+                case .unique(let idx):
+                    return list[idx]
+                case .ambiguous(let indices):
+                    if let first = indices.first {
+                        return list[first]
+                    }
+                case .none:
+                    break
+                }
+            }
+            if strictUnique {
+                return nil
             }
         }
         var focusedRef: CFTypeRef?
