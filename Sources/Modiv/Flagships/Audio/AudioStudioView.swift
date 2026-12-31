@@ -49,15 +49,22 @@ public struct AudioFlagshipModule: FlagshipStudioModule {
            let mix = try? JSONDecoder().decode([AppMixRule].self, from: data) {
             AudioProcessTapEngine.shared.importMixRules(mix)
         }
-        if let rawPreset = try? host.vault.getKV(pluginID: Self.pluginID, key: "eq_preset"),
-           let preset = EQPreset(rawValue: rawPreset) {
-            if preset == .custom,
-               let rawGains = try? host.vault.getKV(pluginID: Self.pluginID, key: "eq_gains_json"),
-               let data = rawGains.data(using: .utf8),
-               let gains = try? JSONDecoder().decode([Float].self, from: data) {
-                AudioProcessTapEngine.shared.setEQGains(gains, preset: .custom)
+
+        // Legacy eq_preset / eq_gains_json / eq_enabled keys remain fully compatible.
+        let rawPreset = try? host.vault.getKV(pluginID: Self.pluginID, key: "eq_preset")
+        let rawGains = try? host.vault.getKV(pluginID: Self.pluginID, key: "eq_gains_json")
+        let rawEnabled = try? host.vault.getKV(pluginID: Self.pluginID, key: "eq_enabled")
+        if rawPreset != nil || rawGains != nil || rawEnabled != nil {
+            let eq = AudioEQSnapshot.decodeLegacy(
+                presetRaw: rawPreset,
+                gainsJSON: rawGains,
+                enabledRaw: rawEnabled
+            )
+            AudioProcessTapEngine.shared.setEQEnabled(eq.enabled)
+            if eq.preset == .custom {
+                AudioProcessTapEngine.shared.setEQGains(eq.gains, preset: .custom)
             } else {
-                AudioProcessTapEngine.shared.applyEQPreset(preset)
+                AudioProcessTapEngine.shared.applyEQPreset(eq.preset)
             }
         }
     }
@@ -73,49 +80,128 @@ public struct AudioFlagshipModule: FlagshipStudioModule {
     }
 }
 
-private enum AudioStudioTab: String, CaseIterable, Hashable {
+enum AudioStudioTab: String, CaseIterable, Hashable {
     case mixer
+    case configs
     case equalizer
     case priority
 
-    func label(isKo: Bool) -> String {
+    func label(lang: ResolvedLanguage) -> String {
         switch self {
-        case .mixer: return isKo ? "앱별 VU 믹서" : "App VU Mixer"
-        case .equalizer: return isKo ? "10밴드 EQ" : "10-Band EQ"
-        case .priority: return isKo ? "기기 우선순위" : "Device Priority"
+        case .mixer: return L10n.t("audio.tab.mixer", lang: lang)
+        case .configs: return L10n.t("audio.tab.configs", lang: lang)
+        case .equalizer: return L10n.t("audio.tab.equalizer", lang: lang)
+        case .priority: return L10n.t("audio.tab.priority", lang: lang)
         }
     }
+}
+
+/// Optional read-only mock fixture so headless visual checks never mutate live Mac audio hardware.
+struct AudioStudioPreviewFixture {
+    var initialTab: AudioStudioTab = .mixer
+    var snapshot: AudioMasterSnapshot
+    var appProcesses: [AppAudioProcess] = []
+    var quickConfigs: [AudioQuickConfig] = []
+    var lastPreApplyState: AudioSystemState?
+    var lastApplyReport: AudioQuickConfigApplyReport?
+    var autoApplyConfig: AudioAutoApplyConfig = .default
+    var eqPreset: EQPreset = .vocalClarity
+    var eqGains: [Float] = EQPreset.vocalClarity.defaultGains
+    var eqEnabled: Bool = true
+    var permissionGranted: Bool = true
 }
 
 struct AudioStudioView: View {
     @ObservedObject var host: PluginHost
     @ObservedObject var appState: ModivAppState
     let availableWidth: CGFloat
+    private let previewFixture: AudioStudioPreviewFixture?
 
-    @State private var tab: AudioStudioTab = .mixer
-    @State private var snapshot: AudioMasterSnapshot = AudioBroker.shared.masterSnapshot()
-    @State private var outputVolume: Double = 60
-    @State private var inputVolume: Double = 70
-    @State private var btGuardEnabled: Bool = false
-    @State private var preferredMicUID: String = ""
+    @State private var tab: AudioStudioTab
+    @State private var snapshot: AudioMasterSnapshot
+    @State private var outputVolume: Double
+    @State private var inputVolume: Double
+    @State private var btGuardEnabled: Bool
+    @State private var preferredMicUID: String
 
-    @State private var appProcesses: [AppAudioProcess] = []
-    @State private var tapCapability = AudioProcessTapEngine.shared.capability()
+    @State private var appProcesses: [AppAudioProcess]
+    @State private var tapCapability: ProcessTapCapability
 
-    @State private var eqPreset: EQPreset = .flat
-    @State private var eqGains: [Float] = EQPreset.flat.defaultGains
-    @State private var eqEnabled: Bool = true
+    @State private var eqPreset: EQPreset
+    @State private var eqGains: [Float]
+    @State private var eqEnabled: Bool
     @State private var priorityRules: [DevicePriorityRule] = []
     @State private var vuTimerID: UUID?
 
-    private var isKo: Bool { appState.lang == .ko }
+    @State private var quickConfigs: [AudioQuickConfig]
+    @State private var lastPreApplyState: AudioSystemState?
+    @State private var lastApplyReport: AudioQuickConfigApplyReport?
+    @State private var autoApplyConfig: AudioAutoApplyConfig
+    @State private var autoApplyEngine = AudioAutoApplyEngine()
+    @State private var autoApplyPendingWork: DispatchWorkItem?
+    @State private var isSyncingUI: Bool = false
+
+    private var lang: ResolvedLanguage { appState.lang }
     private let pluginID = FlagshipCatalog.audioID
+
+    init(
+        host: PluginHost,
+        appState: ModivAppState,
+        availableWidth: CGFloat,
+        previewFixture: AudioStudioPreviewFixture? = nil
+    ) {
+        self.host = host
+        self.appState = appState
+        self.availableWidth = availableWidth
+        self.previewFixture = previewFixture
+
+        if let fixture = previewFixture {
+            _tab = State(initialValue: fixture.initialTab)
+            _snapshot = State(initialValue: fixture.snapshot)
+            _outputVolume = State(initialValue: Double((fixture.snapshot.outputVolume * 100).rounded()))
+            _inputVolume = State(initialValue: Double((fixture.snapshot.inputVolume * 100).rounded()))
+            _btGuardEnabled = State(initialValue: fixture.snapshot.btGuard.enabled)
+            _preferredMicUID = State(initialValue: fixture.snapshot.btGuard.preferredMicUID ?? "")
+            _appProcesses = State(initialValue: fixture.appProcesses)
+            _tapCapability = State(initialValue: ProcessTapCapability(
+                osSupported: true,
+                permissionGranted: fixture.permissionGranted,
+                activeTapCount: fixture.appProcesses.filter(\.isTapped).count,
+                fallbackReason: nil
+            ))
+            _eqPreset = State(initialValue: fixture.eqPreset)
+            _eqGains = State(initialValue: fixture.eqGains)
+            _eqEnabled = State(initialValue: fixture.eqEnabled)
+            _quickConfigs = State(initialValue: fixture.quickConfigs)
+            _lastPreApplyState = State(initialValue: fixture.lastPreApplyState)
+            _lastApplyReport = State(initialValue: fixture.lastApplyReport)
+            _autoApplyConfig = State(initialValue: fixture.autoApplyConfig)
+        } else {
+            let liveSnap = AudioBroker.shared.masterSnapshot()
+            _tab = State(initialValue: .mixer)
+            _snapshot = State(initialValue: liveSnap)
+            _outputVolume = State(initialValue: Double((liveSnap.outputVolume * 100).rounded()))
+            _inputVolume = State(initialValue: Double((liveSnap.inputVolume * 100).rounded()))
+            _btGuardEnabled = State(initialValue: liveSnap.btGuard.enabled)
+            _preferredMicUID = State(initialValue: liveSnap.btGuard.preferredMicUID ?? "")
+            _appProcesses = State(initialValue: [])
+            _tapCapability = State(initialValue: AudioProcessTapEngine.shared.capability())
+            _eqPreset = State(initialValue: .flat)
+            _eqGains = State(initialValue: EQPreset.flat.defaultGains)
+            _eqEnabled = State(initialValue: true)
+            _quickConfigs = State(initialValue: [])
+            _lastPreApplyState = State(initialValue: nil)
+            _lastApplyReport = State(initialValue: nil)
+            _autoApplyConfig = State(initialValue: .default)
+        }
+    }
 
     var body: some View {
         ScrollView(.vertical, showsIndicators: false) {
             VStack(alignment: .leading, spacing: 14) {
                 if !tapCapability.permissionGranted {
-                    FlagshipPermissionBanner(kind: .audioCapture, lang: appState.lang) {
+                    FlagshipPermissionBanner(kind: .audioCapture, lang: lang) {
+                        guard previewFixture == nil else { return }
                         tapCapability = AudioProcessTapEngine.shared.capability()
                     }
                 }
@@ -125,17 +211,19 @@ struct AudioStudioView: View {
 
                 HStack(spacing: 10) {
                     FlagshipTabBar(items: AudioStudioTab.allCases, selection: $tab) { item in
-                        item.label(isKo: isKo)
+                        item.label(lang: lang)
                     }
                     Spacer(minLength: 6)
-                    if snapshot.btGuard.enabled && availableWidth >= 760 {
-                        StatusPill(label: isKo ? "BT 가드 활성" : "BT Guard On", icon: "airpodspro", tone: .ok)
+                    if snapshot.btGuard.enabled && availableWidth >= 820 {
+                        StatusPill(label: L10n.t("audio.bt_guard_on", lang: lang), icon: "airpodspro", tone: .ok)
                     }
                     Action(
                         snapshot.inputMuted ? "mic.slash.fill" : "mic.fill",
-                        snapshot.inputMuted ? (isKo ? "마이크 켜기" : "Unmute Mic") : (isKo ? "전역 마이크 끄기" : "Mute Mic"),
+                        snapshot.inputMuted ? L10n.t("audio.unmute_mic", lang: lang) : L10n.t("audio.mute_mic", lang: lang),
                         kind: snapshot.inputMuted ? .destructive : .selected
                     ) {
+                        guard previewFixture == nil else { return }
+                        autoApplyEngine.recordManualChange()
                         _ = AudioBroker.shared.toggleInputMute()
                         refreshMaster()
                     }
@@ -144,6 +232,23 @@ struct AudioStudioView: View {
                 switch tab {
                 case .mixer:
                     appMixerTabView
+                case .configs:
+                    AudioQuickConfigsTabView(
+                        lang: lang,
+                        availableWidth: availableWidth,
+                        devices: snapshot.outputs + snapshot.inputs,
+                        quickConfigs: quickConfigs,
+                        lastPreApplyState: lastPreApplyState,
+                        lastApplyReport: lastApplyReport,
+                        autoApplyConfig: $autoApplyConfig,
+                        onSaveConfig: saveCurrentQuickConfig,
+                        onApplyConfig: applyQuickConfig,
+                        onOverwriteConfig: overwriteQuickConfig,
+                        onDeleteConfig: deleteQuickConfig,
+                        onRevertLast: revertLastQuickConfig,
+                        onDismissReport: { lastApplyReport = nil },
+                        onAutoApplyChanged: handleAutoApplyConfigChanged
+                    )
                 case .equalizer:
                     equalizerTabView
                 case .priority:
@@ -153,11 +258,16 @@ struct AudioStudioView: View {
             .padding(.bottom, 16)
         }
         .onAppear {
+            guard previewFixture == nil else { return }
             loadPersistedState()
             refreshAll()
+            configureAudioListeners()
             startVUPolling()
         }
         .onDisappear {
+            guard previewFixture == nil else { return }
+            autoApplyPendingWork?.cancel()
+            autoApplyPendingWork = nil
             stopVUPolling()
         }
     }
@@ -185,12 +295,19 @@ struct AudioStudioView: View {
             HStack(spacing: 7) {
                 Glyph(snapshot.outputMuted ? "speaker.slash.fill" : "speaker.wave.3.fill", 13.5)
                     .foregroundStyle(FlagshipPalette.amber)
-                Text(isKo ? "마스터 출력" : "Master Output")
+                Text(L10n.t("audio.master_output", lang: lang))
                     .font(M.Fonts.title)
                     .foregroundStyle(M.ink)
                     .lineLimit(1)
                 Spacer(minLength: 4)
-                Tool(snapshot.outputMuted ? "speaker.slash.fill" : "speaker.wave.2.fill", isKo ? "출력 음소거" : "Toggle Mute", selected: snapshot.outputMuted, side: 26) {
+                Tool(
+                    snapshot.outputMuted ? "speaker.slash.fill" : "speaker.wave.2.fill",
+                    L10n.t("audio.toggle_mute", lang: lang),
+                    selected: snapshot.outputMuted,
+                    side: 26
+                ) {
+                    guard previewFixture == nil else { return }
+                    autoApplyEngine.recordManualChange()
                     _ = AudioBroker.shared.toggleMute()
                     refreshMaster()
                 }
@@ -199,13 +316,15 @@ struct AudioStudioView: View {
             FlagshipSliderRow(
                 icon: "speaker.wave.2",
                 tint: FlagshipPalette.amber,
-                title: isKo ? "시스템 음량" : "Output Volume",
-                valueLabel: snapshot.outputMuted ? (isKo ? "음소거" : "Muted") : "\(Int(outputVolume.rounded()))%",
+                title: L10n.t("audio.output_volume", lang: lang),
+                valueLabel: snapshot.outputMuted ? L10n.t("audio.muted", lang: lang) : "\(Int(outputVolume.rounded()))%",
                 value: $outputVolume,
                 range: 0...100,
                 step: 1
             )
             .onChange(of: outputVolume) { _, next in
+                guard previewFixture == nil, !isSyncingUI else { return }
+                autoApplyEngine.recordManualChange()
                 _ = AudioBroker.shared.setOutputVolume(Float(next / 100.0))
             }
 
@@ -216,6 +335,8 @@ struct AudioStudioView: View {
                         dev.name,
                         kind: dev.isDefaultOutput ? .primary : .soft
                     ) {
+                        guard previewFixture == nil else { return }
+                        autoApplyEngine.recordManualChange()
                         _ = AudioBroker.shared.setDefaultDevice(dev.id, isInput: false)
                         if btGuardEnabled && dev.isBluetooth {
                             _ = AudioBroker.shared.enforceBluetoothMicGuard()
@@ -237,26 +358,28 @@ struct AudioStudioView: View {
             HStack(spacing: 7) {
                 Glyph(snapshot.inputMuted ? "mic.slash.fill" : "mic.fill", 13.5)
                     .foregroundStyle(snapshot.inputMuted ? M.danger : FlagshipPalette.secondary)
-                Text(isKo ? "마스터 입력 · 전역 마이크" : "Master Input & Global Mic")
+                Text(L10n.t("audio.master_input", lang: lang))
                     .font(M.Fonts.title)
                     .foregroundStyle(M.ink)
                     .lineLimit(1)
                 Spacer(minLength: 4)
                 if snapshot.micActiveElsewhere {
-                    StatusPill(label: isKo ? "마이크 사용 중" : "Mic In Use", icon: "waveform", tone: .warn)
+                    StatusPill(label: L10n.t("audio.mic_in_use", lang: lang), icon: "waveform", tone: .warn)
                 }
             }
 
             FlagshipSliderRow(
                 icon: "mic",
                 tint: snapshot.inputMuted ? M.danger : FlagshipPalette.secondary,
-                title: isKo ? "마이크 게인" : "Input Gain",
-                valueLabel: snapshot.inputMuted ? (isKo ? "음소거" : "Muted") : "\(Int(inputVolume.rounded()))%",
+                title: L10n.t("audio.input_gain", lang: lang),
+                valueLabel: snapshot.inputMuted ? L10n.t("audio.muted", lang: lang) : "\(Int(inputVolume.rounded()))%",
                 value: $inputVolume,
                 range: 0...100,
                 step: 1
             )
             .onChange(of: inputVolume) { _, next in
+                guard previewFixture == nil, !isSyncingUI else { return }
+                autoApplyEngine.recordManualChange()
                 _ = AudioBroker.shared.setInputVolume(Float(next / 100.0))
             }
 
@@ -267,6 +390,8 @@ struct AudioStudioView: View {
                         dev.name,
                         kind: dev.isDefaultInput ? .primary : .soft
                     ) {
+                        guard previewFixture == nil else { return }
+                        autoApplyEngine.recordManualChange()
                         _ = AudioBroker.shared.setDefaultDevice(dev.id, isInput: true)
                         refreshMaster()
                     }
@@ -285,14 +410,14 @@ struct AudioStudioView: View {
     private var bluetoothGuardSection: some View {
         let nonBTInputs = snapshot.inputs.filter { !$0.isBluetooth }
         return FlagshipSectionCard(
-            title: isKo ? "에어팟 · 블루투스 Output Only 마이크 0ms 복구 가드" : "AirPods Output-Only 0ms Mic Recovery Guard",
+            title: L10n.t("audio.bt_guard.title", lang: lang),
             icon: "airpodspro",
             tint: FlagshipPalette.primary,
             padding: 14,
             radius: 15,
             headerTrailing: {
                 StatusPill(
-                    label: isKo ? "복구 \(snapshot.btGuard.interventionsCount)회" : "\(snapshot.btGuard.interventionsCount) Guards",
+                    label: L10n.tf("audio.bt_guard.guards_count", lang: lang, snapshot.btGuard.interventionsCount),
                     icon: "shield.checkered",
                     tone: snapshot.btGuard.enabled ? .ok : .neutral
                 )
@@ -301,37 +426,29 @@ struct AudioStudioView: View {
             FlagshipToggleRow(
                 icon: "waveform.path.ecg",
                 tint: FlagshipPalette.primary,
-                title: isKo ? "HFP 16kHz 무전기 음질 추락 차단 (AAC 고음질 사수)" : "Lock Bluetooth Output-Only (Prevent HFP 16kHz Drop)",
-                subtitle: isKo
-                    ? "블루투스 마이크 전환 시 CoreAudio 리스너가 0ms 내 선호 내장/USB 마이크로 자동 복구합니다."
-                    : "CoreAudio property listener restores preferred wired/built-in mic in 0ms.",
+                title: L10n.t("audio.bt_guard.toggle_title", lang: lang),
+                subtitle: L10n.t("audio.bt_guard.toggle_subtitle", lang: lang),
                 isOn: $btGuardEnabled
             ) { next in
+                guard previewFixture == nil else { return }
                 try? host.vault.setKV(pluginID: pluginID, key: "bt_mic_guard_enabled", value: next ? "true" : "false")
-                AudioBroker.shared.setBluetoothMicGuard(
-                    enabled: next,
-                    preferredMicUID: preferredMicUID.isEmpty ? nil : preferredMicUID
-                ) { restoredName in
-                    DispatchQueue.main.async {
-                        refreshMaster()
-                        appState.showToast(isKo ? "에어팟 마이크 차단 -> \(restoredName) 복구됨" : "Blocked BT mic -> restored \(restoredName)")
-                    }
-                }
+                configureAudioListeners()
                 refreshMaster()
             }
 
             if !nonBTInputs.isEmpty {
                 HStack(spacing: 8) {
-                    Text(isKo ? "고정할 선호 마이크:" : "Preferred Mic:")
+                    Text(L10n.t("audio.bt_guard.preferred_mic", lang: lang))
                         .font(M.Fonts.caption)
                         .foregroundStyle(M.sub)
                     FlowChipLayout(spacing: 6, rowSpacing: 6) {
                         ForEach(nonBTInputs) { mic in
                             let selected = preferredMicUID == mic.uid || (preferredMicUID.isEmpty && mic.isBuiltIn)
                             Action("mic", mic.name, kind: selected ? .selected : .soft) {
+                                guard previewFixture == nil else { return }
                                 preferredMicUID = mic.uid
                                 try? host.vault.setKV(pluginID: pluginID, key: "preferred_mic_uid", value: mic.uid)
-                                AudioBroker.shared.setBluetoothMicGuard(enabled: btGuardEnabled, preferredMicUID: mic.uid)
+                                configureAudioListeners()
                                 refreshMaster()
                             }
                         }
@@ -345,11 +462,12 @@ struct AudioStudioView: View {
 
     private var appMixerTabView: some View {
         FlagshipSectionCard(
-            title: isKo ? "앱별 볼륨 믹서 (0~200% 부스트 · 개별 출력 · 실시간 VU)" : "Per-App Mixer (0-200% Boost, Routing & Live VU)",
+            title: L10n.t("audio.mixer.title", lang: lang),
             icon: "dial.medium.fill",
             tint: FlagshipPalette.amber,
             headerTrailing: {
-                Tool("arrow.clockwise", isKo ? "앱 목록 갱신" : "Refresh Apps", side: 26) {
+                Tool("arrow.clockwise", L10n.t("audio.mixer.refresh_apps", lang: lang), side: 26) {
+                    guard previewFixture == nil else { return }
                     refreshProcesses()
                 }
             }
@@ -357,10 +475,8 @@ struct AudioStudioView: View {
             if appProcesses.isEmpty {
                 FlagshipEmptyState(
                     icon: "music.note.list",
-                    title: isKo ? "감지된 오디오 앱이 없습니다" : "No Audio Apps Detected",
-                    subtitle: isKo
-                        ? "음악·브라우저·화상회의 앱을 실행하면 앱별 볼륨(0~200%)·뮤트·개별 출력 라우팅이 자동 표시됩니다."
-                        : "Launch a media player, browser, or meeting app to mix per-app volume and output routing."
+                    title: L10n.t("audio.mixer.empty_title", lang: lang),
+                    subtitle: L10n.t("audio.mixer.empty_subtitle", lang: lang)
                 )
             } else {
                 VStack(spacing: 9) {
@@ -385,7 +501,7 @@ struct AudioStudioView: View {
                             .foregroundStyle(M.ink)
                             .lineLimit(1)
                         if proc.isRunningOutput {
-                            StatusPill(label: isKo ? "재생 중" : "Playing", tone: .ok)
+                            StatusPill(label: L10n.t("audio.mixer.playing", lang: lang), tone: .ok)
                         }
                         if proc.isTapped {
                             StatusPill(label: "ProcessTap", tone: .accent)
@@ -399,12 +515,19 @@ struct AudioStudioView: View {
 
                 Spacer(minLength: 4)
 
-                Text(proc.isMuted ? (isKo ? "음소거" : "Mute") : "\(volPct)%")
+                Text(proc.isMuted ? L10n.t("audio.mixer.mute_short", lang: lang) : "\(volPct)%")
                     .font(M.Fonts.metric)
                     .foregroundStyle(proc.isMuted ? M.danger : (isBoost ? FlagshipPalette.amber : M.ink))
                     .frame(width: 48, alignment: .trailing)
 
-                Tool(proc.isMuted ? "speaker.slash.fill" : "speaker.wave.2.fill", isKo ? "앱 음소거" : "Mute App", selected: proc.isMuted, side: 26) {
+                Tool(
+                    proc.isMuted ? "speaker.slash.fill" : "speaker.wave.2.fill",
+                    L10n.t("audio.mixer.mute_app", lang: lang),
+                    selected: proc.isMuted,
+                    side: 26
+                ) {
+                    guard previewFixture == nil else { return }
+                    autoApplyEngine.recordManualChange()
                     AudioProcessTapEngine.shared.setAppMuted(pid: proc.pid, bundleID: proc.bundleID, muted: !proc.isMuted)
                     persistMixRules()
                     refreshProcesses()
@@ -412,9 +535,10 @@ struct AudioStudioView: View {
 
                 Action(
                     proc.isTapped ? "stop.circle" : "waveform",
-                    proc.isTapped ? (isKo ? "탭 중지" : "Stop Tap") : (isKo ? "탭 연결" : "Attach Tap"),
+                    proc.isTapped ? L10n.t("audio.mixer.stop_tap", lang: lang) : L10n.t("audio.mixer.attach_tap", lang: lang),
                     kind: proc.isTapped ? .destructive : .selected
                 ) {
+                    guard previewFixture == nil else { return }
                     if proc.isTapped {
                         AudioProcessTapEngine.shared.stopTap(for: proc.pid)
                     } else {
@@ -433,6 +557,8 @@ struct AudioStudioView: View {
                     value: Binding(
                         get: { Double((proc.volume * 100).rounded()) },
                         set: { val in
+                            guard previewFixture == nil else { return }
+                            autoApplyEngine.recordManualChange()
                             let snapped = Float(val.rounded() / 100.0)
                             AudioProcessTapEngine.shared.setAppVolume(pid: proc.pid, bundleID: proc.bundleID, volume: snapped)
                             persistMixRules()
@@ -444,13 +570,17 @@ struct AudioStudioView: View {
                 .tint(isBoost ? FlagshipPalette.amber : FlagshipPalette.primary)
 
                 Menu {
-                    Button(isKo ? "시스템 기본 출력" : "System Default Output") {
+                    Button(L10n.t("audio.mixer.system_default_output", lang: lang)) {
+                        guard previewFixture == nil else { return }
+                        autoApplyEngine.recordManualChange()
                         AudioProcessTapEngine.shared.setAppOutputDevice(pid: proc.pid, bundleID: proc.bundleID, deviceUID: nil)
                         persistMixRules()
                         refreshProcesses()
                     }
                     ForEach(snapshot.outputs) { dev in
                         Button(dev.name) {
+                            guard previewFixture == nil else { return }
+                            autoApplyEngine.recordManualChange()
                             AudioProcessTapEngine.shared.setAppOutputDevice(pid: proc.pid, bundleID: proc.bundleID, deviceUID: dev.uid)
                             persistMixRules()
                             refreshProcesses()
@@ -480,19 +610,22 @@ struct AudioStudioView: View {
         .background(M.over, in: M.shape(13))
     }
 
-    // MARK: - Tab 2: Interactive 10-Band Parametric EQ Curve
+    // MARK: - Tab 3: Interactive 10-Band Parametric EQ Curve
 
     private var equalizerTabView: some View {
         FlagshipSectionCard(
-            title: isKo ? "10밴드 파라메트릭 EQ (AVAudioUnitEQ)" : "10-Band Parametric EQ (AVAudioUnitEQ)",
+            title: L10n.t("audio.eq.title", lang: lang),
             icon: "waveform.path",
             tint: FlagshipPalette.indigo,
             headerTrailing: {
                 HStack(spacing: 8) {
-                    Action("arrow.counterclockwise", isKo ? "플랫 초기화" : "Reset Flat", kind: .soft) {
+                    Action("arrow.counterclockwise", L10n.t("audio.eq.reset_flat", lang: lang), kind: .soft) {
+                        guard previewFixture == nil else { return }
                         applyEQPreset(.flat)
                     }
                     Button {
+                        guard previewFixture == nil else { return }
+                        autoApplyEngine.recordManualChange()
                         eqEnabled.toggle()
                         AudioProcessTapEngine.shared.setEQEnabled(eqEnabled)
                         try? host.vault.setKV(pluginID: pluginID, key: "eq_enabled", value: eqEnabled ? "true" : "false")
@@ -505,12 +638,13 @@ struct AudioStudioView: View {
         ) {
             FlowChipLayout(spacing: 6, rowSpacing: 6) {
                 ForEach(EQPreset.allCases.filter { $0 != .custom }) { preset in
-                    Action("", preset.title(isKo: isKo), kind: eqPreset == preset ? .primary : .soft) {
+                    Action("", preset.localizedTitle(lang: lang), kind: eqPreset == preset ? .primary : .soft) {
+                        guard previewFixture == nil else { return }
                         applyEQPreset(preset)
                     }
                 }
                 if eqPreset == .custom {
-                    StatusPill(label: EQPreset.custom.title(isKo: isKo), tone: .accent)
+                    StatusPill(label: EQPreset.custom.localizedTitle(lang: lang), tone: .accent)
                 }
             }
 
@@ -532,6 +666,8 @@ struct AudioStudioView: View {
                             value: Binding(
                                 get: { Double(idx < eqGains.count ? eqGains[idx] : 0) },
                                 set: { next in
+                                    guard previewFixture == nil else { return }
+                                    autoApplyEngine.recordManualChange()
                                     let val = Float((next * 2.0).rounded() / 2.0)
                                     if idx < eqGains.count {
                                         eqGains[idx] = val
@@ -622,23 +758,25 @@ struct AudioStudioView: View {
         .background(M.over, in: M.shape(13))
     }
 
-    // MARK: - Tab 3: Device Connection Priority Rules
+    // MARK: - Tab 4: Device Connection Priority Rules
 
     private var devicePriorityTabView: some View {
         FlagshipSectionCard(
-            title: isKo ? "기기 연결 우선순위 자동 전환 규칙" : "Auto-Switch Device Priority Rules",
+            title: L10n.t("audio.priority.title", lang: lang),
             icon: "list.number",
             tint: FlagshipPalette.secondary,
             headerTrailing: {
                 HStack(spacing: 6) {
-                    Action("plus", isKo ? "현재 기기 동기화" : "Sync Connected", kind: .soft) {
+                    Action("plus", L10n.t("audio.priority.sync_connected", lang: lang), kind: .soft) {
+                        guard previewFixture == nil else { return }
                         syncRulesFromConnectedDevices()
                     }
-                    Action("play.fill", isKo ? "지금 적용" : "Apply Now", kind: .selected) {
+                    Action("play.fill", L10n.t("audio.priority.apply_now", lang: lang), kind: .selected) {
+                        guard previewFixture == nil else { return }
                         let applied = AudioBroker.shared.applyDevicePriorityRules()
                         refreshMaster()
                         let msg = [applied.outputSwitched, applied.inputSwitched].compactMap { $0 }.joined(separator: " · ")
-                        appState.showToast(msg.isEmpty ? (isKo ? "이미 최우선 기기가 선택되어 있습니다." : "Highest-priority devices already active.") : msg)
+                        appState.showToast(msg.isEmpty ? L10n.t("audio.priority.already_highest", lang: lang) : msg)
                     }
                 }
             }
@@ -646,13 +784,12 @@ struct AudioStudioView: View {
             if priorityRules.isEmpty {
                 FlagshipEmptyState(
                     icon: "hifispeaker.2",
-                    title: isKo ? "우선순위 규칙이 비어 있습니다" : "No Priority Rules Configured",
-                    subtitle: isKo
-                        ? "USB DAC·에어팟·내장 스피커의 자동 전환 순서를 저장하면 기기 연결 시 즉시 전환됩니다."
-                        : "Save an ordered priority list so newly connected DACs or AirPods switch automatically.",
-                    actionTitle: isKo ? "연결 기기로 규칙 생성" : "Import Connected Devices",
+                    title: L10n.t("audio.priority.empty_title", lang: lang),
+                    subtitle: L10n.t("audio.priority.empty_subtitle", lang: lang),
+                    actionTitle: L10n.t("audio.priority.import_connected", lang: lang),
                     actionIcon: "plus"
                 ) {
+                    guard previewFixture == nil else { return }
                     syncRulesFromConnectedDevices()
                 }
             } else {
@@ -664,7 +801,7 @@ struct AudioStudioView: View {
                                 .foregroundStyle(FlagshipPalette.secondary)
                                 .frame(width: 26)
                             StatusPill(
-                                label: rule.isInput ? (isKo ? "입력" : "In") : (isKo ? "출력" : "Out"),
+                                label: rule.isInput ? L10n.t("audio.priority.in", lang: lang) : L10n.t("audio.priority.out", lang: lang),
                                 tone: rule.isInput ? .accent : .neutral
                             )
                             Text(rule.deviceName)
@@ -672,15 +809,18 @@ struct AudioStudioView: View {
                                 .foregroundStyle(rule.enabled ? M.ink : M.quiet)
                                 .lineLimit(1)
                             Spacer()
-                            Tool("chevron.up", isKo ? "위로" : "Move Up", side: 24) {
+                            Tool("chevron.up", L10n.t("audio.priority.move_up", lang: lang), side: 24) {
+                                guard previewFixture == nil else { return }
                                 moveRule(at: idx, delta: -1)
                             }
                             .disabled(idx == 0)
-                            Tool("chevron.down", isKo ? "아래로" : "Move Down", side: 24) {
+                            Tool("chevron.down", L10n.t("audio.priority.move_down", lang: lang), side: 24) {
+                                guard previewFixture == nil else { return }
                                 moveRule(at: idx, delta: 1)
                             }
                             .disabled(idx == priorityRules.count - 1)
                             Button {
+                                guard previewFixture == nil else { return }
                                 priorityRules[idx].enabled.toggle()
                                 persistPriorityRules()
                             } label: {
@@ -696,6 +836,164 @@ struct AudioStudioView: View {
         }
     }
 
+    // MARK: - Quick Configs & Auto-Apply Actions
+
+    private func saveCurrentQuickConfig(name: String) {
+        guard previewFixture == nil else { return }
+        let backend = LiveAudioQuickConfigBackend()
+        let captured = AudioQuickConfig.capture(name: name, from: backend.captureState())
+        quickConfigs.insert(captured, at: 0)
+        persistQuickConfigs()
+    }
+
+    private func overwriteQuickConfig(_ existing: AudioQuickConfig) {
+        guard previewFixture == nil else { return }
+        let backend = LiveAudioQuickConfigBackend()
+        var updated = AudioQuickConfig.capture(name: existing.name, from: backend.captureState())
+        updated = AudioQuickConfig(
+            id: existing.id,
+            name: existing.name,
+            outputDeviceUID: updated.outputDeviceUID,
+            outputDeviceName: updated.outputDeviceName,
+            outputVolume: updated.outputVolume,
+            outputMuted: updated.outputMuted,
+            inputDeviceUID: updated.inputDeviceUID,
+            inputDeviceName: updated.inputDeviceName,
+            inputVolume: updated.inputVolume,
+            inputMuted: updated.inputMuted,
+            appMixRules: updated.appMixRules,
+            eq: updated.eq,
+            createdAt: existing.createdAt,
+            updatedAt: Date()
+        )
+        if let idx = quickConfigs.firstIndex(where: { $0.id == existing.id }) {
+            quickConfigs[idx] = updated
+            persistQuickConfigs()
+        }
+    }
+
+    private func deleteQuickConfig(id: UUID) {
+        guard previewFixture == nil else { return }
+        quickConfigs.removeAll { $0.id == id }
+        autoApplyConfig.rules.removeAll { $0.configID == id }
+        persistQuickConfigs()
+        persistAutoApplyConfig()
+    }
+
+    private func applyQuickConfig(_ config: AudioQuickConfig) {
+        guard previewFixture == nil else { return }
+        let backend = LiveAudioQuickConfigBackend()
+        let report = AudioQuickConfigApplier.apply(config: config, backend: backend, volumeCap: nil)
+        handleApplyReport(report)
+    }
+
+    private func revertLastQuickConfig() {
+        guard previewFixture == nil, let prev = lastPreApplyState else { return }
+        let backend = LiveAudioQuickConfigBackend()
+        AudioQuickConfigApplier.restore(state: prev, backend: backend)
+        lastPreApplyState = nil
+        lastApplyReport = nil
+        syncAfterProgrammaticApply()
+        appState.showToast(L10n.t("audio.configs.reverted_toast", lang: lang))
+    }
+
+    private func handleApplyReport(_ report: AudioQuickConfigApplyReport) {
+        lastApplyReport = report
+        if !report.rolledBack {
+            lastPreApplyState = report.previousState
+        }
+        syncAfterProgrammaticApply()
+    }
+
+    private func syncAfterProgrammaticApply() {
+        isSyncingUI = true
+        refreshAll()
+        let eqState = AudioProcessTapEngine.shared.currentEQState()
+        eqPreset = eqState.preset
+        eqGains = eqState.gains
+        eqEnabled = eqState.enabled
+        persistMixRules()
+        persistEQState()
+        isSyncingUI = false
+    }
+
+    private func handleAutoApplyConfigChanged(_ updated: AudioAutoApplyConfig) {
+        guard previewFixture == nil else { return }
+        autoApplyConfig = updated
+        persistAutoApplyConfig()
+        autoApplyEngine.syncBaseline(devices: AudioBroker.shared.listDevices())
+        configureAudioListeners()
+    }
+
+    private func configureAudioListeners() {
+        guard previewFixture == nil else { return }
+        let deviceListCallback: (@Sendable () -> Void)?
+        if autoApplyConfig.enabled {
+            deviceListCallback = {
+                Task { @MainActor in
+                    handleDeviceListChanged()
+                }
+            }
+        } else {
+            deviceListCallback = nil
+        }
+
+        AudioBroker.shared.setBluetoothMicGuard(
+            enabled: btGuardEnabled,
+            preferredMicUID: preferredMicUID.isEmpty ? nil : preferredMicUID,
+            onIntervention: { restoredName in
+                Task { @MainActor in
+                    refreshMaster()
+                    appState.showToast(L10n.tf("audio.bt_guard.restored_toast", lang: lang, restoredName))
+                }
+            },
+            onDevicesChanged: deviceListCallback
+        )
+    }
+
+    private func handleDeviceListChanged() {
+        guard previewFixture == nil else { return }
+        let devices = AudioBroker.shared.listDevices()
+        refreshMaster()
+        let decision = autoApplyEngine.handleDeviceListChange(
+            devices: devices,
+            config: autoApplyConfig,
+            quickConfigs: quickConfigs
+        )
+        switch decision {
+        case let .pending(_, _, readyAt):
+            autoApplyPendingWork?.cancel()
+            let delay = max(0.05, readyAt.timeIntervalSinceNow)
+            let work = DispatchWorkItem {
+                let latestDevices = AudioBroker.shared.listDevices()
+                let settled = autoApplyEngine.evaluatePending(
+                    devices: latestDevices,
+                    config: autoApplyConfig,
+                    quickConfigs: quickConfigs
+                )
+                if case let .apply(cfg, _, cap) = settled {
+                    let report = AudioQuickConfigApplier.apply(
+                        config: cfg,
+                        backend: LiveAudioQuickConfigBackend(),
+                        volumeCap: cap
+                    )
+                    handleApplyReport(report)
+                }
+            }
+            autoApplyPendingWork = work
+            DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: work)
+        case let .apply(cfg, _, cap):
+            let report = AudioQuickConfigApplier.apply(
+                config: cfg,
+                backend: LiveAudioQuickConfigBackend(),
+                volumeCap: cap
+            )
+            handleApplyReport(report)
+        case .noChange, .suppressed:
+            break
+        }
+    }
+
     // MARK: - Helpers & Vault Persistence
 
     private func refreshAll() {
@@ -704,6 +1002,7 @@ struct AudioStudioView: View {
     }
 
     private func refreshMaster() {
+        isSyncingUI = true
         snapshot = AudioBroker.shared.masterSnapshot()
         outputVolume = Double((snapshot.outputVolume * 100).rounded())
         inputVolume = Double((snapshot.inputVolume * 100).rounded())
@@ -711,6 +1010,7 @@ struct AudioStudioView: View {
         if preferredMicUID.isEmpty, let uid = snapshot.btGuard.preferredMicUID {
             preferredMicUID = uid
         }
+        isSyncingUI = false
     }
 
     private func refreshProcesses() {
@@ -725,11 +1025,12 @@ struct AudioStudioView: View {
     }
 
     private func outputName(for uid: String?) -> String {
-        guard let uid, !uid.isEmpty else { return isKo ? "기본 출력" : "Default" }
+        guard let uid, !uid.isEmpty else { return L10n.t("audio.mixer.default_short", lang: lang) }
         return snapshot.outputs.first(where: { $0.uid == uid })?.name ?? uid
     }
 
     private func applyEQPreset(_ preset: EQPreset) {
+        autoApplyEngine.recordManualChange()
         eqPreset = preset
         eqGains = preset.defaultGains
         AudioProcessTapEngine.shared.applyEQPreset(preset)
@@ -809,6 +1110,18 @@ struct AudioStudioView: View {
         }
     }
 
+    private func persistQuickConfigs() {
+        if let data = try? JSONEncoder().encode(quickConfigs), let str = String(data: data, encoding: .utf8) {
+            try? host.vault.setKV(pluginID: pluginID, key: "quick_configs_json", value: str)
+        }
+    }
+
+    private func persistAutoApplyConfig() {
+        if let data = try? JSONEncoder().encode(autoApplyConfig), let str = String(data: data, encoding: .utf8) {
+            try? host.vault.setKV(pluginID: pluginID, key: "auto_apply_config_json", value: str)
+        }
+    }
+
     private func loadPersistedState() {
         let eqState = AudioProcessTapEngine.shared.currentEQState()
         eqPreset = eqState.preset
@@ -823,6 +1136,13 @@ struct AudioStudioView: View {
             priorityRules = decoded
             AudioBroker.shared.setPriorityRules(decoded)
         }
+        if let rawConfigs = try? host.vault.getKV(pluginID: pluginID, key: "quick_configs_json") {
+            quickConfigs = AudioQuickConfig.decodeListCompatible(from: rawConfigs)
+        }
+        if let rawAuto = try? host.vault.getKV(pluginID: pluginID, key: "auto_apply_config_json") {
+            autoApplyConfig = AudioAutoApplyConfig.decodeCompatible(from: rawAuto)
+        }
+        autoApplyEngine.syncBaseline(devices: AudioBroker.shared.listDevices())
     }
 }
 
@@ -882,7 +1202,7 @@ struct AudioPopoverCompactView: View {
     @State private var btGuard: Bool = AudioBroker.shared.bluetoothGuardStatus().enabled
     @State private var apps: [AppAudioProcess] = AudioProcessTapEngine.shared.discoverAudioProcesses()
 
-    private var isKo: Bool { appState.lang == .ko }
+    private var lang: ResolvedLanguage { appState.lang }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 11) {
@@ -892,7 +1212,7 @@ struct AudioPopoverCompactView: View {
                     .frame(width: 30, height: 30)
                     .background(FlagshipPalette.amber.opacity(0.14), in: M.shape(8))
                 VStack(alignment: .leading, spacing: 1) {
-                    Text(isKo ? "오디오 믹서" : "Audio Mixer")
+                    Text(L10n.t("audio.popover.title", lang: lang))
                         .font(M.Fonts.title)
                         .foregroundStyle(M.ink)
                     Text(snap.outputs.first(where: \.isDefaultOutput)?.name ?? "-")
@@ -903,7 +1223,7 @@ struct AudioPopoverCompactView: View {
                 Spacer()
                 Action(
                     snap.inputMuted ? "mic.slash.fill" : "mic.fill",
-                    snap.inputMuted ? (isKo ? "마이크 꺼짐" : "Mic Off") : (isKo ? "마이크 켜짐" : "Mic On"),
+                    snap.inputMuted ? L10n.t("audio.popover.mic_off", lang: lang) : L10n.t("audio.popover.mic_on", lang: lang),
                     kind: snap.inputMuted ? .destructive : .soft
                 ) {
                     _ = AudioBroker.shared.toggleInputMute()
@@ -914,8 +1234,8 @@ struct AudioPopoverCompactView: View {
             FlagshipSliderRow(
                 icon: snap.outputMuted ? "speaker.slash.fill" : "speaker.wave.2.fill",
                 tint: FlagshipPalette.amber,
-                title: isKo ? "마스터 음량" : "Master",
-                valueLabel: snap.outputMuted ? (isKo ? "음소거" : "Mute") : "\(Int(volume.rounded()))%",
+                title: L10n.t("audio.popover.master", lang: lang),
+                valueLabel: snap.outputMuted ? L10n.t("audio.mixer.mute_short", lang: lang) : "\(Int(volume.rounded()))%",
                 value: $volume,
                 range: 0...100,
                 step: 1
@@ -927,7 +1247,7 @@ struct AudioPopoverCompactView: View {
             FlagshipToggleRow(
                 icon: "airpodspro",
                 tint: FlagshipPalette.primary,
-                title: isKo ? "에어팟 마이크 0ms 고정" : "AirPods Mic Guard",
+                title: L10n.t("audio.popover.airpods_guard", lang: lang),
                 isOn: $btGuard
             ) { next in
                 try? host.vault.setKV(pluginID: FlagshipCatalog.audioID, key: "bt_mic_guard_enabled", value: next ? "true" : "false")
@@ -937,7 +1257,7 @@ struct AudioPopoverCompactView: View {
 
             if !apps.isEmpty {
                 VStack(alignment: .leading, spacing: 6) {
-                    Text(isKo ? "실행 중인 앱" : "Active Apps")
+                    Text(L10n.t("audio.popover.active_apps", lang: lang))
                         .font(M.Fonts.small)
                         .foregroundStyle(M.sub)
                     ForEach(apps.prefix(4)) { proc in

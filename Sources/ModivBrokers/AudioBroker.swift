@@ -111,6 +111,24 @@ public struct AudioMasterSnapshot: Sendable {
     public let micActiveElsewhere: Bool
     public let btGuard: BluetoothGuardStatus
 
+    public init(
+        devices: [AudioDeviceInfo],
+        outputVolume: Float,
+        outputMuted: Bool,
+        inputVolume: Float,
+        inputMuted: Bool,
+        micActiveElsewhere: Bool,
+        btGuard: BluetoothGuardStatus
+    ) {
+        self.devices = devices
+        self.outputVolume = outputVolume
+        self.outputMuted = outputMuted
+        self.inputVolume = inputVolume
+        self.inputMuted = inputMuted
+        self.micActiveElsewhere = micActiveElsewhere
+        self.btGuard = btGuard
+    }
+
     public var outputs: [AudioDeviceInfo] { devices.filter(\.isOutput) }
     public var inputs: [AudioDeviceInfo] { devices.filter(\.isInput) }
 }
@@ -253,9 +271,14 @@ public final class AudioBroker: @unchecked Sendable {
     }
 
     @discardableResult
+    public func setOutputMuted(_ muted: Bool) -> Bool {
+        writeMute(muted, deviceID: defaultDeviceID(isInput: false), scope: kAudioDevicePropertyScopeOutput)
+    }
+
+    @discardableResult
     public func toggleMute() -> Bool {
         let next = !isOutputMuted()
-        return writeMute(next, deviceID: defaultDeviceID(isInput: false), scope: kAudioDevicePropertyScopeOutput)
+        return setOutputMuted(next)
     }
 
     // MARK: - Global Hardware Microphone Mute & Input Volume
