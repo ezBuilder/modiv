@@ -1235,6 +1235,54 @@ public final class MediaArchiveBroker: @unchecked Sendable {
         public let audioBitrate: Int
     }
 
+    public struct AACAudioSettingsPlan: Sendable, Equatable {
+        public let sampleRate: Double
+        public let channels: Int
+        public let bitrate: Int
+    }
+
+    public static func resolveCompatibleAACSettings(
+        sourceSampleRate: Double,
+        sourceChannels: Int,
+        requestedBitrate: Int
+    ) -> AACAudioSettingsPlan {
+        // CoreAudio MPEG-4 AAC-LC supported sample rates on macOS
+        let supportedRates: [Double] = [8_000, 11_025, 12_000, 16_000, 22_050, 24_000, 32_000, 44_100, 48_000]
+        let clampedRate: Double
+        if !sourceSampleRate.isFinite || sourceSampleRate <= 0 {
+            clampedRate = 44_100
+        } else if sourceSampleRate > 48_000 {
+            let is441Family = abs(sourceSampleRate.truncatingRemainder(dividingBy: 44_100)) < 1.0
+            clampedRate = is441Family ? 44_100 : 48_000
+        } else if sourceSampleRate < 8_000 {
+            clampedRate = 8_000
+        } else {
+            clampedRate = supportedRates.min(by: { abs($0 - sourceSampleRate) < abs($1 - sourceSampleRate) }) ?? 44_100
+        }
+
+        let channels = max(1, min(2, sourceChannels > 0 ? sourceChannels : 2))
+
+        // Valid AAC-LC bitrate range per sample rate and channel count on macOS AudioToolbox
+        let (minBps, maxBps): (Int, Int)
+        switch Int(clampedRate) {
+        case 8_000:
+            (minBps, maxBps) = channels == 1 ? (12_000, 24_000) : (24_000, 48_000)
+        case 11_025, 12_000:
+            (minBps, maxBps) = channels == 1 ? (16_000, 32_000) : (32_000, 64_000)
+        case 16_000:
+            (minBps, maxBps) = channels == 1 ? (24_000, 48_000) : (48_000, 96_000)
+        case 22_050, 24_000:
+            (minBps, maxBps) = channels == 1 ? (32_000, 64_000) : (64_000, 128_000)
+        case 32_000:
+            (minBps, maxBps) = channels == 1 ? (32_000, 96_000) : (64_000, 160_000)
+        default: // 44_100, 48_000
+            (minBps, maxBps) = channels == 1 ? (32_000, 128_000) : (64_000, 192_000)
+        }
+
+        let safeBitrate = max(minBps, min(maxBps, requestedBitrate))
+        return AACAudioSettingsPlan(sampleRate: clampedRate, channels: channels, bitrate: safeBitrate)
+    }
+
     public static func computeVideoBitratePlan(
         targetBytes: Int64,
         durationSeconds: Double,
@@ -1242,28 +1290,47 @@ public final class MediaArchiveBroker: @unchecked Sendable {
         preset: VideoTranscodePreset,
         hasAudio: Bool,
         safetyFactor: Double = 0.88,
-        maxDimensionOverride: Double? = nil
+        maxDimensionOverride: Double? = nil,
+        sourceVideoBitrate: Int? = nil,
+        sourceAudioBitrate: Int? = nil
     ) -> VideoBitratePlan {
         let safeDuration = max(0.1, durationSeconds)
         let totalBps = (Double(max(1, targetBytes)) * 8.0 * safetyFactor) / safeDuration
 
-        let audioBitrate: Int
+        let rawAudioBitrate: Int
         if hasAudio {
             if totalBps >= 1_200_000 {
-                audioBitrate = 128_000
+                rawAudioBitrate = 128_000
             } else if totalBps >= 500_000 {
-                audioBitrate = 96_000
+                rawAudioBitrate = 96_000
             } else if totalBps >= 240_000 {
-                audioBitrate = 64_000
+                rawAudioBitrate = 64_000
             } else {
-                audioBitrate = max(32_000, min(48_000, Int((totalBps * 0.28).rounded())))
+                rawAudioBitrate = max(32_000, min(48_000, Int((totalBps * 0.28).rounded())))
+            }
+        } else {
+            rawAudioBitrate = 0
+        }
+
+        let audioBitrate: Int
+        if hasAudio {
+            if let srcAudioBps = sourceAudioBitrate, srcAudioBps > 0 {
+                audioBitrate = min(rawAudioBitrate, max(12_000, srcAudioBps))
+            } else {
+                audioBitrate = rawAudioBitrate
             }
         } else {
             audioBitrate = 0
         }
 
         let rawVideoBps = totalBps - Double(audioBitrate)
-        let videoBitrate = max(60_000, Int(rawVideoBps.rounded()))
+        let targetVideoBitrate = max(60_000, Int(rawVideoBps.rounded()))
+        let videoBitrate: Int
+        if let srcVideoBps = sourceVideoBitrate, srcVideoBps > 0 {
+            videoBitrate = min(targetVideoBitrate, max(60_000, srcVideoBps))
+        } else {
+            videoBitrate = targetVideoBitrate
+        }
 
         let srcW = max(16.0, Double(abs(naturalSize.width)))
         let srcH = max(16.0, Double(abs(naturalSize.height)))
@@ -1280,13 +1347,13 @@ public final class MediaArchiveBroker: @unchecked Sendable {
         }
 
         let bitrateMaxDim: Double
-        if videoBitrate < 220_000 {
+        if targetVideoBitrate < 220_000 {
             bitrateMaxDim = 360
-        } else if videoBitrate < 450_000 {
+        } else if targetVideoBitrate < 450_000 {
             bitrateMaxDim = 480
-        } else if videoBitrate < 900_000 {
+        } else if targetVideoBitrate < 900_000 {
             bitrateMaxDim = 640
-        } else if videoBitrate < 1_800_000 {
+        } else if targetVideoBitrate < 1_800_000 {
             bitrateMaxDim = 960
         } else {
             bitrateMaxDim = srcMaxDim
@@ -1360,13 +1427,31 @@ public final class MediaArchiveBroker: @unchecked Sendable {
             }
             let audioTrack = asset.tracks(withMediaType: .audio).first
 
+            let sourceFileBytes = Int64((try? inputURL.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0)
+            let rawAudioRate = audioTrack?.estimatedDataRate ?? 0
+            let sourceAudioBitrate: Int? = (rawAudioRate.isFinite && rawAudioRate > 0) ? Int(rawAudioRate.rounded()) : nil
+
+            let rawVideoRate = videoTrack.estimatedDataRate
+            let sourceVideoBitrate: Int?
+            if rawVideoRate.isFinite && rawVideoRate > 0 {
+                sourceVideoBitrate = Int(rawVideoRate.rounded())
+            } else if sourceFileBytes > 0 && totalDuration > 0 {
+                let fileAvgBps = (Double(sourceFileBytes) * 8.0) / totalDuration
+                let audioSub = Double(sourceAudioBitrate ?? 0)
+                sourceVideoBitrate = max(60_000, Int(max(0, fileAvgBps - audioSub).rounded()))
+            } else {
+                sourceVideoBitrate = nil
+            }
+
             let plan1 = Self.computeVideoBitratePlan(
                 targetBytes: targetBytes,
                 durationSeconds: effectiveDuration,
                 naturalSize: videoTrack.naturalSize,
                 preset: options.preset,
                 hasAudio: audioTrack != nil,
-                safetyFactor: 0.88
+                safetyFactor: 0.88,
+                sourceVideoBitrate: sourceVideoBitrate,
+                sourceAudioBitrate: sourceAudioBitrate
             )
 
             let staging1 = MediaArchiveFileSafety.makeStagingFileURL(in: outputDir, fileExtension: "mp4")
@@ -1421,7 +1506,9 @@ public final class MediaArchiveBroker: @unchecked Sendable {
                     preset: options.preset,
                     hasAudio: audioTrack != nil,
                     safetyFactor: adjustedSafety,
-                    maxDimensionOverride: reducedMaxDim
+                    maxDimensionOverride: reducedMaxDim,
+                    sourceVideoBitrate: sourceVideoBitrate,
+                    sourceAudioBitrate: sourceAudioBitrate
                 )
                 if plan2.videoBitrate < plan1.videoBitrate || plan2.width < plan1.width || plan2.height < plan1.height {
                     let s2 = MediaArchiveFileSafety.makeStagingFileURL(in: outputDir, fileExtension: "mp4")
@@ -1473,7 +1560,8 @@ public final class MediaArchiveBroker: @unchecked Sendable {
             let outAsset = AVURLAsset(url: validStaging)
             let outDuration = CMTimeGetSeconds(outAsset.duration)
             let hasVideo = !outAsset.tracks(withMediaType: .video).isEmpty
-            guard finalBytes > 0, hasVideo else {
+            let hasExpectedAudio = (audioTrack == nil) || !outAsset.tracks(withMediaType: .audio).isEmpty
+            guard finalBytes > 0, hasVideo, hasExpectedAudio else {
                 try? fm.removeItem(at: validStaging)
                 completion(.failure(.outputVerificationFailed))
                 return
@@ -1582,12 +1670,53 @@ public final class MediaArchiveBroker: @unchecked Sendable {
         }
         writer.add(writerVideoInput)
 
-        // Optional Audio reader/writer setup
+        // Optional Audio reader/writer setup (never silently drop audio if an audio track exists)
         var readerAudioOutput: AVAssetReaderTrackOutput?
         var writerAudioInput: AVAssetWriterInput?
-        if let audioTrack, plan.audioBitrate > 0 {
+        if let audioTrack {
+            var sourceSampleRate: Double = 44_100
+            var sourceChannels: Int = 2
+            if let descAny = audioTrack.formatDescriptions.first {
+                let desc = descAny as! CMAudioFormatDescription
+                if let asbd = CMAudioFormatDescriptionGetStreamBasicDescription(desc)?.pointee {
+                    if asbd.mSampleRate > 0 { sourceSampleRate = asbd.mSampleRate }
+                    if asbd.mChannelsPerFrame > 0 { sourceChannels = Int(asbd.mChannelsPerFrame) }
+                }
+            }
+
+            let requestedAudioBitrate = plan.audioBitrate > 0 ? plan.audioBitrate : 64_000
+            var aacPlan = Self.resolveCompatibleAACSettings(
+                sourceSampleRate: sourceSampleRate,
+                sourceChannels: sourceChannels,
+                requestedBitrate: requestedAudioBitrate
+            )
+
+            var writerAudioSettings: [String: Any] = [
+                AVFormatIDKey: kAudioFormatMPEG4AAC,
+                AVSampleRateKey: aacPlan.sampleRate,
+                AVNumberOfChannelsKey: aacPlan.channels,
+                AVEncoderBitRateKey: aacPlan.bitrate
+            ]
+
+            if !writer.canApply(outputSettings: writerAudioSettings, forMediaType: .audio) {
+                let fallbackBitrate = aacPlan.channels == 1 ? 64_000 : 96_000
+                aacPlan = AACAudioSettingsPlan(sampleRate: 44_100, channels: aacPlan.channels, bitrate: fallbackBitrate)
+                writerAudioSettings = [
+                    AVFormatIDKey: kAudioFormatMPEG4AAC,
+                    AVSampleRateKey: aacPlan.sampleRate,
+                    AVNumberOfChannelsKey: aacPlan.channels,
+                    AVEncoderBitRateKey: aacPlan.bitrate
+                ]
+            }
+
+            guard writer.canApply(outputSettings: writerAudioSettings, forMediaType: .audio) else {
+                return .failure(.exportFailed("Incompatible AAC audio settings for export"))
+            }
+
             let readerAudioSettings: [String: Any] = [
                 AVFormatIDKey: kAudioFormatLinearPCM,
+                AVSampleRateKey: aacPlan.sampleRate,
+                AVNumberOfChannelsKey: aacPlan.channels,
                 AVLinearPCMBitDepthKey: 16,
                 AVLinearPCMIsBigEndianKey: false,
                 AVLinearPCMIsFloatKey: false,
@@ -1596,31 +1725,16 @@ public final class MediaArchiveBroker: @unchecked Sendable {
             let rAudio = AVAssetReaderTrackOutput(track: audioTrack, outputSettings: readerAudioSettings)
             rAudio.alwaysCopiesSampleData = false
 
-            var sampleRate: Double = 44_100
-            var channels: Int = 2
-            if let descAny = audioTrack.formatDescriptions.first {
-                let desc = descAny as! CMAudioFormatDescription
-                if let asbd = CMAudioFormatDescriptionGetStreamBasicDescription(desc)?.pointee {
-                    if asbd.mSampleRate > 0 { sampleRate = asbd.mSampleRate }
-                    if asbd.mChannelsPerFrame > 0 { channels = Int(min(2, asbd.mChannelsPerFrame)) }
-                }
-            }
-
-            let writerAudioSettings: [String: Any] = [
-                AVFormatIDKey: kAudioFormatMPEG4AAC,
-                AVSampleRateKey: sampleRate,
-                AVNumberOfChannelsKey: channels,
-                AVEncoderBitRateKey: plan.audioBitrate
-            ]
             let wAudio = AVAssetWriterInput(mediaType: .audio, outputSettings: writerAudioSettings)
             wAudio.expectsMediaDataInRealTime = false
 
-            if reader.canAdd(rAudio) && writer.canAdd(wAudio) {
-                reader.add(rAudio)
-                writer.add(wAudio)
-                readerAudioOutput = rAudio
-                writerAudioInput = wAudio
+            guard reader.canAdd(rAudio), writer.canAdd(wAudio) else {
+                return .failure(.exportFailed("Cannot add audio reader/writer track"))
             }
+            reader.add(rAudio)
+            writer.add(wAudio)
+            readerAudioOutput = rAudio
+            writerAudioInput = wAudio
         }
 
         token.setCancelHandler {
