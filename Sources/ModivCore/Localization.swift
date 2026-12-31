@@ -682,6 +682,7 @@ public enum L10n {
             .merging(L10nStatsTables.table(for: lang)) { _, statsValue in statsValue }
             .merging(L10nAudioTables.table(for: lang)) { _, audioValue in audioValue }
             .merging(L10nPowerTables.table(for: lang)) { _, powerValue in powerValue }
+            .merging(L10nInputTables.table(for: lang)) { _, inputValue in inputValue }
     }
 
     private static func baseTable(for lang: ResolvedLanguage) -> [String: String] {
@@ -701,6 +702,7 @@ public enum L10n {
 
     public static func t(_ key: String, lang: ResolvedLanguage) -> String {
         // Runs for every label on every render, so look tables up directly instead of merging them.
+        if let hit = L10nInputTables.table(for: lang)[key] { return hit }
         if let hit = L10nPowerTables.table(for: lang)[key] { return hit }
         if let hit = L10nAudioTables.table(for: lang)[key] { return hit }
         if let hit = L10nClipboardTables.table(for: lang)[key] { return hit }

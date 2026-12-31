@@ -163,8 +163,20 @@ public struct BatteryCalibrationState: Sendable, Codable, Equatable {
     public var holdStartedAt: Date?
     public var endedAt: Date?
     public var lastAbortReason: BatteryCalibrationAbortReason?
+    public var restoreFailed: Bool
 
     public static let idle = BatteryCalibrationState()
+
+    enum CodingKeys: String, CodingKey {
+        case phase
+        case config
+        case originalChargeConfig
+        case startedAt
+        case holdStartedAt
+        case endedAt
+        case lastAbortReason
+        case restoreFailed
+    }
 
     public init(
         phase: BatteryCalibrationPhase = .idle,
@@ -173,7 +185,8 @@ public struct BatteryCalibrationState: Sendable, Codable, Equatable {
         startedAt: Date? = nil,
         holdStartedAt: Date? = nil,
         endedAt: Date? = nil,
-        lastAbortReason: BatteryCalibrationAbortReason? = nil
+        lastAbortReason: BatteryCalibrationAbortReason? = nil,
+        restoreFailed: Bool = false
     ) {
         self.phase = phase
         self.config = config
@@ -182,6 +195,19 @@ public struct BatteryCalibrationState: Sendable, Codable, Equatable {
         self.holdStartedAt = holdStartedAt
         self.endedAt = endedAt
         self.lastAbortReason = lastAbortReason
+        self.restoreFailed = restoreFailed
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.phase = try c.decodeIfPresent(BatteryCalibrationPhase.self, forKey: .phase) ?? .idle
+        self.config = try c.decodeIfPresent(BatteryCalibrationConfig.self, forKey: .config) ?? .default
+        self.originalChargeConfig = try c.decodeIfPresent(ChargeGuardConfig.self, forKey: .originalChargeConfig)
+        self.startedAt = try c.decodeIfPresent(Date.self, forKey: .startedAt)
+        self.holdStartedAt = try c.decodeIfPresent(Date.self, forKey: .holdStartedAt)
+        self.endedAt = try c.decodeIfPresent(Date.self, forKey: .endedAt)
+        self.lastAbortReason = try c.decodeIfPresent(BatteryCalibrationAbortReason.self, forKey: .lastAbortReason)
+        self.restoreFailed = try c.decodeIfPresent(Bool.self, forKey: .restoreFailed) ?? false
     }
 
     public func remainingHoldSeconds(at now: Date = Date()) -> TimeInterval {
@@ -412,5 +438,333 @@ public enum BatteryCalibrationMachine {
             lastAbortReason: reason
         )
         return (next, .restoreChargeConfig(original))
+    }
+}
+
+// MARK: - View-Independent Calibration Coordinator
+
+public struct BatteryCalibrationTelemetry: Sendable, Equatable {
+    public var percentage: Int
+    public var hasBattery: Bool
+    public var isPluggedIn: Bool
+    public var temperatureC: Double
+    public var smcCapability: PrivateAPIGuards.SMCCapability
+
+    public init(
+        percentage: Int,
+        hasBattery: Bool,
+        isPluggedIn: Bool,
+        temperatureC: Double,
+        smcCapability: PrivateAPIGuards.SMCCapability
+    ) {
+        self.percentage = percentage
+        self.hasBattery = hasBattery
+        self.isPluggedIn = isPluggedIn
+        self.temperatureC = temperatureC
+        self.smcCapability = smcCapability
+    }
+}
+
+/// 화면(PowerStudioView)이 닫혀 있어도 캘리브레이션 진행을 유지하고,
+/// suspend / teardown / cancel 시 진행 중인 보정을 안전 중단해 원래 제한 복귀 명령을 정확히 한 번 보내는 조정기.
+public final class BatteryCalibrationCoordinator: @unchecked Sendable {
+    private let lock = NSLock()
+    private var state: BatteryCalibrationState = .idle
+    private var pollTimer: DispatchSourceTimer?
+    private let pollInterval: TimeInterval
+    private let queue: DispatchQueue
+
+    private let telemetryProvider: @Sendable () -> BatteryCalibrationTelemetry
+    private let commandExecutor: @Sendable (BatteryCalibrationCommand, PrivateAPIGuards.SMCCapability) -> Bool
+    private let onStateChange: @Sendable (BatteryCalibrationState) -> Void
+    private let onRestoreConfig: @Sendable (ChargeGuardConfig) -> Void
+
+    public init(
+        pollInterval: TimeInterval = 5.0,
+        queue: DispatchQueue = DispatchQueue(label: "app.ezbuilder.modiv.power.calibration", qos: .utility),
+        telemetryProvider: @escaping @Sendable () -> BatteryCalibrationTelemetry,
+        commandExecutor: @escaping @Sendable (BatteryCalibrationCommand, PrivateAPIGuards.SMCCapability) -> Bool,
+        onStateChange: @escaping @Sendable (BatteryCalibrationState) -> Void = { _ in },
+        onRestoreConfig: @escaping @Sendable (ChargeGuardConfig) -> Void = { _ in }
+    ) {
+        self.pollInterval = max(0.02, pollInterval)
+        self.queue = queue
+        self.telemetryProvider = telemetryProvider
+        self.commandExecutor = commandExecutor
+        self.onStateChange = onStateChange
+        self.onRestoreConfig = onRestoreConfig
+    }
+
+    deinit {
+        lock.lock()
+        stopTimerLocked()
+        lock.unlock()
+    }
+
+    public func currentState() -> BatteryCalibrationState {
+        lock.lock()
+        defer { lock.unlock() }
+        return state
+    }
+
+    public func isTimerRunning() -> Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        return pollTimer != nil
+    }
+
+    public func setState(_ newState: BatteryCalibrationState) {
+        lock.lock()
+        state = newState
+        if !newState.phase.isActive {
+            stopTimerLocked()
+        }
+        lock.unlock()
+    }
+
+    @discardableResult
+    public func start(
+        currentChargeConfig: ChargeGuardConfig,
+        calibrationConfig: BatteryCalibrationConfig? = nil,
+        telemetry: BatteryCalibrationTelemetry? = nil,
+        at now: Date = Date()
+    ) -> BatteryCalibrationStartEligibility {
+        let sample = telemetry ?? telemetryProvider()
+
+        lock.lock()
+        let result = BatteryCalibrationMachine.start(
+            state: state,
+            currentChargeConfig: currentChargeConfig,
+            calibrationConfig: calibrationConfig ?? state.config,
+            percentage: sample.percentage,
+            hasBattery: sample.hasBattery,
+            isPluggedIn: sample.isPluggedIn,
+            temperatureC: sample.temperatureC,
+            smcCapability: sample.smcCapability,
+            at: now
+        )
+        guard result.eligibility.isAllowed else {
+            lock.unlock()
+            return result.eligibility
+        }
+        state = result.state
+        lock.unlock()
+
+        onStateChange(result.state)
+
+        let ok = commandExecutor(result.command, sample.smcCapability)
+        if !ok {
+            lock.lock()
+            let aborted = BatteryCalibrationMachine.tick(
+                state: state,
+                percentage: sample.percentage,
+                isPluggedIn: sample.isPluggedIn,
+                temperatureC: sample.temperatureC,
+                smcCapability: sample.smcCapability,
+                smcWriteSucceeded: false,
+                at: now
+            )
+            stopTimerLocked()
+            state = aborted.state
+            lock.unlock()
+
+            if case let .restoreChargeConfig(orig) = aborted.command {
+                let restoreOK = commandExecutor(.restoreChargeConfig(orig), sample.smcCapability)
+                lock.lock()
+                if !restoreOK {
+                    state.restoreFailed = true
+                }
+                let finalState = state
+                lock.unlock()
+                onStateChange(finalState)
+                onRestoreConfig(orig)
+            } else {
+                onStateChange(aborted.state)
+            }
+            return .allowed
+        }
+
+        lock.lock()
+        if state.phase.isActive {
+            startTimerLocked()
+        }
+        lock.unlock()
+        return .allowed
+    }
+
+    @discardableResult
+    public func tick(
+        telemetry: BatteryCalibrationTelemetry? = nil,
+        at now: Date = Date()
+    ) -> BatteryCalibrationState {
+        lock.lock()
+        guard state.phase.isActive else {
+            stopTimerLocked()
+            let current = state
+            lock.unlock()
+            return current
+        }
+        lock.unlock()
+
+        let sample = telemetry ?? telemetryProvider()
+
+        lock.lock()
+        guard state.phase.isActive else {
+            stopTimerLocked()
+            let current = state
+            lock.unlock()
+            return current
+        }
+        let step = BatteryCalibrationMachine.tick(
+            state: state,
+            percentage: sample.percentage,
+            isPluggedIn: sample.isPluggedIn,
+            temperatureC: sample.temperatureC,
+            smcCapability: sample.smcCapability,
+            at: now
+        )
+        state = step.state
+        if !step.state.phase.isActive {
+            stopTimerLocked()
+        }
+        lock.unlock()
+
+        switch step.command {
+        case .none:
+            onStateChange(step.state)
+            return step.state
+
+        case .inhibitCharging, .allowFullCharge:
+            onStateChange(step.state)
+            let ok = commandExecutor(step.command, sample.smcCapability)
+            if !ok {
+                lock.lock()
+                let failed = BatteryCalibrationMachine.tick(
+                    state: state,
+                    percentage: sample.percentage,
+                    isPluggedIn: sample.isPluggedIn,
+                    temperatureC: sample.temperatureC,
+                    smcCapability: sample.smcCapability,
+                    smcWriteSucceeded: false,
+                    at: now
+                )
+                stopTimerLocked()
+                state = failed.state
+                lock.unlock()
+
+                if case let .restoreChargeConfig(orig) = failed.command {
+                    let restoreOK = commandExecutor(.restoreChargeConfig(orig), sample.smcCapability)
+                    lock.lock()
+                    if !restoreOK {
+                        state.restoreFailed = true
+                    }
+                    let finalState = state
+                    lock.unlock()
+                    onStateChange(finalState)
+                    onRestoreConfig(orig)
+                    return finalState
+                }
+                onStateChange(failed.state)
+                return failed.state
+            }
+            return step.state
+
+        case let .restoreChargeConfig(orig):
+            let restoreOK = commandExecutor(.restoreChargeConfig(orig), sample.smcCapability)
+            lock.lock()
+            if !restoreOK {
+                state.restoreFailed = true
+                state.phase = .aborted
+                state.lastAbortReason = .hardwareControlUnavailable
+            }
+            let finalState = state
+            lock.unlock()
+            onStateChange(finalState)
+            onRestoreConfig(orig)
+            return finalState
+        }
+    }
+
+    @discardableResult
+    public func cancel(
+        telemetry: BatteryCalibrationTelemetry? = nil,
+        at now: Date = Date()
+    ) -> Bool {
+        abortActiveAndRestore(telemetry: telemetry, at: now)
+    }
+
+    /// 모듈 suspend 시 타이머를 멈추고 진행 중인 캘리브레이션이 있으면 안전 중단·복귀 명령 1회 전송·상태 저장.
+    @discardableResult
+    public func suspend(
+        telemetry: BatteryCalibrationTelemetry? = nil,
+        at now: Date = Date()
+    ) -> Bool {
+        abortActiveAndRestore(telemetry: telemetry, at: now)
+    }
+
+    /// 모듈 teardown 시 타이머를 멈추고 진행 중인 캘리브레이션이 있으면 안전 중단·복귀 명령 1회 전송·상태 저장.
+    @discardableResult
+    public func teardown(
+        telemetry: BatteryCalibrationTelemetry? = nil,
+        at now: Date = Date()
+    ) -> Bool {
+        abortActiveAndRestore(telemetry: telemetry, at: now)
+    }
+
+    private func abortActiveAndRestore(
+        telemetry: BatteryCalibrationTelemetry?,
+        at now: Date
+    ) -> Bool {
+        lock.lock()
+        stopTimerLocked()
+        guard state.phase.isActive else {
+            lock.unlock()
+            return true
+        }
+        let result = BatteryCalibrationMachine.cancel(state: state, at: now)
+        state = result.state
+        lock.unlock()
+
+        guard case let .restoreChargeConfig(orig) = result.command else {
+            onStateChange(result.state)
+            return true
+        }
+
+        let sample = telemetry ?? telemetryProvider()
+        let restoreOK = commandExecutor(.restoreChargeConfig(orig), sample.smcCapability)
+
+        lock.lock()
+        if !restoreOK {
+            state.restoreFailed = true
+            state.lastAbortReason = .hardwareControlUnavailable
+        }
+        let finalState = state
+        lock.unlock()
+
+        onStateChange(finalState)
+        onRestoreConfig(orig)
+        return restoreOK
+    }
+
+    private func startTimerLocked() {
+        stopTimerLocked()
+        let timer = DispatchSource.makeTimerSource(queue: queue)
+        let intervalMs = max(20, Int(pollInterval * 1000.0))
+        timer.schedule(
+            deadline: .now() + .milliseconds(intervalMs),
+            repeating: .milliseconds(intervalMs),
+            leeway: .milliseconds(min(200, intervalMs / 2))
+        )
+        timer.setEventHandler { [weak self] in
+            _ = self?.tick()
+        }
+        pollTimer = timer
+        timer.resume()
+    }
+
+    private func stopTimerLocked() {
+        pollTimer?.setEventHandler {}
+        pollTimer?.cancel()
+        pollTimer = nil
     }
 }

@@ -82,6 +82,23 @@ public struct PointerSettings: Codable, Sendable, Equatable {
     public var middleButtonAction: SideButtonAction
     public var capsLockFastTrack: Bool
     public var excludedBundleIDs: [String]
+    public var appProfiles: [PointerAppProfile]
+
+    private enum CodingKeys: String, CodingKey {
+        case reverseExternalMouseWheel
+        case reverseHorizontalWheel
+        case smoothScrollEnabled
+        case smoothStepPx
+        case smoothFriction
+        case smoothSpeedMultiplier
+        case disablePointerAcceleration
+        case button4Action
+        case button5Action
+        case middleButtonAction
+        case capsLockFastTrack
+        case excludedBundleIDs
+        case appProfiles
+    }
 
     public init(
         reverseExternalMouseWheel: Bool = true,
@@ -95,7 +112,8 @@ public struct PointerSettings: Codable, Sendable, Equatable {
         button5Action: SideButtonAction = .navigateForward,
         middleButtonAction: SideButtonAction = .missionControl,
         capsLockFastTrack: Bool = false,
-        excludedBundleIDs: [String] = []
+        excludedBundleIDs: [String] = [],
+        appProfiles: [PointerAppProfile] = []
     ) {
         self.reverseExternalMouseWheel = reverseExternalMouseWheel
         self.reverseHorizontalWheel = reverseHorizontalWheel
@@ -109,6 +127,25 @@ public struct PointerSettings: Codable, Sendable, Equatable {
         self.middleButtonAction = middleButtonAction
         self.capsLockFastTrack = capsLockFastTrack
         self.excludedBundleIDs = excludedBundleIDs
+        self.appProfiles = appProfiles
+    }
+
+    public init(from decoder: Decoder) throws {
+        let defaults = PointerSettings()
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        self.reverseExternalMouseWheel = try container.decodeIfPresent(Bool.self, forKey: .reverseExternalMouseWheel) ?? defaults.reverseExternalMouseWheel
+        self.reverseHorizontalWheel = try container.decodeIfPresent(Bool.self, forKey: .reverseHorizontalWheel) ?? defaults.reverseHorizontalWheel
+        self.smoothScrollEnabled = try container.decodeIfPresent(Bool.self, forKey: .smoothScrollEnabled) ?? defaults.smoothScrollEnabled
+        self.smoothStepPx = try container.decodeIfPresent(Double.self, forKey: .smoothStepPx) ?? defaults.smoothStepPx
+        self.smoothFriction = try container.decodeIfPresent(Double.self, forKey: .smoothFriction) ?? defaults.smoothFriction
+        self.smoothSpeedMultiplier = try container.decodeIfPresent(Double.self, forKey: .smoothSpeedMultiplier) ?? defaults.smoothSpeedMultiplier
+        self.disablePointerAcceleration = try container.decodeIfPresent(Bool.self, forKey: .disablePointerAcceleration) ?? defaults.disablePointerAcceleration
+        self.button4Action = try container.decodeIfPresent(SideButtonAction.self, forKey: .button4Action) ?? defaults.button4Action
+        self.button5Action = try container.decodeIfPresent(SideButtonAction.self, forKey: .button5Action) ?? defaults.button5Action
+        self.middleButtonAction = try container.decodeIfPresent(SideButtonAction.self, forKey: .middleButtonAction) ?? defaults.middleButtonAction
+        self.capsLockFastTrack = try container.decodeIfPresent(Bool.self, forKey: .capsLockFastTrack) ?? defaults.capsLockFastTrack
+        self.excludedBundleIDs = try container.decodeIfPresent([String].self, forKey: .excludedBundleIDs) ?? defaults.excludedBundleIDs
+        self.appProfiles = try container.decodeIfPresent([PointerAppProfile].self, forKey: .appProfiles) ?? defaults.appProfiles
     }
 }
 
@@ -212,9 +249,13 @@ public final class PointerInertiaEngine: @unchecked Sendable {
     private static let syntheticEventTag: Int64 = 0x4D4F_4456 // "MODV"
 
     private let lock = NSLock()
-    private var settings = PointerSettings()
+    private var settings: PointerSettings
+    private var lookupTable: PointerProfileLookupTable
+    private var activeFrontmostBundleID: String?
+    private var activeEffectiveConfig: EffectivePointerConfig
     private var physics = InertiaPhysicsState()
     private var eventTapToken: GlobalEventTapHub.SubscriptionToken?
+    private var workspaceObserver: NSObjectProtocol?
     private var inertiaTimer: DispatchSourceTimer?
     private let inertiaQueue = DispatchQueue(label: "app.ezbuilder.modiv.pointer.inertia", qos: .userInteractive)
     private var interceptedWheelCount: UInt64 = 0
@@ -222,7 +263,13 @@ public final class PointerInertiaEngine: @unchecked Sendable {
     public var onPersistSettings: (@Sendable (String) -> Void)?
     public var onCapsLockFastSwitch: (@Sendable () -> Void)?
 
-    public init() {}
+    public init() {
+        let initialSettings = PointerSettings()
+        let initialLookup = PointerProfileLookupTable(settings: initialSettings)
+        self.settings = initialSettings
+        self.lookupTable = initialLookup
+        self.activeEffectiveConfig = initialLookup.globalConfig
+    }
 
     deinit {
         stop()
@@ -241,6 +288,9 @@ public final class PointerInertiaEngine: @unchecked Sendable {
         let prevAccel = settings.disablePointerAcceleration
         mutate(&settings)
         let copy = settings
+        let rebuilt = PointerProfileLookupTable(settings: copy)
+        lookupTable = rebuilt
+        activeEffectiveConfig = rebuilt.resolve(frontmostBundleID: activeFrontmostBundleID)
         let persist = onPersistSettings
         lock.unlock()
 
@@ -249,6 +299,90 @@ public final class PointerInertiaEngine: @unchecked Sendable {
         }
         if let data = try? JSONEncoder().encode(copy), let json = String(data: data, encoding: .utf8) {
             persist?(json)
+        }
+    }
+
+    public func upsertAppProfile(_ profile: PointerAppProfile) {
+        let norm = profile.normalizedBundleID
+        guard !norm.isEmpty else { return }
+        var cleaned = profile
+        cleaned.bundleID = profile.bundleID.trimmingCharacters(in: .whitespacesAndNewlines)
+        cleaned.appName = profile.appName.trimmingCharacters(in: .whitespacesAndNewlines)
+        updateSettings { s in
+            if let idx = s.appProfiles.firstIndex(where: { $0.id == cleaned.id || $0.normalizedBundleID == norm }) {
+                cleaned.id = s.appProfiles[idx].id
+                s.appProfiles[idx] = cleaned
+            } else {
+                s.appProfiles.append(cleaned)
+            }
+        }
+    }
+
+    public func deleteAppProfile(id: UUID) {
+        updateSettings { s in
+            s.appProfiles.removeAll { $0.id == id }
+        }
+    }
+
+    public func effectiveConfig(for bundleID: String?) -> EffectivePointerConfig {
+        lock.lock()
+        let table = lookupTable
+        lock.unlock()
+        return table.resolve(frontmostBundleID: bundleID)
+    }
+
+    public func activeEffectiveConfigSnapshot() -> EffectivePointerConfig {
+        lock.lock()
+        defer { lock.unlock() }
+        return activeEffectiveConfig
+    }
+
+    public func currentPhysicsVelocity() -> (velocityY: Double, velocityX: Double) {
+        lock.lock()
+        defer { lock.unlock() }
+        return (physics.velocityY, physics.velocityX)
+    }
+
+    /// 테스트에서 이벤트 탭을 열지 않고 현재 활성 실효 설정으로 관성 임펄스를 주입한다.
+    public func injectPhysicsImpulseForTesting(deltaY: Double, deltaX: Double) {
+        lock.lock()
+        let effective = activeEffectiveConfig
+        if !effective.isExcluded && effective.smoothScrollEnabled {
+            let outY = effective.reverseExternalMouseWheel ? -deltaY : deltaY
+            let outX = effective.reverseHorizontalWheel ? -deltaX : deltaX
+            physics.injectImpulse(
+                deltaY: outY,
+                deltaX: outX,
+                stepPx: effective.smoothStepPx,
+                speedMultiplier: effective.smoothSpeedMultiplier
+            )
+        }
+        lock.unlock()
+    }
+
+    /// 전면 앱 전환 시 사전 계산된 실효 설정을 교체하고 잔여 관성 스크롤을 즉시 비워 다음 앱으로 새지 않게 한다.
+    public func handleFrontmostAppChanged(bundleID: String?) {
+        let normalized: String? = {
+            guard let raw = bundleID else { return nil }
+            let norm = PointerAppProfile.normalizeBundleID(raw)
+            return norm.isEmpty ? nil : norm
+        }()
+
+        lock.lock()
+        let didChange = activeFrontmostBundleID != normalized
+        activeFrontmostBundleID = normalized
+        activeEffectiveConfig = lookupTable.resolve(frontmostBundleID: normalized)
+        var timerToCancel: DispatchSourceTimer?
+        if didChange {
+            physics = InertiaPhysicsState()
+            timerToCancel = inertiaTimer
+            inertiaTimer = nil
+        }
+        lock.unlock()
+
+        if let timerToCancel {
+            timerToCancel.setEventHandler {}
+            timerToCancel.cancel()
         }
     }
 
@@ -270,6 +404,9 @@ public final class PointerInertiaEngine: @unchecked Sendable {
         }
         lock.lock()
         settings = decoded
+        let rebuilt = PointerProfileLookupTable(settings: decoded)
+        lookupTable = rebuilt
+        activeEffectiveConfig = rebuilt.resolve(frontmostBundleID: activeFrontmostBundleID)
         lock.unlock()
     }
 
@@ -282,17 +419,13 @@ public final class PointerInertiaEngine: @unchecked Sendable {
         deltaX: Double,
         frontmostBundleID: String? = nil
     ) -> ScrollTransformResult {
-        guard !isContinuous else {
-            return ScrollTransformResult(isExternalWheel: false, shouldModify: false, deltaY: deltaY, deltaX: deltaX)
-        }
-        let cfg = currentSettings()
-        if let bid = frontmostBundleID, !bid.isEmpty, cfg.excludedBundleIDs.contains(bid) {
-            return ScrollTransformResult(isExternalWheel: true, shouldModify: false, deltaY: deltaY, deltaX: deltaX)
-        }
-        let outY = cfg.reverseExternalMouseWheel ? -deltaY : deltaY
-        let outX = cfg.reverseHorizontalWheel ? -deltaX : deltaX
-        let modified = cfg.reverseExternalMouseWheel || cfg.reverseHorizontalWheel || cfg.smoothScrollEnabled
-        return ScrollTransformResult(isExternalWheel: true, shouldModify: modified, deltaY: outY, deltaX: outX)
+        let effective = effectiveConfig(for: frontmostBundleID)
+        return PointerScrollEvaluator.transformScrollDelta(
+            isContinuous: isContinuous,
+            deltaY: deltaY,
+            deltaX: deltaX,
+            effective: effective
+        )
     }
 
     // MARK: - GlobalEventTapHub Start / Stop
@@ -304,6 +437,19 @@ public final class PointerInertiaEngine: @unchecked Sendable {
             return
         }
         lock.unlock()
+
+        // 이벤트 탭 콜백 밖에서 현재 전면 앱을 1회 초기화하고, 이후 앱 전환 알림으로만 갱신한다.
+        let initialBundle = NSWorkspace.shared.frontmostApplication?.bundleIdentifier
+        handleFrontmostAppChanged(bundleID: initialBundle)
+
+        let observer = NSWorkspace.shared.notificationCenter.addObserver(
+            forName: NSWorkspace.didActivateApplicationNotification,
+            object: nil,
+            queue: nil
+        ) { [weak self] notification in
+            let app = notification.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication
+            self?.handleFrontmostAppChanged(bundleID: app?.bundleIdentifier)
+        }
 
         let mask = GlobalEventTapHub.mask(for: [.scrollWheel, .otherMouseDown, .flagsChanged])
         let token = GlobalEventTapHub.shared.register(
@@ -317,14 +463,20 @@ public final class PointerInertiaEngine: @unchecked Sendable {
 
         lock.lock()
         eventTapToken = token
+        workspaceObserver = observer
         lock.unlock()
     }
 
     public func stop() {
         lock.lock()
         let token = eventTapToken
+        let observer = workspaceObserver
         eventTapToken = nil
+        workspaceObserver = nil
         lock.unlock()
+        if let observer {
+            NSWorkspace.shared.notificationCenter.removeObserver(observer)
+        }
         if let token {
             GlobalEventTapHub.shared.unregister(token: token)
         }
@@ -359,46 +511,47 @@ public final class PointerInertiaEngine: @unchecked Sendable {
             return Unmanaged.passUnretained(event)
         }
 
-        let frontBundle = NSWorkspace.shared.frontmostApplication?.bundleIdentifier
+        // 콜백 안에서는 디스크 읽기·JSON 디코딩·NSWorkspace 조회 없이 사전 계산된 실효 설정만 참조한다.
+        lock.lock()
+        let effective = activeEffectiveConfig
+        lock.unlock()
+
         let rawY = Double(event.getIntegerValueField(.scrollWheelEventDeltaAxis1))
         let rawX = Double(event.getIntegerValueField(.scrollWheelEventDeltaAxis2))
-        let transformed = transformScrollDelta(
+        let transformed = PointerScrollEvaluator.transformScrollDelta(
             isContinuous: false,
             deltaY: rawY,
             deltaX: rawX,
-            frontmostBundleID: frontBundle
+            effective: effective
         )
         guard transformed.shouldModify else {
             return Unmanaged.passUnretained(event)
         }
 
-        let cfg = currentSettings()
         lock.lock()
         interceptedWheelCount += 1
-        lock.unlock()
-
-        if cfg.smoothScrollEnabled {
-            lock.lock()
+        if effective.smoothScrollEnabled {
             physics.injectImpulse(
                 deltaY: transformed.deltaY,
                 deltaX: transformed.deltaX,
-                stepPx: cfg.smoothStepPx,
-                speedMultiplier: cfg.smoothSpeedMultiplier
+                stepPx: effective.smoothStepPx,
+                speedMultiplier: effective.smoothSpeedMultiplier
             )
             lock.unlock()
             ensureInertiaTimerRunning()
             return nil
         }
+        lock.unlock()
 
         // 비관성 즉시 방향 반전 모드
         event.setIntegerValueField(.scrollWheelEventDeltaAxis1, value: Int64(transformed.deltaY.rounded()))
         event.setIntegerValueField(.scrollWheelEventDeltaAxis2, value: Int64(transformed.deltaX.rounded()))
         let ptY = event.getDoubleValueField(.scrollWheelEventPointDeltaAxis1)
         let ptX = event.getDoubleValueField(.scrollWheelEventPointDeltaAxis2)
-        if cfg.reverseExternalMouseWheel {
+        if effective.reverseExternalMouseWheel {
             event.setDoubleValueField(.scrollWheelEventPointDeltaAxis1, value: -ptY)
         }
-        if cfg.reverseHorizontalWheel {
+        if effective.reverseHorizontalWheel {
             event.setDoubleValueField(.scrollWheelEventPointDeltaAxis2, value: -ptX)
         }
         return Unmanaged.passUnretained(event)
@@ -406,15 +559,13 @@ public final class PointerInertiaEngine: @unchecked Sendable {
 
     private func handleOtherMouseDown(_ event: CGEvent) -> Unmanaged<CGEvent>? {
         let buttonNum = event.getIntegerValueField(.mouseEventButtonNumber)
-        let cfg = currentSettings()
-        let action: SideButtonAction
-        switch buttonNum {
-        case 2: action = cfg.middleButtonAction
-        case 3: action = cfg.button4Action
-        case 4: action = cfg.button5Action
-        default: return Unmanaged.passUnretained(event)
+        lock.lock()
+        let effective = activeEffectiveConfig
+        lock.unlock()
+        guard let action = effective.action(forMouseButtonNumber: buttonNum),
+              action != .none else {
+            return Unmanaged.passUnretained(event)
         }
-        guard action != .none else { return Unmanaged.passUnretained(event) }
 
         inertiaQueue.async {
             Self.performSideButtonAction(action)
@@ -423,11 +574,13 @@ public final class PointerInertiaEngine: @unchecked Sendable {
     }
 
     private func handleFlagsChanged(_ event: CGEvent) -> Unmanaged<CGEvent>? {
-        let cfg = currentSettings()
-        guard cfg.capsLockFastTrack else { return Unmanaged.passUnretained(event) }
+        lock.lock()
+        let fastTrack = settings.capsLockFastTrack
+        let cb = onCapsLockFastSwitch
+        lock.unlock()
+        guard fastTrack else { return Unmanaged.passUnretained(event) }
         let keyCode = event.getIntegerValueField(.keyboardEventKeycode)
         if keyCode == 57 { // Caps Lock
-            let cb = onCapsLockFastSwitch
             DispatchQueue.main.async { cb?() }
         }
         return Unmanaged.passUnretained(event)
@@ -463,7 +616,7 @@ public final class PointerInertiaEngine: @unchecked Sendable {
 
     private func tickInertiaFrame() {
         lock.lock()
-        let friction = settings.smoothFriction
+        let friction = activeEffectiveConfig.smoothFriction
         let stepResult = physics.step(dt: 1.0 / 120.0, friction: friction)
         lock.unlock()
 

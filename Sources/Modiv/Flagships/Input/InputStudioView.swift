@@ -101,12 +101,51 @@ public struct InputFlagshipModule: FlagshipStudioModule {
 
 // MARK: - Studio Tabs
 
-private enum InputStudioTab: String, CaseIterable, Identifiable {
+enum InputStudioTab: String, CaseIterable, Identifiable {
     case imeRules
     case scrollPhysics
     case buttonsHID
 
     var id: String { rawValue }
+}
+
+private enum TriStateOverride: Int, CaseIterable, Identifiable {
+    case inherit = 0
+    case on = 1
+    case off = 2
+
+    var id: Int { rawValue }
+
+    init(boolValue: Bool?) {
+        switch boolValue {
+        case .none: self = .inherit
+        case .some(true): self = .on
+        case .some(false): self = .off
+        }
+    }
+
+    var boolValue: Bool? {
+        switch self {
+        case .inherit: return nil
+        case .on: return true
+        case .off: return false
+        }
+    }
+}
+
+private extension SideButtonAction {
+    var l10nKey: String {
+        switch self {
+        case .none: return "input.side_action.none"
+        case .navigateBack: return "input.side_action.navigate_back"
+        case .navigateForward: return "input.side_action.navigate_forward"
+        case .missionControl: return "input.side_action.mission_control"
+        case .spaceLeft: return "input.side_action.space_left"
+        case .spaceRight: return "input.side_action.space_right"
+        case .appExpose: return "input.side_action.app_expose"
+        case .smartZoom: return "input.side_action.smart_zoom"
+        }
+    }
 }
 
 // MARK: - InputStudioView (Hub Full Studio)
@@ -116,7 +155,7 @@ struct InputStudioView: View {
     @ObservedObject var appState: ModivAppState
     let availableWidth: CGFloat
 
-    @State private var selectedTab: InputStudioTab = .imeRules
+    @State private var selectedTab: InputStudioTab
     @State private var sources: [InputSourceEntry] = InputSourceBroker.shared.listKeyboardInputSources()
     @State private var currentSourceID: String = InputSourceBroker.shared.currentInputSourceID()
     @State private var imeSettings: InputAutomationSettings = InputSourceBroker.shared.currentSettings()
@@ -132,12 +171,29 @@ struct InputStudioView: View {
     @State private var selectedURLSourceID: String = ""
     @State private var excludedAppInput: String = ""
 
+    // Per-App Pointer Profile Builders
+    @State private var selectedProfileAppBundle: String = ""
+    @State private var customProfileBundleInput: String = ""
+    @State private var editingProfileID: UUID? = nil
+
     // Permission & Interactive Pad
     @State private var axTrusted: Bool = PermissionCenter.shared.isGranted(.accessibility)
     @State private var inputTrusted: Bool = PermissionCenter.shared.isGranted(.inputMonitoring)
     @State private var simulatedImpulseCount: Int = 0
 
-    private var isKo: Bool { appState.lang == .ko }
+    init(
+        host: PluginHost,
+        appState: ModivAppState,
+        availableWidth: CGFloat,
+        initialTab: InputStudioTab = .imeRules
+    ) {
+        self.host = host
+        self.appState = appState
+        self.availableWidth = availableWidth
+        self._selectedTab = State(initialValue: initialTab)
+    }
+
+    private func t(_ key: String) -> String { L10n.t(key, lang: appState.lang) }
     private var isCompact: Bool { availableWidth < 680 }
 
     private var runningRegularApps: [(bundleID: String, name: String)] {
@@ -195,15 +251,15 @@ struct InputStudioView: View {
         HStack(spacing: 10) {
             FlagshipTabBar(items: InputStudioTab.allCases, selection: $selectedTab) { tab in
                 switch tab {
-                case .imeRules: return isKo ? "한영 규칙 · 커서 배지" : "IME Rules & Caret"
-                case .scrollPhysics: return isKo ? "외장 휠 · 120Hz 관성" : "Wheel & 120Hz Inertia"
-                case .buttonsHID: return isKo ? "측면 버튼 · 기기" : "Buttons & HID"
+                case .imeRules: return t("input.tab.ime")
+                case .scrollPhysics: return t("input.tab.scroll")
+                case .buttonsHID: return t("input.tab.buttons")
                 }
             }
 
             Spacer(minLength: 6)
 
-            Action("character.cursor.ibeam", isKo ? "배지 미리보기" : "Preview Badge", kind: .selected) {
+            Action("character.cursor.ibeam", t("input.action.preview_badge"), kind: .selected) {
                 InputSourceBroker.shared.emitBadgeForCurrentInput(appName: "Modiv")
             }
         }
@@ -219,29 +275,29 @@ struct InputStudioView: View {
             FlagshipKPITile(
                 icon: "globe",
                 tint: badge.isKorean ? FlagshipPalette.primary : FlagshipPalette.cyan,
-                title: isKo ? "현재 입력기 (Carbon TIS)" : "Active Input (Carbon TIS)",
+                title: t("input.kpi.active_input"),
                 value: "\(badge.symbol) · \(String(currentName.prefix(10)))",
-                subtitle: isKo ? "앱 규칙 \(appRules.count) · URL 규칙 \(urlRules.count)" : "\(appRules.count) app · \(urlRules.count) URL rules"
+                subtitle: L10n.tf("input.kpi.rules_count", lang: appState.lang, appRules.count, urlRules.count)
             )
             FlagshipKPITile(
                 icon: "computermouse.fill",
                 tint: FlagshipPalette.indigo,
-                title: isKo ? "외장 마우스 휠 분리" : "External Wheel Split",
+                title: t("input.kpi.wheel_split"),
                 value: pointerSettings.reverseExternalMouseWheel
-                    ? (isKo ? "독립 반전 ON" : "Reverse ON")
-                    : (isKo ? "시스템 기본" : "System Default"),
+                    ? t("input.kpi.reverse_on")
+                    : t("input.kpi.system_default"),
                 subtitle: pointerSettings.smoothScrollEnabled
-                    ? (isKo ? "120Hz 관성 보간 · 트랙패드 보존" : "120Hz Inertia · Trackpad Intact")
-                    : (isKo ? "즉시 스텝 스크롤" : "Discrete Step Scroll")
+                    ? t("input.kpi.inertia_intact")
+                    : t("input.kpi.discrete_scroll")
             )
             FlagshipKPITile(
                 icon: "cable.connector",
                 tint: FlagshipPalette.secondary,
-                title: isKo ? "감지된 외장 마우스 (HID)" : "HID External Mice",
+                title: t("input.kpi.hid_mice"),
                 value: "\(externalCount)",
                 subtitle: pointerSettings.disablePointerAcceleration
-                    ? (isKo ? "1:1 리니어 포인터 활성" : "1:1 Linear Pointer Active")
-                    : (isKo ? "표준 macOS 가속 곡선" : "Standard macOS Curve")
+                    ? t("input.kpi.linear_active")
+                    : t("input.kpi.standard_curve")
             )
         }
     }
@@ -256,7 +312,7 @@ struct InputStudioView: View {
         return VStack(alignment: .leading, spacing: 14) {
             // Active Input Switcher + Caret Badge Live Preview
             FlagshipSectionCard(
-                title: isKo ? "입력기 즉시 전환 · 0.8초 커서 추종 배지" : "Instant Input Switch & 0.8s Caret Badge",
+                title: t("input.ime.card_title"),
                 icon: "character.cursor.ibeam",
                 tint: FlagshipPalette.primary
             ) {
@@ -301,8 +357,8 @@ struct InputStudioView: View {
                     FlagshipToggleRow(
                         icon: "arrow.triangle.2.circlepath",
                         tint: FlagshipPalette.primary,
-                        title: isKo ? "앱·URL 전환 시 자동 한영(다국어) 전환" : "Auto-Switch Input Source per App & URL",
-                        subtitle: isKo ? "NSWorkspace 앱 활성 감지 + 브라우저 도메인 우선 매칭" : "NSWorkspace observer with browser domain priority",
+                        title: t("input.ime.auto_switch_title"),
+                        subtitle: t("input.ime.auto_switch_sub"),
                         isOn: Binding(
                             get: { imeSettings.autoSwitchEnabled },
                             set: { v in updateIMESettings { $0.autoSwitchEnabled = v } }
@@ -312,8 +368,8 @@ struct InputStudioView: View {
                     FlagshipToggleRow(
                         icon: "bubble.left.fill",
                         tint: FlagshipPalette.cyan,
-                        title: isKo ? "커서/캐럿 옆 초슬림 한영 배지 표시" : "Show Floating Caret Input Badge",
-                        subtitle: isKo ? "클릭 관통(ignoresMouseEvents) · 전환 후 자동 소멸" : "Click-through Liquid Glass pill auto-dismisses",
+                        title: t("input.ime.caret_badge_title"),
+                        subtitle: t("input.ime.caret_badge_sub"),
                         isOn: Binding(
                             get: { imeSettings.caretBadgeEnabled },
                             set: { v in updateIMESettings { $0.caretBadgeEnabled = v } }
@@ -323,7 +379,7 @@ struct InputStudioView: View {
                     FlagshipSliderRow(
                         icon: "timer",
                         tint: FlagshipPalette.cyan,
-                        title: isKo ? "배지 표시 유지 시간" : "Badge Display Duration",
+                        title: t("input.ime.badge_duration"),
                         valueLabel: String(format: "%.1f s", imeSettings.badgeDurationSeconds),
                         value: Binding(
                             get: { imeSettings.badgeDurationSeconds },
@@ -337,32 +393,32 @@ struct InputStudioView: View {
 
             // App Input Rules Builder
             FlagshipSectionCard(
-                title: isKo ? "앱별 자동 입력기 규칙 (Input Source Pro)" : "Per-App Input Rules (Input Source Pro)",
+                title: t("input.ime.app_rules_title"),
                 icon: "app.badge.checkmark",
                 tint: FlagshipPalette.indigo
             ) {
-                Action("wand.and.stars", isKo ? "개발자 추천 세트" : "Dev Presets", kind: .soft) {
+                Action("wand.and.stars", t("input.ime.dev_presets"), kind: .soft) {
                     applyRecommendedDevRules()
                 }
             } content: {
                 VStack(alignment: .leading, spacing: 10) {
                     HStack(spacing: 8) {
-                        Picker(isKo ? "앱" : "App", selection: $selectedAppBundle) {
-                            Text(isKo ? "앱 선택..." : "Select App...").tag("")
+                        Picker(t("input.ime.picker_app"), selection: $selectedAppBundle) {
+                            Text(t("input.ime.select_app")).tag("")
                             ForEach(apps, id: \.bundleID) { app in
                                 Text(app.name).tag(app.bundleID)
                             }
                         }
                         .labelsHidden()
 
-                        Picker(isKo ? "입력기" : "Input", selection: $selectedAppSourceID) {
+                        Picker(t("input.ime.picker_input"), selection: $selectedAppSourceID) {
                             ForEach(sources) { src in
                                 Text(src.localizedName).tag(src.id)
                             }
                         }
                         .labelsHidden()
 
-                        Primary(title: isKo ? "추가" : "Add", icon: "plus") {
+                        Primary(title: t("input.ime.add"), icon: "plus") {
                             guard !selectedAppBundle.isEmpty, !selectedAppSourceID.isEmpty else { return }
                             let appName = apps.first { $0.bundleID == selectedAppBundle }?.name ?? selectedAppBundle
                             let srcName = sources.first { $0.id == selectedAppSourceID }?.localizedName ?? selectedAppSourceID
@@ -395,7 +451,7 @@ struct InputStudioView: View {
                                         ModivSwitch(isOn: rule.enabled)
                                     }
                                     .buttonStyle(.plain)
-                                    Tool("trash", isKo ? "삭제" : "Delete", side: 24) {
+                                    Tool("trash", t("input.ime.delete"), side: 24) {
                                         InputSourceBroker.shared.deleteAppRule(id: rule.id)
                                         appRules = InputSourceBroker.shared.appRulesSnapshot()
                                     }
@@ -411,14 +467,14 @@ struct InputStudioView: View {
 
             // URL Domain Input Rules Builder
             FlagshipSectionCard(
-                title: isKo ? "브라우저 URL 도메인별 자동 입력기 규칙" : "Browser URL Domain Input Rules",
+                title: t("input.ime.url_rules_title"),
                 icon: "safari",
                 tint: FlagshipPalette.secondary
             ) {
                 VStack(alignment: .leading, spacing: 10) {
                     HStack(spacing: 8) {
                         Field(hint: "github.com, notion.so...", value: $urlPatternInput, icon: "globe")
-                        Picker(isKo ? "입력기" : "Input", selection: $selectedURLSourceID) {
+                        Picker(t("input.ime.picker_input"), selection: $selectedURLSourceID) {
                             ForEach(sources) { src in
                                 Text(src.localizedName).tag(src.id)
                             }
@@ -426,7 +482,7 @@ struct InputStudioView: View {
                         .labelsHidden()
                         .frame(width: 150)
 
-                        Action("plus", isKo ? "추가" : "Add", kind: .primary) {
+                        Action("plus", t("input.ime.add"), kind: .primary) {
                             let clean = urlPatternInput.trimmingCharacters(in: .whitespacesAndNewlines)
                             guard !clean.isEmpty, !selectedURLSourceID.isEmpty else { return }
                             let srcName = sources.first { $0.id == selectedURLSourceID }?.localizedName ?? selectedURLSourceID
@@ -448,7 +504,7 @@ struct InputStudioView: View {
                                     Text(rule.domainPattern).font(M.Fonts.mono(12)).foregroundStyle(M.ink)
                                     Spacer()
                                     StatusPill(label: rule.inputSourceName, tone: .accent)
-                                    Tool("trash", isKo ? "삭제" : "Delete", side: 24) {
+                                    Tool("trash", t("input.ime.delete"), side: 24) {
                                         InputSourceBroker.shared.deleteURLRule(id: rule.id)
                                         urlRules = InputSourceBroker.shared.urlRulesSnapshot()
                                     }
@@ -464,7 +520,7 @@ struct InputStudioView: View {
         }
     }
 
-    // MARK: - Tab 2: External Mouse Scroll Inversion + 120Hz Inertia Test Pad
+    // MARK: - Tab 2: External Mouse Scroll Inversion + Per-App Profiles + 120Hz Inertia Test Pad
 
     private var scrollPhysicsTab: some View {
         let curveSamples = InertiaPhysicsState.simulateCurve(
@@ -477,7 +533,7 @@ struct InputStudioView: View {
 
         return VStack(alignment: .leading, spacing: 14) {
             FlagshipSectionCard(
-                title: isKo ? "외장 마우스 독립 스크롤 반전 · 120Hz 물리 관성 (Mos · LinearMouse)" : "Independent Wheel Reverse & 120Hz Inertia (Mos · LinearMouse)",
+                title: t("input.scroll.card_title"),
                 icon: "arrow.up.arrow.down.circle.fill",
                 tint: FlagshipPalette.primary
             ) {
@@ -485,8 +541,8 @@ struct InputStudioView: View {
                     FlagshipToggleRow(
                         icon: "computermouse.fill",
                         tint: FlagshipPalette.primary,
-                        title: isKo ? "외장 마우스 휠만 독립 반전 (트랙패드 자연 스크롤 유지)" : "Reverse External Mouse Wheel Only (Keep Trackpad Natural)",
-                        subtitle: isKo ? "scrollWheelEventIsContinuous == 0 하드웨어 실시간 판별" : "Detects discrete external wheel hardware in real time",
+                        title: t("input.scroll.reverse_title"),
+                        subtitle: t("input.scroll.reverse_sub"),
                         isOn: Binding(
                             get: { pointerSettings.reverseExternalMouseWheel },
                             set: { v in updatePointerSettings { $0.reverseExternalMouseWheel = v } }
@@ -494,10 +550,21 @@ struct InputStudioView: View {
                     )
 
                     FlagshipToggleRow(
+                        icon: "arrow.left.arrow.right.circle",
+                        tint: FlagshipPalette.secondary,
+                        title: t("input.scroll.reverse_h_title"),
+                        subtitle: t("input.scroll.reverse_h_sub"),
+                        isOn: Binding(
+                            get: { pointerSettings.reverseHorizontalWheel },
+                            set: { v in updatePointerSettings { $0.reverseHorizontalWheel = v } }
+                        )
+                    )
+
+                    FlagshipToggleRow(
                         icon: "waveform.path",
                         tint: FlagshipPalette.indigo,
-                        title: isKo ? "120Hz 트랙패드급 부드러운 관성 스크롤 보간" : "120Hz Trackpad-Grade Smooth Inertia Interpolation",
-                        subtitle: isKo ? "유휴 시 타이머 자동 종료(CPU 0%) · 급반전 시 즉시 제동" : "Zero idle CPU timer · Instant braking on direction flip",
+                        title: t("input.scroll.smooth_title"),
+                        subtitle: t("input.scroll.smooth_sub"),
                         isOn: Binding(
                             get: { pointerSettings.smoothScrollEnabled },
                             set: { v in updatePointerSettings { $0.smoothScrollEnabled = v } }
@@ -508,7 +575,7 @@ struct InputStudioView: View {
                         FlagshipSliderRow(
                             icon: "ruler",
                             tint: FlagshipPalette.primary,
-                            title: isKo ? "스텝 크기 (Step Distance)" : "Step Distance",
+                            title: t("input.scroll.step_distance"),
                             valueLabel: "\(Int(pointerSettings.smoothStepPx.rounded())) px",
                             value: Binding(
                                 get: { pointerSettings.smoothStepPx },
@@ -520,7 +587,7 @@ struct InputStudioView: View {
                         FlagshipSliderRow(
                             icon: "wind",
                             tint: FlagshipPalette.cyan,
-                            title: isKo ? "관성 감쇠 계수 (Inertia Friction)" : "Inertia Damping",
+                            title: t("input.scroll.friction"),
                             valueLabel: String(format: "%.2f", pointerSettings.smoothFriction),
                             value: Binding(
                                 get: { pointerSettings.smoothFriction },
@@ -532,7 +599,7 @@ struct InputStudioView: View {
                         FlagshipSliderRow(
                             icon: "speedometer",
                             tint: FlagshipPalette.indigo,
-                            title: isKo ? "스크롤 속도 배율" : "Speed Multiplier",
+                            title: t("input.scroll.speed_mult"),
                             valueLabel: String(format: "%.2fx", pointerSettings.smoothSpeedMultiplier),
                             value: Binding(
                                 get: { pointerSettings.smoothSpeedMultiplier },
@@ -545,14 +612,17 @@ struct InputStudioView: View {
                 }
             }
 
+            // Per-App Pointer & Scroll Profiles
+            perAppPointerProfilesCard
+
             // Live 120Hz Physics Curve + Scrollable Interactive Test Pad
             FlagshipSectionCard(
-                title: isKo ? "120Hz 관성 감쇠 곡선 & 인터랙티브 스크롤 테스트 패드" : "120Hz Deceleration Curve & Live Scroll Test Pad",
+                title: t("input.scroll.curve_title"),
                 icon: "chart.xyaxis.line",
                 tint: FlagshipPalette.cyan
             ) {
                 StatusPill(
-                    label: isKo ? "후킹 \(PointerInertiaEngine.shared.statsInterceptedCount())틱" : "\(PointerInertiaEngine.shared.statsInterceptedCount()) ticks",
+                    label: L10n.tf("input.scroll.ticks", lang: appState.lang, PointerInertiaEngine.shared.statsInterceptedCount()),
                     tone: .accent
                 )
             } content: {
@@ -590,7 +660,7 @@ struct InputStudioView: View {
                                     Text(String(format: "#%02d", idx))
                                         .font(M.Fonts.mono(11))
                                         .foregroundStyle(FlagshipPalette.primary)
-                                    Text(isKo ? "외장 마우스 휠로 이 영역을 스크롤해 방향 반전과 120Hz 관성을 확인하세요" : "Scroll this pad with an external mouse to test direction & 120Hz glide")
+                                    Text(t("input.scroll.pad_hint"))
                                         .font(M.Fonts.caption)
                                         .foregroundStyle(M.sub)
                                     Spacer()
@@ -610,8 +680,8 @@ struct InputStudioView: View {
 
                     // Excluded apps (Games / 3D)
                     HStack(spacing: 8) {
-                        Field(hint: isKo ? "예외 앱 번들 ID (게임·3D 툴)..." : "Excluded app bundle ID...", value: $excludedAppInput, icon: "nosign")
-                        Action("plus", isKo ? "예외 추가" : "Exclude", kind: .soft) {
+                        Field(hint: t("input.scroll.exclude_hint"), value: $excludedAppInput, icon: "nosign")
+                        Action("plus", t("input.scroll.exclude_add"), kind: .soft) {
                             let bid = excludedAppInput.trimmingCharacters(in: .whitespacesAndNewlines)
                             guard !bid.isEmpty else { return }
                             updatePointerSettings { cfg in
@@ -646,19 +716,358 @@ struct InputStudioView: View {
         }
     }
 
+    private var perAppPointerProfilesCard: some View {
+        let apps = runningRegularApps
+        let excludedSet = Set(pointerSettings.excludedBundleIDs.map(PointerAppProfile.normalizeBundleID))
+
+        return FlagshipSectionCard(
+            title: t("input.profiles.card_title"),
+            icon: "app.badge",
+            tint: FlagshipPalette.indigo
+        ) {
+            StatusPill(
+                label: L10n.tf("input.profiles.count", lang: appState.lang, pointerSettings.appProfiles.count),
+                tone: .accent
+            )
+        } content: {
+            VStack(alignment: .leading, spacing: 10) {
+                HStack(spacing: 8) {
+                    Picker(t("input.ime.picker_app"), selection: $selectedProfileAppBundle) {
+                        Text(t("input.ime.select_app")).tag("")
+                        ForEach(apps, id: \.bundleID) { app in
+                            Text(app.name).tag(app.bundleID)
+                        }
+                    }
+                    .labelsHidden()
+                    .frame(minWidth: 130, maxWidth: 180)
+                    .onChange(of: selectedProfileAppBundle) { _, newValue in
+                        if !newValue.isEmpty {
+                            customProfileBundleInput = newValue
+                        }
+                    }
+
+                    Field(hint: t("input.profiles.bundle_hint"), value: $customProfileBundleInput, icon: "app.dashed")
+
+                    Action("plus", t("input.profiles.add"), kind: .primary) {
+                        let raw = customProfileBundleInput.trimmingCharacters(in: .whitespacesAndNewlines)
+                        let bid = raw.isEmpty ? selectedProfileAppBundle : raw
+                        guard !bid.isEmpty else { return }
+                        let name = apps.first { $0.bundleID.caseInsensitiveCompare(bid) == .orderedSame }?.name ?? bid
+                        let profile = PointerAppProfile(bundleID: bid, appName: name)
+                        PointerInertiaEngine.shared.upsertAppProfile(profile)
+                        pointerSettings = PointerInertiaEngine.shared.currentSettings()
+                        if let added = pointerSettings.appProfiles.first(where: { $0.normalizedBundleID == profile.normalizedBundleID }) {
+                            editingProfileID = added.id
+                        }
+                        customProfileBundleInput = ""
+                        selectedProfileAppBundle = ""
+                    }
+                }
+
+                if pointerSettings.appProfiles.isEmpty {
+                    FlagshipEmptyState(
+                        icon: "computermouse",
+                        title: t("input.profiles.empty_title"),
+                        subtitle: t("input.profiles.empty_sub")
+                    )
+                } else {
+                    VStack(spacing: 8) {
+                        ForEach(pointerSettings.appProfiles) { profile in
+                            let isEditing = editingProfileID == profile.id
+                            let isExcludedConflict = excludedSet.contains(profile.normalizedBundleID)
+
+                            VStack(alignment: .leading, spacing: 8) {
+                                HStack(spacing: 10) {
+                                    AppGlyph(bundle: profile.bundleID, size: 20)
+                                    VStack(alignment: .leading, spacing: 2) {
+                                        Text(profile.appName.isEmpty ? profile.bundleID : profile.appName)
+                                            .font(M.Fonts.body)
+                                            .fontWeight(.medium)
+                                            .foregroundStyle(M.ink)
+                                            .lineLimit(1)
+                                        Text(profile.bundleID)
+                                            .font(M.Fonts.mono(10.5))
+                                            .foregroundStyle(M.sub)
+                                            .lineLimit(1)
+                                    }
+                                    Spacer(minLength: 6)
+
+                                    if isExcludedConflict {
+                                        StatusPill(label: t("input.profiles.excluded_priority"), tone: .warn)
+                                    } else {
+                                        StatusPill(
+                                            label: profile.overrideCount > 0
+                                                ? L10n.tf("input.profiles.overrides_count", lang: appState.lang, profile.overrideCount)
+                                                : t("input.profiles.inheriting_all"),
+                                            tone: profile.overrideCount > 0 ? .accent : .neutral
+                                        )
+                                    }
+
+                                    Action(
+                                        isEditing ? "checkmark" : "slider.horizontal.3",
+                                        isEditing ? t("input.profiles.done") : t("input.profiles.edit"),
+                                        kind: isEditing ? .selected : .soft
+                                    ) {
+                                        editingProfileID = isEditing ? nil : profile.id
+                                    }
+
+                                    Button {
+                                        var updated = profile
+                                        updated.enabled.toggle()
+                                        upsertPointerProfile(updated)
+                                    } label: {
+                                        ModivSwitch(isOn: profile.enabled)
+                                    }
+                                    .buttonStyle(.plain)
+
+                                    Tool("trash", t("input.ime.delete"), side: 24) {
+                                        if editingProfileID == profile.id {
+                                            editingProfileID = nil
+                                        }
+                                        PointerInertiaEngine.shared.deleteAppProfile(id: profile.id)
+                                        pointerSettings = PointerInertiaEngine.shared.currentSettings()
+                                    }
+                                }
+
+                                if isEditing {
+                                    profileOverrideEditor(for: profile)
+                                }
+                            }
+                            .padding(.horizontal, 11)
+                            .padding(.vertical, 9)
+                            .background(M.over, in: M.shape(11))
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    private func profileOverrideEditor(for profile: PointerAppProfile) -> some View {
+        let effectiveSmooth = profile.smoothScrollEnabled ?? pointerSettings.smoothScrollEnabled
+
+        return VStack(alignment: .leading, spacing: 8) {
+            triStateOverrideRow(
+                title: t("input.profiles.vertical_reverse"),
+                value: profile.reverseExternalMouseWheel
+            ) { newVal in
+                var updated = profile
+                updated.reverseExternalMouseWheel = newVal
+                upsertPointerProfile(updated)
+            }
+
+            triStateOverrideRow(
+                title: t("input.profiles.horizontal_reverse"),
+                value: profile.reverseHorizontalWheel
+            ) { newVal in
+                var updated = profile
+                updated.reverseHorizontalWheel = newVal
+                upsertPointerProfile(updated)
+            }
+
+            triStateOverrideRow(
+                title: t("input.profiles.smooth_scroll"),
+                value: profile.smoothScrollEnabled
+            ) { newVal in
+                var updated = profile
+                updated.smoothScrollEnabled = newVal
+                upsertPointerProfile(updated)
+            }
+
+            if effectiveSmooth {
+                optionalSliderOverrideRow(
+                    title: t("input.profiles.custom_step"),
+                    value: profile.smoothStepPx,
+                    fallback: pointerSettings.smoothStepPx,
+                    range: 14...80,
+                    step: 2,
+                    format: { "\(Int($0.rounded())) px" }
+                ) { newVal in
+                    var updated = profile
+                    updated.smoothStepPx = newVal
+                    upsertPointerProfile(updated)
+                }
+
+                optionalSliderOverrideRow(
+                    title: t("input.profiles.custom_friction"),
+                    value: profile.smoothFriction,
+                    fallback: pointerSettings.smoothFriction,
+                    range: 0.80...0.96,
+                    step: 0.01,
+                    format: { String(format: "%.2f", $0) }
+                ) { newVal in
+                    var updated = profile
+                    updated.smoothFriction = newVal
+                    upsertPointerProfile(updated)
+                }
+
+                optionalSliderOverrideRow(
+                    title: t("input.profiles.custom_speed"),
+                    value: profile.smoothSpeedMultiplier,
+                    fallback: pointerSettings.smoothSpeedMultiplier,
+                    range: 0.5...2.5,
+                    step: 0.05,
+                    format: { String(format: "%.2fx", $0) }
+                ) { newVal in
+                    var updated = profile
+                    updated.smoothSpeedMultiplier = newVal
+                    upsertPointerProfile(updated)
+                }
+            }
+
+            optionalSideButtonRow(
+                title: t("input.buttons.button4"),
+                value: profile.button4Action
+            ) { newVal in
+                var updated = profile
+                updated.button4Action = newVal
+                upsertPointerProfile(updated)
+            }
+
+            optionalSideButtonRow(
+                title: t("input.buttons.button5"),
+                value: profile.button5Action
+            ) { newVal in
+                var updated = profile
+                updated.button5Action = newVal
+                upsertPointerProfile(updated)
+            }
+
+            optionalSideButtonRow(
+                title: t("input.buttons.middle"),
+                value: profile.middleButtonAction
+            ) { newVal in
+                var updated = profile
+                updated.middleButtonAction = newVal
+                upsertPointerProfile(updated)
+            }
+
+            HStack {
+                Spacer()
+                Action("arrow.counterclockwise", t("input.profiles.reset"), kind: .soft) {
+                    var cleared = profile
+                    cleared.reverseExternalMouseWheel = nil
+                    cleared.reverseHorizontalWheel = nil
+                    cleared.smoothScrollEnabled = nil
+                    cleared.smoothStepPx = nil
+                    cleared.smoothFriction = nil
+                    cleared.smoothSpeedMultiplier = nil
+                    cleared.button4Action = nil
+                    cleared.button5Action = nil
+                    cleared.middleButtonAction = nil
+                    upsertPointerProfile(cleared)
+                }
+            }
+        }
+        .padding(10)
+        .background(M.card, in: M.shape(10))
+    }
+
+    private func triStateOverrideRow(
+        title: String,
+        value: Bool?,
+        onChange: @escaping (Bool?) -> Void
+    ) -> some View {
+        HStack(spacing: 10) {
+            Text(title)
+                .font(M.Fonts.caption)
+                .foregroundStyle(M.ink)
+            Spacer()
+            Picker(title, selection: Binding(
+                get: { TriStateOverride(boolValue: value) },
+                set: { onChange($0.boolValue) }
+            )) {
+                Text(t("input.profiles.inherit")).tag(TriStateOverride.inherit)
+                Text(t("input.profiles.opt_on")).tag(TriStateOverride.on)
+                Text(t("input.profiles.opt_off")).tag(TriStateOverride.off)
+            }
+            .labelsHidden()
+            .frame(width: 170)
+        }
+    }
+
+    private func optionalSliderOverrideRow(
+        title: String,
+        value: Double?,
+        fallback: Double,
+        range: ClosedRange<Double>,
+        step: Double,
+        format: @escaping (Double) -> String,
+        onChange: @escaping (Double?) -> Void
+    ) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 10) {
+                Text(title)
+                    .font(M.Fonts.caption)
+                    .foregroundStyle(M.ink)
+                Spacer()
+                Text(value.map(format) ?? t("input.profiles.inherit"))
+                    .font(M.Fonts.mono(11))
+                    .foregroundStyle(value == nil ? M.sub : M.accent)
+                Button {
+                    onChange(value == nil ? fallback : nil)
+                } label: {
+                    ModivSwitch(isOn: value != nil)
+                }
+                .buttonStyle(.plain)
+            }
+            if let current = value {
+                Slider(
+                    value: Binding(
+                        get: { current },
+                        set: { onChange($0) }
+                    ),
+                    in: range,
+                    step: step
+                )
+                .tint(FlagshipPalette.indigo)
+            }
+        }
+    }
+
+    private func optionalSideButtonRow(
+        title: String,
+        value: SideButtonAction?,
+        onChange: @escaping (SideButtonAction?) -> Void
+    ) -> some View {
+        HStack(spacing: 10) {
+            Text(title)
+                .font(M.Fonts.caption)
+                .foregroundStyle(M.ink)
+            Spacer()
+            Picker(title, selection: Binding(
+                get: { value?.rawValue ?? "__inherit__" },
+                set: { raw in
+                    if raw == "__inherit__" {
+                        onChange(nil)
+                    } else {
+                        onChange(SideButtonAction(rawValue: raw))
+                    }
+                }
+            )) {
+                Text(t("input.profiles.inherit")).tag("__inherit__")
+                ForEach(SideButtonAction.allCases) { act in
+                    Text(t(act.l10nKey)).tag(act.rawValue)
+                }
+            }
+            .labelsHidden()
+            .frame(width: 190)
+        }
+    }
+
     // MARK: - Tab 3: Side Button Gestures & IOHIDManager External Mouse Profiles
 
     private var buttonsHIDTab: some View {
         VStack(alignment: .leading, spacing: 14) {
             FlagshipSectionCard(
-                title: isKo ? "측면 버튼(4/5) · 미들 클릭 제스처 매핑 (Mac Mouse Fix)" : "Side Buttons (4/5) & Middle Click Gestures",
+                title: t("input.buttons.card_title"),
                 icon: "computermouse",
                 tint: FlagshipPalette.primary
             ) {
                 VStack(spacing: 10) {
                     sideButtonPickerRow(
                         icon: "arrow.backward.circle",
-                        title: isKo ? "측면 버튼 4 (Back)" : "Side Button 4",
+                        title: t("input.buttons.button4"),
                         selection: Binding(
                             get: { pointerSettings.button4Action },
                             set: { v in updatePointerSettings { $0.button4Action = v } }
@@ -666,7 +1075,7 @@ struct InputStudioView: View {
                     )
                     sideButtonPickerRow(
                         icon: "arrow.forward.circle",
-                        title: isKo ? "측면 버튼 5 (Forward)" : "Side Button 5",
+                        title: t("input.buttons.button5"),
                         selection: Binding(
                             get: { pointerSettings.button5Action },
                             set: { v in updatePointerSettings { $0.button5Action = v } }
@@ -674,7 +1083,7 @@ struct InputStudioView: View {
                     )
                     sideButtonPickerRow(
                         icon: "circle.grid.2x2",
-                        title: isKo ? "휠 미들 클릭 (Button 3)" : "Middle Wheel Click",
+                        title: t("input.buttons.middle"),
                         selection: Binding(
                             get: { pointerSettings.middleButtonAction },
                             set: { v in updatePointerSettings { $0.middleButtonAction = v } }
@@ -684,8 +1093,8 @@ struct InputStudioView: View {
                     FlagshipToggleRow(
                         icon: "scope",
                         tint: FlagshipPalette.indigo,
-                        title: isKo ? "외장 마우스 포인터 가속 비활성화 (1:1 리니어)" : "Disable Pointer Acceleration (1:1 Linear)",
-                        subtitle: isKo ? "IOKit HIDMouseAcceleration = -1.0 · FPS/정밀 작업용" : "Applies linear raw pointer response via IOKit",
+                        title: t("input.buttons.accel_title"),
+                        subtitle: t("input.buttons.accel_sub"),
                         isOn: Binding(
                             get: { pointerSettings.disablePointerAcceleration },
                             set: { v in updatePointerSettings { $0.disablePointerAcceleration = v } }
@@ -695,8 +1104,8 @@ struct InputStudioView: View {
                     FlagshipToggleRow(
                         icon: "capslock.fill",
                         tint: FlagshipPalette.cyan,
-                        title: isKo ? "Caps Lock 한영 즉시 전환 패스트트랙" : "Caps Lock Instant IME Fast-Track",
-                        subtitle: isKo ? "macOS Caps Lock 지연·씹힘 완화 보조" : "Reduces macOS Caps Lock switch lag via EventTap",
+                        title: t("input.buttons.capslock_title"),
+                        subtitle: t("input.buttons.capslock_sub"),
                         isOn: Binding(
                             get: { pointerSettings.capsLockFastTrack },
                             set: { v in updatePointerSettings { $0.capsLockFastTrack = v } }
@@ -706,19 +1115,19 @@ struct InputStudioView: View {
             }
 
             FlagshipSectionCard(
-                title: isKo ? "연결된 HID 포인팅 기기 (IOHIDManager)" : "Connected HID Pointing Devices (IOHIDManager)",
+                title: t("input.hid.card_title"),
                 icon: "cable.connector.horizontal",
                 tint: FlagshipPalette.secondary
             ) {
-                Tool("arrow.clockwise", isKo ? "기기 재스캔" : "Rescan HID", side: 26) {
+                Tool("arrow.clockwise", t("input.hid.rescan"), side: 26) {
                     hidMice = PointerInertiaEngine.shared.connectedHIDMice()
                 }
             } content: {
                 if hidMice.isEmpty {
                     FlagshipEmptyState(
                         icon: "computermouse",
-                        title: isKo ? "외장 USB/블루투스 마우스가 감지되지 않았습니다" : "No External HID Mice Detected",
-                        subtitle: isKo ? "USB 또는 블루투스 마우스를 연결하면 VendorID/ProductID 프로필이 자동 표시됩니다." : "Connect a USB or Bluetooth mouse to view its Vendor/Product ID profile."
+                        title: t("input.hid.empty_title"),
+                        subtitle: t("input.hid.empty_sub")
                     )
                 } else {
                     VStack(spacing: 6) {
@@ -738,8 +1147,8 @@ struct InputStudioView: View {
                                     .foregroundStyle(M.sub)
                                 StatusPill(
                                     label: dev.isBuiltInTrackpad
-                                        ? (isKo ? "트랙패드 보존" : "Trackpad Kept")
-                                        : (isKo ? "외장 규칙 적용" : "External Profile"),
+                                        ? t("input.hid.trackpad_kept")
+                                        : t("input.hid.external_profile"),
                                     tone: dev.isBuiltInTrackpad ? .neutral : .ok
                                 )
                             }
@@ -770,7 +1179,7 @@ struct InputStudioView: View {
             Spacer()
             Picker(title, selection: selection) {
                 ForEach(SideButtonAction.allCases) { act in
-                    Text(isKo ? act.titleKo : act.titleEn).tag(act)
+                    Text(t(act.l10nKey)).tag(act)
                 }
             }
             .labelsHidden()
@@ -809,6 +1218,11 @@ struct InputStudioView: View {
 
     private func updatePointerSettings(_ mutate: (inout PointerSettings) -> Void) {
         PointerInertiaEngine.shared.updateSettings(mutate)
+        pointerSettings = PointerInertiaEngine.shared.currentSettings()
+    }
+
+    private func upsertPointerProfile(_ profile: PointerAppProfile) {
+        PointerInertiaEngine.shared.upsertAppProfile(profile)
         pointerSettings = PointerInertiaEngine.shared.currentSettings()
     }
 
@@ -852,7 +1266,7 @@ struct InputStudioView: View {
         }
         appRules = InputSourceBroker.shared.appRulesSnapshot()
         urlRules = InputSourceBroker.shared.urlRulesSnapshot()
-        appState.showToast(isKo ? "개발자 추천 한영 규칙이 적용되었습니다." : "Applied recommended developer IME rules.")
+        appState.showToast(t("input.ime.dev_presets_toast"))
     }
 }
 
@@ -866,11 +1280,11 @@ struct InputPopoverCompactView: View {
     @State private var imeSettings: InputAutomationSettings = InputSourceBroker.shared.currentSettings()
     @State private var pointerSettings: PointerSettings = PointerInertiaEngine.shared.currentSettings()
 
-    private var isKo: Bool { appState.lang == .ko }
+    private func t(_ key: String) -> String { L10n.t(key, lang: appState.lang) }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
-            Text(isKo ? "키보드 입력기 즉시 전환" : "Keyboard Input Sources")
+            Text(t("input.popover.sources_title"))
                 .font(M.Fonts.caption)
                 .foregroundStyle(M.sub)
 
@@ -899,7 +1313,7 @@ struct InputPopoverCompactView: View {
             FlagshipToggleRow(
                 icon: "bubble.left.fill",
                 tint: FlagshipPalette.cyan,
-                title: isKo ? "커서 한영 배지 (0.8초)" : "Caret IME Badge (0.8s)",
+                title: t("input.popover.caret_badge"),
                 isOn: Binding(
                     get: { imeSettings.caretBadgeEnabled },
                     set: { v in
@@ -912,7 +1326,7 @@ struct InputPopoverCompactView: View {
             FlagshipToggleRow(
                 icon: "computermouse.fill",
                 tint: FlagshipPalette.primary,
-                title: isKo ? "외장 마우스 휠 독립 반전" : "Reverse External Wheel",
+                title: t("input.popover.reverse_wheel"),
                 isOn: Binding(
                     get: { pointerSettings.reverseExternalMouseWheel },
                     set: { v in
@@ -925,7 +1339,7 @@ struct InputPopoverCompactView: View {
             FlagshipToggleRow(
                 icon: "waveform.path",
                 tint: FlagshipPalette.indigo,
-                title: isKo ? "120Hz 부드러운 관성 스크롤" : "120Hz Smooth Inertia Scroll",
+                title: t("input.popover.smooth_scroll"),
                 isOn: Binding(
                     get: { pointerSettings.smoothScrollEnabled },
                     set: { v in
@@ -937,7 +1351,7 @@ struct InputPopoverCompactView: View {
 
             Spacer(minLength: 2)
 
-            Action("character.cursor.ibeam", isKo ? "커서 배지 지금 테스트" : "Test Caret Badge Now", kind: .selected, expand: true) {
+            Action("character.cursor.ibeam", t("input.popover.test_badge"), kind: .selected, expand: true) {
                 InputSourceBroker.shared.emitBadgeForCurrentInput(appName: "Modiv")
             }
         }

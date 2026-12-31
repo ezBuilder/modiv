@@ -43,6 +43,7 @@ final class PowerViewModel: ObservableObject {
     private weak var boundHost: PluginHost?
     private let broker: PowerBroker
     private let scheduler: DemandDrivenScheduler
+    private var calibrationCoordinator: BatteryCalibrationCoordinator?
     private let previewMode: Bool
     private var isActivated = false
     private var cachedMenuBarSummary: String = "100%"
@@ -60,6 +61,43 @@ final class PowerViewModel: ObservableObject {
         let initial = broker.snapshot()
         self.snapshot = initial
         self.cachedMenuBarSummary = Self.formatSummary(initial)
+        self.calibrationCoordinator = BatteryCalibrationCoordinator(
+            pollInterval: 5.0,
+            telemetryProvider: { [broker] in
+                Self.makeTelemetry(from: broker.snapshot())
+            },
+            commandExecutor: { [broker] cmd, cap in
+                broker.executeCalibrationCommand(cmd, smcCapability: cap)
+            },
+            onStateChange: { [weak self] nextState in
+                if Thread.isMainThread {
+                    MainActor.assumeIsolated {
+                        guard let self else { return }
+                        self.calibrationState = nextState
+                        self.persistCalibrationState(nextState)
+                    }
+                } else {
+                    Task { @MainActor [weak self] in
+                        guard let self else { return }
+                        self.calibrationState = nextState
+                        self.persistCalibrationState(nextState)
+                    }
+                }
+            },
+            onRestoreConfig: { [weak self] orig in
+                if Thread.isMainThread {
+                    MainActor.assumeIsolated {
+                        guard let self else { return }
+                        self.restoreChargeConfigFromCalibration(orig, refresh: self.isActivated)
+                    }
+                } else {
+                    Task { @MainActor [weak self] in
+                        guard let self else { return }
+                        self.restoreChargeConfigFromCalibration(orig, refresh: self.isActivated)
+                    }
+                }
+            }
+        )
     }
 
     init(
@@ -70,6 +108,7 @@ final class PowerViewModel: ObservableObject {
     ) {
         self.broker = .shared
         self.scheduler = .shared
+        self.calibrationCoordinator = nil
         self.previewMode = true
         self.snapshot = previewSnapshot
         self.chargeConfig = chargeConfig
@@ -95,12 +134,16 @@ final class PowerViewModel: ObservableObject {
         guard !previewMode else { return }
         isActivated = false
         scheduler.unregister(owner: Self.pluginID)
+        let telemetry = Self.makeTelemetry(from: snapshot)
+        calibrationCoordinator?.suspend(telemetry: telemetry)
     }
 
     func teardown() {
         guard !previewMode else { return }
         isActivated = false
         scheduler.unregister(owner: Self.pluginID)
+        let telemetry = Self.makeTelemetry(from: snapshot)
+        calibrationCoordinator?.teardown(telemetry: telemetry)
         broker.teardownAll()
         boundHost = nil
     }
@@ -160,98 +203,83 @@ final class PowerViewModel: ObservableObject {
 
     @discardableResult
     func startCalibration() -> BatteryCalibrationStartEligibility {
-        let result = BatteryCalibrationMachine.start(
-            state: calibrationState,
-            currentChargeConfig: chargeConfig,
-            calibrationConfig: calibrationState.config,
-            percentage: snapshot.percentage,
-            hasBattery: snapshot.hasBattery,
-            isPluggedIn: snapshot.isPluggedIn,
-            temperatureC: snapshot.temperatureC,
-            smcCapability: snapshot.smcCapability
-        )
-        guard result.eligibility.isAllowed else {
+        if previewMode {
+            let result = BatteryCalibrationMachine.start(
+                state: calibrationState,
+                currentChargeConfig: chargeConfig,
+                calibrationConfig: calibrationState.config,
+                percentage: snapshot.percentage,
+                hasBattery: snapshot.hasBattery,
+                isPluggedIn: snapshot.isPluggedIn,
+                temperatureC: snapshot.temperatureC,
+                smcCapability: snapshot.smcCapability
+            )
+            if result.eligibility.isAllowed {
+                calibrationState = result.state
+            }
             return result.eligibility
         }
-        calibrationState = result.state
-        persistCalibrationState()
-        if !previewMode {
-            let ok = broker.executeCalibrationCommand(result.command, smcCapability: snapshot.smcCapability)
-            if !ok {
-                let aborted = BatteryCalibrationMachine.tick(
-                    state: calibrationState,
-                    percentage: snapshot.percentage,
-                    isPluggedIn: snapshot.isPluggedIn,
-                    temperatureC: snapshot.temperatureC,
-                    smcCapability: snapshot.smcCapability,
-                    smcWriteSucceeded: false
-                )
-                calibrationState = aborted.state
-                persistCalibrationState()
-                if case let .restoreChargeConfig(orig) = aborted.command {
-                    applyChargeConfig(orig)
-                }
-            } else {
-                refreshSnapshotAsync()
-            }
+
+        guard let coordinator = calibrationCoordinator else {
+            return .blocked(.smcUnsupported)
         }
-        return .allowed
+        let eligibility = coordinator.start(
+            currentChargeConfig: chargeConfig,
+            calibrationConfig: calibrationState.config,
+            telemetry: Self.makeTelemetry(from: snapshot)
+        )
+        if eligibility.isAllowed && coordinator.currentState().phase.isActive {
+            refreshSnapshotAsync()
+        }
+        return eligibility
     }
 
     func cancelCalibration() {
-        let result = BatteryCalibrationMachine.cancel(state: calibrationState)
-        calibrationState = result.state
-        persistCalibrationState()
-        if case let .restoreChargeConfig(orig) = result.command {
-            if previewMode {
+        if previewMode {
+            let result = BatteryCalibrationMachine.cancel(state: calibrationState)
+            calibrationState = result.state
+            if case let .restoreChargeConfig(orig) = result.command {
                 chargeConfig = orig
-            } else {
-                applyChargeConfig(orig)
             }
+            return
         }
+        calibrationCoordinator?.cancel(telemetry: Self.makeTelemetry(from: snapshot))
     }
 
     private func advanceCalibrationIfActive(with snap: PowerSnapshot) {
-        guard calibrationState.phase.isActive else { return }
-        let step = BatteryCalibrationMachine.tick(
-            state: calibrationState,
+        guard !previewMode, calibrationState.phase.isActive else { return }
+        _ = calibrationCoordinator?.tick(telemetry: Self.makeTelemetry(from: snap))
+    }
+
+    private func persistCalibrationState(_ state: BatteryCalibrationState? = nil) {
+        let target = state ?? calibrationState
+        guard !previewMode,
+              let data = try? JSONEncoder().encode(target),
+              let json = String(data: data, encoding: .utf8) else { return }
+        persistKV("calibration_state_json", json)
+    }
+
+    private func restoreChargeConfigFromCalibration(_ orig: ChargeGuardConfig, refresh: Bool) {
+        chargeConfig = orig
+        _ = broker.updateChargeGuardConfig(orig)
+        persistKV("charge_guard_enabled", orig.enabled ? "true" : "false")
+        persistKV("charge_limit_pct", "\(orig.limitPercent)")
+        persistKV("sailing_delta_pct", "\(orig.sailingDeltaPercent)")
+        persistKV("heat_guard_enabled", orig.heatProtectionEnabled ? "true" : "false")
+        persistKV("heat_limit_c", String(format: "%.1f", orig.heatLimitCelsius))
+        if refresh {
+            refreshSnapshotAsync()
+        }
+    }
+
+    private nonisolated static func makeTelemetry(from snap: PowerSnapshot) -> BatteryCalibrationTelemetry {
+        BatteryCalibrationTelemetry(
             percentage: snap.percentage,
+            hasBattery: snap.hasBattery,
             isPluggedIn: snap.isPluggedIn,
             temperatureC: snap.temperatureC,
             smcCapability: snap.smcCapability
         )
-        calibrationState = step.state
-        persistCalibrationState()
-        switch step.command {
-        case .none:
-            break
-        case .inhibitCharging, .allowFullCharge:
-            let ok = broker.executeCalibrationCommand(step.command, smcCapability: snap.smcCapability)
-            if !ok {
-                let failed = BatteryCalibrationMachine.tick(
-                    state: calibrationState,
-                    percentage: snap.percentage,
-                    isPluggedIn: snap.isPluggedIn,
-                    temperatureC: snap.temperatureC,
-                    smcCapability: snap.smcCapability,
-                    smcWriteSucceeded: false
-                )
-                calibrationState = failed.state
-                persistCalibrationState()
-                if case let .restoreChargeConfig(orig) = failed.command {
-                    applyChargeConfig(orig)
-                }
-            }
-        case let .restoreChargeConfig(orig):
-            applyChargeConfig(orig)
-        }
-    }
-
-    private func persistCalibrationState() {
-        guard !previewMode,
-              let data = try? JSONEncoder().encode(calibrationState),
-              let json = String(data: data, encoding: .utf8) else { return }
-        persistKV("calibration_state_json", json)
     }
 
     func applyChargeConfig(_ updated: ChargeGuardConfig) {
@@ -359,6 +387,7 @@ final class PowerViewModel: ObservableObject {
            let decodedCal = try? JSONDecoder().decode(BatteryCalibrationState.self, from: data) {
             let recovered = BatteryCalibrationMachine.recoverOnAppRestart(persisted: decodedCal)
             calibrationState = recovered.state
+            calibrationCoordinator?.setState(recovered.state)
             if let orig = recovered.restoreConfig {
                 cfg = orig
                 if let enc = try? JSONEncoder().encode(recovered.state),
