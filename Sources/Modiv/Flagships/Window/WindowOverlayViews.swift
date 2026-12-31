@@ -336,6 +336,7 @@ struct AltTabLiveSwitcherView: View {
                     hint: L10n.t("window.overlay.search_hint", lang: lang),
                     value: $controller.query
                 )
+                .environment(\.appLanguage, lang)
                 .frame(width: 240)
                 .onChange(of: controller.query) { _, newValue in
                     if !newValue.isEmpty {

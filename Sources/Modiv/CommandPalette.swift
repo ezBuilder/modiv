@@ -239,6 +239,7 @@ struct CommandPaletteView: View {
             return .handled
         }
         .onExitCommand { onClose() }
+        .environment(\.appLanguage, appState.lang)
     }
 
     private func execute(_ item: CommandPaletteItem) {

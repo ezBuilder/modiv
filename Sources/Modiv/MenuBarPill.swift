@@ -215,6 +215,7 @@ struct MenuBarPopoverView: View {
         .clipShape(M.shape(24))
         .foregroundStyle(M.ink)
         .environment(\.colorScheme, appState.resolvedColorScheme)
+        .environment(\.appLanguage, appState.lang)
         .environment(\.savingMemory, appState.savingMemory)
         .onExitCommand { onClose() }
     }

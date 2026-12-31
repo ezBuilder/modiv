@@ -147,12 +147,14 @@ struct HubView: View {
                     appState.showAnnouncementsSheet = false
                 }
                 .environment(\.colorScheme, appState.resolvedColorScheme)
+        .environment(\.appLanguage, appState.lang)
             }
             .sheet(isPresented: $appState.showSupportSheet) {
                 ModivSupportSheet(appState: appState) {
                     appState.showSupportSheet = false
                 }
                 .environment(\.colorScheme, appState.resolvedColorScheme)
+        .environment(\.appLanguage, appState.lang)
             }
             .onChange(of: proxy.size) { _, newSize in
                 appState.updateWindowSize(width: newSize.width, height: newSize.height)
@@ -166,6 +168,7 @@ struct HubView: View {
         }
         .foregroundStyle(M.ink)
         .environment(\.colorScheme, appState.resolvedColorScheme)
+        .environment(\.appLanguage, appState.lang)
         .environment(\.savingMemory, appState.savingMemory)
         .ignoresSafeArea()
     }

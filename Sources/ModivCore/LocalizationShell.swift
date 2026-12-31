@@ -18,6 +18,12 @@ public enum L10nShellTables {
     }
 
     public static let koTable: [String: String] = [
+        "shell.menubar.quit": "Modiv 종료",
+        "shell.field.clear": "입력 지우기",
+        "shell.module.empty": "기록된 항목이 없습니다",
+        "shell.module.color_fmt": "색상 %@",
+        "shell.module.drop_files": "파일을 여기에 끌어다 놓으세요",
+        "shell.hub.app_updated_fmt": "Modiv v%@ 업데이트가 완료되었습니다 (이전 v%@)",
         "shell.menubar.host_label": "Modiv 모듈 호스트",
         "shell.menubar.host_tooltip": "Modiv · 단일 모듈형 네이티브 호스트",
         "shell.menubar.unpin": "상태바 고정 해제",
@@ -172,6 +178,12 @@ public enum L10nShellTables {
     ]
 
     public static let enTable: [String: String] = [
+        "shell.menubar.quit": "Quit Modiv",
+        "shell.field.clear": "Clear text",
+        "shell.module.empty": "Nothing here yet",
+        "shell.module.color_fmt": "Color %@",
+        "shell.module.drop_files": "Drop files here",
+        "shell.hub.app_updated_fmt": "Modiv updated to v%@ (from v%@)",
         "shell.menubar.host_label": "Modiv Module Host",
         "shell.menubar.host_tooltip": "Modiv · Modular Native Host",
         "shell.menubar.unpin": "Unpin from Menu Bar",
@@ -326,6 +338,12 @@ public enum L10nShellTables {
     ]
 
     public static let jaTable: [String: String] = [
+        "shell.menubar.quit": "Modiv を終了",
+        "shell.field.clear": "入力を消去",
+        "shell.module.empty": "項目はまだありません",
+        "shell.module.color_fmt": "カラー %@",
+        "shell.module.drop_files": "ここにファイルをドロップ",
+        "shell.hub.app_updated_fmt": "Modiv を v%@ に更新しました (以前は v%@)",
         "shell.menubar.host_label": "Modiv モジュールホスト",
         "shell.menubar.host_tooltip": "Modiv · モジュラーネイティブホスト",
         "shell.menubar.unpin": "メニューバーから固定解除",
@@ -480,6 +498,12 @@ public enum L10nShellTables {
     ]
 
     public static let zhHansTable: [String: String] = [
+        "shell.menubar.quit": "退出 Modiv",
+        "shell.field.clear": "清除输入",
+        "shell.module.empty": "暂无记录",
+        "shell.module.color_fmt": "颜色 %@",
+        "shell.module.drop_files": "将文件拖放到此处",
+        "shell.hub.app_updated_fmt": "Modiv 已更新至 v%@（原为 v%@）",
         "shell.menubar.host_label": "Modiv 模块宿主",
         "shell.menubar.host_tooltip": "Modiv · 模块化原生宿主",
         "shell.menubar.unpin": "从菜单栏取消固定",
@@ -634,6 +658,12 @@ public enum L10nShellTables {
     ]
 
     public static let zhHantTable: [String: String] = [
+        "shell.menubar.quit": "結束 Modiv",
+        "shell.field.clear": "清除輸入",
+        "shell.module.empty": "尚無記錄",
+        "shell.module.color_fmt": "顏色 %@",
+        "shell.module.drop_files": "將檔案拖放到此處",
+        "shell.hub.app_updated_fmt": "Modiv 已更新至 v%@（原為 v%@）",
         "shell.menubar.host_label": "Modiv 模組主機",
         "shell.menubar.host_tooltip": "Modiv · 模組化原生主機",
         "shell.menubar.unpin": "從選單列取消固定",
@@ -788,6 +818,12 @@ public enum L10nShellTables {
     ]
 
     public static let esTable: [String: String] = [
+        "shell.menubar.quit": "Salir de Modiv",
+        "shell.field.clear": "Borrar texto",
+        "shell.module.empty": "Aún no hay elementos",
+        "shell.module.color_fmt": "Color %@",
+        "shell.module.drop_files": "Suelta los archivos aquí",
+        "shell.hub.app_updated_fmt": "Modiv se actualizó a v%@ (antes v%@)",
         "shell.menubar.host_label": "Host de módulos de Modiv",
         "shell.menubar.host_tooltip": "Modiv · Host nativo modular",
         "shell.menubar.unpin": "Desfijar de la barra de menús",
@@ -942,6 +978,12 @@ public enum L10nShellTables {
     ]
 
     public static let deTable: [String: String] = [
+        "shell.menubar.quit": "Modiv beenden",
+        "shell.field.clear": "Text löschen",
+        "shell.module.empty": "Noch keine Einträge",
+        "shell.module.color_fmt": "Farbe %@",
+        "shell.module.drop_files": "Dateien hier ablegen",
+        "shell.hub.app_updated_fmt": "Modiv wurde auf v%@ aktualisiert (vorher v%@)",
         "shell.menubar.host_label": "Modiv-Modulhost",
         "shell.menubar.host_tooltip": "Modiv · Modularer nativer Host",
         "shell.menubar.unpin": "Aus Menüleiste lösen",
@@ -1096,6 +1138,12 @@ public enum L10nShellTables {
     ]
 
     public static let frTable: [String: String] = [
+        "shell.menubar.quit": "Quitter Modiv",
+        "shell.field.clear": "Effacer le texte",
+        "shell.module.empty": "Aucun élément pour le moment",
+        "shell.module.color_fmt": "Couleur %@",
+        "shell.module.drop_files": "Déposez les fichiers ici",
+        "shell.hub.app_updated_fmt": "Modiv est passé à la v%@ (avant : v%@)",
         "shell.menubar.host_label": "Hôte de modules Modiv",
         "shell.menubar.host_tooltip": "Modiv · Hôte natif modulaire",
         "shell.menubar.unpin": "Détacher de la barre des menus",
@@ -1250,6 +1298,12 @@ public enum L10nShellTables {
     ]
 
     public static let ptBRTable: [String: String] = [
+        "shell.menubar.quit": "Encerrar Modiv",
+        "shell.field.clear": "Limpar texto",
+        "shell.module.empty": "Nenhum item ainda",
+        "shell.module.color_fmt": "Cor %@",
+        "shell.module.drop_files": "Solte os arquivos aqui",
+        "shell.hub.app_updated_fmt": "Modiv atualizado para v%@ (antes v%@)",
         "shell.menubar.host_label": "Host de módulos do Modiv",
         "shell.menubar.host_tooltip": "Modiv · Host nativo modular",
         "shell.menubar.unpin": "Desafixar da barra de menus",
@@ -1404,6 +1458,12 @@ public enum L10nShellTables {
     ]
 
     public static let itTable: [String: String] = [
+        "shell.menubar.quit": "Esci da Modiv",
+        "shell.field.clear": "Cancella testo",
+        "shell.module.empty": "Ancora nessun elemento",
+        "shell.module.color_fmt": "Colore %@",
+        "shell.module.drop_files": "Rilascia qui i file",
+        "shell.hub.app_updated_fmt": "Modiv aggiornato alla v%@ (prima v%@)",
         "shell.menubar.host_label": "Host moduli Modiv",
         "shell.menubar.host_tooltip": "Modiv · Host nativo modulare",
         "shell.menubar.unpin": "Rimuovi dalla barra dei menu",

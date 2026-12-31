@@ -1,4 +1,5 @@
 import AppKit
+import ModivCore
 import SwiftUI
 
 enum M {
@@ -517,6 +518,7 @@ struct Field: View {
     let hint: String
     @Binding var value: String
     var icon = "magnifyingglass"
+    @Environment(\.appLanguage) private var lang
 
     var body: some View {
         HStack(spacing: 7) {
@@ -526,7 +528,7 @@ struct Field: View {
                 .font(M.Fonts.body)
                 .foregroundStyle(M.ink)
             if !value.isEmpty {
-                Tool("xmark", "입력 지우기", side: 20) { value = "" }
+                Tool("xmark", L10n.t("shell.field.clear", lang: lang), side: 20) { value = "" }
             }
         }
         .padding(.horizontal, 12)
@@ -694,6 +696,7 @@ struct FloatingToast: View {
     var actionLabel: String? = nil
     var onAction: (() -> Void)? = nil
     var onDismiss: () -> Void = {}
+    @Environment(\.appLanguage) private var lang
 
     var body: some View {
         HStack(spacing: 10) {
@@ -715,7 +718,7 @@ struct FloatingToast: View {
                 }
                 .buttonStyle(.plain)
             }
-            Tool("xmark", "닫기", side: 20) { onDismiss() }
+            Tool("xmark", L10n.t("common.close", lang: lang), side: 20) { onDismiss() }
         }
         .padding(.horizontal, 14)
         .padding(.vertical, 8)

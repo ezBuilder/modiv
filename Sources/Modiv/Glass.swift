@@ -1,5 +1,6 @@
 import AppKit
 import ModivBrokers
+import ModivCore
 import SwiftUI
 
 enum GlassLayer { case sidebar, workspace, tile, floating, command, miniature }
@@ -12,6 +13,18 @@ extension EnvironmentValues {
     var savingMemory: Bool {
         get { self[SavingMemoryKey.self] }
         set { self[SavingMemoryKey.self] = newValue }
+    }
+}
+
+/// 공통 부품(입력칸, 토스트, 모듈 화면)이 쓰는 앱 언어. 창의 뿌리 화면이 넣고, 없으면 시스템 언어를 따른다.
+private struct AppLanguageKey: EnvironmentKey {
+    static var defaultValue: ResolvedLanguage { AppLanguage.system.resolved() }
+}
+
+extension EnvironmentValues {
+    var appLanguage: ResolvedLanguage {
+        get { self[AppLanguageKey.self] }
+        set { self[AppLanguageKey.self] = newValue }
     }
 }
 

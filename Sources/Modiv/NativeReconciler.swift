@@ -10,6 +10,7 @@ struct NativeReconcilerView: View {
     var compact: Bool = false
     var onAction: (_ actionID: String, _ payload: [String: JSONValue]) -> Void
 
+    @Environment(\.appLanguage) private var lang
     @State private var inputDrafts: [String: String] = [:]
     @State private var sliderDrafts: [String: Double] = [:]
     @State private var hoveredRowID: String?
@@ -382,7 +383,7 @@ struct NativeReconcilerView: View {
                 }
             }
         )
-        return Field(hint: node.placeholder ?? "검색", value: binding, icon: node.icon ?? "magnifyingglass")
+        return Field(hint: node.placeholder ?? L10n.t("common.search", lang: lang), value: binding, icon: node.icon ?? "magnifyingglass")
             .onChange(of: serverValue) { _, updated in
                 if updated.isEmpty && !(inputDrafts[node.id] ?? "").isEmpty {
                     inputDrafts[node.id] = ""
@@ -396,7 +397,7 @@ struct NativeReconcilerView: View {
             return AnyView(
                 VStack(spacing: 8) {
                     Glyph("doc.on.clipboard", 22).foregroundStyle(M.quiet)
-                    Text(node.emptyText ?? "기록된 항목이 없습니다")
+                    Text(node.emptyText ?? L10n.t("shell.module.empty", lang: lang))
                         .font(M.Fonts.label)
                         .foregroundStyle(M.sub)
                 }
@@ -415,7 +416,7 @@ struct NativeReconcilerView: View {
                         HStack(spacing: 8) {
                             renderNode(item)
                             if isCopied {
-                                StatusPill(label: "복사됨", icon: "checkmark", tone: .ok)
+                                StatusPill(label: L10n.t("common.copied", lang: lang), icon: "checkmark", tone: .ok)
                                     .transition(.scale.combined(with: .opacity))
                             }
                         }
@@ -585,7 +586,7 @@ struct NativeReconcilerView: View {
             .fill(swatchColor)
             .frame(width: 18, height: 18)
             .shadow(color: swatchColor.opacity(0.32), radius: 3, y: 1)
-            .accessibilityLabel("색상 \(hex)")
+            .accessibilityLabel(L10n.tf("shell.module.color_fmt", lang: lang, hex))
     }
 
     private func renderSlider(_ node: UINode) -> some View {
@@ -633,7 +634,7 @@ struct NativeReconcilerView: View {
         VStack(spacing: 8) {
             Glyph(isDropTargeted ? "tray.and.arrow.down.fill" : "tray.and.arrow.down", 24)
                 .foregroundStyle(M.accent)
-            Text(node.label ?? "파일을 여기에 끌어다 놓으세요")
+            Text(node.label ?? L10n.t("shell.module.drop_files", lang: lang))
                 .font(M.Fonts.label)
                 .foregroundStyle(isDropTargeted ? M.accent : M.sub)
         }

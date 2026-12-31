@@ -122,9 +122,7 @@ import SwiftUI
             if let prevVersion, !prevVersion.isEmpty,
                ModivCommunityClient.isNewerVersion(runningVersion, than: prevVersion) {
                 appState.showToast(
-                    appState.lang == .ko
-                        ? "Modiv v\(runningVersion) 업데이트가 완료되었습니다 (v\(prevVersion) -> v\(runningVersion))"
-                        : "Modiv updated to v\(runningVersion) (from v\(prevVersion))"
+                    L10n.tf("shell.hub.app_updated_fmt", lang: appState.lang, runningVersion, prevVersion)
                 )
             }
             Task { @MainActor [weak self] in
@@ -134,9 +132,7 @@ import SwiftUI
                     let applied = await self.host.updateAllPluginsAsync()
                     if applied > 0 {
                         self.appState.showToast(
-                            self.appState.lang == .ko
-                                ? "\(applied)개 모듈이 최신 버전으로 자동 업데이트되었습니다"
-                                : "Auto-updated \(applied) tools to latest versions"
+                            L10n.tf("shell.settings.auto_updated_fmt", lang: self.appState.lang, applied)
                         )
                     }
                 }
@@ -214,10 +210,10 @@ import SwiftUI
         guard let button = statusItem?.item.button else { return }
         if NSApp.currentEvent?.type == .rightMouseUp {
             let menu = NSMenu()
-            menu.addItem(withTitle: "Modiv 허브 열기", action: #selector(menuOpenHub), keyEquivalent: "")
-            menu.addItem(withTitle: "커맨드 팔레트 (⌘K)", action: #selector(menuOpenPalette), keyEquivalent: "k")
+            menu.addItem(withTitle: appState.t("shell.menubar.open_hub"), action: #selector(menuOpenHub), keyEquivalent: "")
+            menu.addItem(withTitle: appState.t("shell.menubar.open_palette"), action: #selector(menuOpenPalette), keyEquivalent: "k")
             menu.addItem(NSMenuItem.separator())
-            menu.addItem(withTitle: "Modiv 종료", action: #selector(menuQuit), keyEquivalent: "q")
+            menu.addItem(withTitle: appState.t("shell.menubar.quit"), action: #selector(menuQuit), keyEquivalent: "q")
             for item in menu.items { item.target = self }
             statusItem?.item.menu = menu
             button.performClick(nil)
