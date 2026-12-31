@@ -690,6 +690,7 @@ public enum L10n {
             .merging(L10nInputTables.table(for: lang)) { _, inputValue in inputValue }
             .merging(L10nSoulverTables.table(for: lang)) { _, soulverValue in soulverValue }
             .merging(L10nPDFStudioTables.table(for: lang)) { _, pdfStudioValue in pdfStudioValue }
+            .merging(L10nPopActionsTables.table(for: lang)) { _, popActionsValue in popActionsValue }
             .merging(L10nMediaConvTables.table(for: lang)) { _, mediaConvValue in mediaConvValue }
             .merging(L10nTimeTrackTables.table(for: lang)) { _, timeTrackValue in timeTrackValue }
     }
@@ -729,6 +730,7 @@ public enum L10n {
         if let hit = L10nStatsTables.table(for: lang)[key] { return hit }
         if let hit = L10nSoulverTables.table(for: lang)[key] { return hit }
         if let hit = L10nPDFStudioTables.table(for: lang)[key] { return hit }
+        if let hit = L10nPopActionsTables.table(for: lang)[key] { return hit }
         if let hit = L10nMediaConvTables.table(for: lang)[key] { return hit }
         if let hit = L10nTimeTrackTables.table(for: lang)[key] { return hit }
         if let hit = baseTable(for: lang)[key] { return hit }

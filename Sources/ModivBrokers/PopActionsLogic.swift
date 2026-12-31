@@ -1,0 +1,700 @@
+import CoreGraphics
+import Foundation
+
+// MARK: - PopActions Core Models & Pure Headless Logic
+
+public enum PopActionKind: String, Codable, CaseIterable, Sendable, Identifiable {
+    case copy
+    case webSearch
+    case smartCalc
+    case uppercase
+    case lowercase
+    case titleCase
+    case stripFormatting
+    case cleanURL
+    case wordCount
+    case speakTTS
+
+    public var id: String { rawValue }
+
+    public var localizationKey: String {
+        "popactions.action.\(rawValue)"
+    }
+
+    public var supportsInPlaceReplace: Bool {
+        switch self {
+        case .uppercase, .lowercase, .titleCase, .stripFormatting, .cleanURL, .smartCalc:
+            return true
+        case .copy, .webSearch, .wordCount, .speakTTS:
+            return false
+        }
+    }
+
+    public var titleKo: String {
+        switch self {
+        case .copy: return "복사"
+        case .webSearch: return "웹 검색"
+        case .smartCalc: return "즉시 계산"
+        case .uppercase: return "대문자"
+        case .lowercase: return "소문자"
+        case .titleCase: return "타이틀 케이스"
+        case .stripFormatting: return "서식 제거"
+        case .cleanURL: return "URL 세탁"
+        case .wordCount: return "글자·단어 수"
+        case .speakTTS: return "음성 읽기"
+        }
+    }
+
+    public var titleEn: String {
+        switch self {
+        case .copy: return "Copy"
+        case .webSearch: return "Web Search"
+        case .smartCalc: return "Smart Calc"
+        case .uppercase: return "UPPER"
+        case .lowercase: return "lower"
+        case .titleCase: return "Title Case"
+        case .stripFormatting: return "Plain Text"
+        case .cleanURL: return "Clean URL"
+        case .wordCount: return "Word Count"
+        case .speakTTS: return "Speak"
+        }
+    }
+
+    public var iconSymbol: String {
+        switch self {
+        case .copy: return "doc.on.doc"
+        case .webSearch: return "magnifyingglass"
+        case .smartCalc: return "function"
+        case .uppercase: return "textformat.size.larger"
+        case .lowercase: return "textformat.size.smaller"
+        case .titleCase: return "textformat"
+        case .stripFormatting: return "sparkles"
+        case .cleanURL: return "link"
+        case .wordCount: return "number"
+        case .speakTTS: return "speaker.wave.2.fill"
+        }
+    }
+}
+
+public enum PopActionsRuntimeStatus: String, Sendable, Equatable {
+    case disabled
+    case missingAccessibility
+    case tapFailed
+    case active
+}
+
+public enum PopInPlaceReplaceStatus: String, Sendable, Equatable {
+    case notApplicable
+    case replacedInPlace
+    case fallbackCopiedToClipboard
+    case contextChanged
+}
+
+public struct PopCustomAction: Codable, Sendable, Equatable, Identifiable {
+    public var id: UUID
+    public var name: String
+    public var urlTemplate: String
+    public var iconSymbol: String
+    public var enabled: Bool
+
+    public init(
+        id: UUID = UUID(),
+        name: String,
+        urlTemplate: String,
+        iconSymbol: String = "arrow.up.right.square",
+        enabled: Bool = true
+    ) {
+        self.id = id
+        self.name = name
+        self.urlTemplate = urlTemplate
+        self.iconSymbol = iconSymbol
+        self.enabled = enabled
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case id
+        case name
+        case urlTemplate
+        case iconSymbol
+        case enabled
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.id = try c.decodeIfPresent(UUID.self, forKey: .id) ?? UUID()
+        self.name = try c.decodeIfPresent(String.self, forKey: .name) ?? ""
+        self.urlTemplate = try c.decodeIfPresent(String.self, forKey: .urlTemplate) ?? ""
+        self.iconSymbol = try c.decodeIfPresent(String.self, forKey: .iconSymbol) ?? "arrow.up.right.square"
+        self.enabled = try c.decodeIfPresent(Bool.self, forKey: .enabled) ?? true
+    }
+}
+
+public enum PopCustomActionValidationError: Error, Sendable, Equatable {
+    case emptyName
+    case emptyTemplate
+    case missingPlaceholder
+    case unsupportedScheme(String)
+    case invalidURL
+}
+
+public enum PopCustomActionValidator {
+    public static let allowedSchemes: Set<String> = ["http", "https", "dict"]
+
+    public static func validate(name: String, urlTemplate: String) -> Result<Void, PopCustomActionValidationError> {
+        let trimmedName = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmedName.isEmpty else { return .failure(.emptyName) }
+
+        let trimmedTemplate = urlTemplate.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmedTemplate.isEmpty else { return .failure(.emptyTemplate) }
+        guard trimmedTemplate.contains("{text}") else { return .failure(.missingPlaceholder) }
+
+        let probeString = trimmedTemplate.replacingOccurrences(of: "{text}", with: "sample")
+        guard let url = URL(string: probeString), let rawScheme = url.scheme?.lowercased(), !rawScheme.isEmpty else {
+            return .failure(.invalidURL)
+        }
+        guard allowedSchemes.contains(rawScheme) else {
+            return .failure(.unsupportedScheme(rawScheme))
+        }
+        if rawScheme == "http" || rawScheme == "https" {
+            guard let host = url.host, !host.isEmpty else {
+                return .failure(.invalidURL)
+            }
+        }
+        return .success(())
+    }
+
+    public static func buildURL(template: String, text: String) -> URL? {
+        let trimmedTemplate = template.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard trimmedTemplate.contains("{text}") else { return nil }
+        let encoded = PopTextTransformEngine.percentEncodeQueryValue(text)
+        let built = trimmedTemplate.replacingOccurrences(of: "{text}", with: encoded)
+        guard let url = URL(string: built),
+              let scheme = url.scheme?.lowercased(),
+              allowedSchemes.contains(scheme) else {
+            return nil
+        }
+        if (scheme == "http" || scheme == "https") && (url.host?.isEmpty ?? true) {
+            return nil
+        }
+        return url
+    }
+}
+
+public struct PopAppOverride: Codable, Sendable, Equatable, Identifiable {
+    public var bundleID: String
+    public var displayName: String?
+    public var disabled: Bool
+    public var customActions: [PopActionKind]?
+
+    public var id: String { bundleID.lowercased() }
+
+    public init(
+        bundleID: String,
+        displayName: String? = nil,
+        disabled: Bool = false,
+        customActions: [PopActionKind]? = nil
+    ) {
+        self.bundleID = bundleID
+        self.displayName = displayName
+        self.disabled = disabled
+        self.customActions = customActions
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case bundleID
+        case displayName
+        case disabled
+        case customActions
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.bundleID = try c.decode(String.self, forKey: .bundleID)
+        self.displayName = try c.decodeIfPresent(String.self, forKey: .displayName)
+        self.disabled = try c.decodeIfPresent(Bool.self, forKey: .disabled) ?? false
+        if let rawActions = try c.decodeIfPresent([String].self, forKey: .customActions) {
+            self.customActions = rawActions.compactMap(PopActionKind.init(rawValue:))
+        } else {
+            self.customActions = nil
+        }
+    }
+}
+
+public struct PopRunningAppInfo: Identifiable, Sendable, Equatable {
+    public let bundleID: String
+    public let name: String
+
+    public var id: String { bundleID }
+
+    public init(bundleID: String, name: String) {
+        self.bundleID = bundleID
+        self.name = name
+    }
+}
+
+public struct PopActionsSettings: Codable, Sendable, Equatable {
+    public static let defaultExcludedBundleIDs: [String] = [
+        "com.1password.1password",
+        "com.bitwarden.desktop",
+        "com.apple.keychainaccess",
+        "com.apple.Terminal",
+        "com.mitchellh.ghostty"
+    ]
+
+    public var enabled: Bool
+    public var enabledActions: [PopActionKind]
+    public var excludedBundleIDs: [String]
+    public var autoHideSeconds: Double
+    public var replaceInPlaceWhenEditable: Bool
+    public var appOverrides: [PopAppOverride]
+    public var customActions: [PopCustomAction]
+
+    public init(
+        enabled: Bool = false,
+        enabledActions: [PopActionKind] = PopActionKind.allCases,
+        excludedBundleIDs: [String] = PopActionsSettings.defaultExcludedBundleIDs,
+        autoHideSeconds: Double = 4.5,
+        replaceInPlaceWhenEditable: Bool = true,
+        appOverrides: [PopAppOverride] = [],
+        customActions: [PopCustomAction] = []
+    ) {
+        self.enabled = enabled
+        self.enabledActions = enabledActions
+        self.excludedBundleIDs = excludedBundleIDs
+        self.autoHideSeconds = autoHideSeconds
+        self.replaceInPlaceWhenEditable = replaceInPlaceWhenEditable
+        self.appOverrides = appOverrides
+        self.customActions = customActions
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case enabled
+        case enabledActions
+        case excludedBundleIDs
+        case autoHideSeconds
+        case replaceInPlaceWhenEditable
+        case appOverrides
+        case customActions
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.enabled = try c.decodeIfPresent(Bool.self, forKey: .enabled) ?? false
+
+        if c.contains(.enabledActions) {
+            let rawActions = (try? c.decode([String].self, forKey: .enabledActions)) ?? []
+            var seen: Set<PopActionKind> = []
+            self.enabledActions = rawActions.compactMap { raw in
+                guard let kind = PopActionKind(rawValue: raw), seen.insert(kind).inserted else { return nil }
+                return kind
+            }
+        } else {
+            self.enabledActions = PopActionKind.allCases
+        }
+
+        self.excludedBundleIDs = try c.decodeIfPresent([String].self, forKey: .excludedBundleIDs)
+            ?? Self.defaultExcludedBundleIDs
+        self.autoHideSeconds = try c.decodeIfPresent(Double.self, forKey: .autoHideSeconds) ?? 4.5
+        self.replaceInPlaceWhenEditable = try c.decodeIfPresent(Bool.self, forKey: .replaceInPlaceWhenEditable) ?? true
+        self.appOverrides = try c.decodeIfPresent([PopAppOverride].self, forKey: .appOverrides) ?? []
+        let decodedCustom = try c.decodeIfPresent([PopCustomAction].self, forKey: .customActions) ?? []
+        self.customActions = decodedCustom.filter { action in
+            if case .success = PopCustomActionValidator.validate(name: action.name, urlTemplate: action.urlTemplate) {
+                return true
+            }
+            return false
+        }
+    }
+
+    public func effectiveActions(for bundleID: String?) -> [PopActionKind]? {
+        if let bundleID, !bundleID.isEmpty {
+            if excludedBundleIDs.contains(where: { $0.caseInsensitiveCompare(bundleID) == .orderedSame }) {
+                return nil
+            }
+            if let override = appOverrides.first(where: { $0.bundleID.caseInsensitiveCompare(bundleID) == .orderedSame }) {
+                if override.disabled { return nil }
+                if let custom = override.customActions {
+                    return custom
+                }
+            }
+        }
+        return enabledActions
+    }
+
+    public mutating func moveAction(_ action: PopActionKind, by delta: Int) {
+        guard let idx = enabledActions.firstIndex(of: action) else { return }
+        let target = max(0, min(enabledActions.count - 1, idx + delta))
+        guard target != idx else { return }
+        let item = enabledActions.remove(at: idx)
+        enabledActions.insert(item, at: target)
+    }
+}
+
+public struct PopActionExecutionResult: Identifiable, Sendable, Equatable {
+    public let id: UUID
+    public let action: PopActionKind
+    public let customActionName: String?
+    public let inputPreview: String
+    public let outputText: String
+    public let summary: String
+    public let copiedToClipboard: Bool
+    public let replacedInPlace: Bool
+    public let replaceStatus: PopInPlaceReplaceStatus
+    public let timestamp: Date
+
+    public init(
+        id: UUID = UUID(),
+        action: PopActionKind,
+        customActionName: String? = nil,
+        inputPreview: String,
+        outputText: String,
+        summary: String,
+        copiedToClipboard: Bool,
+        replacedInPlace: Bool = false,
+        replaceStatus: PopInPlaceReplaceStatus = .notApplicable,
+        timestamp: Date = Date()
+    ) {
+        self.id = id
+        self.action = action
+        self.customActionName = customActionName
+        self.inputPreview = inputPreview
+        self.outputText = outputText
+        self.summary = summary
+        self.copiedToClipboard = copiedToClipboard
+        self.replacedInPlace = replacedInPlace
+        self.replaceStatus = replaceStatus
+        self.timestamp = timestamp
+    }
+}
+
+// MARK: - Popup Bar Action Item & Overflow Partitioning
+
+public enum PopBarActionItem: Identifiable, Sendable, Equatable {
+    case builtIn(PopActionKind)
+    case custom(PopCustomAction)
+
+    public var id: String {
+        switch self {
+        case .builtIn(let kind): return "builtin.\(kind.rawValue)"
+        case .custom(let custom): return "custom.\(custom.id.uuidString)"
+        }
+    }
+
+    public var iconSymbol: String {
+        switch self {
+        case .builtIn(let kind): return kind.iconSymbol
+        case .custom(let custom): return custom.iconSymbol
+        }
+    }
+}
+
+public struct PopBarActionPartition: Sendable, Equatable {
+    public let primary: [PopBarActionItem]
+    public let overflow: [PopBarActionItem]
+
+    public var hasOverflow: Bool { !overflow.isEmpty }
+}
+
+public enum PopActionLayout {
+    /// Partitions all context-matched actions into primary bar buttons and a "More" overflow menu
+    /// so every enabled action (and custom action) remains reachable.
+    public static func partition(items: [PopBarActionItem], maxVisibleSlots: Int = 6) -> PopBarActionPartition {
+        let slots = max(2, maxVisibleSlots)
+        guard items.count > slots else {
+            return PopBarActionPartition(primary: items, overflow: [])
+        }
+        let primaryCount = max(1, slots - 1)
+        return PopBarActionPartition(
+            primary: Array(items.prefix(primaryCount)),
+            overflow: Array(items.dropFirst(primaryCount))
+        )
+    }
+}
+
+// MARK: - Popup Screen-Clamped Geometry
+
+public enum PopPopupGeometry {
+    public static func clampedFrame(
+        anchor: CGPoint,
+        panelSize: CGSize,
+        screenVisibleFrames: [CGRect],
+        padding: CGFloat = 10,
+        offsetY: CGFloat = 16
+    ) -> CGRect {
+        let targetScreen = selectScreen(containing: anchor, from: screenVisibleFrames)
+        let preferredX = anchor.x - panelSize.width / 2
+        let preferredAboveY = anchor.y + offsetY
+        let preferredBelowY = anchor.y - panelSize.height - offsetY
+
+        guard let screen = targetScreen else {
+            return CGRect(origin: CGPoint(x: preferredX, y: preferredAboveY), size: panelSize)
+        }
+
+        let minX = screen.minX + padding
+        let maxX = max(minX, screen.maxX - panelSize.width - padding)
+        let clampedX = min(max(preferredX, minX), maxX)
+
+        let minY = screen.minY + padding
+        let maxY = max(minY, screen.maxY - panelSize.height - padding)
+
+        let chosenY: CGFloat
+        if preferredAboveY + panelSize.height <= screen.maxY - padding {
+            chosenY = max(preferredAboveY, minY)
+        } else if preferredBelowY >= minY {
+            chosenY = min(preferredBelowY, maxY)
+        } else {
+            chosenY = min(max(preferredAboveY, minY), maxY)
+        }
+
+        return CGRect(origin: CGPoint(x: clampedX, y: chosenY), size: panelSize)
+    }
+
+    private static func selectScreen(containing point: CGPoint, from frames: [CGRect]) -> CGRect? {
+        if let exact = frames.first(where: { $0.contains(point) }) {
+            return exact
+        }
+        return frames.min { a, b in
+            distanceSquared(from: point, to: a) < distanceSquared(from: point, to: b)
+        }
+    }
+
+    private static func distanceSquared(from p: CGPoint, to rect: CGRect) -> CGFloat {
+        let clampedX = min(max(p.x, rect.minX), rect.maxX)
+        let clampedY = min(max(p.y, rect.minY), rect.maxY)
+        let dx = p.x - clampedX
+        let dy = p.y - clampedY
+        return dx * dx + dy * dy
+    }
+}
+
+// MARK: - Pure Testable Text Transform & Context Filter Engine
+
+public enum PopTextTransformEngine {
+    /// RFC 3986 unreserved characters for safe query-value percent-encoding.
+    /// Encodes `&`, `+`, `#`, `=`, `?`, `/`, `%`, spaces, and non-ASCII UTF-8 bytes cleanly.
+    private static let queryValueAllowed: CharacterSet = {
+        var set = CharacterSet()
+        set.insert(charactersIn: "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-._~")
+        return set
+    }()
+
+    public static func percentEncodeQueryValue(_ raw: String) -> String {
+        raw.addingPercentEncoding(withAllowedCharacters: queryValueAllowed) ?? raw
+    }
+
+    /// Context-aware action list: filters context-gated actions (`cleanURL`, `smartCalc`) and
+    /// ranks context-relevant actions first while preserving the user's configured order for all others.
+    public static func availableActions(for text: String, enabledActions: [PopActionKind]) -> [PopActionKind] {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return [] }
+        let lower = trimmed.lowercased()
+        let isURL = lower.hasPrefix("http://") || lower.hasPrefix("https://")
+        let calcEval = SmartMathEngine.shared.evaluateSheet(content: trimmed).lines.first
+        let hasMathResult = (calcEval?.numericValue != nil && !(calcEval?.formatted.isEmpty ?? true))
+
+        var contextPriority: [PopActionKind] = []
+        var standard: [PopActionKind] = []
+
+        for action in enabledActions {
+            switch action {
+            case .cleanURL:
+                if isURL { contextPriority.append(action) }
+            case .smartCalc:
+                if hasMathResult { contextPriority.append(action) }
+            default:
+                standard.append(action)
+            }
+        }
+        return contextPriority + standard
+    }
+
+    public static func availableBarItems(
+        for text: String,
+        enabledActions: [PopActionKind],
+        customActions: [PopCustomAction]
+    ) -> [PopBarActionItem] {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return [] }
+        let builtIns = availableActions(for: text, enabledActions: enabledActions).map { PopBarActionItem.builtIn($0) }
+        let customs = customActions.filter { custom in
+            guard custom.enabled else { return false }
+            if case .success = PopCustomActionValidator.validate(name: custom.name, urlTemplate: custom.urlTemplate) {
+                return true
+            }
+            return false
+        }.map { PopBarActionItem.custom($0) }
+        return builtIns + customs
+    }
+
+    /// Strips actual HTML tags and comments without deleting plain-text comparisons like `a < b, c > d`,
+    /// preserves line breaks, and preserves leading/trailing whitespace.
+    public static func stripHTMLPreservingLines(_ text: String) -> String {
+        let normalizedNewlines = text
+            .replacingOccurrences(of: "\r\n", with: "\n")
+            .replacingOccurrences(of: "\r", with: "\n")
+
+        // Remove HTML comments first
+        var result = normalizedNewlines.replacingOccurrences(
+            of: "<!--[\\s\\S]*?-->",
+            with: "",
+            options: .regularExpression
+        )
+        // Remove DOCTYPE declarations
+        result = result.replacingOccurrences(
+            of: "<!DOCTYPE[^>]*>",
+            with: "",
+            options: [.regularExpression, .caseInsensitive]
+        )
+        // Remove genuine HTML open/close/self-closing tags only: <tag ...> or </tag>
+        result = result.replacingOccurrences(
+            of: "</?[A-Za-z][A-Za-z0-9:_-]*(?:\\s+(?:\"[^\"]*\"|'[^']*'|[^<>\"'])*)?/?>",
+            with: "",
+            options: .regularExpression
+        )
+
+        // Collapse runs of internal horizontal whitespace (2+ spaces/tabs between non-whitespace) per line,
+        // preserving line breaks and leading/trailing whitespace on each line.
+        let lines = result.split(separator: "\n", omittingEmptySubsequences: false).map { line -> String in
+            let str = String(line)
+            return str.replacingOccurrences(
+                of: "(?<=\\S)[ \\t]{2,}(?=\\S)",
+                with: " ",
+                options: .regularExpression
+            )
+        }
+        return lines.joined(separator: "\n")
+    }
+
+    private static func splitSurroundingWhitespace(_ text: String) -> (leading: String, core: String, trailing: String) {
+        let chars = Array(text)
+        var start = 0
+        while start < chars.count && (chars[start].isWhitespace || chars[start].isNewline) {
+            start += 1
+        }
+        var end = chars.count
+        while end > start && (chars[end - 1].isWhitespace || chars[end - 1].isNewline) {
+            end -= 1
+        }
+        let leading = String(chars[0..<start])
+        let core = String(chars[start..<end])
+        let trailing = String(chars[end..<chars.count])
+        return (leading, core, trailing)
+    }
+
+    public static func apply(
+        _ action: PopActionKind,
+        to text: String,
+        localize: ((String) -> String)? = nil
+    ) -> PopActionExecutionResult {
+        let t: (String, String) -> String = { key, fallback in
+            localize?(key) ?? fallback
+        }
+        let preview = String(text.trimmingCharacters(in: .whitespacesAndNewlines).prefix(48))
+
+        switch action {
+        case .copy:
+            return PopActionExecutionResult(
+                action: action,
+                inputPreview: preview,
+                outputText: text,
+                summary: t("popactions.summary.copied", "클립보드 복사"),
+                copiedToClipboard: true
+            )
+        case .webSearch:
+            let querySource = text.trimmingCharacters(in: .whitespacesAndNewlines)
+            let encoded = percentEncodeQueryValue(querySource)
+            let url = "https://www.google.com/search?q=\(encoded)"
+            return PopActionExecutionResult(
+                action: action,
+                inputPreview: preview,
+                outputText: url,
+                summary: t("popactions.summary.web_search", "웹 검색 URL 생성"),
+                copiedToClipboard: false
+            )
+        case .smartCalc:
+            let parts = splitSurroundingWhitespace(text)
+            let eval = SmartMathEngine.shared.evaluateSheet(content: parts.core).lines.first
+            let formattedCore = (eval?.formatted.isEmpty == false) ? (eval?.formatted ?? parts.core) : parts.core
+            let out = parts.leading + formattedCore + parts.trailing
+            let fmt = t("popactions.summary.smart_calc_fmt", "계산 결과: %@")
+            let summary = String(format: fmt, formattedCore)
+            return PopActionExecutionResult(
+                action: action,
+                inputPreview: preview,
+                outputText: out,
+                summary: summary,
+                copiedToClipboard: true
+            )
+        case .uppercase:
+            let out = text.uppercased()
+            return PopActionExecutionResult(
+                action: action,
+                inputPreview: preview,
+                outputText: out,
+                summary: t("popactions.summary.uppercase", "대문자 변환"),
+                copiedToClipboard: true
+            )
+        case .lowercase:
+            let out = text.lowercased()
+            return PopActionExecutionResult(
+                action: action,
+                inputPreview: preview,
+                outputText: out,
+                summary: t("popactions.summary.lowercase", "소문자 변환"),
+                copiedToClipboard: true
+            )
+        case .titleCase:
+            let out = text.localizedCapitalized
+            return PopActionExecutionResult(
+                action: action,
+                inputPreview: preview,
+                outputText: out,
+                summary: t("popactions.summary.title_case", "타이틀 케이스 변환"),
+                copiedToClipboard: true
+            )
+        case .stripFormatting:
+            let cleaned = stripHTMLPreservingLines(text)
+            return PopActionExecutionResult(
+                action: action,
+                inputPreview: preview,
+                outputText: cleaned,
+                summary: t("popactions.summary.strip_formatting", "서식 · 태그 제거"),
+                copiedToClipboard: true
+            )
+        case .cleanURL:
+            let parts = splitSurroundingWhitespace(text)
+            let res = LinkRouterBroker.cleanTrackingParameters(urlString: parts.core)
+            let out = parts.leading + res.cleaned + parts.trailing
+            let fmt = t("popactions.summary.clean_url_fmt", "트래커 %d건 제거")
+            let summary = String(format: fmt, res.stripped.count)
+            return PopActionExecutionResult(
+                action: action,
+                inputPreview: preview,
+                outputText: out,
+                summary: summary,
+                copiedToClipboard: true
+            )
+        case .wordCount:
+            let words = text.split { $0.isWhitespace || $0.isNewline }.count
+            let chars = text.count
+            let bytes = text.utf8.count
+            let fmt = t("popactions.summary.word_count_fmt", "%d자 · %d단어 · %dB")
+            let out = String(format: fmt, chars, words, bytes)
+            return PopActionExecutionResult(
+                action: action,
+                inputPreview: preview,
+                outputText: out,
+                summary: out,
+                copiedToClipboard: false
+            )
+        case .speakTTS:
+            return PopActionExecutionResult(
+                action: action,
+                inputPreview: preview,
+                outputText: text,
+                summary: t("popactions.summary.speak_tts", "음성 읽기 시작"),
+                copiedToClipboard: false
+            )
+        }
+    }
+}
