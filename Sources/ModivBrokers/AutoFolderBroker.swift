@@ -42,6 +42,12 @@ public struct AutoFolderRule: Identifiable, Codable, Sendable, Equatable {
     public var destinationPath: String
     public var tagName: String
     public var renameTemplate: String
+    /// Optional Hazel-style nested condition group (All / Any / None + 1-level subgroup).
+    /// When `nil`, legacy flat fields (`matchExtensions`, `nameRegex`, `minSizeMB`, `olderThanDays`)
+    /// are evaluated with identical `.all` semantics.
+    public var conditionGroup: AutoFolderConditionGroup?
+    /// Minimum seconds since last modification before acting on a file (0 disables time-based settling).
+    public var settlingSeconds: TimeInterval
 
     public init(
         id: UUID = UUID(),
@@ -55,7 +61,9 @@ public struct AutoFolderRule: Identifiable, Codable, Sendable, Equatable {
         actionKind: AutoFolderActionKind = .moveToFolder,
         destinationPath: String = "",
         tagName: String = "정리됨",
-        renameTemplate: String = "{date}_{name}"
+        renameTemplate: String = "{date}_{name}",
+        conditionGroup: AutoFolderConditionGroup? = nil,
+        settlingSeconds: TimeInterval = 0
     ) {
         self.id = id
         self.name = name
@@ -69,6 +77,46 @@ public struct AutoFolderRule: Identifiable, Codable, Sendable, Equatable {
         self.destinationPath = destinationPath
         self.tagName = tagName
         self.renameTemplate = renameTemplate
+        self.conditionGroup = conditionGroup
+        self.settlingSeconds = settlingSeconds
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case id, name, enabled, watchPath
+        case matchExtensions, nameRegex, minSizeMB, olderThanDays
+        case actionKind, destinationPath, tagName, renameTemplate
+        case conditionGroup, settlingSeconds
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.id = try c.decodeIfPresent(UUID.self, forKey: .id) ?? UUID()
+        self.name = try c.decode(String.self, forKey: .name)
+        self.enabled = try c.decodeIfPresent(Bool.self, forKey: .enabled) ?? true
+        self.watchPath = try c.decode(String.self, forKey: .watchPath)
+        self.matchExtensions = try c.decodeIfPresent([String].self, forKey: .matchExtensions) ?? []
+        self.nameRegex = try c.decodeIfPresent(String.self, forKey: .nameRegex) ?? ""
+        self.minSizeMB = try c.decodeIfPresent(Double.self, forKey: .minSizeMB) ?? 0
+        self.olderThanDays = try c.decodeIfPresent(Int.self, forKey: .olderThanDays) ?? 0
+        self.actionKind = try c.decodeIfPresent(AutoFolderActionKind.self, forKey: .actionKind) ?? .moveToFolder
+        self.destinationPath = try c.decodeIfPresent(String.self, forKey: .destinationPath) ?? ""
+        self.tagName = try c.decodeIfPresent(String.self, forKey: .tagName) ?? "정리됨"
+        self.renameTemplate = try c.decodeIfPresent(String.self, forKey: .renameTemplate) ?? "{date}_{name}"
+        self.conditionGroup = try c.decodeIfPresent(AutoFolderConditionGroup.self, forKey: .conditionGroup)
+        self.settlingSeconds = try c.decodeIfPresent(TimeInterval.self, forKey: .settlingSeconds) ?? 0
+    }
+
+    /// Returns the active condition group, falling back to an equivalent `.all` group built from legacy fields.
+    public var effectiveConditionGroup: AutoFolderConditionGroup {
+        if let group = conditionGroup {
+            return group.normalizedOneLevel()
+        }
+        return AutoFolderConditionEvaluator.legacyConditionGroup(
+            matchExtensions: matchExtensions,
+            nameRegex: nameRegex,
+            minSizeMB: minSizeMB,
+            olderThanDays: olderThanDays
+        )
     }
 
     public static func builtInPresets(homePath: String = NSHomeDirectory()) -> [AutoFolderRule] {
@@ -114,19 +162,27 @@ public struct AutoFolderPreviewItem: Identifiable, Sendable, Equatable {
     public let targetDescription: String
     public let byteSize: Int64
     public let actionKind: AutoFolderActionKind
+    /// Exact destination path computed during planning (for move/rename), matching execution.
+    public let resolvedDestinationPath: String?
+    /// Human-readable condition descriptions explaining why this file matched.
+    public let matchedReasons: [String]
 
     public init(
         id: UUID = UUID(),
         sourcePath: String,
         targetDescription: String,
         byteSize: Int64,
-        actionKind: AutoFolderActionKind
+        actionKind: AutoFolderActionKind,
+        resolvedDestinationPath: String? = nil,
+        matchedReasons: [String] = []
     ) {
         self.id = id
         self.sourcePath = sourcePath
         self.targetDescription = targetDescription
         self.byteSize = byteSize
         self.actionKind = actionKind
+        self.resolvedDestinationPath = resolvedDestinationPath
+        self.matchedReasons = matchedReasons
     }
 }
 
@@ -137,6 +193,8 @@ public struct AutoFolderUndoEntry: Identifiable, Codable, Sendable, Equatable {
     public let originalPath: String
     public let newPath: String
     public let actionKind: AutoFolderActionKind
+    public var undoneAt: Date?
+    public var undoneToPath: String?
 
     public init(
         id: UUID = UUID(),
@@ -144,7 +202,9 @@ public struct AutoFolderUndoEntry: Identifiable, Codable, Sendable, Equatable {
         ruleName: String,
         originalPath: String,
         newPath: String,
-        actionKind: AutoFolderActionKind
+        actionKind: AutoFolderActionKind,
+        undoneAt: Date? = nil,
+        undoneToPath: String? = nil
     ) {
         self.id = id
         self.timestamp = timestamp
@@ -152,7 +212,27 @@ public struct AutoFolderUndoEntry: Identifiable, Codable, Sendable, Equatable {
         self.originalPath = originalPath
         self.newPath = newPath
         self.actionKind = actionKind
+        self.undoneAt = undoneAt
+        self.undoneToPath = undoneToPath
     }
+
+    private enum CodingKeys: String, CodingKey {
+        case id, timestamp, ruleName, originalPath, newPath, actionKind, undoneAt, undoneToPath
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.id = try c.decodeIfPresent(UUID.self, forKey: .id) ?? UUID()
+        self.timestamp = try c.decodeIfPresent(Date.self, forKey: .timestamp) ?? Date()
+        self.ruleName = try c.decode(String.self, forKey: .ruleName)
+        self.originalPath = try c.decode(String.self, forKey: .originalPath)
+        self.newPath = try c.decode(String.self, forKey: .newPath)
+        self.actionKind = try c.decode(AutoFolderActionKind.self, forKey: .actionKind)
+        self.undoneAt = try c.decodeIfPresent(Date.self, forKey: .undoneAt)
+        self.undoneToPath = try c.decodeIfPresent(String.self, forKey: .undoneToPath)
+    }
+
+    public var isUndone: Bool { undoneAt != nil }
 }
 
 public enum BatchRenameCaseMode: String, Codable, CaseIterable, Sendable, Identifiable {
@@ -231,6 +311,8 @@ public final class AutoFolderBroker: @unchecked Sendable {
     private let lock = NSLock()
     private var rules: [AutoFolderRule] = AutoFolderRule.builtInPresets()
     private var undoLog: [AutoFolderUndoEntry] = []
+    private var executionLog: [AutoFolderExecutionRecord] = []
+    private let loopGuard = AutoFolderLoopGuard()
     private var watcherSources: [String: (fd: Int32, source: DispatchSourceFileSystemObject)] = [:]
     private let watchQueue = DispatchQueue(label: "app.ezbuilder.modiv.autofolder.watch", qos: .utility)
 
@@ -244,15 +326,7 @@ public final class AutoFolderBroker: @unchecked Sendable {
     }
 
     public static func isProtectedPath(_ path: String) -> Bool {
-        let std = (path as NSString).standardizingPath
-        let blocked = ["/System", "/Library", "/Applications", "/usr", "/bin", "/sbin", "/private/etc", "/private/var"]
-        if blocked.contains(where: { std == $0 || std.hasPrefix($0 + "/") }) {
-            return true
-        }
-        if std.contains("/.git/") || std.hasSuffix("/.git") || std.contains("/.ssh/") || std.hasSuffix("/.ssh") {
-            return true
-        }
-        return false
+        AutoFolderPathGuard.isProtectedPath(path)
     }
 
     public func currentRules() -> [AutoFolderRule] {
@@ -291,164 +365,700 @@ public final class AutoFolderBroker: @unchecked Sendable {
         return Array(undoLog.suffix(limit).reversed())
     }
 
-    // MARK: - Rule Evaluation & Dry-Run
+    public func recentExecutionLog(limit: Int = 100) -> [AutoFolderExecutionRecord] {
+        lock.lock()
+        defer { lock.unlock() }
+        return Array(executionLog.suffix(limit).reversed())
+    }
 
-    public func dryRun(rule: AutoFolderRule, now: Date = Date()) -> [AutoFolderPreviewItem] {
+    public func resetLoopGuard() {
+        loopGuard.reset()
+    }
+
+    // MARK: - Unified Planning & Dry-Run (Guarantees Preview == Execution)
+
+    public func plan(rule: AutoFolderRule, now: Date = Date()) -> AutoFolderPlan {
         let fm = FileManager.default
         let dirPath = (rule.watchPath as NSString).expandingTildeInPath
-        guard !Self.isProtectedPath(dirPath) else { return [] }
-        let dirURL = URL(fileURLWithPath: dirPath, isDirectory: true)
-        guard let contents = try? fm.contentsOfDirectory(
-            at: dirURL,
-            includingPropertiesForKeys: [.isRegularFileKey, .fileSizeKey, .contentModificationDateKey],
-            options: [.skipsHiddenFiles]
-        ) else {
-            return []
+        guard !Self.isProtectedPath(dirPath) else {
+            return AutoFolderPlan(
+                ruleID: rule.id,
+                ruleName: rule.name,
+                matchedItems: [],
+                skippedItems: [AutoFolderSkippedItem(sourcePath: dirPath, reason: .protectedPath)]
+            )
         }
 
-        let normalizedExts = Set(rule.matchExtensions.map { $0.lowercased().trimmingCharacters(in: CharacterSet(charactersIn: ". ")) }.filter { !$0.isEmpty })
-        let regex: NSRegularExpression? = rule.nameRegex.isEmpty ? nil : try? NSRegularExpression(pattern: rule.nameRegex)
+        let dirURL = URL(fileURLWithPath: dirPath, isDirectory: true)
+        guard let rawContents = try? fm.contentsOfDirectory(
+            at: dirURL,
+            includingPropertiesForKeys: [
+                .isRegularFileKey,
+                .isSymbolicLinkKey,
+                .fileSizeKey,
+                .contentModificationDateKey,
+                .tagNamesKey
+            ],
+            options: [.skipsHiddenFiles]
+        ) else {
+            return AutoFolderPlan(ruleID: rule.id, ruleName: rule.name, matchedItems: [], skippedItems: [])
+        }
+
+        let sortedContents = rawContents.sorted { $0.path < $1.path }
+        let conditionGroup = rule.effectiveConditionGroup
+        let canonWatchDir = AutoFolderPathGuard.canonicalPath(dirPath)
+
         var matched: [AutoFolderPreviewItem] = []
+        var skipped: [AutoFolderSkippedItem] = []
+        var reservedLowerPaths: Set<String> = []
 
-        for fileURL in contents {
-            guard let rv = try? fileURL.resourceValues(forKeys: [.isRegularFileKey, .fileSizeKey, .contentModificationDateKey]),
-                  rv.isRegularFile == true else { continue }
+        for fileURL in sortedContents {
+            guard let rv = try? fileURL.resourceValues(forKeys: [
+                .isRegularFileKey,
+                .isSymbolicLinkKey,
+                .fileSizeKey,
+                .contentModificationDateKey,
+                .tagNamesKey
+            ]) else {
+                continue
+            }
 
-            let name = fileURL.lastPathComponent
-            let ext = fileURL.pathExtension.lowercased()
-            if !normalizedExts.isEmpty && !normalizedExts.contains(ext) { continue }
+            // Never follow or act on symlinks pointing to protected paths (or symlinks in general).
+            if rv.isSymbolicLink == true {
+                let reason: AutoFolderSkipReason = Self.isProtectedPath(fileURL.path) ? .protectedPath : .symlinkBlocked
+                skipped.append(AutoFolderSkippedItem(sourcePath: fileURL.path, reason: reason))
+                continue
+            }
 
-            if let regex {
-                let range = NSRange(name.startIndex..., in: name)
-                if regex.firstMatch(in: name, range: range) == nil { continue }
+            guard rv.isRegularFile == true else { continue }
+
+            if Self.isProtectedPath(fileURL.path) {
+                skipped.append(AutoFolderSkippedItem(sourcePath: fileURL.path, reason: .protectedPath))
+                continue
+            }
+
+            if AutoFolderInUseDetector.isFileInUse(url: fileURL, now: now, settlingSeconds: rule.settlingSeconds) {
+                skipped.append(AutoFolderSkippedItem(sourcePath: fileURL.path, reason: .fileInUse))
+                continue
             }
 
             let sizeBytes = Int64(rv.fileSize ?? 0)
-            if rule.minSizeMB > 0 && Double(sizeBytes) < rule.minSizeMB * 1024.0 * 1024.0 { continue }
-
-            if rule.olderThanDays > 0, let modDate = rv.contentModificationDate {
-                let ageDays = now.timeIntervalSince(modDate) / 86400.0
-                if ageDays < Double(rule.olderThanDays) { continue }
-            }
-
-            let targetDesc: String
-            switch rule.actionKind {
-            case .moveToFolder:
-                let destDir = (rule.destinationPath as NSString).expandingTildeInPath
-                targetDesc = (destDir as NSString).appendingPathComponent(name)
-            case .addTag:
-                targetDesc = "태그: \(rule.tagName)"
-            case .renamePattern:
-                targetDesc = Self.renderRenameTemplate(rule.renameTemplate, for: fileURL, now: now)
-            case .moveToTrash:
-                targetDesc = "휴지통 이동"
-            }
-
-            matched.append(
-                AutoFolderPreviewItem(
-                    sourcePath: fileURL.path,
-                    targetDescription: targetDesc,
-                    byteSize: sizeBytes,
-                    actionKind: rule.actionKind
-                )
+            let modDate = rv.contentModificationDate
+            let tags = rv.tagNames ?? []
+            let meta = AutoFolderFileMetadata(
+                url: fileURL,
+                byteSize: sizeBytes,
+                modificationDate: modDate,
+                tags: tags
             )
-        }
-        return matched.sorted { $0.sourcePath < $1.sourcePath }
-    }
 
-    @discardableResult
-    public func execute(rule: AutoFolderRule, now: Date = Date()) -> [AutoFolderUndoEntry] {
-        let previews = dryRun(rule: rule, now: now)
-        let fm = FileManager.default
-        var executed: [AutoFolderUndoEntry] = []
+            let eval = AutoFolderConditionEvaluator.evaluate(group: conditionGroup, file: meta, now: now)
+            guard eval.matched else {
+                skipped.append(AutoFolderSkippedItem(sourcePath: fileURL.path, reason: .conditionNotMatched))
+                continue
+            }
 
-        for item in previews {
-            let srcURL = URL(fileURLWithPath: item.sourcePath)
+            let fileIdentity = AutoFolderFileIdentity.identify(url: fileURL)
+
             switch rule.actionKind {
             case .moveToFolder:
                 let destDirPath = (rule.destinationPath as NSString).expandingTildeInPath
-                guard !destDirPath.isEmpty, !Self.isProtectedPath(destDirPath) else { continue }
+                guard !destDirPath.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+                    skipped.append(AutoFolderSkippedItem(sourcePath: fileURL.path, reason: .emptyDestination))
+                    continue
+                }
+                guard !Self.isProtectedPath(destDirPath) else {
+                    skipped.append(AutoFolderSkippedItem(sourcePath: fileURL.path, reason: .protectedPath))
+                    continue
+                }
+                let canonDestDir = AutoFolderPathGuard.canonicalPath(destDirPath)
+                if canonDestDir.lowercased() == canonWatchDir.lowercased() {
+                    skipped.append(AutoFolderSkippedItem(sourcePath: fileURL.path, reason: .sameSourceAndDestination))
+                    continue
+                }
+                if loopGuard.shouldBlock(
+                    ruleID: rule.id,
+                    fileIdentity: fileIdentity,
+                    byteSize: sizeBytes,
+                    modificationDate: modDate,
+                    proposedDestinationDir: canonDestDir
+                ) {
+                    skipped.append(AutoFolderSkippedItem(sourcePath: fileURL.path, reason: .loopPrevented))
+                    continue
+                }
+
                 let destDir = URL(fileURLWithPath: destDirPath, isDirectory: true)
-                try? fm.createDirectory(at: destDir, withIntermediateDirectories: true)
-                let targetURL = Self.uniqueDestinationURL(in: destDir, fileName: srcURL.lastPathComponent)
-                if (try? fm.moveItem(at: srcURL, to: targetURL)) != nil {
-                    executed.append(AutoFolderUndoEntry(ruleName: rule.name, originalPath: srcURL.path, newPath: targetURL.path, actionKind: .moveToFolder))
+                let resolved = AutoFolderPathGuard.uniqueDestinationURL(
+                    in: destDir,
+                    fileName: fileURL.lastPathComponent,
+                    reserving: &reservedLowerPaths
+                )
+                matched.append(
+                    AutoFolderPreviewItem(
+                        sourcePath: fileURL.path,
+                        targetDescription: resolved.path,
+                        byteSize: sizeBytes,
+                        actionKind: .moveToFolder,
+                        resolvedDestinationPath: resolved.path,
+                        matchedReasons: eval.matchedReasons
+                    )
+                )
+
+            case .addTag:
+                let cleanTag = rule.tagName.trimmingCharacters(in: .whitespacesAndNewlines)
+                guard !cleanTag.isEmpty else {
+                    skipped.append(AutoFolderSkippedItem(sourcePath: fileURL.path, reason: .emptyDestination))
+                    continue
+                }
+                if tags.contains(cleanTag) {
+                    skipped.append(AutoFolderSkippedItem(sourcePath: fileURL.path, reason: .tagAlreadyPresent))
+                    continue
+                }
+                if loopGuard.shouldBlock(
+                    ruleID: rule.id,
+                    fileIdentity: fileIdentity,
+                    byteSize: sizeBytes,
+                    modificationDate: modDate,
+                    proposedDestinationDir: nil
+                ) {
+                    skipped.append(AutoFolderSkippedItem(sourcePath: fileURL.path, reason: .loopPrevented))
+                    continue
+                }
+                matched.append(
+                    AutoFolderPreviewItem(
+                        sourcePath: fileURL.path,
+                        targetDescription: cleanTag,
+                        byteSize: sizeBytes,
+                        actionKind: .addTag,
+                        resolvedDestinationPath: cleanTag,
+                        matchedReasons: eval.matchedReasons
+                    )
+                )
+
+            case .renamePattern:
+                let newName = Self.renderRenameTemplate(rule.renameTemplate, for: fileURL, now: now)
+                    .trimmingCharacters(in: .whitespacesAndNewlines)
+                guard !newName.isEmpty, !newName.contains("/"), newName != fileURL.lastPathComponent else {
+                    skipped.append(AutoFolderSkippedItem(sourcePath: fileURL.path, reason: .noOpSameName))
+                    continue
+                }
+                if loopGuard.shouldBlock(
+                    ruleID: rule.id,
+                    fileIdentity: fileIdentity,
+                    byteSize: sizeBytes,
+                    modificationDate: modDate,
+                    proposedDestinationDir: nil
+                ) {
+                    skipped.append(AutoFolderSkippedItem(sourcePath: fileURL.path, reason: .loopPrevented))
+                    continue
+                }
+                let parent = fileURL.deletingLastPathComponent()
+                let resolved: URL
+                if newName.lowercased() == fileURL.lastPathComponent.lowercased() {
+                    // Case-only rename in same directory: two-phase rename produces exact case without (2).
+                    resolved = parent.appendingPathComponent(newName)
+                    reservedLowerPaths.insert(AutoFolderPathGuard.canonicalPath(resolved.path).lowercased())
+                } else {
+                    resolved = AutoFolderPathGuard.uniqueDestinationURL(
+                        in: parent,
+                        fileName: newName,
+                        reserving: &reservedLowerPaths,
+                        excludingSourcePath: fileURL.path
+                    )
+                }
+                matched.append(
+                    AutoFolderPreviewItem(
+                        sourcePath: fileURL.path,
+                        targetDescription: resolved.lastPathComponent,
+                        byteSize: sizeBytes,
+                        actionKind: .renamePattern,
+                        resolvedDestinationPath: resolved.path,
+                        matchedReasons: eval.matchedReasons
+                    )
+                )
+
+            case .moveToTrash:
+                if loopGuard.shouldBlock(
+                    ruleID: rule.id,
+                    fileIdentity: fileIdentity,
+                    byteSize: sizeBytes,
+                    modificationDate: modDate,
+                    proposedDestinationDir: nil
+                ) {
+                    skipped.append(AutoFolderSkippedItem(sourcePath: fileURL.path, reason: .loopPrevented))
+                    continue
+                }
+                matched.append(
+                    AutoFolderPreviewItem(
+                        sourcePath: fileURL.path,
+                        targetDescription: "Trash",
+                        byteSize: sizeBytes,
+                        actionKind: .moveToTrash,
+                        resolvedDestinationPath: nil,
+                        matchedReasons: eval.matchedReasons
+                    )
+                )
+            }
+        }
+
+        return AutoFolderPlan(
+            ruleID: rule.id,
+            ruleName: rule.name,
+            matchedItems: matched,
+            skippedItems: skipped
+        )
+    }
+
+    public func dryRun(rule: AutoFolderRule, now: Date = Date()) -> [AutoFolderPreviewItem] {
+        plan(rule: rule, now: now).matchedItems
+    }
+
+    @discardableResult
+    public func executeWithReport(rule: AutoFolderRule, now: Date = Date()) -> AutoFolderExecutionReport {
+        let currentPlan = plan(rule: rule, now: now)
+        let fm = FileManager.default
+        var executed: [AutoFolderUndoEntry] = []
+        var records: [AutoFolderExecutionRecord] = []
+
+        for skipped in currentPlan.skippedItems {
+            records.append(
+                AutoFolderExecutionRecord(
+                    timestamp: now,
+                    ruleID: rule.id,
+                    ruleName: rule.name,
+                    sourcePath: skipped.sourcePath,
+                    destinationPath: nil,
+                    actionKind: rule.actionKind,
+                    outcome: .skipped(skipped.reason)
+                )
+            )
+        }
+
+        var runtimeReserved: Set<String> = []
+
+        for item in currentPlan.matchedItems {
+            let srcURL = URL(fileURLWithPath: item.sourcePath)
+            guard fm.fileExists(atPath: srcURL.path) else {
+                records.append(
+                    AutoFolderExecutionRecord(
+                        timestamp: now,
+                        ruleID: rule.id,
+                        ruleName: rule.name,
+                        sourcePath: item.sourcePath,
+                        destinationPath: item.resolvedDestinationPath,
+                        actionKind: item.actionKind,
+                        outcome: .skipped(.sourceMissing),
+                        matchedReasons: item.matchedReasons
+                    )
+                )
+                continue
+            }
+
+            // Re-check in-use right before mutating to defend against race conditions.
+            if AutoFolderInUseDetector.isFileInUse(url: srcURL, now: now, settlingSeconds: rule.settlingSeconds) {
+                records.append(
+                    AutoFolderExecutionRecord(
+                        timestamp: now,
+                        ruleID: rule.id,
+                        ruleName: rule.name,
+                        sourcePath: item.sourcePath,
+                        destinationPath: item.resolvedDestinationPath,
+                        actionKind: item.actionKind,
+                        outcome: .skipped(.fileInUse),
+                        matchedReasons: item.matchedReasons
+                    )
+                )
+                continue
+            }
+
+            let fileIdentity = AutoFolderFileIdentity.identify(url: srcURL)
+            let rv = try? srcURL.resourceValues(forKeys: [.fileSizeKey, .contentModificationDateKey])
+            let byteSize = Int64(rv?.fileSize ?? Int(item.byteSize))
+            let modDate = rv?.contentModificationDate
+            let srcDir = srcURL.deletingLastPathComponent().path
+
+            switch item.actionKind {
+            case .moveToFolder:
+                guard let plannedDest = item.resolvedDestinationPath else { continue }
+                let destURLPlanned = URL(fileURLWithPath: plannedDest)
+                let destDir = destURLPlanned.deletingLastPathComponent()
+                guard !Self.isProtectedPath(destDir.path) else {
+                    records.append(
+                        AutoFolderExecutionRecord(
+                            timestamp: now,
+                            ruleID: rule.id,
+                            ruleName: rule.name,
+                            sourcePath: srcURL.path,
+                            destinationPath: plannedDest,
+                            actionKind: .moveToFolder,
+                            outcome: .skipped(.protectedPath),
+                            matchedReasons: item.matchedReasons
+                        )
+                    )
+                    continue
+                }
+                do {
+                    try fm.createDirectory(at: destDir, withIntermediateDirectories: true)
+                    // Use planned path if still free; never overwrite if an external file appeared concurrently.
+                    let finalTarget: URL
+                    if !fm.fileExists(atPath: destURLPlanned.path)
+                        && !runtimeReserved.contains(AutoFolderPathGuard.canonicalPath(destURLPlanned.path).lowercased()) {
+                        finalTarget = destURLPlanned
+                        runtimeReserved.insert(AutoFolderPathGuard.canonicalPath(finalTarget.path).lowercased())
+                    } else {
+                        finalTarget = AutoFolderPathGuard.uniqueDestinationURL(
+                            in: destDir,
+                            fileName: srcURL.lastPathComponent,
+                            reserving: &runtimeReserved
+                        )
+                    }
+                    try fm.moveItem(at: srcURL, to: finalTarget)
+                    let undo = AutoFolderUndoEntry(
+                        timestamp: now,
+                        ruleName: rule.name,
+                        originalPath: srcURL.path,
+                        newPath: finalTarget.path,
+                        actionKind: .moveToFolder
+                    )
+                    executed.append(undo)
+                    loopGuard.recordExecution(
+                        ruleID: rule.id,
+                        fileIdentity: fileIdentity,
+                        byteSize: byteSize,
+                        modificationDate: modDate,
+                        sourceDir: srcDir,
+                        destinationDir: destDir.path
+                    )
+                    records.append(
+                        AutoFolderExecutionRecord(
+                            timestamp: now,
+                            ruleID: rule.id,
+                            ruleName: rule.name,
+                            sourcePath: srcURL.path,
+                            destinationPath: finalTarget.path,
+                            actionKind: .moveToFolder,
+                            outcome: .executed,
+                            matchedReasons: item.matchedReasons,
+                            undoEntryID: undo.id
+                        )
+                    )
+                } catch {
+                    records.append(
+                        AutoFolderExecutionRecord(
+                            timestamp: now,
+                            ruleID: rule.id,
+                            ruleName: rule.name,
+                            sourcePath: srcURL.path,
+                            destinationPath: plannedDest,
+                            actionKind: .moveToFolder,
+                            outcome: .failed(error.localizedDescription),
+                            matchedReasons: item.matchedReasons
+                        )
+                    )
                 }
 
             case .addTag:
+                let tagName = item.resolvedDestinationPath ?? rule.tagName
                 let nsURL = srcURL as NSURL
                 var tags = (try? srcURL.resourceValues(forKeys: [.tagNamesKey]).tagNames) ?? []
-                if !tags.contains(rule.tagName) {
-                    tags.append(rule.tagName)
-                    if (try? nsURL.setResourceValue(tags, forKey: .tagNamesKey)) != nil {
-                        executed.append(AutoFolderUndoEntry(ruleName: rule.name, originalPath: srcURL.path, newPath: rule.tagName, actionKind: .addTag))
-                    }
+                if tags.contains(tagName) {
+                    records.append(
+                        AutoFolderExecutionRecord(
+                            timestamp: now,
+                            ruleID: rule.id,
+                            ruleName: rule.name,
+                            sourcePath: srcURL.path,
+                            destinationPath: tagName,
+                            actionKind: .addTag,
+                            outcome: .skipped(.tagAlreadyPresent),
+                            matchedReasons: item.matchedReasons
+                        )
+                    )
+                    continue
+                }
+                tags.append(tagName)
+                do {
+                    try nsURL.setResourceValue(tags, forKey: .tagNamesKey)
+                    let undo = AutoFolderUndoEntry(
+                        timestamp: now,
+                        ruleName: rule.name,
+                        originalPath: srcURL.path,
+                        newPath: tagName,
+                        actionKind: .addTag
+                    )
+                    executed.append(undo)
+                    loopGuard.recordExecution(
+                        ruleID: rule.id,
+                        fileIdentity: fileIdentity,
+                        byteSize: byteSize,
+                        modificationDate: modDate,
+                        sourceDir: srcDir,
+                        destinationDir: nil
+                    )
+                    records.append(
+                        AutoFolderExecutionRecord(
+                            timestamp: now,
+                            ruleID: rule.id,
+                            ruleName: rule.name,
+                            sourcePath: srcURL.path,
+                            destinationPath: tagName,
+                            actionKind: .addTag,
+                            outcome: .executed,
+                            matchedReasons: item.matchedReasons,
+                            undoEntryID: undo.id
+                        )
+                    )
+                } catch {
+                    records.append(
+                        AutoFolderExecutionRecord(
+                            timestamp: now,
+                            ruleID: rule.id,
+                            ruleName: rule.name,
+                            sourcePath: srcURL.path,
+                            destinationPath: tagName,
+                            actionKind: .addTag,
+                            outcome: .failed(error.localizedDescription),
+                            matchedReasons: item.matchedReasons
+                        )
+                    )
                 }
 
             case .renamePattern:
-                let newName = Self.renderRenameTemplate(rule.renameTemplate, for: srcURL, now: now)
-                let parent = srcURL.deletingLastPathComponent()
-                let targetURL = Self.uniqueDestinationURL(in: parent, fileName: newName)
-                if targetURL.path != srcURL.path, (try? fm.moveItem(at: srcURL, to: targetURL)) != nil {
-                    executed.append(AutoFolderUndoEntry(ruleName: rule.name, originalPath: srcURL.path, newPath: targetURL.path, actionKind: .renamePattern))
+                guard let plannedDest = item.resolvedDestinationPath else { continue }
+                let desiredName = URL(fileURLWithPath: plannedDest).lastPathComponent
+                let renamed = SafeBatchRenamer.apply(
+                    items: [SafeBatchRenameItem(sourceURL: srcURL, proposedName: desiredName)],
+                    ruleName: rule.name,
+                    now: now,
+                    settlingSeconds: rule.settlingSeconds
+                )
+                if let undo = renamed.first {
+                    executed.append(undo)
+                    loopGuard.recordExecution(
+                        ruleID: rule.id,
+                        fileIdentity: fileIdentity,
+                        byteSize: byteSize,
+                        modificationDate: modDate,
+                        sourceDir: srcDir,
+                        destinationDir: nil
+                    )
+                    records.append(
+                        AutoFolderExecutionRecord(
+                            timestamp: now,
+                            ruleID: rule.id,
+                            ruleName: rule.name,
+                            sourcePath: srcURL.path,
+                            destinationPath: undo.newPath,
+                            actionKind: .renamePattern,
+                            outcome: .executed,
+                            matchedReasons: item.matchedReasons,
+                            undoEntryID: undo.id
+                        )
+                    )
+                } else {
+                    records.append(
+                        AutoFolderExecutionRecord(
+                            timestamp: now,
+                            ruleID: rule.id,
+                            ruleName: rule.name,
+                            sourcePath: srcURL.path,
+                            destinationPath: plannedDest,
+                            actionKind: .renamePattern,
+                            outcome: .skipped(.executionFailed),
+                            matchedReasons: item.matchedReasons
+                        )
+                    )
                 }
 
             case .moveToTrash:
                 var resulting: NSURL?
-                if (try? fm.trashItem(at: srcURL, resultingItemURL: &resulting)) != nil,
-                   let trashedPath = resulting?.path {
-                    executed.append(AutoFolderUndoEntry(ruleName: rule.name, originalPath: srcURL.path, newPath: trashedPath, actionKind: .moveToTrash))
+                do {
+                    try fm.trashItem(at: srcURL, resultingItemURL: &resulting)
+                    let trashedPath = resulting?.path ?? ""
+                    let undo = AutoFolderUndoEntry(
+                        timestamp: now,
+                        ruleName: rule.name,
+                        originalPath: srcURL.path,
+                        newPath: trashedPath,
+                        actionKind: .moveToTrash
+                    )
+                    executed.append(undo)
+                    loopGuard.recordExecution(
+                        ruleID: rule.id,
+                        fileIdentity: fileIdentity,
+                        byteSize: byteSize,
+                        modificationDate: modDate,
+                        sourceDir: srcDir,
+                        destinationDir: nil
+                    )
+                    records.append(
+                        AutoFolderExecutionRecord(
+                            timestamp: now,
+                            ruleID: rule.id,
+                            ruleName: rule.name,
+                            sourcePath: srcURL.path,
+                            destinationPath: trashedPath,
+                            actionKind: .moveToTrash,
+                            outcome: .executed,
+                            matchedReasons: item.matchedReasons,
+                            undoEntryID: undo.id
+                        )
+                    )
+                } catch {
+                    records.append(
+                        AutoFolderExecutionRecord(
+                            timestamp: now,
+                            ruleID: rule.id,
+                            ruleName: rule.name,
+                            sourcePath: srcURL.path,
+                            destinationPath: nil,
+                            actionKind: .moveToTrash,
+                            outcome: .failed(error.localizedDescription),
+                            matchedReasons: item.matchedReasons
+                        )
+                    )
                 }
             }
         }
 
-        if !executed.isEmpty {
-            lock.lock()
-            undoLog.append(contentsOf: executed)
-            if undoLog.count > 200 {
-                undoLog.removeFirst(undoLog.count - 200)
-            }
-            lock.unlock()
-        }
-        return executed
+        appendLogs(undoEntries: executed, executionRecords: records)
+        return AutoFolderExecutionReport(executedEntries: executed, records: records)
     }
 
-    /// 마지막 실행 항목들을 원래 위치로 안전 복원한다.
     @discardableResult
-    public func undoLast(count: Int = 10) -> Int {
-        let fm = FileManager.default
+    public func execute(rule: AutoFolderRule, now: Date = Date()) -> [AutoFolderUndoEntry] {
+        executeWithReport(rule: rule, now: now).executedEntries
+    }
+
+    // MARK: - Per-Item & Batch Safe Undo (Never Overwrites Existing Files)
+
+    @discardableResult
+    public func undoEntry(
+        id: UUID,
+        conflictPolicy: AutoFolderUndoConflictPolicy = .keepBoth
+    ) -> AutoFolderUndoResult {
         lock.lock()
-        let take = min(count, undoLog.count)
-        let batch = Array(undoLog.suffix(take))
-        undoLog.removeLast(take)
+        guard let idx = undoLog.firstIndex(where: { $0.id == id }) else {
+            lock.unlock()
+            return .notFound
+        }
+        let entry = undoLog[idx]
+        if entry.isUndone {
+            lock.unlock()
+            return .alreadyUndone
+        }
+        lock.unlock()
+
+        let fm = FileManager.default
+
+        switch entry.actionKind {
+        case .moveToFolder, .renamePattern, .moveToTrash:
+            let curURL = URL(fileURLWithPath: entry.newPath)
+            let origURL = URL(fileURLWithPath: entry.originalPath)
+            let origParent = origURL.deletingLastPathComponent()
+
+            guard !Self.isProtectedPath(origParent.path),
+                  !Self.isProtectedPath(origURL.path),
+                  !Self.isProtectedPath(curURL.path) else {
+                return .failedProtectedPath
+            }
+            guard !entry.newPath.isEmpty, fm.fileExists(atPath: curURL.path) else {
+                return .failedMissingSource
+            }
+
+            let curIdent = AutoFolderFileIdentity.identify(url: curURL)
+            let isCaseOnlySameFile = fm.fileExists(atPath: origURL.path)
+                && AutoFolderFileIdentity.identify(url: origURL) == curIdent
+                && curURL.path != origURL.path
+
+            if isCaseOnlySameFile {
+                // Safe two-phase case-only undo rename.
+                let tempURL = origParent.appendingPathComponent(".modiv-undo-tmp-\(UUID().uuidString)-\(origURL.lastPathComponent)")
+                do {
+                    try fm.moveItem(at: curURL, to: tempURL)
+                    try fm.moveItem(at: tempURL, to: origURL)
+                    markEntryUndone(id: id, restoredTo: origURL.path)
+                    loopGuard.clearRecord(for: curIdent)
+                    return .restored(to: origURL.path)
+                } catch {
+                    try? fm.moveItem(at: tempURL, to: curURL)
+                    return .failed(error.localizedDescription)
+                }
+            }
+
+            let hasConflict = fm.fileExists(atPath: origURL.path)
+            if hasConflict {
+                switch conflictPolicy {
+                case .skipOnConflict:
+                    return .skippedConflict(existingPath: origURL.path)
+                case .keepBoth:
+                    var reserved: Set<String> = []
+                    let safeTarget = AutoFolderPathGuard.uniqueDestinationURL(
+                        in: origParent,
+                        fileName: origURL.lastPathComponent,
+                        reserving: &reserved,
+                        suffixTag: "restored"
+                    )
+                    do {
+                        try fm.createDirectory(at: origParent, withIntermediateDirectories: true)
+                        try fm.moveItem(at: curURL, to: safeTarget)
+                        markEntryUndone(id: id, restoredTo: safeTarget.path)
+                        loopGuard.clearRecord(for: curIdent)
+                        return .restoredWithNewName(to: safeTarget.path)
+                    } catch {
+                        return .failed(error.localizedDescription)
+                    }
+                }
+            } else {
+                do {
+                    try fm.createDirectory(at: origParent, withIntermediateDirectories: true)
+                    try fm.moveItem(at: curURL, to: origURL)
+                    markEntryUndone(id: id, restoredTo: origURL.path)
+                    loopGuard.clearRecord(for: curIdent)
+                    return .restored(to: origURL.path)
+                } catch {
+                    return .failed(error.localizedDescription)
+                }
+            }
+
+        case .addTag:
+            let url = URL(fileURLWithPath: entry.originalPath)
+            guard !Self.isProtectedPath(url.path) else { return .failedProtectedPath }
+            guard fm.fileExists(atPath: url.path) else { return .failedMissingSource }
+            let nsURL = url as NSURL
+            do {
+                var tags = (try? url.resourceValues(forKeys: [.tagNamesKey]).tagNames) ?? []
+                tags.removeAll { $0 == entry.newPath }
+                try nsURL.setResourceValue(tags, forKey: .tagNamesKey)
+                markEntryUndone(id: id, restoredTo: url.path)
+                loopGuard.clearRecord(for: AutoFolderFileIdentity.identify(url: url))
+                return .restored(to: url.path)
+            } catch {
+                return .failed(error.localizedDescription)
+            }
+        }
+    }
+
+    /// Restores up to `count` most recent non-undone entries safely without overwriting existing files.
+    @discardableResult
+    public func undoLast(
+        count: Int = 10,
+        conflictPolicy: AutoFolderUndoConflictPolicy = .keepBoth
+    ) -> Int {
+        lock.lock()
+        let pendingIDs = undoLog.filter { !$0.isUndone }.suffix(count).reversed().map(\.id)
         lock.unlock()
 
         var restored = 0
-        for entry in batch.reversed() {
-            switch entry.actionKind {
-            case .moveToFolder, .renamePattern, .moveToTrash:
-                let curURL = URL(fileURLWithPath: entry.newPath)
-                let origURL = URL(fileURLWithPath: entry.originalPath)
-                guard fm.fileExists(atPath: curURL.path), !fm.fileExists(atPath: origURL.path) else { continue }
-                try? fm.createDirectory(at: origURL.deletingLastPathComponent(), withIntermediateDirectories: true)
-                if (try? fm.moveItem(at: curURL, to: origURL)) != nil {
-                    restored += 1
-                }
-            case .addTag:
-                let url = URL(fileURLWithPath: entry.originalPath)
-                let nsURL = url as NSURL
-                if var tags = try? url.resourceValues(forKeys: [.tagNamesKey]).tagNames {
-                    tags.removeAll { $0 == entry.newPath }
-                    if (try? nsURL.setResourceValue(tags, forKey: .tagNamesKey)) != nil {
-                        restored += 1
-                    }
-                }
+        for id in pendingIDs {
+            if undoEntry(id: id, conflictPolicy: conflictPolicy).didRestore {
+                restored += 1
             }
         }
         return restored
     }
 
-    // MARK: - Batch Rename Engine
+    // MARK: - Batch Rename Engine (Two-Phase Safe: Swaps, Cycles, Case-Only)
 
     public static func previewBatchRename(urls: [URL], spec: BatchRenameSpec, now: Date = Date()) -> [BatchRenamePreview] {
         let df = DateFormatter()
@@ -498,28 +1108,33 @@ public final class AutoFolderBroker: @unchecked Sendable {
     @discardableResult
     public func applyBatchRename(urls: [URL], spec: BatchRenameSpec, now: Date = Date()) -> [AutoFolderUndoEntry] {
         let previews = Self.previewBatchRename(urls: urls, spec: spec, now: now)
-        let fm = FileManager.default
-        var results: [AutoFolderUndoEntry] = []
+        let items = previews.filter(\.willChange).map {
+            SafeBatchRenameItem(sourceURL: $0.sourceURL, proposedName: $0.proposedName)
+        }
+        return applyExplicitBatchRename(items: items, ruleName: "Batch Rename", now: now)
+    }
 
-        for item in previews where item.willChange {
-            let parent = item.sourceURL.deletingLastPathComponent()
-            guard !Self.isProtectedPath(parent.path) else { continue }
-            let target = Self.uniqueDestinationURL(in: parent, fileName: item.proposedName)
-            if (try? fm.moveItem(at: item.sourceURL, to: target)) != nil {
-                results.append(
-                    AutoFolderUndoEntry(
-                        ruleName: "일괄 리네임",
-                        originalPath: item.sourceURL.path,
-                        newPath: target.path,
-                        actionKind: .renamePattern
-                    )
+    @discardableResult
+    public func applyExplicitBatchRename(
+        items: [SafeBatchRenameItem],
+        ruleName: String = "Batch Rename",
+        now: Date = Date()
+    ) -> [AutoFolderUndoEntry] {
+        let results = SafeBatchRenamer.apply(items: items, ruleName: ruleName, now: now)
+        if !results.isEmpty {
+            let records = results.map { entry in
+                AutoFolderExecutionRecord(
+                    timestamp: now,
+                    ruleID: nil,
+                    ruleName: entry.ruleName,
+                    sourcePath: entry.originalPath,
+                    destinationPath: entry.newPath,
+                    actionKind: .renamePattern,
+                    outcome: .executed,
+                    undoEntryID: entry.id
                 )
             }
-        }
-        if !results.isEmpty {
-            lock.lock()
-            undoLog.append(contentsOf: results)
-            lock.unlock()
+            appendLogs(undoEntries: results, executionRecords: records)
         }
         return results
     }
@@ -560,12 +1175,14 @@ public final class AutoFolderBroker: @unchecked Sendable {
         stopAllWatchers()
         lock.lock()
         undoLog.removeAll()
+        executionLog.removeAll()
         lock.unlock()
+        loopGuard.reset()
     }
 
     public func estimatedMemoryBytes() -> UInt64 {
         lock.lock()
-        let count = rules.count + undoLog.count + watcherSources.count
+        let count = rules.count + undoLog.count + executionLog.count + watcherSources.count
         lock.unlock()
         return UInt64(16 * 1024 + count * 256)
     }
@@ -574,13 +1191,51 @@ public final class AutoFolderBroker: @unchecked Sendable {
         switch command {
         case "autofolder.status":
             let cur = currentRules()
-            return ["ok": true, "rules_count": cur.count, "enabled_count": cur.filter(\.enabled).count, "undo_count": recentUndoLog().count]
+            return [
+                "ok": true,
+                "rules_count": cur.count,
+                "enabled_count": cur.filter(\.enabled).count,
+                "undo_count": recentUndoLog().filter { !$0.isUndone }.count,
+                "log_count": recentExecutionLog().count
+            ]
         default:
             return ["ok": false, "error": "unknown_autofolder_command", "command": command]
         }
     }
 
-    // MARK: - Helpers
+    // MARK: - Private Helpers
+
+    private func appendLogs(undoEntries: [AutoFolderUndoEntry], executionRecords: [AutoFolderExecutionRecord]) {
+        guard !undoEntries.isEmpty || !executionRecords.isEmpty else { return }
+        lock.lock()
+        if !undoEntries.isEmpty {
+            undoLog.append(contentsOf: undoEntries)
+            if undoLog.count > 200 {
+                undoLog.removeFirst(undoLog.count - 200)
+            }
+        }
+        if !executionRecords.isEmpty {
+            executionLog.append(contentsOf: executionRecords)
+            if executionLog.count > 400 {
+                executionLog.removeFirst(executionLog.count - 400)
+            }
+        }
+        lock.unlock()
+    }
+
+    private func markEntryUndone(id: UUID, restoredTo: String) {
+        let now = Date()
+        lock.lock()
+        if let idx = undoLog.firstIndex(where: { $0.id == id }) {
+            undoLog[idx].undoneAt = now
+            undoLog[idx].undoneToPath = restoredTo
+        }
+        for i in executionLog.indices where executionLog[i].undoEntryID == id {
+            executionLog[i].undoneAt = now
+            executionLog[i].undoneToPath = restoredTo
+        }
+        lock.unlock()
+    }
 
     private static func renderRenameTemplate(_ template: String, for url: URL, now: Date) -> String {
         let df = DateFormatter()
@@ -591,21 +1246,5 @@ public final class AutoFolderBroker: @unchecked Sendable {
             .replacingOccurrences(of: "{date}", with: df.string(from: now))
             .replacingOccurrences(of: "{name}", with: base)
         return ext.isEmpty ? rendered : "\(rendered).\(ext)"
-    }
-
-    private static func uniqueDestinationURL(in directory: URL, fileName: String) -> URL {
-        let fm = FileManager.default
-        let initial = directory.appendingPathComponent(fileName)
-        if !fm.fileExists(atPath: initial.path) { return initial }
-        let ext = initial.pathExtension
-        let stem = initial.deletingPathExtension().lastPathComponent
-        for i in 2...999 {
-            let candidateName = ext.isEmpty ? "\(stem) (\(i))" : "\(stem) (\(i)).\(ext)"
-            let candidate = directory.appendingPathComponent(candidateName)
-            if !fm.fileExists(atPath: candidate.path) {
-                return candidate
-            }
-        }
-        return directory.appendingPathComponent("\(UUID().uuidString)_\(fileName)")
     }
 }
