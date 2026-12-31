@@ -132,6 +132,15 @@ public enum DisplayRestoreDecisionEngine {
         return elapsed >= 0 && elapsed < cooldownSeconds
     }
 
+    /// 토폴로지 기반 자동 프로필 전환이 대기 중이거나 방금 적용된 직후에는 밝기 복원 엔진이 덮어쓰지 않도록 양보한다.
+    public static func shouldSuppressForProfileSwitch(
+        suppressUntil: Date?,
+        now: Date = Date()
+    ) -> Bool {
+        guard let suppressUntil else { return false }
+        return now < suppressUntil
+    }
+
     /// 재부팅·핫플러그로 `CGDirectDisplayID`가 바뀌어도 동일 모니터를 식별하는 영속 키를 생성한다.
     public static func persistentKey(vendor: UInt32, model: UInt32, serial: UInt32, name: String) -> String {
         if serial != 0 {
@@ -174,6 +183,8 @@ public final class DisplayBrightnessRestoreEngine: @unchecked Sendable {
     private var isSystemAsleep: Bool = false
     private var isRestoringNow: Bool = false
     private var lastUserEditByKey: [String: Date] = [:]
+    private var profileSwitchSuppressUntilByKey: [String: Date] = [:]
+    private var globalProfileSwitchSuppressUntil: Date?
     private var burstWorkItems: [DispatchWorkItem] = []
     private var watchdogTimer: DispatchSourceTimer?
     private var workspaceObservers: [NSObjectProtocol] = []
@@ -368,6 +379,64 @@ public final class DisplayBrightnessRestoreEngine: @unchecked Sendable {
         persistCb?(snapshot)
     }
 
+    /// 토폴로지 프로필 자동 전환 대기 중에는 밝기 복원 엔진이 먼저 덮어쓰지 않도록 일시 양보한다.
+    public func suppressForPendingProfileSwitch(duration: TimeInterval, now: Date = Date()) {
+        let clamped = max(0, duration)
+        lock.lock()
+        let until = now.addingTimeInterval(clamped)
+        if let existing = globalProfileSwitchSuppressUntil {
+            globalProfileSwitchSuppressUntil = max(existing, until)
+        } else {
+            globalProfileSwitchSuppressUntil = until
+        }
+        lock.unlock()
+    }
+
+    /// 프로필 적용으로 외장 모니터 밝기/명암이 갱신되었을 때, 기존 복원 목표와 충돌하지 않도록 목표값을 동기화하고 유예 시간을 둔다.
+    public func syncTargetFromProfile(
+        brightnessPercent: Int,
+        contrast: Int? = nil,
+        displayKey: String,
+        displayName: String,
+        isBuiltIn: Bool,
+        suppressDuration: TimeInterval = 8.0,
+        now: Date = Date()
+    ) {
+        guard !isBuiltIn else { return }
+        let clamped = min(100, max(5, brightnessPercent))
+        let until = now.addingTimeInterval(max(0, suppressDuration))
+
+        lock.lock()
+        profileSwitchSuppressUntilByKey[displayKey] = until
+        var changed = false
+        if var existing = DisplayRestoreDecisionEngine.matchTarget(forKey: displayKey, name: displayName, in: config.targets) {
+            existing.displayName = displayName
+            existing.targetBrightness = clamped
+            if let contrast {
+                existing.targetContrast = min(100, max(0, contrast))
+            }
+            config.targets[existing.displayKey] = existing
+            changed = true
+        }
+        let snapshot = config
+        let persistCb = onPersistConfig
+        lock.unlock()
+
+        if changed {
+            persistCb?(snapshot)
+        }
+    }
+
+    /// 지정 모니터에 대해 프로필 전환 양보 상태인지 확인한다.
+    public func isSuppressedForProfileSwitch(displayKey: String, now: Date = Date()) -> Bool {
+        lock.lock()
+        let globalUntil = globalProfileSwitchSuppressUntil
+        let perKeyUntil = profileSwitchSuppressUntilByKey[displayKey]
+        lock.unlock()
+        return DisplayRestoreDecisionEngine.shouldSuppressForProfileSwitch(suppressUntil: globalUntil, now: now)
+            || DisplayRestoreDecisionEngine.shouldSuppressForProfileSwitch(suppressUntil: perKeyUntil, now: now)
+    }
+
     /// 즉시 1회 전체 또는 지정 디스플레이의 DDC 밝기 실측 확인 및 복원을 실행한다(원클릭 테스트/CLI 겸용).
     public func restoreNow(
         displayID onlyDisplayID: CGDirectDisplayID? = nil,
@@ -404,7 +473,14 @@ public final class DisplayBrightnessRestoreEngine: @unchecked Sendable {
         let cfg = config
         let asleep = isSystemAsleep
         let userEdits = lastUserEditByKey
+        let globalProfileSuppress = globalProfileSwitchSuppressUntil
+        let perKeyProfileSuppress = profileSwitchSuppressUntilByKey
+        let passNow = Date()
         if !forceWrite && (!cfg.globalEnabled || asleep) {
+            lock.unlock()
+            return []
+        }
+        if !forceWrite && DisplayRestoreDecisionEngine.shouldSuppressForProfileSwitch(suppressUntil: globalProfileSuppress, now: passNow) {
             lock.unlock()
             return []
         }
@@ -433,7 +509,8 @@ public final class DisplayBrightnessRestoreEngine: @unchecked Sendable {
             guard forceWrite || target.enabled else { continue }
 
             if !forceWrite,
-               DisplayRestoreDecisionEngine.shouldSuppressForRecentUserEdit(lastUserEdit: userEdits[disp.key]) {
+               DisplayRestoreDecisionEngine.shouldSuppressForRecentUserEdit(lastUserEdit: userEdits[disp.key], now: passNow)
+                || DisplayRestoreDecisionEngine.shouldSuppressForProfileSwitch(suppressUntil: perKeyProfileSuppress[disp.key], now: passNow) {
                 continue
             }
 

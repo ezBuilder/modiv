@@ -9,7 +9,7 @@ struct DisplayQuickActionsBar: View {
     let snapshot: DDCHardwareSnapshot?
     let isMuted: Bool
     let isProbing: Bool
-    let isKo: Bool
+    let lang: ResolvedLanguage
     let onSetMain: () -> Void
     let onToggleHDR: (Bool) -> Void
     let onToggleMute: (Bool) -> Void
@@ -20,13 +20,13 @@ struct DisplayQuickActionsBar: View {
     var body: some View {
         FlowChipLayout(spacing: 8, rowSpacing: 8) {
             if !node.isMain {
-                Action("star.fill", isKo ? "주 디스플레이 지정" : "Set as Main", kind: .primary) {
+                Action("star.fill", L10n.t("display.quick.set_main", lang: lang), kind: .primary) {
                     onSetMain()
                 }
             } else {
                 HStack(spacing: 5) {
                     Glyph("star.fill", 10.5)
-                    Text(isKo ? "주 디스플레이" : "Main Display")
+                    Text(L10n.t("display.quick.main_display", lang: lang))
                         .font(M.Fonts.small)
                         .lineLimit(1)
                 }
@@ -39,7 +39,7 @@ struct DisplayQuickActionsBar: View {
             if node.supportsHDR {
                 Action(
                     node.isHDREnabled ? "sparkles" : "sun.max",
-                    node.isHDREnabled ? (isKo ? "HDR 켜짐" : "HDR On") : (isKo ? "HDR 켜기" : "Enable HDR"),
+                    node.isHDREnabled ? L10n.t("display.quick.hdr_on", lang: lang) : L10n.t("display.quick.enable_hdr", lang: lang),
                     kind: node.isHDREnabled ? .selected : .soft
                 ) {
                     onToggleHDR(!node.isHDREnabled)
@@ -50,7 +50,7 @@ struct DisplayQuickActionsBar: View {
                 let muteSupported = snapshot?.audioMuteSupported ?? true
                 Action(
                     isMuted ? "speaker.slash.fill" : "speaker.wave.2.fill",
-                    isMuted ? (isKo ? "음소거됨" : "Muted") : (isKo ? "스피커 음소거" : "Mute"),
+                    isMuted ? L10n.t("display.quick.muted", lang: lang) : L10n.t("display.quick.mute", lang: lang),
                     kind: isMuted ? .selected : .soft
                 ) {
                     onToggleMute(!isMuted)
@@ -58,14 +58,14 @@ struct DisplayQuickActionsBar: View {
                 .disabled(!muteSupported)
                 .opacity(muteSupported ? 1.0 : 0.45)
 
-                Action("moon.zzz.fill", isKo ? "모니터 대기" : "Standby", kind: .soft) {
+                Action("moon.zzz.fill", L10n.t("display.quick.standby", lang: lang), kind: .soft) {
                     onStandby()
                 }
             }
 
             Action(
                 node.isProtected ? "lock.shield.fill" : "lock.shield",
-                node.isProtected ? (isKo ? "설정 보호 켜짐" : "Protected") : (isKo ? "설정 보호" : "Protect Settings"),
+                node.isProtected ? L10n.t("display.quick.protected", lang: lang) : L10n.t("display.quick.protect_settings", lang: lang),
                 kind: node.isProtected ? .selected : .soft
             ) {
                 onToggleProtection(!node.isProtected)
@@ -74,7 +74,7 @@ struct DisplayQuickActionsBar: View {
             if !node.isBuiltIn && node.supportsDDC {
                 Action(
                     "arrow.triangle.2.circlepath",
-                    isKo ? "하드웨어 실측 동기화" : "Sync Hardware DDC",
+                    L10n.t("display.quick.sync_hw_ddc", lang: lang),
                     kind: .soft
                 ) {
                     onResyncHardware()
@@ -91,7 +91,7 @@ struct DisplayQuickActionsBar: View {
 struct DisplayRotationAndMirrorSection: View {
     let selected: DisplayTopologyNode
     let allNodes: [DisplayTopologyNode]
-    let isKo: Bool
+    let lang: ResolvedLanguage
     let onRotate: (Int) -> Void
     let onSetMirror: (CGDirectDisplayID?) -> Void
 
@@ -100,13 +100,13 @@ struct DisplayRotationAndMirrorSection: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             FlagshipSectionCard(
-                title: isKo ? "화면 회전 · 디스플레이 미러링" : "Rotation & Display Mirroring",
+                title: L10n.t("display.rot.title", lang: lang),
                 icon: "rotate.right",
                 tint: FlagshipPalette.indigo
             ) {
                 VStack(alignment: .leading, spacing: 10) {
                     HStack(spacing: 8) {
-                        Text(isKo ? "화면 방향" : "Orientation")
+                        Text(L10n.t("display.rot.orientation", lang: lang))
                             .font(M.Fonts.label)
                             .foregroundStyle(M.sub)
                         Spacer()
@@ -127,14 +127,14 @@ struct DisplayRotationAndMirrorSection: View {
                     let others = allNodes.filter { $0.id != selected.id }
                     if !others.isEmpty {
                         HStack(spacing: 8) {
-                            Text(isKo ? "미러링" : "Mirroring")
+                            Text(L10n.t("display.rot.mirroring", lang: lang))
                                 .font(M.Fonts.label)
                                 .foregroundStyle(M.sub)
                             Spacer()
                             FlowChipLayout(spacing: 6, rowSpacing: 6) {
                                 Action(
                                     "rectangle.split.2x1",
-                                    isKo ? "확장 디스플레이" : "Extended",
+                                    L10n.t("display.rot.extended", lang: lang),
                                     kind: !selected.isMirrored ? .selected : .soft
                                 ) {
                                     onSetMirror(nil)
@@ -143,7 +143,7 @@ struct DisplayRotationAndMirrorSection: View {
                                     let isMirroringThis = selected.mirrorMasterID == other.id
                                     Action(
                                         "rectangle.on.rectangle",
-                                        isKo ? "\(other.name) 미러" : "Mirror \(other.name)",
+                                        L10n.tf("display.rot.mirror_of", lang: lang, other.name),
                                         kind: isMirroringThis ? .primary : .soft
                                     ) {
                                         onSetMirror(other.id)
@@ -162,7 +162,7 @@ struct DisplayRotationAndMirrorSection: View {
 struct DisplayColorAndDDCProTab: View {
     let selected: DisplayTopologyNode
     let snapshot: DDCHardwareSnapshot?
-    let isKo: Bool
+    let lang: ResolvedLanguage
 
     @Binding var redGain: Double
     @Binding var greenGain: Double
@@ -189,15 +189,27 @@ struct DisplayColorAndDDCProTab: View {
     @State private var vcpLastResult: String = ""
     @State private var vcpBusy: Bool = false
 
-    private let quickVCPCodes: [(hex: String, ko: String, en: String)] = [
-        ("10", "밝기 0x10", "Bright 0x10"),
-        ("12", "명암 0x12", "Contrast 0x12"),
-        ("14", "색온도 0x14", "Temp 0x14"),
-        ("60", "입력 0x60", "Input 0x60"),
-        ("62", "음량 0x62", "Vol 0x62"),
-        ("87", "선명도 0x87", "Sharp 0x87"),
-        ("D6", "전원 0xD6", "Power 0xD6")
+    private let quickVCPCodes: [(hex: String, labelKey: String)] = [
+        ("10", "display.report.attr.brightness"),
+        ("12", "display.report.attr.contrast"),
+        ("14", "display.pro.color_temp"),
+        ("60", "display.report.attr.input"),
+        ("62", "display.ctrl.speaker_vol"),
+        ("87", "display.pro.sharpness"),
+        ("D6", "display.quick.standby")
     ]
+
+    private func quickVCPLabel(hex: String, labelKey: String) -> String {
+        switch hex {
+        case "10": return "\(L10n.t("display.report.attr.brightness", lang: lang)) 0x10"
+        case "12": return "\(L10n.t("display.report.attr.contrast", lang: lang)) 0x12"
+        case "14": return "VCP 0x14"
+        case "60": return "\(L10n.t("display.report.attr.input", lang: lang)) 0x60"
+        case "62": return "VCP 0x62"
+        case "87": return "VCP 0x87"
+        default: return "\(L10n.t("display.quick.standby", lang: lang)) 0xD6"
+        }
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
@@ -213,19 +225,15 @@ struct DisplayColorAndDDCProTab: View {
             }
         }
         .alert(
-            isKo ? "\(selected.name) 공장 초기화를 실행할까요?" : "Run Factory Reset on \(selected.name)?",
+            L10n.tf("display.pro.factory_alert_title", lang: lang, selected.name),
             isPresented: $confirmFullReset
         ) {
-            Button(isKo ? "취소" : "Cancel", role: .cancel) {}
-            Button(isKo ? "공장 초기화 실행 (VCP 0x04)" : "Factory Reset (VCP 0x04)", role: .destructive) {
+            Button(L10n.t("display.pro.cancel", lang: lang), role: .cancel) {}
+            Button(L10n.t("display.pro.factory_confirm", lang: lang), role: .destructive) {
                 onFactoryReset(.full)
             }
         } message: {
-            Text(
-                isKo
-                    ? "모니터 하드웨어의 밝기·명암·색상·OSD 설정이 출고 초기값으로 재설정됩니다."
-                    : "All monitor hardware brightness, contrast, color, and OSD settings will be restored to factory defaults."
-            )
+            Text(L10n.t("display.pro.factory_alert_msg", lang: lang))
         }
     }
 
@@ -233,11 +241,11 @@ struct DisplayColorAndDDCProTab: View {
 
     private var ddcImageFineTuningCard: some View {
         FlagshipSectionCard(
-            title: isKo ? "DDC 화질 미세조정 (RGB 게인 · 색온도 · 선명도)" : "DDC Image Fine-Tuning (RGB · Color Temp · Sharpness)",
+            title: L10n.t("display.pro.image_title", lang: lang),
             icon: "slider.horizontal.3",
             tint: FlagshipPalette.primary,
             headerTrailing: {
-                Action("arrow.counterclockwise", isKo ? "RGB 100%" : "RGB 100%", kind: .soft) {
+                Action("arrow.counterclockwise", "RGB 100%", kind: .soft) {
                     redGain = 100
                     greenGain = 100
                     blueGain = 100
@@ -248,7 +256,7 @@ struct DisplayColorAndDDCProTab: View {
             FlagshipSliderRow(
                 icon: "circle.fill",
                 tint: FlagshipPalette.rose,
-                title: isKo ? "Red 게인 (VCP 0x16)" : "Red Gain (VCP 0x16)",
+                title: L10n.t("display.pro.red_gain", lang: lang),
                 valueLabel: "\(Int(redGain.rounded()))%",
                 value: $redGain,
                 range: 0...100,
@@ -259,7 +267,7 @@ struct DisplayColorAndDDCProTab: View {
             FlagshipSliderRow(
                 icon: "circle.fill",
                 tint: FlagshipPalette.cyan,
-                title: isKo ? "Green 게인 (VCP 0x18)" : "Green Gain (VCP 0x18)",
+                title: L10n.t("display.pro.green_gain", lang: lang),
                 valueLabel: "\(Int(greenGain.rounded()))%",
                 value: $greenGain,
                 range: 0...100,
@@ -270,7 +278,7 @@ struct DisplayColorAndDDCProTab: View {
             FlagshipSliderRow(
                 icon: "circle.fill",
                 tint: FlagshipPalette.primary,
-                title: isKo ? "Blue 게인 (VCP 0x1A)" : "Blue Gain (VCP 0x1A)",
+                title: L10n.t("display.pro.blue_gain", lang: lang),
                 valueLabel: "\(Int(blueGain.rounded()))%",
                 value: $blueGain,
                 range: 0...100,
@@ -282,7 +290,7 @@ struct DisplayColorAndDDCProTab: View {
                 FlagshipSliderRow(
                     icon: "viewfinder",
                     tint: FlagshipPalette.indigo,
-                    title: isKo ? "선명도 (VCP 0x87 · 0~\(sharpnessMax))" : "Sharpness (VCP 0x87 · 0~\(sharpnessMax))",
+                    title: L10n.tf("display.pro.sharpness", lang: lang, sharpnessMax),
                     valueLabel: "\(Int(sharpnessValue.rounded()))/\(sharpnessMax)",
                     value: $sharpnessValue,
                     range: 0...Double(max(1, sharpnessMax)),
@@ -294,7 +302,7 @@ struct DisplayColorAndDDCProTab: View {
             }
 
             VStack(alignment: .leading, spacing: 6) {
-                Text(isKo ? "색온도 프리셋 (VCP 0x14)" : "Color Temperature Preset (VCP 0x14)")
+                Text(L10n.t("display.pro.color_temp", lang: lang))
                     .font(M.Fonts.caption)
                     .foregroundStyle(M.sub)
                 FlowChipLayout(spacing: 6, rowSpacing: 6) {
@@ -313,7 +321,7 @@ struct DisplayColorAndDDCProTab: View {
 
     private var colorSyncProfileCard: some View {
         FlagshipSectionCard(
-            title: isKo ? "ColorSync ICC 색 프로필" : "ColorSync ICC Color Profiles",
+            title: L10n.t("display.pro.icc_title", lang: lang),
             icon: "paintpalette.fill",
             tint: FlagshipPalette.indigo,
             headerTrailing: {
@@ -321,7 +329,7 @@ struct DisplayColorAndDDCProTab: View {
             }
         ) {
             FlowChipLayout(spacing: 6, rowSpacing: 6) {
-                Action("arrow.uturn.backward", isKo ? "공장 기본 프로필" : "Factory Default", kind: currentProfileURL == nil ? .primary : .soft) {
+                Action("arrow.uturn.backward", L10n.t("display.pro.icc_default", lang: lang), kind: currentProfileURL == nil ? .primary : .soft) {
                     onSelectColorProfile(nil)
                 }
                 ForEach(colorProfiles.prefix(12)) { profile in
@@ -338,21 +346,21 @@ struct DisplayColorAndDDCProTab: View {
 
     private var monitorResetCard: some View {
         FlagshipSectionCard(
-            title: isKo ? "모니터 초기화 · 공장 초기화 (VESA MCCS)" : "Monitor Reset & Factory Reset (VESA MCCS)",
+            title: L10n.t("display.pro.reset_title", lang: lang),
             icon: "arrow.counterclockwise.circle.fill",
             tint: FlagshipPalette.amber
         ) {
             FlowChipLayout(spacing: 8, rowSpacing: 8) {
-                Action("sun.max", isKo ? "밝기·명암 초기화 (0x05)" : "Reset Brightness/Contrast (0x05)", kind: .soft) {
+                Action("sun.max", L10n.t("display.pro.reset_bc", lang: lang), kind: .soft) {
                     onFactoryReset(.brightnessContrast)
                 }
-                Action("paintpalette", isKo ? "색상 기본값 복원 (0x08)" : "Reset Color (0x08)", kind: .soft) {
+                Action("paintpalette", L10n.t("display.pro.reset_color", lang: lang), kind: .soft) {
                     onFactoryReset(.color)
                 }
-                Action("waveform.path", isKo ? "macOS 감마 복원" : "Reset macOS Gamma", kind: .soft) {
+                Action("waveform.path", L10n.t("display.pro.reset_gamma", lang: lang), kind: .soft) {
                     onResetGamma()
                 }
-                Action("exclamationmark.triangle.fill", isKo ? "공장 초기화 (0x04)" : "Factory Reset (0x04)", kind: .destructive) {
+                Action("exclamationmark.triangle.fill", L10n.t("display.pro.factory_reset", lang: lang), kind: .destructive) {
                     confirmFullReset = true
                 }
             }
@@ -363,13 +371,13 @@ struct DisplayColorAndDDCProTab: View {
 
     private var rawVCPConsoleCard: some View {
         FlagshipSectionCard(
-            title: isKo ? "DDC/CI VCP 직접 조회 · 전송 콘솔" : "Raw DDC/CI VCP Read / Write Console",
+            title: L10n.t("display.pro.vcp_title", lang: lang),
             icon: "terminal.fill",
             tint: FlagshipPalette.cyan
         ) {
             FlowChipLayout(spacing: 6, rowSpacing: 6) {
                 ForEach(quickVCPCodes, id: \.hex) { item in
-                    Action("number", isKo ? item.ko : item.en, kind: vcpHexInput.uppercased() == item.hex ? .selected : .soft) {
+                    Action("number", quickVCPLabel(hex: item.hex, labelKey: item.labelKey), kind: vcpHexInput.uppercased() == item.hex ? .selected : .soft) {
                         vcpHexInput = item.hex
                         runVCPRead()
                     }
@@ -377,14 +385,14 @@ struct DisplayColorAndDDCProTab: View {
             }
 
             HStack(spacing: 8) {
-                Field(hint: isKo ? "VCP Hex (예: 10)" : "VCP Hex (e.g. 10)", value: $vcpHexInput, icon: "number")
+                Field(hint: L10n.t("display.pro.vcp_hex_hint", lang: lang), value: $vcpHexInput, icon: "number")
                     .frame(maxWidth: 160)
-                Field(hint: isKo ? "쓰기 값 (정수)" : "Write value (int)", value: $vcpWriteValue, icon: "pencil")
+                Field(hint: L10n.t("display.pro.vcp_val_hint", lang: lang), value: $vcpWriteValue, icon: "pencil")
                     .frame(maxWidth: 160)
-                Action("magnifyingglass", isKo ? "읽기" : "Read", kind: .selected) {
+                Action("magnifyingglass", L10n.t("display.pro.read", lang: lang), kind: .selected) {
                     runVCPRead()
                 }
-                Action("paperplane.fill", isKo ? "쓰기" : "Write", kind: .soft) {
+                Action("paperplane.fill", L10n.t("display.pro.write", lang: lang), kind: .soft) {
                     runVCPWrite()
                 }
                 Spacer(minLength: 0)
@@ -415,12 +423,12 @@ struct DisplayColorAndDDCProTab: View {
 
     private func runVCPRead() {
         guard !vcpBusy, let code = parseHexCode(vcpHexInput) else {
-            onToast(isKo ? "유효한 16진수 VCP 코드(00~FF)를 입력하십시오." : "Enter a valid hex VCP code (00-FF).")
+            onToast(L10n.t("display.pro.vcp_invalid_hex", lang: lang))
             return
         }
         vcpBusy = true
         let displayID = selected.id
-        let isKorean = isKo
+        let activeLang = lang
         DispatchQueue.global(qos: .userInitiated).async {
             let res = DisplayBroker.shared.readRawVCP(code: code, for: displayID)
             DispatchQueue.main.async {
@@ -428,13 +436,9 @@ struct DisplayColorAndDDCProTab: View {
                 let hexStr = String(format: "0x%02X", code)
                 if let res {
                     vcpWriteValue = "\(res.current)"
-                    vcpLastResult = isKorean
-                        ? "VCP \(hexStr) → 현재 \(res.current) / 최대 \(res.maximum) (\(res.percentage)% · 0x\(String(format: "%04X", res.current)))"
-                        : "VCP \(hexStr) → cur \(res.current) / max \(res.maximum) (\(res.percentage)% · 0x\(String(format: "%04X", res.current)))"
+                    vcpLastResult = L10n.tf("display.pro.vcp_read_ok", lang: activeLang, hexStr, Int(res.current), Int(res.maximum))
                 } else {
-                    vcpLastResult = isKorean
-                        ? "VCP \(hexStr) → 응답 없음 또는 모니터 미지원 코드"
-                        : "VCP \(hexStr) → No response or unsupported by monitor"
+                    vcpLastResult = L10n.tf("display.pro.vcp_read_fail", lang: activeLang, hexStr)
                 }
             }
         }
@@ -444,20 +448,20 @@ struct DisplayColorAndDDCProTab: View {
         guard !vcpBusy,
               let code = parseHexCode(vcpHexInput),
               let val = UInt16(vcpWriteValue.trimmingCharacters(in: .whitespacesAndNewlines)) else {
-            onToast(isKo ? "유효한 VCP Hex 코드와 정수 값을 입력하십시오." : "Enter a valid VCP hex code and integer value.")
+            onToast(L10n.t("display.pro.vcp_invalid_write", lang: lang))
             return
         }
         vcpBusy = true
         let displayID = selected.id
-        let isKorean = isKo
+        let activeLang = lang
         DispatchQueue.global(qos: .userInitiated).async {
             let ok = DisplayBroker.shared.writeRawVCP(code: code, value: val, for: displayID)
             DispatchQueue.main.async {
                 vcpBusy = false
                 let hexStr = String(format: "0x%02X", code)
                 vcpLastResult = ok
-                    ? (isKorean ? "VCP \(hexStr) ← \(val) 전송 완료" : "Wrote \(val) to VCP \(hexStr)")
-                    : (isKorean ? "VCP \(hexStr) 쓰기 실패" : "Failed writing VCP \(hexStr)")
+                    ? L10n.tf("display.pro.vcp_write_ok", lang: activeLang, Int(val), hexStr)
+                    : L10n.tf("display.pro.vcp_write_fail", lang: activeLang, hexStr)
                 onToast(vcpLastResult)
             }
         }
@@ -471,7 +475,7 @@ struct DisplayAutoRestoreCard: View {
     let target: DisplayAutoRestoreTarget?
     let currentSliderBrightness: Int
     let isRestoring: Bool
-    let isKo: Bool
+    let lang: ResolvedLanguage
     let onToggleDisplayRestore: (Bool) -> Void
     let onToggleWatchdog: (Bool) -> Void
     let onTogglePictureRestore: (Bool) -> Void
@@ -489,29 +493,27 @@ struct DisplayAutoRestoreCard: View {
         let fmt = DateFormatter()
         fmt.dateFormat = "HH:mm"
         let timeStr = fmt.string(from: Date(timeIntervalSince1970: epoch))
-        if let before = target.lastObservedBeforeRestore {
-            return isKo
-                ? "최근 복원 \(before)% → \(restoredVal)% (\(timeStr))"
-                : "Restored \(before)% → \(restoredVal)% (\(timeStr))"
+        if target.lastObservedBeforeRestore != nil {
+            return L10n.tf("display.restore.status_watchdog", lang: lang, restoredVal, timeStr)
         }
-        return isKo ? "최근 복원 \(restoredVal)% (\(timeStr))" : "Restored \(restoredVal)% (\(timeStr))"
+        return L10n.tf("display.restore.status_restored", lang: lang, restoredVal, timeStr)
     }
 
     var body: some View {
         FlagshipSectionCard(
-            title: isKo ? "전원 · 절전 복귀 시 밝기 자동 복원" : "Auto-Restore Brightness on Power / Wake",
+            title: L10n.t("display.restore.title", lang: lang),
             icon: "arrow.trianglehead.2.counterclockwise.rotate.90",
             tint: FlagshipPalette.cyan,
             headerTrailing: {
                 if let target, isTargetEnabled {
                     StatusPill(
-                        label: isKo ? "복원 목표 \(target.targetBrightness)%" : "Target \(target.targetBrightness)%",
+                        label: L10n.tf("display.restore.target_badge", lang: lang, target.targetBrightness),
                         icon: "checkmark.shield.fill",
                         tone: .ok
                     )
                 } else {
                     StatusPill(
-                        label: isKo ? "꺼짐" : "Off",
+                        label: L10n.t("display.restore.off", lang: lang),
                         tone: .neutral
                     )
                 }
@@ -520,10 +522,8 @@ struct DisplayAutoRestoreCard: View {
             FlagshipToggleRow(
                 icon: "sun.max.trianglebadge.exclamationmark",
                 tint: FlagshipPalette.amber,
-                title: isKo ? "\(selected.name) 밝기 자동 기억 · 복원" : "Remember & Restore \(selected.name) Brightness",
-                subtitle: isKo
-                    ? "모니터 전원을 껐다 켜거나 절전에서 깨어날 때 실측 DDC를 확인해 저장된 밝기로 자동 복원합니다."
-                    : "Verifies hardware DDC on wake or power cycle and restores your saved brightness.",
+                title: L10n.tf("display.restore.remember_title", lang: lang, selected.name),
+                subtitle: L10n.t("display.restore.remember_sub", lang: lang),
                 isOn: Binding(
                     get: { isTargetEnabled },
                     set: { onToggleDisplayRestore($0) }
@@ -534,10 +534,8 @@ struct DisplayAutoRestoreCard: View {
                 FlagshipToggleRow(
                     icon: "bolt.shield.fill",
                     tint: FlagshipPalette.cyan,
-                    title: isKo ? "하드웨어 초기화 상시 감시 (전원 버튼 껐다 켤 때 자동 복구)" : "Hardware Reset Watchdog (Power-Button Guard)",
-                    subtitle: isKo
-                        ? "연결이 끊기지 않고 밝기만 20% 등으로 초기화되는 보조 모니터도 12초 내 자동 감지·복원합니다."
-                        : "Detects monitors that reset brightness to 20% without dropping display link (12s interval).",
+                    title: L10n.t("display.restore.watchdog_title", lang: lang),
+                    subtitle: L10n.t("display.restore.watchdog_sub", lang: lang),
                     isOn: Binding(
                         get: { config.watchdogEnabled },
                         set: { onToggleWatchdog($0) }
@@ -547,10 +545,8 @@ struct DisplayAutoRestoreCard: View {
                 FlagshipToggleRow(
                     icon: "paintpalette.fill",
                     tint: FlagshipPalette.indigo,
-                    title: isKo ? "명암 · 색온도 · RGB 화질 설정도 함께 복원" : "Also Restore Contrast, Color Temp & RGB Gain",
-                    subtitle: isKo
-                        ? "밝기 복원 시 저장된 명암(0x12)·색온도(0x14)·RGB 게인도 순서대로 재적용합니다."
-                        : "Re-applies saved contrast (0x12), color preset (0x14), and RGB gain after brightness.",
+                    title: L10n.t("display.restore.image_title", lang: lang),
+                    subtitle: L10n.t("display.restore.image_sub", lang: lang),
                     isOn: Binding(
                         get: { target?.restorePictureSettings ?? false },
                         set: { onTogglePictureRestore($0) }
@@ -559,12 +555,12 @@ struct DisplayAutoRestoreCard: View {
             }
 
             HStack(spacing: 8) {
-                Action("square.and.arrow.down", isKo ? "현재 값(\(currentSliderBrightness)%) 목표 저장" : "Save \(currentSliderBrightness)% as Target", kind: .soft) {
+                Action("square.and.arrow.down", L10n.tf("display.restore.save_current", lang: lang, currentSliderBrightness), kind: .soft) {
                     onSaveCurrentAsTarget()
                 }
                 Action(
                     "arrow.clockwise.circle.fill",
-                    isRestoring ? (isKo ? "복원 중..." : "Restoring...") : (isKo ? "지금 복원" : "Restore Now"),
+                    isRestoring ? L10n.t("display.popover.syncing", lang: lang) : L10n.t("display.restore.restore_now", lang: lang),
                     kind: .primary
                 ) {
                     onRestoreNow()

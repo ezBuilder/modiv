@@ -136,6 +136,10 @@ public struct DisplayTopologyNode: Identifiable, Codable, Sendable, Equatable {
     public let isHDREnabled: Bool
     public let hardwareSynced: Bool
     public let isProtected: Bool
+    public let vendorNumber: UInt32
+    public let modelNumber: UInt32
+    public let serialNumber: UInt32
+    public let persistentKey: String
 
     public var frame: CGRect {
         CGRect(x: originX, y: originY, width: Double(width), height: Double(height))
@@ -167,7 +171,11 @@ public struct DisplayTopologyNode: Identifiable, Codable, Sendable, Equatable {
         supportsHDR: Bool = false,
         isHDREnabled: Bool = false,
         hardwareSynced: Bool = false,
-        isProtected: Bool = false
+        isProtected: Bool = false,
+        vendorNumber: UInt32 = 0,
+        modelNumber: UInt32 = 0,
+        serialNumber: UInt32 = 0,
+        persistentKey: String? = nil
     ) {
         self.id = id
         self.name = name
@@ -195,6 +203,69 @@ public struct DisplayTopologyNode: Identifiable, Codable, Sendable, Equatable {
         self.isHDREnabled = isHDREnabled
         self.hardwareSynced = hardwareSynced
         self.isProtected = isProtected
+        self.vendorNumber = vendorNumber
+        self.modelNumber = modelNumber
+        self.serialNumber = serialNumber
+        if let persistentKey, !persistentKey.isEmpty {
+            self.persistentKey = persistentKey
+        } else {
+            self.persistentKey = DisplayRestoreDecisionEngine.persistentKey(
+                vendor: vendorNumber,
+                model: modelNumber,
+                serial: serialNumber,
+                name: name
+            )
+        }
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case id, name, originX, originY, width, height, pixelWidth, pixelHeight
+        case isHiDPI, isBuiltIn, isMain, refreshRate, brightness, contrast, speakerVolume
+        case supportsDDC, controlMethod, activeInput, isVirtual, rotationDegrees
+        case isMirrored, mirrorMasterID, supportsHDR, isHDREnabled, hardwareSynced, isProtected
+        case vendorNumber, modelNumber, serialNumber, persistentKey
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        let id = try c.decode(UInt32.self, forKey: .id)
+        let name = try c.decode(String.self, forKey: .name)
+        let vendor = try c.decodeIfPresent(UInt32.self, forKey: .vendorNumber) ?? 0
+        let model = try c.decodeIfPresent(UInt32.self, forKey: .modelNumber) ?? 0
+        let serial = try c.decodeIfPresent(UInt32.self, forKey: .serialNumber) ?? 0
+        let pKey = try c.decodeIfPresent(String.self, forKey: .persistentKey)
+        self.init(
+            id: id,
+            name: name,
+            originX: try c.decode(Double.self, forKey: .originX),
+            originY: try c.decode(Double.self, forKey: .originY),
+            width: try c.decode(Int.self, forKey: .width),
+            height: try c.decode(Int.self, forKey: .height),
+            pixelWidth: try c.decode(Int.self, forKey: .pixelWidth),
+            pixelHeight: try c.decode(Int.self, forKey: .pixelHeight),
+            isHiDPI: try c.decode(Bool.self, forKey: .isHiDPI),
+            isBuiltIn: try c.decode(Bool.self, forKey: .isBuiltIn),
+            isMain: try c.decode(Bool.self, forKey: .isMain),
+            refreshRate: try c.decode(Double.self, forKey: .refreshRate),
+            brightness: try c.decode(Float.self, forKey: .brightness),
+            contrast: try c.decode(Int.self, forKey: .contrast),
+            speakerVolume: try c.decode(Int.self, forKey: .speakerVolume),
+            supportsDDC: try c.decode(Bool.self, forKey: .supportsDDC),
+            controlMethod: try c.decode(BrightnessControlMethod.self, forKey: .controlMethod),
+            activeInput: try c.decodeIfPresent(DisplayInputSource.self, forKey: .activeInput),
+            isVirtual: try c.decodeIfPresent(Bool.self, forKey: .isVirtual) ?? false,
+            rotationDegrees: try c.decodeIfPresent(Int.self, forKey: .rotationDegrees) ?? 0,
+            isMirrored: try c.decodeIfPresent(Bool.self, forKey: .isMirrored) ?? false,
+            mirrorMasterID: try c.decodeIfPresent(UInt32.self, forKey: .mirrorMasterID),
+            supportsHDR: try c.decodeIfPresent(Bool.self, forKey: .supportsHDR) ?? false,
+            isHDREnabled: try c.decodeIfPresent(Bool.self, forKey: .isHDREnabled) ?? false,
+            hardwareSynced: try c.decodeIfPresent(Bool.self, forKey: .hardwareSynced) ?? false,
+            isProtected: try c.decodeIfPresent(Bool.self, forKey: .isProtected) ?? false,
+            vendorNumber: vendor,
+            modelNumber: model,
+            serialNumber: serial,
+            persistentKey: pKey
+        )
     }
 }
 
@@ -210,6 +281,11 @@ public struct DisplayProfileItem: Codable, Sendable, Equatable {
     public let brightness: Float
     public let contrast: Int
     public let inputSource: DisplayInputSource?
+    public let persistentKey: String?
+    public let vendorNumber: UInt32?
+    public let modelNumber: UInt32?
+    public let serialNumber: UInt32?
+    public let instanceIndex: Int?
 
     public init(
         displayID: UInt32,
@@ -222,7 +298,12 @@ public struct DisplayProfileItem: Codable, Sendable, Equatable {
         originY: Int,
         brightness: Float,
         contrast: Int,
-        inputSource: DisplayInputSource?
+        inputSource: DisplayInputSource?,
+        persistentKey: String? = nil,
+        vendorNumber: UInt32? = nil,
+        modelNumber: UInt32? = nil,
+        serialNumber: UInt32? = nil,
+        instanceIndex: Int? = nil
     ) {
         self.displayID = displayID
         self.displayName = displayName
@@ -235,6 +316,11 @@ public struct DisplayProfileItem: Codable, Sendable, Equatable {
         self.brightness = brightness
         self.contrast = contrast
         self.inputSource = inputSource
+        self.persistentKey = persistentKey
+        self.vendorNumber = vendorNumber
+        self.modelNumber = modelNumber
+        self.serialNumber = serialNumber
+        self.instanceIndex = instanceIndex
     }
 }
 
@@ -244,19 +330,25 @@ public struct DisplayEnvironmentProfile: Identifiable, Codable, Sendable, Equata
     public let topologySignature: String
     public let updatedAt: Date
     public let items: [DisplayProfileItem]
+    public var boundTopologyKey: String?
+    public var boundDisplayKeys: [String]?
 
     public init(
         id: UUID = UUID(),
         name: String,
         topologySignature: String,
         updatedAt: Date = Date(),
-        items: [DisplayProfileItem]
+        items: [DisplayProfileItem],
+        boundTopologyKey: String? = nil,
+        boundDisplayKeys: [String]? = nil
     ) {
         self.id = id
         self.name = name
         self.topologySignature = topologySignature
         self.updatedAt = updatedAt
         self.items = items
+        self.boundTopologyKey = boundTopologyKey
+        self.boundDisplayKeys = boundDisplayKeys
     }
 }
 
@@ -350,7 +442,7 @@ public final class DisplayBroker: @unchecked Sendable {
     private var onHUDFeedback: (@Sendable (String, Float) -> Void)?
 
     private var reconfigRegistered: Bool = false
-    private var onReconfiguration: (@Sendable ([DisplayTopologyNode]) -> Void)?
+    private var reconfigurationObservers: [String: @Sendable ([DisplayTopologyNode]) -> Void] = [:]
     private var reconfigWorkItem: DispatchWorkItem?
     private let reconfigQueue = DispatchQueue(label: "app.ezbuilder.modiv.display.reconfig", qos: .utility)
     private var protectedSnapshots: [CGDirectDisplayID: DisplayProfileItem] = [:]
@@ -430,6 +522,15 @@ public final class DisplayBroker: @unchecked Sendable {
             let hdrSupport = guards.supportsHDRMode(displayID: id)
             let hdrOn = hdrSupport && guards.isHDRModeEnabled(displayID: id)
             let synced = isBuiltIn || ddc.hardwareSnapshot(for: id) != nil
+            let vendor = CGDisplayVendorNumber(id)
+            let model = CGDisplayModelNumber(id)
+            let serial = CGDisplaySerialNumber(id)
+            let pKey = DisplayRestoreDecisionEngine.persistentKey(
+                vendor: vendor,
+                model: model,
+                serial: serial,
+                name: name
+            )
 
             return DisplayTopologyNode(
                 id: id,
@@ -457,7 +558,11 @@ public final class DisplayBroker: @unchecked Sendable {
                 supportsHDR: hdrSupport,
                 isHDREnabled: hdrOn,
                 hardwareSynced: synced,
-                isProtected: protectedIDs.contains(id)
+                isProtected: protectedIDs.contains(id),
+                vendorNumber: vendor,
+                modelNumber: model,
+                serialNumber: serial,
+                persistentKey: pKey
             )
         }
     }
@@ -887,8 +992,9 @@ public final class DisplayBroker: @unchecked Sendable {
 
     // MARK: - Environment Profiles & Reconfiguration Callback
 
-    public func captureCurrentProfile(name: String) -> DisplayEnvironmentProfile {
+    public func captureCurrentProfile(name: String, bindCurrentTopology: Bool = false) -> DisplayEnvironmentProfile {
         let nodes = topologySnapshot()
+        let instanceIndices = DisplayIdentityHelper.assignInstanceIndices(for: nodes)
         let items = nodes.map { node in
             DisplayProfileItem(
                 displayID: node.id,
@@ -901,67 +1007,87 @@ public final class DisplayBroker: @unchecked Sendable {
                 originY: Int(node.originY.rounded()),
                 brightness: node.brightness,
                 contrast: node.contrast,
-                inputSource: node.activeInput
+                inputSource: node.activeInput,
+                persistentKey: DisplayIdentityHelper.effectivePersistentKey(for: node),
+                vendorNumber: node.vendorNumber,
+                modelNumber: node.modelNumber,
+                serialNumber: node.serialNumber,
+                instanceIndex: instanceIndices[node.id]
             )
         }
         return DisplayEnvironmentProfile(
             name: name,
             topologySignature: topologySignature(),
             updatedAt: Date(),
-            items: items
+            items: items,
+            boundTopologyKey: bindCurrentTopology ? DisplayIdentityHelper.canonicalTopologyKey(for: nodes) : nil,
+            boundDisplayKeys: bindCurrentTopology ? DisplayIdentityHelper.canonicalDisplayKeys(for: nodes) : nil
+        )
+    }
+
+    @discardableResult
+    public func applyProfileDetailed(
+        _ profile: DisplayEnvironmentProfile,
+        trigger: DisplayProfileApplyTrigger = .manual,
+        protectedDisplayKeys: Set<String> = []
+    ) -> DisplayProfileApplyReport {
+        let backend = LiveDisplayProfileApplyBackend(broker: self, ddc: ddc)
+        return DisplayProfileApplier.apply(
+            profile: profile,
+            backend: backend,
+            trigger: trigger,
+            protectedDisplayKeys: protectedDisplayKeys
         )
     }
 
     @discardableResult
     public func applyProfile(_ profile: DisplayEnvironmentProfile) -> Int {
-        let connected = topologySnapshot()
-        var applied = 0
-        for item in profile.items {
-            guard let target = connected.first(where: { $0.id == item.displayID })
-                ?? connected.first(where: { $0.name == item.displayName }) else {
-                continue
-            }
-            _ = ddc.setBrightness(item.brightness, for: target.id, allowUltraLow: true)
-            if !target.isBuiltIn {
-                _ = ddc.setContrast(item.contrast, for: target.id)
-                if let src = item.inputSource {
-                    _ = ddc.switchInputSource(src, for: target.id)
-                }
-            }
-            if target.width != item.width || target.height != item.height || target.isHiDPI != item.isHiDPI {
-                _ = applyMode(
-                    width: item.width,
-                    height: item.height,
-                    isHiDPI: item.isHiDPI,
-                    refreshRate: item.refreshRate,
-                    for: target.id
-                )
-            }
-            applied += 1
-        }
-        return applied
+        applyProfileDetailed(profile, trigger: .manual).succeededDisplayCount
     }
 
-    public func startReconfigurationObserver(onChange: @escaping @Sendable ([DisplayTopologyNode]) -> Void) {
+    public func setReconfigurationObserver(
+        id: String,
+        onChange: (@Sendable ([DisplayTopologyNode]) -> Void)?
+    ) {
+        var shouldRegister = false
+        var shouldUnregister = false
+
         lock.lock()
-        onReconfiguration = onChange
-        let already = reconfigRegistered
-        if !already {
-            reconfigRegistered = true
+        if let onChange {
+            reconfigurationObservers[id] = onChange
+            if !reconfigRegistered {
+                reconfigRegistered = true
+                shouldRegister = true
+            }
+        } else {
+            reconfigurationObservers.removeValue(forKey: id)
+            if reconfigurationObservers.isEmpty && reconfigRegistered {
+                reconfigRegistered = false
+                reconfigWorkItem?.cancel()
+                reconfigWorkItem = nil
+                shouldUnregister = true
+            }
         }
         lock.unlock()
 
-        if !already {
+        if shouldRegister {
             let userInfo = Unmanaged.passUnretained(self).toOpaque()
             CGDisplayRegisterReconfigurationCallback(Self.reconfigCallback, userInfo)
+        } else if shouldUnregister {
+            let userInfo = Unmanaged.passUnretained(self).toOpaque()
+            CGDisplayRemoveReconfigurationCallback(Self.reconfigCallback, userInfo)
         }
+    }
+
+    public func startReconfigurationObserver(onChange: @escaping @Sendable ([DisplayTopologyNode]) -> Void) {
+        setReconfigurationObserver(id: "default", onChange: onChange)
     }
 
     public func stopReconfigurationObserver() {
         lock.lock()
         let wasRegistered = reconfigRegistered
         reconfigRegistered = false
-        onReconfiguration = nil
+        reconfigurationObservers.removeAll()
         reconfigWorkItem?.cancel()
         reconfigWorkItem = nil
         lock.unlock()
@@ -987,9 +1113,11 @@ public final class DisplayBroker: @unchecked Sendable {
             self.reapplyProtectedDisplays()
             let nodes = self.topologySnapshot()
             self.lock.lock()
-            let cb = self.onReconfiguration
+            let callbacks = Array(self.reconfigurationObservers.values)
             self.lock.unlock()
-            cb?(nodes)
+            for cb in callbacks {
+                cb(nodes)
+            }
         }
         reconfigWorkItem = item
         lock.unlock()
