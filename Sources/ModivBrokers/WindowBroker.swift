@@ -360,6 +360,9 @@ public final class WindowBroker: @unchecked Sendable {
 
     @discardableResult
     public func raiseWindow(pid: Int32, windowTitle: String? = nil) -> Bool {
+        if let app = NSRunningApplication(processIdentifier: pid), app.isHidden {
+            app.unhide()
+        }
         let activated = focusApp(pid: pid)
         guard AXIsProcessTrusted() else { return activated }
         guard let win = resolveAXWindow(pid: pid, matchingTitle: windowTitle) else { return activated }
@@ -491,32 +494,24 @@ public final class WindowBroker: @unchecked Sendable {
               let currentRect = readAXFrame(of: win) else {
             return false
         }
-        let currentIndex = screens.firstIndex { s in
-            axVisibleFrame(for: s).intersects(currentRect)
-        } ?? 0
-        let delta = direction == .next ? 1 : -1
-        let targetIndex = (currentIndex + delta + screens.count) % screens.count
-        let srcVisible = axVisibleFrame(for: screens[currentIndex])
-        let dstVisible = axVisibleFrame(for: screens[targetIndex])
+        let displayBounds = Self.displayBounds(from: screens)
+        let currentIndex = WindowDisplayPlanner.bestDisplayIndex(forAXRect: currentRect, in: displayBounds) ?? 0
+        guard let targetIndex = WindowDisplayPlanner.adjacentDisplayIndex(
+            from: currentIndex,
+            direction: direction,
+            in: displayBounds
+        ) else {
+            return false
+        }
+        let srcVisible = WindowCoordinateSpace.axVisibleFrame(for: displayBounds[currentIndex], allDisplays: displayBounds)
+        let dstVisible = WindowCoordinateSpace.axVisibleFrame(for: displayBounds[targetIndex], allDisplays: displayBounds)
         let projected = Self.projectRect(currentRect, fromScreen: srcVisible, toScreen: dstVisible)
         return applyAXFrame(projected, to: win)
     }
 
     /// 모니터 간 창 비율 유지 좌표 투영(순수 테스트 가능).
     public static func projectRect(_ rect: CGRect, fromScreen: CGRect, toScreen: CGRect) -> CGRect {
-        guard fromScreen.width > 1, fromScreen.height > 1 else {
-            return CGRect(x: toScreen.minX, y: toScreen.minY, width: min(rect.width, toScreen.width), height: min(rect.height, toScreen.height))
-        }
-        let rx = max(0, min(1, (rect.minX - fromScreen.minX) / fromScreen.width))
-        let ry = max(0, min(1, (rect.minY - fromScreen.minY) / fromScreen.height))
-        let rw = max(0.15, min(1.0, rect.width / fromScreen.width))
-        let rh = max(0.15, min(1.0, rect.height / fromScreen.height))
-
-        let newW = (toScreen.width * rw).rounded()
-        let newH = (toScreen.height * rh).rounded()
-        let newX = min(toScreen.maxX - newW, max(toScreen.minX, toScreen.minX + (toScreen.width * rx).rounded()))
-        let newY = min(toScreen.maxY - newH, max(toScreen.minY, toScreen.minY + (toScreen.height * ry).rounded()))
-        return CGRect(x: newX, y: newY, width: newW, height: newH)
+        WindowDisplayPlanner.projectRect(rect, fromScreen: fromScreen, toScreen: toScreen)
     }
 
     // MARK: - Window Stashing (Screen Edge Hide / Reveal)
@@ -586,16 +581,12 @@ public final class WindowBroker: @unchecked Sendable {
         edge: WindowStashEdge,
         peekWidth: CGFloat = 28
     ) -> CGRect {
-        let clampedPeek = max(12, min(80, peekWidth))
-        let targetX: CGFloat
-        switch edge {
-        case .left:
-            targetX = visibleBounds.minX - original.width + clampedPeek
-        case .right:
-            targetX = visibleBounds.maxX - clampedPeek
-        }
-        let clampedY = max(visibleBounds.minY, min(visibleBounds.maxY - min(original.height, visibleBounds.height), original.minY))
-        return CGRect(x: targetX.rounded(), y: clampedY.rounded(), width: original.width, height: original.height)
+        WindowDisplayPlanner.stashedRect(
+            original: original,
+            visibleBounds: visibleBounds,
+            edge: edge,
+            peekWidth: peekWidth
+        )
     }
 
     // MARK: - Multi-Monitor Workspace Snapshots
@@ -609,7 +600,8 @@ public final class WindowBroker: @unchecked Sendable {
     @discardableResult
     public func captureCurrentWorkspace(name: String, iconSymbol: String = "macwindow.on.rectangle") -> WorkspaceSnapshot {
         let screens = NSScreen.screens
-        let axScreens = screens.map { axVisibleFrame(for: $0) }
+        let displayBounds = Self.displayBounds(from: screens)
+        let axScreens = displayBounds.map { WindowCoordinateSpace.axVisibleFrame(for: $0, allDisplays: displayBounds) }
         let entries = listWindows()
         let myPID = ProcessInfo.processInfo.processIdentifier
 
@@ -620,7 +612,7 @@ public final class WindowBroker: @unchecked Sendable {
                 continue
             }
             let rect = CGRect(x: entry.x, y: entry.y, width: entry.width, height: entry.height)
-            let dIdx = axScreens.firstIndex { $0.intersects(rect) } ?? 0
+            let dIdx = WindowDisplayPlanner.bestDisplayIndex(forAXRect: rect, in: displayBounds) ?? 0
             let vis = axScreens.indices.contains(dIdx)
                 ? axScreens[dIdx]
                 : CGRect(x: 0, y: 25, width: 1440, height: 875)
@@ -831,67 +823,7 @@ public final class WindowBroker: @unchecked Sendable {
 
     /// 커스텀 Gap을 정확히 반영한 AX 타겟 프레임 계산(순수 테스트 가능).
     public func targetRect(for preset: String, visibleBounds: CGRect, gap: CGFloat = 0) -> CGRect {
-        let g = max(0, min(36, gap))
-        let inner = CGRect(
-            x: visibleBounds.minX + g,
-            y: visibleBounds.minY + g,
-            width: max(80, visibleBounds.width - g * 2),
-            height: max(60, visibleBounds.height - g * 2)
-        )
-        let halfW = (inner.width - g) / 2.0
-        let halfH = (inner.height - g) / 2.0
-        let thirdW = (inner.width - g * 2.0) / 3.0
-
-        switch preset {
-        case "left":
-            return CGRect(x: inner.minX, y: inner.minY, width: halfW, height: inner.height)
-        case "right":
-            return CGRect(x: inner.minX + halfW + g, y: inner.minY, width: halfW, height: inner.height)
-        case "top":
-            return CGRect(x: inner.minX, y: inner.minY, width: inner.width, height: halfH)
-        case "bottom":
-            return CGRect(x: inner.minX, y: inner.minY + halfH + g, width: inner.width, height: halfH)
-        case "top_left":
-            return CGRect(x: inner.minX, y: inner.minY, width: halfW, height: halfH)
-        case "top_right":
-            return CGRect(x: inner.minX + halfW + g, y: inner.minY, width: halfW, height: halfH)
-        case "bottom_left":
-            return CGRect(x: inner.minX, y: inner.minY + halfH + g, width: halfW, height: halfH)
-        case "bottom_right":
-            return CGRect(x: inner.minX + halfW + g, y: inner.minY + halfH + g, width: halfW, height: halfH)
-        case "left_third":
-            return CGRect(x: inner.minX, y: inner.minY, width: thirdW, height: inner.height)
-        case "center_third":
-            return CGRect(x: inner.minX + thirdW + g, y: inner.minY, width: thirdW, height: inner.height)
-        case "right_third":
-            return CGRect(x: inner.minX + (thirdW + g) * 2, y: inner.minY, width: thirdW, height: inner.height)
-        case "left_two_thirds":
-            return CGRect(x: inner.minX, y: inner.minY, width: thirdW * 2 + g, height: inner.height)
-        case "right_two_thirds":
-            return CGRect(x: inner.minX + thirdW + g, y: inner.minY, width: thirdW * 2 + g, height: inner.height)
-        case "sixth_1":
-            return CGRect(x: inner.minX, y: inner.minY, width: thirdW, height: halfH)
-        case "sixth_2":
-            return CGRect(x: inner.minX + thirdW + g, y: inner.minY, width: thirdW, height: halfH)
-        case "sixth_3":
-            return CGRect(x: inner.minX + (thirdW + g) * 2, y: inner.minY, width: thirdW, height: halfH)
-        case "sixth_4":
-            return CGRect(x: inner.minX, y: inner.minY + halfH + g, width: thirdW, height: halfH)
-        case "sixth_5":
-            return CGRect(x: inner.minX + thirdW + g, y: inner.minY + halfH + g, width: thirdW, height: halfH)
-        case "sixth_6":
-            return CGRect(x: inner.minX + (thirdW + g) * 2, y: inner.minY + halfH + g, width: thirdW, height: halfH)
-        case "center":
-            let cw = inner.width * 0.72
-            let ch = inner.height * 0.78
-            return CGRect(x: inner.minX + (inner.width - cw) / 2, y: inner.minY + (inner.height - ch) / 2, width: cw, height: ch)
-        case "almost_maximize":
-            let cw = inner.width * 0.90
-            let ch = inner.height * 0.90
-            return CGRect(x: inner.minX + (inner.width - cw) / 2, y: inner.minY + (inner.height - ch) / 2, width: cw, height: ch)
-        default: // maximize
-            return inner
-        }
+        WindowDisplayPlanner.targetRect(for: preset, visibleBounds: visibleBounds, gap: gap)
     }
 
     // MARK: - Legacy Bridge Router (Backward Compatible)
@@ -992,6 +924,22 @@ public final class WindowBroker: @unchecked Sendable {
         return nil
     }
 
+    /// AX frames of the app's minimized windows, or nil when the app does not answer in time.
+    func minimizedWindowFrames(pid: Int32, timeout: Float = 0.2) -> [CGRect]? {
+        let app = AXUIElementCreateApplication(pid)
+        AXUIElementSetMessagingTimeout(app, timeout)
+        var ref: CFTypeRef?
+        guard AXUIElementCopyAttributeValue(app, kAXWindowsAttribute as CFString, &ref) == .success,
+              let windows = ref as? [AXUIElement] else { return nil }
+        return windows.compactMap { window in
+            AXUIElementSetMessagingTimeout(window, timeout)
+            var minimized: CFTypeRef?
+            guard AXUIElementCopyAttributeValue(window, kAXMinimizedAttribute as CFString, &minimized) == .success,
+                  (minimized as? Bool) == true else { return nil }
+            return readAXFrame(of: window)
+        }
+    }
+
     private func readAXTitle(of window: AXUIElement) -> String? {
         var ref: CFTypeRef?
         guard AXUIElementCopyAttributeValue(window, kAXTitleAttribute as CFString, &ref) == .success else { return nil }
@@ -1023,22 +971,47 @@ public final class WindowBroker: @unchecked Sendable {
               let sizeVal = AXValueCreate(.cgSize, &size) else {
             return false
         }
+        let current = readAXFrame(of: window)
+        let twoPass = WindowDisplayPlanner.needsTwoPassFrameApply(current: current, target: rect)
         let r1 = AXUIElementSetAttributeValue(window, kAXPositionAttribute as CFString, posVal)
         let r2 = AXUIElementSetAttributeValue(window, kAXSizeAttribute as CFString, sizeVal)
+        if twoPass {
+            _ = AXUIElementSetAttributeValue(window, kAXPositionAttribute as CFString, posVal)
+        }
         return r1 == .success || r2 == .success
     }
 
     private func screenContainingWindow(_ window: AXUIElement) -> NSScreen? {
         guard let frame = readAXFrame(of: window) else { return nil }
-        let center = CGPoint(x: frame.midX, y: frame.midY)
-        return NSScreen.screens.first { axVisibleFrame(for: $0).contains(center) }
+        let screens = NSScreen.screens
+        guard !screens.isEmpty else { return nil }
+        let bounds = Self.displayBounds(from: screens)
+        guard let idx = WindowDisplayPlanner.bestDisplayIndex(forAXRect: frame, in: bounds) else {
+            return nil
+        }
+        return screens[idx]
+    }
+
+    /// Builds pure `DisplayBounds` snapshots from live `NSScreen` instances.
+    public static func displayBounds(from screens: [NSScreen]) -> [DisplayBounds] {
+        screens.enumerated().map { idx, screen in
+            let num = (screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber)?.uint32Value ?? UInt32(idx)
+            let isPrimary = screen.frame.origin == .zero
+            return DisplayBounds(
+                displayID: num,
+                frame: screen.frame,
+                visibleFrame: screen.visibleFrame,
+                backingScaleFactor: screen.backingScaleFactor,
+                isPrimary: isPrimary
+            )
+        }
     }
 
     /// AppKit 화면 좌표를 AX 좌상단 원점 좌표계로 변환한다.
     public func axVisibleFrame(for screen: NSScreen) -> CGRect {
-        let primaryMaxY = NSScreen.screens.first?.frame.maxY ?? screen.frame.maxY
-        let visible = screen.visibleFrame
-        let axTopY = primaryMaxY - visible.maxY
-        return CGRect(x: visible.origin.x, y: axTopY, width: visible.width, height: visible.height)
+        let screens = NSScreen.screens
+        let bounds = Self.displayBounds(from: screens)
+        let target = Self.displayBounds(from: [screen]).first ?? DisplayBounds(frame: screen.frame, visibleFrame: screen.visibleFrame)
+        return WindowCoordinateSpace.axVisibleFrame(for: target, allDisplays: bounds.isEmpty ? [target] : bounds)
     }
 }

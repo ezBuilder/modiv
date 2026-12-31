@@ -13,7 +13,9 @@ public struct LiveWindowCard: Identifiable, @unchecked Sendable {
     public let title: String
     public let frame: CGRect
     public let isMinimized: Bool
+    public let isHidden: Bool
     public let isOnScreen: Bool
+    public let visibility: WindowVisibilityState
     public let thumbnail: CGImage?
 
     public init(
@@ -24,7 +26,9 @@ public struct LiveWindowCard: Identifiable, @unchecked Sendable {
         title: String,
         frame: CGRect,
         isMinimized: Bool,
+        isHidden: Bool = false,
         isOnScreen: Bool,
+        visibility: WindowVisibilityState? = nil,
         thumbnail: CGImage? = nil
     ) {
         self.id = id
@@ -34,8 +38,32 @@ public struct LiveWindowCard: Identifiable, @unchecked Sendable {
         self.title = title
         self.frame = frame
         self.isMinimized = isMinimized
+        self.isHidden = isHidden
         self.isOnScreen = isOnScreen
+        if let visibility {
+            self.visibility = visibility
+        } else if isMinimized {
+            self.visibility = .minimized
+        } else if isHidden {
+            self.visibility = .hidden
+        } else if isOnScreen {
+            self.visibility = .onScreen
+        } else {
+            self.visibility = .otherSpace
+        }
         self.thumbnail = thumbnail
+    }
+
+    public func toCandidate(zOrderIndex: Int = 0) -> WindowCandidate {
+        WindowCandidate(
+            id: id,
+            pid: pid,
+            bundleID: bundleID,
+            appName: appName,
+            title: title,
+            visibility: visibility,
+            zOrderIndex: zOrderIndex
+        )
     }
 }
 
@@ -476,7 +504,7 @@ public final class WindowSwitcherEngine: @unchecked Sendable {
         includeThumbnails: Bool = true,
         maxThumbnails: Int = 10
     ) async -> [LiveWindowCard] {
-        let baseCards = enumerateCGWindows()
+        let baseCards = refineOffscreenVisibility(enumerateCGWindows())
         let wantsThumb = includeThumbnails && currentSettings().liveThumbnailsEnabled
         guard wantsThumb && PermissionCenter.shared.isGranted(.screenRecording) else {
             lock.withLock { cachedThumbnailBytes = 0 }
@@ -499,7 +527,9 @@ public final class WindowSwitcherEngine: @unchecked Sendable {
                     title: card.title,
                     frame: card.frame,
                     isMinimized: card.isMinimized,
+                    isHidden: card.isHidden,
                     isOnScreen: card.isOnScreen,
+                    visibility: card.visibility,
                     thumbnail: img
                 )
             }
@@ -518,26 +548,47 @@ public final class WindowSwitcherEngine: @unchecked Sendable {
         let myPID = ProcessInfo.processInfo.processIdentifier
         var cards: [LiveWindowCard] = []
         var seen = Set<Int>()
+        // Titles of other apps' windows are only readable with Screen Recording permission.
+        let titlesReadable = CGPreflightScreenCaptureAccess()
 
         for dict in list {
             let layer = dict[kCGWindowLayer as String] as? Int ?? 0
-            guard layer == 0 else { continue }
             let wid = dict[kCGWindowNumber as String] as? Int ?? 0
             guard wid > 0, !seen.contains(wid) else { continue }
             let pid = dict[kCGWindowOwnerPID as String] as? Int32 ?? 0
             guard pid != myPID else { continue }
             guard let boundsDict = dict[kCGWindowBounds as String] as? [String: Any],
-                  let bounds = CGRect(dictionaryRepresentation: boundsDict as CFDictionary),
-                  bounds.width >= 100, bounds.height >= 80 else {
+                  let bounds = CGRect(dictionaryRepresentation: boundsDict as CFDictionary) else {
                 continue
             }
+            let alpha = (dict[kCGWindowAlpha as String] as? Double) ?? 1.0
             let appName = (dict[kCGWindowOwnerName as String] as? String) ?? ""
-            guard !appName.isEmpty, appName != "Window Server", appName != "Dock" else { continue }
+            let app = NSRunningApplication(processIdentifier: pid)
+            let isRegular = app?.activationPolicy == .regular
+            guard WindowSwitcherLogic.shouldIncludeCGWindow(
+                layer: layer,
+                width: Double(bounds.width),
+                height: Double(bounds.height),
+                alpha: alpha,
+                ownerName: appName,
+                isRegularApp: isRegular
+            ) else {
+                continue
+            }
             let title = (dict[kCGWindowName as String] as? String) ?? ""
             let isOnScreen = (dict[kCGWindowIsOnscreen as String] as? Bool) ?? false
-            let app = NSRunningApplication(processIdentifier: pid)
+            let isAppHidden = app?.isHidden ?? false
+            guard WindowSwitcherLogic.isPlausibleOffscreenWindow(
+                isOnScreen: isOnScreen,
+                title: title,
+                titlesReadable: titlesReadable
+            ) else { continue }
+            let visibility = WindowSwitcherLogic.classifyVisibility(
+                isOnScreen: isOnScreen,
+                isAppHidden: isAppHidden,
+                isAXMinimized: nil
+            )
             let bundleID = app?.bundleIdentifier ?? ""
-            guard app?.activationPolicy == .regular else { continue }
 
             seen.insert(wid)
             cards.append(LiveWindowCard(
@@ -547,41 +598,71 @@ public final class WindowSwitcherEngine: @unchecked Sendable {
                 appName: appName,
                 title: title.isEmpty ? appName : title,
                 frame: bounds,
-                isMinimized: !isOnScreen,
+                isMinimized: visibility == .minimized,
+                isHidden: visibility == .hidden,
                 isOnScreen: isOnScreen,
+                visibility: visibility,
                 thumbnail: nil
             ))
         }
-        return cards
+        return Self.sorted(cards)
     }
 
-    /// AltTab 퍼지 필터(앱명 + 창 제목 부분 일치 및 서브시퀀스 매칭).
+    private static func sorted(_ cards: [LiveWindowCard]) -> [LiveWindowCard] {
+        let sortedIDs = WindowSwitcherLogic.sortWindows(
+            cards.enumerated().map { $0.element.toCandidate(zOrderIndex: $0.offset) }
+        ).map(\.id)
+        let byID = Dictionary(uniqueKeysWithValues: cards.map { ($0.id, $0) })
+        return sortedIDs.compactMap { byID[$0] }
+    }
+
+    /// Height of the menu-bar display, which is the AX/AppKit Y-flip constant.
+    /// CoreGraphics is used because the event tap runs on its own thread, where NSScreen is unsafe.
+    private static func primaryDisplayHeight() -> CGFloat {
+        CGDisplayBounds(CGMainDisplayID()).height
+    }
+
+    /// Asks Accessibility which off-screen windows are really minimized; the rest are on another Space.
+    /// Every app is a blocking IPC call, so this runs only on the async refresh, never while opening the switcher.
+    private func refineOffscreenVisibility(_ cards: [LiveWindowCard]) -> [LiveWindowCard] {
+        guard AXIsProcessTrusted() else { return cards }
+        let pids = Set(cards.filter { $0.visibility == .minimized }.map(\.pid))
+        guard !pids.isEmpty else { return cards }
+        var minimizedFrames: [Int32: [CGRect]] = [:]
+        for pid in pids {
+            // nil = the app did not answer, so its windows keep the previous classification.
+            minimizedFrames[pid] = WindowBroker.shared.minimizedWindowFrames(pid: pid)
+        }
+        let refined = cards.map { card -> LiveWindowCard in
+            guard card.visibility == .minimized, let frames = minimizedFrames[card.pid] else { return card }
+            let visibility = WindowSwitcherLogic.classifyVisibility(
+                isOnScreen: false,
+                isAppHidden: false,
+                isAXMinimized: WindowSwitcherLogic.matchesAnyFrame(card.frame, in: frames)
+            )
+            return LiveWindowCard(
+                id: card.id,
+                pid: card.pid,
+                bundleID: card.bundleID,
+                appName: card.appName,
+                title: card.title,
+                frame: card.frame,
+                isMinimized: visibility == .minimized,
+                isHidden: false,
+                isOnScreen: false,
+                visibility: visibility,
+                thumbnail: card.thumbnail
+            )
+        }
+        return Self.sorted(refined)
+    }
+
+    /// AltTab 퍼지 필터(앱명 + 창 제목 부분 일치 및 서브시퀀스 매칭, 순수 Swift 로직 위임).
     public static func fuzzyFilter(_ cards: [LiveWindowCard], query: String) -> [LiveWindowCard] {
-        let q = query.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-        guard !q.isEmpty else { return cards }
-
-        let scored: [(card: LiveWindowCard, score: Int)] = cards.compactMap { card in
-            let app = card.appName.lowercased()
-            let title = card.title.lowercased()
-            if app.hasPrefix(q) { return (card, 100) }
-            if title.hasPrefix(q) { return (card, 90) }
-            if app.contains(q) { return (card, 75) }
-            if title.contains(q) { return (card, 65) }
-            if isSubsequence(q, in: "\(app) \(title)") { return (card, 40) }
-            return nil
-        }
-        return scored.sorted { $0.score > $1.score }.map(\.card)
-    }
-
-    private static func isSubsequence(_ needle: String, in haystack: String) -> Bool {
-        var nIdx = needle.startIndex
-        for ch in haystack {
-            if ch == needle[nIdx] {
-                nIdx = needle.index(after: nIdx)
-                if nIdx == needle.endIndex { return true }
-            }
-        }
-        return false
+        let candidates = cards.enumerated().map { $0.element.toCandidate(zOrderIndex: $0.offset) }
+        let rankedIDs = WindowSwitcherLogic.filterAndRank(candidates, query: query).map(\.id)
+        let byID = Dictionary(uniqueKeysWithValues: cards.map { ($0.id, $0) })
+        return rankedIDs.compactMap { byID[$0] }
     }
 
     private func captureWindowThumbnails(windowIDs: [CGWindowID]) async -> [CGWindowID: CGImage] {
@@ -739,7 +820,8 @@ public final class WindowSwitcherEngine: @unchecked Sendable {
             }
 
             if triggered && !isLoop {
-                let cursor = NSEvent.mouseLocation
+                let pMaxY = Self.primaryDisplayHeight()
+                let cursor = WindowCoordinateSpace.axPointToAppKit(point: event.location, primaryMaxY: pMaxY)
                 lock.lock()
                 loopActive = true
                 loopOrigin = cursor
@@ -759,7 +841,8 @@ public final class WindowSwitcherEngine: @unchecked Sendable {
         }
 
         if type == .mouseMoved && isLoop {
-            let cursor = NSEvent.mouseLocation
+            let pMaxY = Self.primaryDisplayHeight()
+            let cursor = WindowCoordinateSpace.axPointToAppKit(point: event.location, primaryMaxY: pMaxY)
             let res = Self.resolveRadialPreset(origin: origin, cursor: cursor, extendedThirds: cfg.extendedThirdsRing)
             lock.lock()
             lastLoopPreset = res.preset
@@ -879,9 +962,10 @@ public final class WindowSwitcherEngine: @unchecked Sendable {
                 _ = WindowBroker.shared.unsnapWindowOnDragIfNeeded(pid: pid, cursorAX: cgLoc)
             }
 
-            // 현재 커서가 위치한 모니터의 가장자리/코너 스냅 존 실시간 판정
-            let cursorAppKit = NSEvent.mouseLocation
+            // 현재 커서가 위치한 모니터의 가장자리/코너 스냅 존 실시간 판정 (AX -> AppKit 좌표 변환)
             let screens = NSScreen.screens
+            let pMaxY = WindowCoordinateSpace.primaryMaxY(from: WindowBroker.displayBounds(from: screens))
+            let cursorAppKit = WindowCoordinateSpace.axPointToAppKit(point: cgLoc, primaryMaxY: pMaxY)
             var matchedPreset: String?
             var matchedDisplayIdx: Int?
             for (idx, screen) in screens.enumerated() {

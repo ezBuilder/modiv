@@ -154,7 +154,6 @@ struct WindowStudioView: View {
     @State private var axTrusted: Bool = PermissionCenter.shared.isGranted(.accessibility)
     @State private var padResolution: LoopRadialResolution = LoopRadialResolution(preset: "maximize", angleDegrees: 0, distance: 0, isCenterZone: true)
 
-    private var isKo: Bool { appState.lang == .ko }
     private var isCompact: Bool { availableWidth < 680 }
 
     private var runningRegularApps: [(bundleID: String, name: String)] {
@@ -211,14 +210,14 @@ struct WindowStudioView: View {
         HStack(spacing: 10) {
             FlagshipTabBar(items: WindowStudioTab.allCases, selection: $selectedTab) { tab in
                 switch tab {
-                case .layouts: return isKo ? "22종 레이아웃" : "22 Layouts"
-                case .liveSwitcher: return isKo ? "창 스위처" : "Live Switcher"
-                case .workspaces: return isKo ? "워크스페이스" : "Workspaces"
-                case .appRules: return isKo ? "앱 규칙" : "App Rules"
+                case .layouts: return L10n.t("window.tab.layouts", lang: appState.lang)
+                case .liveSwitcher: return L10n.t("window.tab.live_switcher", lang: appState.lang)
+                case .workspaces: return L10n.t("window.tab.workspaces", lang: appState.lang)
+                case .appRules: return L10n.t("window.tab.app_rules", lang: appState.lang)
                 }
             }
             Spacer(minLength: 6)
-            Action("rectangle.stack.fill", isKo ? "AltTab 열기" : "Open AltTab", kind: .primary) {
+            Action("rectangle.stack.fill", L10n.t("window.open_alttab", lang: appState.lang), kind: .primary) {
                 WindowOverlayController.shared.showAltTabSwitcher(lang: appState.lang)
             }
         }
@@ -230,25 +229,25 @@ struct WindowStudioView: View {
             FlagshipKPITile(
                 icon: "macwindow",
                 tint: FlagshipPalette.cyan,
-                title: isKo ? "열린 창 · 모니터" : "Open Windows · Screens",
+                title: L10n.t("window.kpi.open_screens", lang: appState.lang),
                 value: "\(windows.count) / \(NSScreen.screens.count)",
-                subtitle: isKo ? "숨김 스태시 \(stashed.count)개" : "\(stashed.count) stashed at edge"
+                subtitle: L10n.tf("window.kpi.stashed", lang: appState.lang, stashed.count)
             )
             FlagshipKPITile(
                 icon: "square.grid.3x2.fill",
                 tint: FlagshipPalette.primary,
-                title: isKo ? "창 간격 (Gap)" : "Window Gap",
+                title: L10n.t("window.kpi.gap", lang: appState.lang),
                 value: "\(Int(gapPx.rounded())) px",
-                subtitle: isKo ? "22종 스냅 · 100% 무-SIP" : "22 presets · Zero-SIP AX"
+                subtitle: L10n.t("window.kpi.gap_sub", lang: appState.lang)
             )
             FlagshipKPITile(
                 icon: "square.stack.3d.up.fill",
                 tint: FlagshipPalette.indigo,
-                title: isKo ? "저장 워크스페이스 · 규칙" : "Workspaces · Rules",
+                title: L10n.t("window.kpi.ws_rules", lang: appState.lang),
                 value: "\(workspaces.count) · \(appRules.count)",
                 subtitle: switcherSettings.dragToEdgeEnabled
-                    ? (isKo ? "가장자리 드래그 · ⌃⌥ 단축키 활성" : "Drag-to-Edge · ⌃⌥ Shortcuts Active")
-                    : (isKo ? "수동 스냅 모드" : "Manual Snap Mode")
+                    ? L10n.t("window.kpi.auto_active", lang: appState.lang)
+                    : L10n.t("window.kpi.manual_mode", lang: appState.lang)
             )
         }
     }
@@ -262,7 +261,7 @@ struct WindowStudioView: View {
         return VStack(alignment: .leading, spacing: 14) {
             // 앱에 안 들어가도 백그라운드에서 바로 동작하는 Rectangle급 자동 스냅 제어 바
             FlagshipSectionCard(
-                title: isKo ? "자동 창 스냅 · 백그라운드 즉시 구동 (앱 밖에서도 항상 동작)" : "Auto Window Snapping (Always Active Outside Modiv)",
+                title: L10n.t("window.auto.title", lang: appState.lang),
                 icon: "rectangle.split.2x2.fill",
                 tint: FlagshipPalette.primary
             ) {
@@ -270,8 +269,8 @@ struct WindowStudioView: View {
                     FlagshipToggleRow(
                         icon: "hand.draw.fill",
                         tint: FlagshipPalette.cyan,
-                        title: isKo ? "화면 가장자리 드래그 스냅" : "Drag to Screen Edge",
-                        subtitle: isKo ? "가장자리에서 잠깐 머무를 때만 스냅 (Esc 취소)" : "Hold briefly at edges to snap (Esc to cancel)",
+                        title: L10n.t("window.auto.drag_title", lang: appState.lang),
+                        subtitle: L10n.t("window.auto.drag_sub", lang: appState.lang),
                         isOn: Binding(
                             get: { switcherSettings.dragToEdgeEnabled },
                             set: { v in
@@ -284,9 +283,9 @@ struct WindowStudioView: View {
                         FlagshipSliderRow(
                             icon: "timer",
                             tint: FlagshipPalette.cyan,
-                            title: isKo ? "가장자리 스냅 대기 시간 (오작동 방지)" : "Edge Snap Dwell Delay",
+                            title: L10n.t("window.auto.dwell_title", lang: appState.lang),
                             valueLabel: switcherSettings.dragSnapDelayMs == 0
-                                ? (isKo ? "즉시 (0 ms)" : "Instant (0 ms)")
+                                ? L10n.t("window.auto.dwell_instant", lang: appState.lang)
                                 : "\(switcherSettings.dragSnapDelayMs) ms",
                             value: Binding(
                                 get: { Double(switcherSettings.dragSnapDelayMs) },
@@ -302,8 +301,8 @@ struct WindowStudioView: View {
                         FlagshipToggleRow(
                             icon: "arrow.up.to.line",
                             tint: FlagshipPalette.amber,
-                            title: isKo ? "상단 가장자리 전체화면 스냅" : "Top-Edge Maximize Snap",
-                            subtitle: isKo ? "끄면 창을 맨 위로 옮겨도 현재 크기를 그대로 유지합니다" : "Turn off to place windows at top without maximizing",
+                            title: L10n.t("window.auto.top_max_title", lang: appState.lang),
+                            subtitle: L10n.t("window.auto.top_max_sub", lang: appState.lang),
                             isOn: Binding(
                                 get: { switcherSettings.topEdgeMaximizeEnabled },
                                 set: { v in
@@ -316,8 +315,8 @@ struct WindowStudioView: View {
                     FlagshipToggleRow(
                         icon: "keyboard.fill",
                         tint: FlagshipPalette.indigo,
-                        title: isKo ? "전역 스냅 단축키 (⌃⌥)" : "Global Snap Shortcuts (⌃⌥)",
-                        subtitle: isKo ? "←/→/↑/↓ 반분할 · ↩ 최대 · ⌫ 복원 · U/I/J/K 4분할" : "Arrows, Return, Delete, U/I/J/K, D/F/G",
+                        title: L10n.t("window.auto.shortcuts_title", lang: appState.lang),
+                        subtitle: L10n.t("window.auto.shortcuts_sub", lang: appState.lang),
                         isOn: Binding(
                             get: { switcherSettings.globalShortcutsEnabled },
                             set: { v in
@@ -329,8 +328,8 @@ struct WindowStudioView: View {
                     FlagshipToggleRow(
                         icon: "arrow.uturn.backward.circle.fill",
                         tint: M.accent,
-                        title: isKo ? "드래그 시 원래 크기 복원" : "Restore Size on Drag",
-                        subtitle: isKo ? "스냅된 창을 다시 끌면 원래 크기로 복원" : "Unsnap automatically when dragged",
+                        title: L10n.t("window.auto.unsnap_title", lang: appState.lang),
+                        subtitle: L10n.t("window.auto.unsnap_sub", lang: appState.lang),
                         isOn: Binding(
                             get: { switcherSettings.unsnapOnDrag },
                             set: { v in
@@ -344,11 +343,11 @@ struct WindowStudioView: View {
 
             // Target window + Monitor Move + Edge Stash strip
             FlagshipSectionCard(
-                title: isKo ? "대상 창 제어 · 모니터 이동 · 가장자리 스태시" : "Target Control · Display Move · Edge Stash",
+                title: L10n.t("window.target.title", lang: appState.lang),
                 icon: "arrow.left.and.right.square",
                 tint: FlagshipPalette.cyan
             ) {
-                Tool("arrow.clockwise", isKo ? "창 목록 갱신" : "Refresh", side: 26) {
+                Tool("arrow.clockwise", L10n.t("window.target.refresh", lang: appState.lang), side: 26) {
                     refreshAll()
                 }
             } content: {
@@ -379,20 +378,20 @@ struct WindowStudioView: View {
                     }
 
                     FlowChipLayout(spacing: 8, rowSpacing: 8) {
-                        Action("display.and.arrow.down", isKo ? "이전 모니터" : "Prev Display", kind: .soft) {
+                        Action("display.and.arrow.down", L10n.t("window.target.prev_display", lang: appState.lang), kind: .soft) {
                             applyMonitorMove(.previous)
                         }
-                        Action("display.and.arrow.down", isKo ? "다음 모니터" : "Next Display", kind: .soft) {
+                        Action("display.and.arrow.down", L10n.t("window.target.next_display", lang: appState.lang), kind: .soft) {
                             applyMonitorMove(.next)
                         }
-                        Action("sidebar.left", isKo ? "좌측 가장자리 스태시" : "Stash Left Edge", kind: .soft) {
+                        Action("sidebar.left", L10n.t("window.target.stash_left", lang: appState.lang), kind: .soft) {
                             applyStash(.left)
                         }
-                        Action("sidebar.right", isKo ? "우측 가장자리 스태시" : "Stash Right Edge", kind: .soft) {
+                        Action("sidebar.right", L10n.t("window.target.stash_right", lang: appState.lang), kind: .soft) {
                             applyStash(.right)
                         }
                         if !stashed.isEmpty {
-                            Action("arrow.uturn.backward", isKo ? "스태시 모두 복원 (\(stashed.count))" : "Unstash All (\(stashed.count))", kind: .selected) {
+                            Action("arrow.uturn.backward", L10n.tf("window.target.unstash_all", lang: appState.lang, stashed.count), kind: .selected) {
                                 WindowBroker.shared.unstashAll()
                                 refreshAll()
                             }
@@ -402,7 +401,7 @@ struct WindowStudioView: View {
                     FlagshipSliderRow(
                         icon: "arrow.left.and.right.righttriangle.left.righttriangle.right",
                         tint: FlagshipPalette.primary,
-                        title: isKo ? "창 간격 (Custom Gap / Padding)" : "Window Gap / Padding",
+                        title: L10n.t("window.target.gap_label", lang: appState.lang),
                         valueLabel: "\(Int(gapPx.rounded())) px",
                         value: Binding(
                             get: { gapPx },
@@ -419,7 +418,7 @@ struct WindowStudioView: View {
 
             // 22-Preset Interactive Visual Layout Grid
             FlagshipSectionCard(
-                title: isKo ? "인터랙티브 비주얼 레이아웃 프리셋 (클릭 즉시 스냅)" : "Interactive Visual Layout Grid (Click to Snap)",
+                title: L10n.t("window.grid.title", lang: appState.lang),
                 icon: "square.grid.2x2.fill",
                 tint: FlagshipPalette.primary
             ) {
@@ -436,7 +435,7 @@ struct WindowStudioView: View {
 
             // Interactive Loop Radial Angle Lab
             FlagshipSectionCard(
-                title: isKo ? "Loop 커서 래디얼 메뉴 인터랙티브 테스트 패드" : "Loop Cursor Radial Menu Live Test Pad",
+                title: L10n.t("window.loop.title", lang: appState.lang),
                 icon: "circle.dashed",
                 tint: FlagshipPalette.indigo
             ) {
@@ -471,24 +470,24 @@ struct WindowStudioView: View {
                         )
 
                     VStack(alignment: .leading, spacing: 8) {
-                        Text(isKo ? "래디얼 휠 위를 드래그해 8방향 각도→스냅 매핑과 고스트 프리뷰를 즉시 체험하세요." : "Drag across the radial wheel to test 8-direction angle snapping and live ghost preview.")
+                        Text(L10n.t("window.loop.desc", lang: appState.lang))
                             .font(M.Fonts.label)
                             .foregroundStyle(M.sub)
 
                         FlagshipMetricRow(
-                            label: isKo ? "선택 프리셋" : "Resolved Preset",
+                            label: L10n.t("window.loop.preset", lang: appState.lang),
                             value: padResolution.preset,
                             icon: "rectangle.split.2x2",
                             tint: FlagshipPalette.indigo
                         )
                         FlagshipMetricRow(
-                            label: isKo ? "각도 · 반경" : "Angle · Distance",
+                            label: L10n.t("window.loop.angle", lang: appState.lang),
                             value: "\(Int(padResolution.angleDegrees.rounded()))° · \(Int(padResolution.distance.rounded()))pt",
                             icon: "angle",
                             tint: FlagshipPalette.cyan
                         )
 
-                        Action("sparkles", isKo ? "현재 프리셋 고스트 프리뷰" : "Preview Ghost Frame", kind: .selected) {
+                        Action("sparkles", L10n.t("window.loop.preview", lang: appState.lang), kind: .selected) {
                             WindowOverlayController.shared.showSnapGhostPreview(
                                 preset: padResolution.preset,
                                 lang: appState.lang
@@ -526,7 +525,7 @@ struct WindowStudioView: View {
             .frame(height: 56)
 
             HStack(spacing: 4) {
-                Text(isKo ? spec.titleKo : spec.titleEn)
+                Text(L10nWindowTables.presetTitle(for: spec.id, lang: appState.lang, fallback: spec.titleEn))
                     .font(M.Fonts.small)
                     .foregroundStyle(M.ink)
                     .lineLimit(1)
@@ -542,7 +541,7 @@ struct WindowStudioView: View {
             applySnap(spec.id)
         }
         .contextMenu {
-            Button(isKo ? "고스트 프리뷰 표시" : "Show Ghost Preview") {
+            Button(L10n.t("window.grid.preview_ghost", lang: appState.lang)) {
                 WindowOverlayController.shared.showSnapGhostPreview(preset: spec.id, lang: appState.lang)
             }
         }
@@ -555,7 +554,7 @@ struct WindowStudioView: View {
 
         return VStack(alignment: .leading, spacing: 14) {
             FlagshipSectionCard(
-                title: isKo ? "전역 스위처 · Loop 래디얼 설정" : "Global Switcher & Loop Radial Options",
+                title: L10n.t("window.switcher.title", lang: appState.lang),
                 icon: "command",
                 tint: FlagshipPalette.primary
             ) {
@@ -563,8 +562,8 @@ struct WindowStudioView: View {
                     FlagshipToggleRow(
                         icon: "rectangle.stack",
                         tint: FlagshipPalette.primary,
-                        title: isKo ? "AltTab 창 단위 스위처 (Option+Tab)" : "AltTab Per-Window Switcher (Option+Tab)",
-                        subtitle: isKo ? "같은 앱의 여러 창과 최소화된 창까지 라이브 카드 전환" : "Switch individual & minimized windows across apps",
+                        title: L10n.t("window.switcher.alttab_title", lang: appState.lang),
+                        subtitle: L10n.t("window.switcher.alttab_sub", lang: appState.lang),
                         isOn: Binding(
                             get: { switcherSettings.altTabEnabled },
                             set: { v in updateSwitcherSettings { $0.altTabEnabled = v } }
@@ -573,8 +572,8 @@ struct WindowStudioView: View {
                     FlagshipToggleRow(
                         icon: "circle.dashed",
                         tint: FlagshipPalette.indigo,
-                        title: isKo ? "Loop 커서 래디얼 메뉴 + 고스트 프리뷰" : "Loop Cursor Radial Menu + Ghost Preview",
-                        subtitle: isKo ? "트리거 홀드 후 커서 방향으로 즉시 스냅" : "Hold trigger modifier and flick cursor to snap",
+                        title: L10n.t("window.switcher.loop_title", lang: appState.lang),
+                        subtitle: L10n.t("window.switcher.loop_sub", lang: appState.lang),
                         isOn: Binding(
                             get: { switcherSettings.loopRadialEnabled },
                             set: { v in updateSwitcherSettings { $0.loopRadialEnabled = v } }
@@ -583,8 +582,8 @@ struct WindowStudioView: View {
                     FlagshipToggleRow(
                         icon: "photo.on.rectangle",
                         tint: FlagshipPalette.cyan,
-                        title: isKo ? "ScreenCaptureKit 실시간 창 썸네일 캡처" : "Live Window Thumbnails via ScreenCaptureKit",
-                        subtitle: isKo ? "권한 미승인 시 고해상도 앱 아이콘 카드로 자동 폴백" : "Automatically falls back to app icon cards if not granted",
+                        title: L10n.t("window.switcher.thumbs_title", lang: appState.lang),
+                        subtitle: L10n.t("window.switcher.thumbs_sub", lang: appState.lang),
                         isOn: Binding(
                             get: { switcherSettings.liveThumbnailsEnabled },
                             set: { v in updateSwitcherSettings { $0.liveThumbnailsEnabled = v } }
@@ -594,22 +593,22 @@ struct WindowStudioView: View {
             }
 
             FlagshipSectionCard(
-                title: isKo ? "실시간 열린 창 목록 (\(filtered.count))" : "Live Open Windows (\(filtered.count))",
+                title: L10n.tf("window.switcher.list_title", lang: appState.lang, filtered.count),
                 icon: "macwindow.on.rectangle",
                 tint: FlagshipPalette.cyan
             ) {
-                Tool("arrow.clockwise", isKo ? "새로고침" : "Refresh", side: 26) {
+                Tool("arrow.clockwise", L10n.t("common.refresh", lang: appState.lang), side: 26) {
                     refreshAll()
                 }
             } content: {
                 VStack(spacing: 10) {
-                    Field(hint: isKo ? "앱 이름 또는 창 제목 필터..." : "Filter by app or title...", value: $windowFilter)
+                    Field(hint: L10n.t("window.switcher.filter_hint", lang: appState.lang), value: $windowFilter)
 
                     if filtered.isEmpty {
                         FlagshipEmptyState(
                             icon: "macwindow",
-                            title: isKo ? "표시할 창이 없습니다" : "No Windows Found",
-                            subtitle: isKo ? "다른 앱 창을 열거나 검색어를 지워주세요." : "Open another application or clear the search filter."
+                            title: L10n.t("window.switcher.empty_title", lang: appState.lang),
+                            subtitle: L10n.t("window.switcher.empty_sub", lang: appState.lang)
                         )
                     } else {
                         VStack(spacing: 6) {
@@ -631,16 +630,16 @@ struct WindowStudioView: View {
                                     Text(verbatim: "\(Int(win.frame.width))×\(Int(win.frame.height))")
                                         .font(M.Fonts.mono(10.5))
                                         .foregroundStyle(M.sub)
-                                    Action("arrow.up.forward.app", isKo ? "전환" : "Focus", kind: .selected) {
+                                    Action("arrow.up.forward.app", L10n.t("window.switcher.focus", lang: appState.lang), kind: .selected) {
                                         _ = WindowBroker.shared.raiseWindow(pid: win.pid, windowTitle: win.title)
                                     }
-                                    Tool("rectangle.lefthalf.filled", isKo ? "좌 1/2" : "Left Half", side: 26) {
+                                    Tool("rectangle.lefthalf.filled", L10n.t("window.switcher.left_half", lang: appState.lang), side: 26) {
                                         _ = WindowBroker.shared.snapWindow(pid: win.pid, preset: "left")
                                     }
-                                    Tool("rectangle.righthalf.filled", isKo ? "우 1/2" : "Right Half", side: 26) {
+                                    Tool("rectangle.righthalf.filled", L10n.t("window.switcher.right_half", lang: appState.lang), side: 26) {
                                         _ = WindowBroker.shared.snapWindow(pid: win.pid, preset: "right")
                                     }
-                                    Tool("minus", isKo ? "최소화" : "Minimize", side: 26) {
+                                    Tool("minus", L10n.t("window.switcher.minimize", lang: appState.lang), side: 26) {
                                         _ = WindowBroker.shared.minimizeWindow(pid: win.pid, windowTitle: win.title)
                                         refreshAll()
                                     }
@@ -661,24 +660,24 @@ struct WindowStudioView: View {
     private var workspacesTab: some View {
         VStack(alignment: .leading, spacing: 14) {
             FlagshipSectionCard(
-                title: isKo ? "멀티모니터 워크스페이스 스냅샷 저장" : "Capture Multi-Monitor Workspace Snapshot",
+                title: L10n.t("window.ws.title", lang: appState.lang),
                 icon: "square.stack.3d.up.fill",
                 tint: FlagshipPalette.primary
             ) {
                 HStack(spacing: 8) {
                     Field(
-                        hint: isKo ? "워크스페이스 이름 (예: 코딩 듀얼 모니터)..." : "Workspace name (e.g. Coding Dual Display)...",
+                        hint: L10n.t("window.ws.name_hint", lang: appState.lang),
                         value: $newWorkspaceName,
                         icon: "tag"
                     )
-                    Primary(title: isKo ? "현재 배치 저장" : "Save Current", icon: "camera.viewfinder") {
+                    Primary(title: L10n.t("window.ws.save_current", lang: appState.lang), icon: "camera.viewfinder") {
                         let name = newWorkspaceName.trimmingCharacters(in: .whitespacesAndNewlines)
                         let snap = WindowBroker.shared.captureCurrentWorkspace(
-                            name: name.isEmpty ? (isKo ? "워크스페이스 \(workspaces.count + 1)" : "Workspace \(workspaces.count + 1)") : name
+                            name: name.isEmpty ? L10n.tf("window.ws.default_name", lang: appState.lang, workspaces.count + 1) : name
                         )
                         newWorkspaceName = ""
                         workspaces = WindowBroker.shared.workspacesSnapshot()
-                        appState.showToast(isKo ? "'\(snap.name)' 저장됨 (\(snap.slots.count)개 창)" : "Saved '\(snap.name)' (\(snap.slots.count) windows)")
+                        appState.showToast(L10n.tf("window.ws.saved_toast", lang: appState.lang, snap.name, snap.slots.count))
                     }
                 }
             }
@@ -686,24 +685,24 @@ struct WindowStudioView: View {
             if workspaces.isEmpty {
                 FlagshipEmptyState(
                     icon: "macwindow.on.rectangle",
-                    title: isKo ? "저장된 워크스페이스가 없습니다" : "No Saved Workspaces",
-                    subtitle: isKo ? "현재 화면에 배치된 모든 앱 창의 상대 좌표를 저장하고 1클릭으로 복원하세요." : "Capture relative positions of all open apps across displays and restore in one click."
+                    title: L10n.t("window.ws.empty_title", lang: appState.lang),
+                    subtitle: L10n.t("window.ws.empty_sub", lang: appState.lang)
                 )
             } else {
                 VStack(spacing: 10) {
                     ForEach(workspaces) { snap in
                         FlagshipSectionCard(title: snap.name, icon: snap.iconSymbol, tint: FlagshipPalette.cyan) {
                             HStack(spacing: 6) {
-                                StatusPill(label: isKo ? "창 \(snap.slots.count)개 · 모니터 \(snap.displayCount)" : "\(snap.slots.count) wins · \(snap.displayCount) disp", tone: .neutral)
-                                Action("arrow.counterclockwise", isKo ? "복원" : "Restore", kind: .primary) {
+                                StatusPill(label: L10n.tf("window.ws.badge", lang: appState.lang, snap.slots.count, snap.displayCount), tone: .neutral)
+                                Action("arrow.counterclockwise", L10n.t("window.ws.restore", lang: appState.lang), kind: .primary) {
                                     let res = WindowBroker.shared.restoreWorkspace(snap)
                                     appState.showToast(
                                         res.trusted
-                                            ? (isKo ? "\(res.restoredCount)개 창 배치 복원됨" : "Restored \(res.restoredCount) windows")
-                                            : (isKo ? "손쉬운 사용 권한이 필요합니다." : "Accessibility permission required.")
+                                            ? L10n.tf("window.ws.restored_toast", lang: appState.lang, res.restoredCount)
+                                            : L10n.t("window.ws.perm_required", lang: appState.lang)
                                     )
                                 }
-                                Tool("trash", isKo ? "삭제" : "Delete", side: 26) {
+                                Tool("trash", L10n.t("common.delete", lang: appState.lang), side: 26) {
                                     WindowBroker.shared.deleteWorkspace(id: snap.id)
                                     workspaces = WindowBroker.shared.workspacesSnapshot()
                                 }
@@ -734,28 +733,28 @@ struct WindowStudioView: View {
         let apps = runningRegularApps
         return VStack(alignment: .leading, spacing: 14) {
             FlagshipSectionCard(
-                title: isKo ? "앱 실행 시 자동 배치 규칙 추가" : "Add Auto-Placement Rule on App Launch",
+                title: L10n.t("window.rules.title", lang: appState.lang),
                 icon: "wand.and.stars",
                 tint: FlagshipPalette.indigo
             ) {
                 VStack(alignment: .leading, spacing: 10) {
                     HStack(spacing: 8) {
-                        Picker(isKo ? "앱" : "App", selection: $selectedAppBundle) {
-                            Text(isKo ? "실행 중인 앱 선택..." : "Select Running App...").tag("")
+                        Picker(L10n.t("window.rules.app", lang: appState.lang), selection: $selectedAppBundle) {
+                            Text(L10n.t("window.rules.select_app", lang: appState.lang)).tag("")
                             ForEach(apps, id: \.bundleID) { app in
                                 Text(app.name).tag(app.bundleID)
                             }
                         }
                         .labelsHidden()
 
-                        Picker(isKo ? "레이아웃" : "Preset", selection: $selectedRulePreset) {
+                        Picker(L10n.t("window.rules.preset", lang: appState.lang), selection: $selectedRulePreset) {
                             ForEach(WindowBroker.layoutCatalog) { spec in
-                                Text(isKo ? spec.titleKo : spec.titleEn).tag(spec.id)
+                                Text(L10nWindowTables.presetTitle(for: spec.id, lang: appState.lang, fallback: spec.titleEn)).tag(spec.id)
                             }
                         }
                         .labelsHidden()
 
-                        Primary(title: isKo ? "규칙 추가" : "Add Rule", icon: "plus") {
+                        Primary(title: L10n.t("window.rules.add", lang: appState.lang), icon: "plus") {
                             guard !selectedAppBundle.isEmpty else { return }
                             let name = apps.first { $0.bundleID == selectedAppBundle }?.name ?? selectedAppBundle
                             WindowBroker.shared.upsertAppRule(AppWindowRule(
@@ -774,8 +773,8 @@ struct WindowStudioView: View {
             if appRules.isEmpty {
                 FlagshipEmptyState(
                     icon: "macwindow.badge.plus",
-                    title: isKo ? "등록된 앱 자동 배치 규칙이 없습니다" : "No App Auto-Placement Rules",
-                    subtitle: isKo ? "Slack·터미널·브라우저 등이 실행될 때 원하는 영역으로 자동 정렬합니다." : "Automatically snaps chosen apps to a preferred layout on launch."
+                    title: L10n.t("window.rules.empty_title", lang: appState.lang),
+                    subtitle: L10n.t("window.rules.empty_sub", lang: appState.lang)
                 )
             } else {
                 VStack(spacing: 8) {
@@ -785,7 +784,7 @@ struct WindowStudioView: View {
                             AppGlyph(bundle: rule.bundleID, size: 22)
                             VStack(alignment: .leading, spacing: 1) {
                                 Text(rule.appName).font(M.Fonts.body).fontWeight(.medium)
-                                Text((isKo ? spec?.titleKo : spec?.titleEn) ?? rule.preset)
+                                Text(L10nWindowTables.presetTitle(for: rule.preset, lang: appState.lang, fallback: spec?.titleEn ?? rule.preset))
                                     .font(M.Fonts.caption)
                                     .foregroundStyle(M.accent)
                             }
@@ -800,7 +799,7 @@ struct WindowStudioView: View {
                             }
                             .buttonStyle(.plain)
 
-                            Tool("trash", isKo ? "삭제" : "Delete", side: 26) {
+                            Tool("trash", L10n.t("common.delete", lang: appState.lang), side: 26) {
                                 WindowBroker.shared.deleteAppRule(id: rule.id)
                                 appRules = WindowBroker.shared.appRulesSnapshot()
                             }
@@ -817,13 +816,7 @@ struct WindowStudioView: View {
     // MARK: - Helpers
 
     private func categoryTitle(_ cat: WindowLayoutCategory) -> String {
-        switch cat {
-        case .halves: return isKo ? "반분할" : "Halves"
-        case .quarters: return isKo ? "4분할" : "Quarters"
-        case .thirds: return isKo ? "3분할" : "Thirds"
-        case .sixths: return isKo ? "6분할" : "Sixths"
-        case .focus: return isKo ? "중앙·최대" : "Focus"
-        }
+        L10nWindowTables.categoryTitle(for: cat.rawValue, lang: appState.lang)
     }
 
     private func resolveTargetPID() -> Int32? {
@@ -837,7 +830,7 @@ struct WindowStudioView: View {
         guard let pid = resolveTargetPID() else { return }
         let ok = WindowBroker.shared.snapWindow(pid: pid, preset: preset)
         if !ok && !PermissionCenter.shared.isGranted(.accessibility) {
-            appState.showToast(isKo ? "손쉬운 사용 권한 승인 후 창 스냅이 적용됩니다." : "Grant Accessibility permission to apply window snaps.")
+            appState.showToast(L10n.t("window.toast.ax_needed", lang: appState.lang))
         }
     }
 
@@ -845,7 +838,7 @@ struct WindowStudioView: View {
         guard let pid = resolveTargetPID() else { return }
         let ok = WindowBroker.shared.moveWindowToMonitor(pid: pid, direction: dir)
         if !ok {
-            appState.showToast(isKo ? "연결된 보조 모니터가 없거나 권한이 필요합니다." : "Multiple displays and Accessibility permission required.")
+            appState.showToast(L10n.t("window.toast.multi_display", lang: appState.lang))
         }
     }
 
@@ -853,7 +846,7 @@ struct WindowStudioView: View {
         guard let pid = resolveTargetPID() else { return }
         if WindowBroker.shared.stashWindow(pid: pid, edge: edge) != nil {
             refreshAll()
-            appState.showToast(isKo ? "화면 가장자리에 창을 숨겼습니다." : "Window stashed at screen edge.")
+            appState.showToast(L10n.t("window.toast.stashed", lang: appState.lang))
         }
     }
 
@@ -882,7 +875,6 @@ struct WindowPopoverCompactView: View {
     @State private var windows: [LiveWindowCard] = WindowSwitcherEngine.shared.enumerateCGWindows()
     @State private var workspaces: [WorkspaceSnapshot] = WindowBroker.shared.workspacesSnapshot()
 
-    private var isKo: Bool { appState.lang == .ko }
 
     private let quickPresets: [String] = ["left", "right", "top_left", "top_right", "left_two_thirds", "right_third", "center", "maximize"]
 
@@ -890,10 +882,10 @@ struct WindowPopoverCompactView: View {
         let cols = Array(repeating: GridItem(.flexible(minimum: 0), spacing: 6), count: 4)
         VStack(alignment: .leading, spacing: 10) {
             HStack(spacing: 6) {
-                Action("rectangle.stack.fill", isKo ? "AltTab 스위처" : "AltTab Switcher", kind: .primary, expand: true) {
+                Action("rectangle.stack.fill", L10n.t("window.alttab_switcher", lang: appState.lang), kind: .primary, expand: true) {
                     WindowOverlayController.shared.showAltTabSwitcher(lang: appState.lang)
                 }
-                Action("display", isKo ? "다음 화면" : "Next Disp", kind: .soft) {
+                Action("display", L10n.t("window.next_disp", lang: appState.lang), kind: .soft) {
                     if let pid = windows.first?.pid {
                         _ = WindowBroker.shared.moveWindowToMonitor(pid: pid, direction: .next)
                     }
@@ -920,7 +912,7 @@ struct WindowPopoverCompactView: View {
                                     }
                                 }
                                 .frame(height: 28)
-                                Text(isKo ? spec.titleKo : spec.titleEn)
+                                Text(L10nWindowTables.presetTitle(for: spec.id, lang: appState.lang, fallback: spec.titleEn))
                                     .font(.system(size: 9.5, weight: .medium))
                                     .foregroundStyle(M.ink)
                                     .lineLimit(1)
@@ -935,7 +927,7 @@ struct WindowPopoverCompactView: View {
 
             if !workspaces.isEmpty {
                 VStack(alignment: .leading, spacing: 5) {
-                    Text(isKo ? "워크스페이스 빠른 복원" : "Quick Workspaces")
+                    Text(L10n.t("window.ws.quick_title", lang: appState.lang))
                         .font(M.Fonts.caption)
                         .foregroundStyle(M.sub)
                     ForEach(workspaces.prefix(3)) { snap in

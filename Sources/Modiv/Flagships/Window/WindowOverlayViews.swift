@@ -39,7 +39,7 @@ final class WindowOverlayController: ObservableObject {
         query = ""
         isAltTabVisible = true
         liveCards = WindowSwitcherEngine.shared.enumerateCGWindows()
-        selectedIndex = liveCards.count > 1 ? 1 : 0
+        selectedIndex = WindowSwitcherLogic.initialSelectedIndex(count: liveCards.count, backward: backward)
 
         let screen = NSScreen.main ?? NSScreen.screens.first
         let sf = screen?.visibleFrame ?? CGRect(x: 0, y: 0, width: 1440, height: 900)
@@ -65,21 +65,31 @@ final class WindowOverlayController: ObservableObject {
         Task { @MainActor [weak self] in
             let enriched = await WindowSwitcherEngine.shared.fetchLiveWindows(includeThumbnails: true, maxThumbnails: 10)
             guard let self, self.isAltTabVisible else { return }
+            let previousID = self.filteredCards.indices.contains(self.selectedIndex)
+                ? self.filteredCards[self.selectedIndex].id
+                : nil
+            let previousIndex = self.selectedIndex
             self.liveCards = enriched
-            if self.selectedIndex >= enriched.count {
-                self.selectedIndex = max(0, enriched.count - 1)
-            }
+            self.selectedIndex = WindowSwitcherLogic.reconcileSelectedIndex(
+                previousSelectedID: previousID,
+                previousIndex: previousIndex,
+                newIDs: self.filteredCards.map(\.id)
+            )
         }
     }
 
     func cycleSelection(backward: Bool) {
         let items = filteredCards
         guard !items.isEmpty else { return }
-        if backward {
-            selectedIndex = (selectedIndex - 1 + items.count) % items.count
-        } else {
-            selectedIndex = (selectedIndex + 1) % items.count
-        }
+        selectedIndex = WindowSwitcherLogic.cycleIndex(current: selectedIndex, count: items.count, backward: backward)
+    }
+
+    func reconcileSelectionAfterQueryChange() {
+        selectedIndex = WindowSwitcherLogic.reconcileSelectedIndex(
+            previousSelectedID: nil,
+            previousIndex: 0,
+            newIDs: filteredCards.map(\.id)
+        )
     }
 
     func commitSelectedWindow() {
@@ -94,13 +104,27 @@ final class WindowOverlayController: ObservableObject {
     }
 
     func minimizeCard(_ card: LiveWindowCard) {
+        let prevID = filteredCards.indices.contains(selectedIndex) ? filteredCards[selectedIndex].id : nil
+        let prevIdx = selectedIndex
         _ = WindowBroker.shared.minimizeWindow(pid: card.pid, windowTitle: card.title)
         liveCards.removeAll { $0.id == card.id }
+        selectedIndex = WindowSwitcherLogic.reconcileSelectedIndex(
+            previousSelectedID: prevID,
+            previousIndex: prevIdx,
+            newIDs: filteredCards.map(\.id)
+        )
     }
 
     func closeCard(_ card: LiveWindowCard) {
+        let prevID = filteredCards.indices.contains(selectedIndex) ? filteredCards[selectedIndex].id : nil
+        let prevIdx = selectedIndex
         _ = WindowBroker.shared.closeWindow(pid: card.pid, windowTitle: card.title)
         liveCards.removeAll { $0.id == card.id }
+        selectedIndex = WindowSwitcherLogic.reconcileSelectedIndex(
+            previousSelectedID: prevID,
+            previousIndex: prevIdx,
+            newIDs: filteredCards.map(\.id)
+        )
     }
 
     // MARK: - Loop Cursor Radial Menu + Snap Ghost Preview
@@ -240,8 +264,6 @@ struct AltTabLiveSwitcherView: View {
     @ObservedObject var controller: WindowOverlayController
     let lang: ResolvedLanguage
 
-    private var isKo: Bool { lang == .ko }
-
     var body: some View {
         let cards = controller.filteredCards
 
@@ -249,17 +271,20 @@ struct AltTabLiveSwitcherView: View {
             HStack(spacing: 10) {
                 Glyph("macwindow.on.rectangle", 15)
                     .foregroundStyle(FlagshipPalette.cyan)
-                Text(isKo ? "AltTab 라이브 창 스위처" : "AltTab Live Window Switcher")
+                Text(L10n.t("window.overlay.title", lang: lang))
                     .font(M.Fonts.title)
                     .foregroundStyle(M.ink)
 
                 Spacer()
 
                 Field(
-                    hint: isKo ? "앱·창 제목 퍼지 검색..." : "Fuzzy filter windows...",
+                    hint: L10n.t("window.overlay.search_hint", lang: lang),
                     value: $controller.query
                 )
                 .frame(width: 240)
+                .onChange(of: controller.query) { _, _ in
+                    controller.reconcileSelectionAfterQueryChange()
+                }
 
                 Text("\(cards.count)")
                     .font(M.Fonts.metric)
@@ -268,7 +293,7 @@ struct AltTabLiveSwitcherView: View {
                     .padding(.vertical, 4)
                     .background(M.over, in: Capsule())
 
-                Tool("xmark", isKo ? "닫기 (Esc)" : "Close (Esc)", side: 26) {
+                Tool("xmark", L10n.t("window.overlay.close_esc", lang: lang), side: 26) {
                     controller.dismiss()
                 }
             }
@@ -276,8 +301,8 @@ struct AltTabLiveSwitcherView: View {
             if cards.isEmpty {
                 FlagshipEmptyState(
                     icon: "macwindow",
-                    title: isKo ? "일치하는 창이 없습니다" : "No Matching Windows",
-                    subtitle: isKo ? "검색어를 지우거나 열려 있는 앱 창을 확인하세요." : "Clear the query or open an application window."
+                    title: L10n.t("window.overlay.empty_title", lang: lang),
+                    subtitle: L10n.t("window.overlay.empty_sub", lang: lang)
                 )
                 .frame(maxHeight: .infinity)
             } else {
@@ -299,15 +324,15 @@ struct AltTabLiveSwitcherView: View {
 
             HStack(spacing: 12) {
                 KeyCap(label: "⌥Tab")
-                Text(isKo ? "순환" : "Cycle").font(M.Fonts.caption).foregroundStyle(M.sub)
+                Text(L10n.t("window.overlay.cycle", lang: lang)).font(M.Fonts.caption).foregroundStyle(M.sub)
                 KeyCap(label: "↩")
-                Text(isKo ? "전환" : "Focus").font(M.Fonts.caption).foregroundStyle(M.sub)
+                Text(L10n.t("window.overlay.focus", lang: lang)).font(M.Fonts.caption).foregroundStyle(M.sub)
                 KeyCap(label: "Esc")
-                Text(isKo ? "닫기" : "Dismiss").font(M.Fonts.caption).foregroundStyle(M.sub)
+                Text(L10n.t("window.overlay.dismiss", lang: lang)).font(M.Fonts.caption).foregroundStyle(M.sub)
                 Spacer()
                 if !PermissionCenter.shared.isGranted(.screenRecording) {
                     StatusPill(
-                        label: isKo ? "아이콘 카드 폴백 모드" : "App Icon Fallback",
+                        label: L10n.t("window.overlay.fallback", lang: lang),
                         icon: "app.badge",
                         tone: .neutral
                     )
@@ -343,8 +368,15 @@ struct AltTabLiveSwitcherView: View {
                 }
 
                 HStack(spacing: 4) {
-                    if card.isMinimized {
-                        StatusPill(label: isKo ? "최소화" : "Min", tone: .warn)
+                    switch card.visibility {
+                    case .minimized:
+                        StatusPill(label: L10n.t("window.badge.minimized", lang: lang), tone: .warn)
+                    case .hidden:
+                        StatusPill(label: L10n.t("window.badge.hidden", lang: lang), tone: .neutral)
+                    case .otherSpace:
+                        StatusPill(label: L10n.t("window.badge.other_space", lang: lang), tone: .accent)
+                    case .onScreen:
+                        EmptyView()
                     }
                     Button {
                         controller.minimizeCard(card)
@@ -402,8 +434,6 @@ struct LoopAndGhostOverlayView: View {
     let gapPx: CGFloat
     let lang: ResolvedLanguage
 
-    private var isKo: Bool { lang == .ko }
-
     var body: some View {
         let localVisible = CGRect(
             x: visibleFrame.minX - screenFrame.minX,
@@ -413,7 +443,11 @@ struct LoopAndGhostOverlayView: View {
         )
         let target = WindowBroker.shared.targetRect(for: resolution.preset, visibleBounds: localVisible, gap: gapPx)
         let spec = WindowBroker.presetSpec(for: resolution.preset)
-        let label = isKo ? (spec?.titleKo ?? resolution.preset) : (spec?.titleEn ?? resolution.preset)
+        let label = L10nWindowTables.presetTitle(
+            for: resolution.preset,
+            lang: lang,
+            fallback: spec?.titleEn ?? resolution.preset
+        )
 
         ZStack(alignment: .topLeading) {
             // 1. 스냅 고스트 프리뷰 프레임 (기능선 허용)
@@ -495,7 +529,7 @@ struct LoopRadialWheelCanvas: View {
             VStack(spacing: 1) {
                 Glyph(resolution.isCenterZone ? "arrow.up.left.and.arrow.down.right" : "location.north.fill", 12)
                     .foregroundStyle(.white)
-                Text(resolution.isCenterZone ? (lang == .ko ? "최대" : "Max") : "\(Int(resolution.angleDegrees.rounded()))°")
+                Text(resolution.isCenterZone ? L10n.t("window.loop.max", lang: lang) : "\(Int(resolution.angleDegrees.rounded()))°")
                     .font(M.Fonts.mono(9.5))
                     .foregroundStyle(.white.opacity(0.9))
             }
