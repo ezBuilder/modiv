@@ -633,8 +633,6 @@ public final class PopActionsBroker: @unchecked Sendable {
         container.wantsLayer = true
         container.layer?.backgroundColor = NSColor(srgbRed: 0.09, green: 0.13, blue: 0.22, alpha: 0.95).cgColor
         container.layer?.cornerRadius = 11
-        container.layer?.borderColor = NSColor.white.withAlphaComponent(0.14).cgColor
-        container.layer?.borderWidth = 1
 
         let stack = NSStackView(frame: container.bounds.insetBy(dx: horizontalInset, dy: 4))
         stack.orientation = .horizontal

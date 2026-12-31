@@ -193,34 +193,32 @@ struct PopActionsStudioView: View {
                 TextField(L10n.t("popactions.sandbox.placeholder", lang: lang), text: $sampleText)
                     .textFieldStyle(.roundedBorder)
 
-                ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(spacing: 6) {
-                        ForEach(barItems) { item in
-                            Button {
-                                switch item {
-                                case .builtIn(let act):
-                                    lastResult = PopActionsBroker.shared.executeAction(act, on: sampleText, performSideEffects: true)
-                                case .custom(let custom):
-                                    lastResult = PopActionsBroker.shared.executeCustomAction(custom, on: sampleText, performSideEffects: true)
-                                }
-                                if let res = lastResult {
-                                    appState.showToast(res.summary)
-                                }
-                            } label: {
-                                HStack(spacing: 5) {
-                                    Glyph(item.iconSymbol, 11)
-                                    Text(itemTitle(item))
-                                        .font(M.Fonts.label)
-                                        .fontWeight(.semibold)
-                                        .lineLimit(1)
-                                }
-                                .foregroundStyle(.white)
-                                .padding(.horizontal, 11)
-                                .frame(height: 30)
-                                .background(M.primaryFill, in: M.shape(9))
+                FlowChipLayout(spacing: 6, rowSpacing: 6) {
+                    ForEach(barItems) { item in
+                        Button {
+                            switch item {
+                            case .builtIn(let act):
+                                lastResult = PopActionsBroker.shared.executeAction(act, on: sampleText, performSideEffects: true)
+                            case .custom(let custom):
+                                lastResult = PopActionsBroker.shared.executeCustomAction(custom, on: sampleText, performSideEffects: true)
                             }
-                            .buttonStyle(.plain)
+                            if let res = lastResult {
+                                appState.showToast(res.summary)
+                            }
+                        } label: {
+                            HStack(spacing: 5) {
+                                Glyph(item.iconSymbol, 11)
+                                Text(itemTitle(item))
+                                    .font(M.Fonts.label)
+                                    .fontWeight(.semibold)
+                                    .lineLimit(1)
+                            }
+                            .foregroundStyle(.white)
+                            .padding(.horizontal, 11)
+                            .frame(height: 30)
+                            .background(M.primaryFill, in: M.shape(9))
                         }
+                        .buttonStyle(.plain)
                     }
                 }
 
@@ -485,32 +483,30 @@ struct PopActionsStudioView: View {
 
                         if !rule.disabled {
                             let selectedForApp = rule.customActions ?? settings.enabledActions
-                            ScrollView(.horizontal, showsIndicators: false) {
-                                HStack(spacing: 5) {
-                                    ForEach(PopActionKind.allCases) { act in
-                                        let on = selectedForApp.contains(act)
-                                        Button {
-                                            update { st in
-                                                guard let idx = st.appOverrides.firstIndex(where: { $0.id == rule.id }) else { return }
-                                                var list = st.appOverrides[idx].customActions ?? st.enabledActions
-                                                if list.contains(act) {
-                                                    list.removeAll { $0 == act }
-                                                } else {
-                                                    list.append(act)
-                                                }
-                                                st.appOverrides[idx].customActions = list
+                            FlowChipLayout(spacing: 5, rowSpacing: 5) {
+                                ForEach(PopActionKind.allCases) { act in
+                                    let on = selectedForApp.contains(act)
+                                    Button {
+                                        update { st in
+                                            guard let idx = st.appOverrides.firstIndex(where: { $0.id == rule.id }) else { return }
+                                            var list = st.appOverrides[idx].customActions ?? st.enabledActions
+                                            if list.contains(act) {
+                                                list.removeAll { $0 == act }
+                                            } else {
+                                                list.append(act)
                                             }
-                                        } label: {
-                                            Text(L10n.t(act.localizationKey, lang: lang))
-                                                .font(M.Fonts.caption)
-                                                .fontWeight(.semibold)
-                                                .foregroundStyle(on ? Color.white : M.sub)
-                                                .padding(.horizontal, 8)
-                                                .frame(height: 24)
-                                                .background(on ? M.primaryFill : M.card, in: Capsule())
+                                            st.appOverrides[idx].customActions = list
                                         }
-                                        .buttonStyle(.plain)
+                                    } label: {
+                                        Text(L10n.t(act.localizationKey, lang: lang))
+                                            .font(M.Fonts.caption)
+                                            .fontWeight(.semibold)
+                                            .foregroundStyle(on ? Color.white : M.sub)
+                                            .padding(.horizontal, 8)
+                                            .frame(height: 24)
+                                            .background(on ? M.primaryFill : M.card, in: Capsule())
                                     }
+                                    .buttonStyle(.plain)
                                 }
                             }
                         }
