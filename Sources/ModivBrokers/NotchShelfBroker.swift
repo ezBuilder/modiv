@@ -69,9 +69,14 @@ public struct NotchShelfItem: Identifiable, Codable, Sendable, Equatable {
     }
 
     public var isImageFile: Bool {
-        guard existsOnDisk, fileURL != nil else { return false }
+        guard existsOnDisk, let fileURL else { return false }
         if kind == .image { return true }
         if let ut = UTType(utType), ut.conforms(to: .image) { return true }
+        if !fileURL.pathExtension.isEmpty,
+           let extUT = UTType(filenameExtension: fileURL.pathExtension),
+           extUT.conforms(to: .image) {
+            return true
+        }
         return false
     }
 

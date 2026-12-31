@@ -222,6 +222,198 @@ final class ShelfRound9Tests: XCTestCase {
         XCTAssertEqual(try String(contentsOf: movedURLs[0], encoding: .utf8), "new-copy-content")
     }
 
+    private func makeTempPNG(name: String, width: Int, height: Int) throws -> URL {
+        let url = tempDir.appendingPathComponent(name)
+        let colorSpace = CGColorSpaceCreateDeviceRGB()
+        guard let ctx = CGContext(
+            data: nil,
+            width: width,
+            height: height,
+            bitsPerComponent: 8,
+            bytesPerRow: width * 4,
+            space: colorSpace,
+            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+        ) else {
+            throw NSError(domain: "ShelfRound9Tests", code: 1, userInfo: [NSLocalizedDescriptionKey: "Failed to create CGContext"])
+        }
+        ctx.setFillColor(red: 0.2, green: 0.45, blue: 0.85, alpha: 1.0)
+        ctx.fill(CGRect(x: 0, y: 0, width: width, height: height))
+        guard let cgImage = ctx.makeImage(),
+              let dest = CGImageDestinationCreateWithURL(url as CFURL, UTType.png.identifier as CFString, 1, nil) else {
+            throw NSError(domain: "ShelfRound9Tests", code: 2, userInfo: [NSLocalizedDescriptionKey: "Failed to create PNG destination"])
+        }
+        CGImageDestinationAddImage(dest, cgImage, nil)
+        guard CGImageDestinationFinalize(dest) else {
+            throw NSError(domain: "ShelfRound9Tests", code: 3, userInfo: [NSLocalizedDescriptionKey: "Failed to finalize PNG"])
+        }
+        return url
+    }
+
+    private func imagePixelSize(at url: URL) -> (width: Int, height: Int)? {
+        guard let src = CGImageSourceCreateWithURL(url as CFURL, nil),
+              let props = CGImageSourceCopyPropertiesAtIndex(src, 0, nil) as? [CFString: Any],
+              let w = props[kCGImagePropertyPixelWidth] as? Int,
+              let h = props[kCGImagePropertyPixelHeight] as? Int else {
+            return nil
+        }
+        return (w, h)
+    }
+
+    // MARK: - B3: Instant Drop Actions (Resize, Format Convert, Cancellable ZIP)
+
+    func testB3_ResizeImagesPreservesAspectRatioAndNeverOverwritesOriginal() throws {
+        let broker = NotchShelfBroker()
+        let srcPNG = try makeTempPNG(name: "banner.png", width: 320, height: 160)
+        let outDir = tempDir.appendingPathComponent("resized", isDirectory: true)
+        _ = broker.addFileURLs([srcPNG])
+
+        let first = broker.runResizeImages(maxDimension: 128, outputDirectory: outDir)
+        guard case .completed(let firstURLs, let skipped) = first else {
+            XCTFail("Expected completed resize, got \(first)")
+            return
+        }
+        XCTAssertTrue(skipped.isEmpty)
+        XCTAssertEqual(firstURLs.count, 1)
+        XCTAssertEqual(firstURLs[0].lastPathComponent, "banner-128px.png")
+        let resizedDims = try XCTUnwrap(imagePixelSize(at: firstURLs[0]))
+        XCTAssertEqual(resizedDims.width, 128)
+        XCTAssertEqual(resizedDims.height, 64)
+
+        // Original remains completely untouched
+        let origDims = try XCTUnwrap(imagePixelSize(at: srcPNG))
+        XCTAssertEqual(origDims.width, 320)
+        XCTAssertEqual(origDims.height, 160)
+
+        // Running again avoids overwriting the previous resized output
+        let second = broker.runResizeImages(maxDimension: 128, outputDirectory: outDir)
+        guard case .completed(let secondURLs, _) = second else {
+            XCTFail("Expected completed second resize, got \(second)")
+            return
+        }
+        XCTAssertEqual(secondURLs.count, 1)
+        XCTAssertEqual(secondURLs[0].lastPathComponent, "banner-128px (2).png")
+        XCTAssertTrue(FileManager.default.fileExists(atPath: firstURLs[0].path))
+        XCTAssertTrue(FileManager.default.fileExists(atPath: secondURLs[0].path))
+    }
+
+    func testB3_ConvertImagesCreatesTargetFormatWithoutTouchingOriginal() throws {
+        let broker = NotchShelfBroker()
+        let srcPNG = try makeTempPNG(name: "photo.png", width: 120, height: 90)
+        let outDir = tempDir.appendingPathComponent("converted", isDirectory: true)
+        _ = broker.addFileURLs([srcPNG])
+
+        let jpegRes = broker.runConvertImages(targetFormat: .jpeg, outputDirectory: outDir)
+        guard case .completed(let jpegURLs, _) = jpegRes else {
+            XCTFail("Expected completed JPEG convert, got \(jpegRes)")
+            return
+        }
+        XCTAssertEqual(jpegURLs.count, 1)
+        XCTAssertEqual(jpegURLs[0].pathExtension.lowercased(), "jpg")
+        let jpegSrc = try XCTUnwrap(CGImageSourceCreateWithURL(jpegURLs[0] as CFURL, nil))
+        XCTAssertEqual(CGImageSourceGetType(jpegSrc) as String?, UTType.jpeg.identifier)
+
+        let tiffRes = broker.runConvertImages(targetFormat: .tiff, outputDirectory: outDir)
+        guard case .completed(let tiffURLs, _) = tiffRes else {
+            XCTFail("Expected completed TIFF convert, got \(tiffRes)")
+            return
+        }
+        XCTAssertEqual(tiffURLs.count, 1)
+        XCTAssertEqual(tiffURLs[0].pathExtension.lowercased(), "tiff")
+        let tiffSrc = try XCTUnwrap(CGImageSourceCreateWithURL(tiffURLs[0] as CFURL, nil))
+        XCTAssertEqual(CGImageSourceGetType(tiffSrc) as String?, UTType.tiff.identifier)
+
+        // Original PNG still intact
+        XCTAssertTrue(FileManager.default.fileExists(atPath: srcPNG.path))
+        let origSrc = try XCTUnwrap(CGImageSourceCreateWithURL(srcPNG as CFURL, nil))
+        XCTAssertEqual(CGImageSourceGetType(origSrc) as String?, UTType.png.identifier)
+    }
+
+    func testB3_CancellableZIPCreatesArchiveAvoidsCollisionAndHonorsCancel() throws {
+        let broker = NotchShelfBroker()
+        let f1 = try makeTempFile(name: "notes.txt", content: "archive-payload-1")
+        let outDir = tempDir.appendingPathComponent("archives", isDirectory: true)
+        _ = broker.addFileURLs([f1])
+
+        // 1. Pre-cancelled token must abort immediately without creating any output
+        let cancelledToken = ShelfActionCancellationToken()
+        cancelledToken.cancel()
+        let cancelRes = broker.runArchiveZIP(outputDirectory: outDir, token: cancelledToken)
+        XCTAssertEqual(cancelRes, .cancelled(createdURLs: []))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: outDir.appendingPathComponent("notes.zip").path))
+
+        // 2. Normal execution creates ZIP cleanly
+        let okRes1 = broker.runArchiveZIP(outputDirectory: outDir)
+        guard case .completed(let urls1, _) = okRes1 else {
+            XCTFail("Expected completed ZIP archive, got \(okRes1)")
+            return
+        }
+        XCTAssertEqual(urls1.count, 1)
+        XCTAssertEqual(urls1[0].lastPathComponent, "notes.zip")
+        XCTAssertTrue(FileManager.default.fileExists(atPath: urls1[0].path))
+
+        // 3. Second execution avoids overwriting first ZIP
+        let okRes2 = broker.runArchiveZIP(outputDirectory: outDir)
+        guard case .completed(let urls2, _) = okRes2 else {
+            XCTFail("Expected completed second ZIP archive, got \(okRes2)")
+            return
+        }
+        XCTAssertEqual(urls2.count, 1)
+        XCTAssertEqual(urls2[0].lastPathComponent, "notes (2).zip")
+        XCTAssertTrue(FileManager.default.fileExists(atPath: urls1[0].path))
+        XCTAssertTrue(FileManager.default.fileExists(atPath: urls2[0].path))
+    }
+
+    // MARK: - B4: Per-App Ignore List & Keyboard Navigation
+
+    func testB4_AppIgnoreListSuppressesShakeTriggerCaseInsensitively() {
+        let broker = NotchShelfBroker()
+        broker.updateSettings { $0.shakeToOpen = true }
+        broker.addIgnoredApp(bundleID: "com.apple.FinalCut")
+        broker.addIgnoredApp(bundleID: "com.figma.Desktop")
+
+        XCTAssertTrue(broker.isAppIgnored(bundleID: "com.apple.finalcut"))
+        XCTAssertTrue(broker.isAppIgnored(bundleID: "com.figma.Desktop"))
+        XCTAssertFalse(broker.isAppIgnored(bundleID: "com.apple.finder"))
+
+        broker.frontmostBundleIDProvider = { "com.apple.FINALCUT" }
+        XCTAssertFalse(broker.shouldTriggerShake())
+
+        broker.frontmostBundleIDProvider = { "com.apple.finder" }
+        XCTAssertTrue(broker.shouldTriggerShake())
+
+        broker.removeIgnoredApp(bundleID: "com.apple.finalcut")
+        broker.frontmostBundleIDProvider = { "com.apple.FinalCut" }
+        XCTAssertTrue(broker.shouldTriggerShake())
+    }
+
+    func testB4_KeyboardNavigatorHandlesArrowsFirstLastClearAndRemoval() throws {
+        let broker = NotchShelfBroker()
+        let f1 = try makeTempFile(name: "a.txt")
+        let f2 = try makeTempFile(name: "b.txt")
+        let f3 = try makeTempFile(name: "c.txt")
+        _ = broker.addFileURLs([f1, f2, f3])
+        let items = broker.itemsSnapshot()
+        XCTAssertEqual(items.count, 3)
+
+        let id0 = items[0].id
+        let id1 = items[1].id
+        let id2 = items[2].id
+
+        XCTAssertEqual(ShelfKeyboardNavigator.nextSelection(current: nil, items: items, direction: .moveDown), id0)
+        XCTAssertEqual(ShelfKeyboardNavigator.nextSelection(current: id0, items: items, direction: .moveDown), id1)
+        XCTAssertEqual(ShelfKeyboardNavigator.nextSelection(current: id2, items: items, direction: .moveDown), id2)
+        XCTAssertEqual(ShelfKeyboardNavigator.nextSelection(current: nil, items: items, direction: .moveUp), id2)
+        XCTAssertEqual(ShelfKeyboardNavigator.nextSelection(current: id2, items: items, direction: .moveUp), id1)
+        XCTAssertEqual(ShelfKeyboardNavigator.nextSelection(current: id0, items: items, direction: .moveUp), id0)
+        XCTAssertEqual(ShelfKeyboardNavigator.nextSelection(current: id1, items: items, direction: .selectFirst), id0)
+        XCTAssertEqual(ShelfKeyboardNavigator.nextSelection(current: id0, items: items, direction: .selectLast), id2)
+        XCTAssertNil(ShelfKeyboardNavigator.nextSelection(current: id1, items: items, direction: .clearSelection))
+
+        XCTAssertEqual(ShelfKeyboardNavigator.selectionAfterRemoving(removedID: id1, from: items), id2)
+        XCTAssertEqual(ShelfKeyboardNavigator.selectionAfterRemoving(removedID: id2, from: items), id1)
+        XCTAssertNil(ShelfKeyboardNavigator.selectionAfterRemoving(removedID: id0, from: [items[0]]))
+    }
+
     // MARK: - Localization Coverage (10 Languages)
 
     func testShelfL10nKeysExistInAllTenLanguages() {
