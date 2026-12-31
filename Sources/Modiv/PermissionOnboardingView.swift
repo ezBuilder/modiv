@@ -85,9 +85,7 @@ struct PermissionOnboardingView: View {
     private var headerBar: some View {
         VStack(alignment: .leading, spacing: 12) {
             HStack(spacing: 12) {
-                ModivAppIcon()
-                    .frame(width: 38, height: 38)
-                    .clipShape(M.shape(10))
+                ModivMark(size: 38)
 
                 VStack(alignment: .leading, spacing: 2) {
                     Text(appState.t("onboarding.title"))

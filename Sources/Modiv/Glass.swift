@@ -1,4 +1,5 @@
 import AppKit
+import ModivBrokers
 import SwiftUI
 
 enum GlassLayer { case sidebar, workspace, tile, floating, command, miniature }
@@ -225,25 +226,27 @@ struct ModivMark: View {
     var size: CGFloat = 26
 
     var body: some View {
-        let tile = size * 0.46
-        let corner = size * 0.14
+        let pieces = ModivMarkSpec.layered.pieces
+        let topLeft = pieces[0]
+        let topRight = pieces[1]
+        let bottom = pieces[2]
         ZStack {
-            M.shape(corner)
+            M.shape(size * topLeft.cornerRatio)
                 .fill(LinearGradient(colors: [M.tint(0x2F74FF), M.tint(0x1624C9)], startPoint: .topLeading, endPoint: .bottomTrailing))
-                .frame(width: tile, height: tile)
-                .offset(x: -size * 0.21, y: -size * 0.16)
+                .frame(width: size * topLeft.widthRatio, height: size * topLeft.heightRatio)
+                .offset(x: size * topLeft.offsetXRatio, y: size * topLeft.offsetYRatio)
 
-            M.shape(corner)
+            M.shape(size * topRight.cornerRatio)
                 .fill(LinearGradient(colors: [M.tint(0x3BE8FF), M.tint(0x2867FF)], startPoint: .topLeading, endPoint: .bottomTrailing))
-                .frame(width: tile, height: tile)
+                .frame(width: size * topRight.widthRatio, height: size * topRight.heightRatio)
                 .opacity(0.95)
-                .offset(x: size * 0.21, y: -size * 0.16)
+                .offset(x: size * topRight.offsetXRatio, y: size * topRight.offsetYRatio)
 
-            M.shape(corner)
+            M.shape(size * bottom.cornerRatio)
                 .fill(LinearGradient(colors: [M.tint(0xFFFFFF), M.tint(0x9BE7FF)], startPoint: .topLeading, endPoint: .bottomTrailing))
-                .frame(width: tile * 1.08, height: tile * 0.94)
+                .frame(width: size * bottom.widthRatio, height: size * bottom.heightRatio)
                 .opacity(0.92)
-                .offset(x: 0, y: size * 0.21)
+                .offset(x: size * bottom.offsetXRatio, y: size * bottom.offsetYRatio)
                 .shadow(color: M.tint(0x0E2464).opacity(0.18), radius: size * 0.08, y: size * 0.03)
         }
         .frame(width: size, height: size)
@@ -252,15 +255,18 @@ struct ModivMark: View {
 }
 
 struct ModivAppIcon: View {
+    var size: CGFloat = 1024
+
     var body: some View {
+        let scale = size / 1024
         ZStack {
-            M.shape(187)
+            M.shape(187 * scale)
                 .fill(LinearGradient(colors: [M.tint(0xFEFFFF), M.tint(0xC9DCFF)], startPoint: .top, endPoint: .bottom))
-                .frame(width: 824, height: 824)
-                .shadow(color: .black.opacity(0.20), radius: 14, y: 10)
-            ModivMark(size: 560)
-                .shadow(color: M.tint(0x2450A8).opacity(0.22), radius: 22, y: 14)
+                .frame(width: 824 * scale, height: 824 * scale)
+                .shadow(color: .black.opacity(0.20), radius: 14 * scale, y: 10 * scale)
+            ModivMark(size: 560 * scale)
+                .shadow(color: M.tint(0x2450A8).opacity(0.22), radius: 22 * scale, y: 14 * scale)
         }
-        .frame(width: 1024, height: 1024)
+        .frame(width: size, height: size)
     }
 }
