@@ -72,6 +72,12 @@ struct StatsStudioView: View {
     var body: some View {
         ScrollView(.vertical, showsIndicators: false) {
             VStack(alignment: .leading, spacing: 14) {
+                if let alertEvent = viewModel.activeAlertBanner {
+                    StatsActiveAlertBanner(event: alertEvent, lang: appState.lang) {
+                        viewModel.activeAlertBanner = nil
+                    }
+                }
+
                 if viewModel.privacyAlertEnabled && viewModel.privacy.isAnyActive && !viewModel.privacyBannerDismissed {
                     privacyAlertBanner
                 }
@@ -87,6 +93,12 @@ struct StatsStudioView: View {
                     networkAndDiskTab
                 case .processesSpecs:
                     processesAndSpecsTab
+                case .alertsMenuBar:
+                    StatsAlertsAndMenuBarTab(
+                        viewModel: viewModel,
+                        lang: appState.lang,
+                        compact: compact
+                    )
                 }
             }
             .padding(.bottom, 16)
@@ -212,7 +224,7 @@ struct StatsStudioView: View {
                         ? String(format: "%.1f W", snap.powerThermal.packagePowerW)
                         : thermalBadgeText(snap.thermalState),
                     subtitle: snap.powerThermal.cpuTempC.map { String(format: "CPU %.1f°C · %@", $0, snap.powerThermal.telemetrySource) }
-                        ?? (isKo ? "열 상태: \(thermalBadgeText(snap.thermalState))" : "Thermal: \(snap.thermalState)")
+                        ?? "CPU \(L10n.t("stats.sensor.unavailable", lang: appState.lang)) · \(thermalBadgeText(snap.thermalState))"
                 )
 
                 FlagshipKPITile(
@@ -224,15 +236,25 @@ struct StatsStudioView: View {
                 )
             }
 
+            StatsHistoryRangeBar(
+                selection: $viewModel.selectedHistoryRange,
+                pointCount: viewModel.historyPointCount(for: viewModel.selectedHistoryRange),
+                lang: appState.lang
+            )
+
+            let cpuTrend = viewModel.historySeries(for: .cpu)
+            let memTrend = viewModel.historySeries(for: .memory)
+            let showPEOverlay = viewModel.selectedHistoryRange == .live && snap.pCores > 0
+
             LazyVGrid(columns: twoCols, spacing: 12) {
                 FlagshipSectionCard(
-                    title: isKo ? "실시간 CPU · P/E 클러스터 추이 (60샘플)" : "Live CPU & P/E Cluster History (60 samples)",
+                    title: isKo ? "CPU · P/E 클러스터 추이" : "CPU & P/E Cluster History",
                     icon: "waveform.path.ecg",
                     tint: FlagshipPalette.primary,
                     headerTrailing: {
                         HStack(spacing: 8) {
                             legendDot(color: FlagshipPalette.primary, text: isKo ? "전체" : "Total")
-                            if snap.pCores > 0 {
+                            if showPEOverlay {
                                 legendDot(color: FlagshipPalette.indigo, text: "P")
                                 legendDot(color: FlagshipPalette.secondary, text: "E")
                             }
@@ -240,14 +262,14 @@ struct StatsStudioView: View {
                     }
                 ) {
                     StatsMultiSparklineCanvas(
-                        series: snap.pCores > 0
+                        series: showPEOverlay
                             ? [
-                                SparklineSeries(label: "Total", values: snap.cpuHistory, color: FlagshipPalette.primary, filled: true),
+                                SparklineSeries(label: "Total", values: cpuTrend, color: FlagshipPalette.primary, filled: true),
                                 SparklineSeries(label: "P-Cluster", values: snap.pCoreHistory, color: FlagshipPalette.indigo, filled: false),
                                 SparklineSeries(label: "E-Cluster", values: snap.eCoreHistory, color: FlagshipPalette.secondary, filled: false)
                             ]
                             : [
-                                SparklineSeries(label: "CPU", values: snap.cpuHistory, color: FlagshipPalette.primary, filled: true)
+                                SparklineSeries(label: "CPU", values: cpuTrend, color: FlagshipPalette.primary, filled: true)
                             ],
                         maxScale: 100,
                         unit: "%"
@@ -268,7 +290,7 @@ struct StatsStudioView: View {
                     memorySplitBar(snap: snap)
                     StatsMultiSparklineCanvas(
                         series: [
-                            SparklineSeries(label: "RAM", values: snap.memHistory, color: FlagshipPalette.secondary, filled: true)
+                            SparklineSeries(label: "RAM", values: memTrend, color: FlagshipPalette.secondary, filled: true)
                         ],
                         maxScale: 100,
                         unit: "%"
