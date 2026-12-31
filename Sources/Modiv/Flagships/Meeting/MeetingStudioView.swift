@@ -69,12 +69,15 @@ final class MeetingStudioStore: ObservableObject {
 
     // Calendar & Meetings
     @Published var isCalendarAuthorized: Bool = false
+    @Published var availableCalendars: [CalendarDescriptor] = []
+    @Published var calendarSelection: CalendarSelectionConfig = .allEnabled
     @Published var displayedMonth: Date = Date()
     @Published var selectedDate: Date = Date()
     @Published var monthEvents: [CalendarMeetingEvent] = []
     @Published var upcomingEvents: [CalendarMeetingEvent] = []
     @Published var quickEventInput: String = ""
     @Published var alertLeadMinutes: Int = 1
+    @Published var activeAlertEvents: [CalendarMeetingEvent] = []
 
     // Timezones
     @Published var timezoneSlots: [WorldTimezoneSlot] = WorldTimezoneSlot.defaults
@@ -115,9 +118,14 @@ final class MeetingStudioStore: ObservableObject {
                 self?.refreshCalendar()
             }
         }
+        CalendarFocusBroker.shared.onPreMeetingAlerts = { [weak self] events in
+            Task { @MainActor [weak self] in
+                self?.presentPreMeetingOverlay(events: events)
+            }
+        }
         CalendarFocusBroker.shared.onPreMeetingAlert = { [weak self] event in
             Task { @MainActor [weak self] in
-                self?.presentPreMeetingOverlay(event: event)
+                self?.presentPreMeetingOverlay(events: [event])
             }
         }
         CalendarFocusBroker.shared.startObserving()
@@ -135,6 +143,7 @@ final class MeetingStudioStore: ObservableObject {
             SoundscapeEngine.shared.stop(fadeOutSeconds: 0.4)
             soundscapePlaying = false
         }
+        activeAlertEvents = []
         OverlayPanelManager.shared.hide(slot: .meetingAlert)
     }
 
@@ -144,8 +153,10 @@ final class MeetingStudioStore: ObservableObject {
         pomodoroTimer = nil
         CalendarFocusBroker.shared.teardown()
         SoundscapeEngine.shared.teardown()
+        activeAlertEvents = []
         OverlayPanelManager.shared.hide(slot: .meetingAlert)
         soundscapePlaying = false
+        availableCalendars = []
         upcomingEvents = []
         monthEvents = []
         heatmapDays = []
@@ -165,12 +176,42 @@ final class MeetingStudioStore: ObservableObject {
     func refreshCalendar() {
         isCalendarAuthorized = CalendarFocusBroker.shared.isCalendarAuthorized()
         guard isCalendarAuthorized else {
+            availableCalendars = []
             upcomingEvents = []
             monthEvents = []
             return
         }
+        let calendars = CalendarFocusBroker.shared.availableCalendars()
+        availableCalendars = calendars
+        var updatedSelection = calendarSelection
+        if updatedSelection.reconcile(availableCalendarIDs: Set(calendars.map(\.id))) {
+            calendarSelection = updatedSelection
+            CalendarFocusBroker.shared.calendarSelection = updatedSelection
+            saveJSONKV(key: "calendar_selection_json", value: updatedSelection)
+        } else {
+            CalendarFocusBroker.shared.calendarSelection = calendarSelection
+        }
         upcomingEvents = CalendarFocusBroker.shared.fetchUpcomingEvents(hoursAhead: 48)
         monthEvents = CalendarFocusBroker.shared.fetchMonthEvents(containing: displayedMonth)
+    }
+
+    func toggleCalendarSelection(calendarID: String) {
+        var next = calendarSelection
+        let currentlyEnabled = next.isEnabled(calendarID: calendarID)
+        next.setEnabled(!currentlyEnabled, for: calendarID)
+        calendarSelection = next
+        CalendarFocusBroker.shared.calendarSelection = next
+        saveJSONKV(key: "calendar_selection_json", value: next)
+        refreshCalendar()
+    }
+
+    func selectAllCalendars() {
+        var next = calendarSelection
+        next.enableAll()
+        calendarSelection = next
+        CalendarFocusBroker.shared.calendarSelection = next
+        saveJSONKV(key: "calendar_selection_json", value: next)
+        refreshCalendar()
     }
 
     func requestCalendarAccess() {
@@ -197,34 +238,52 @@ final class MeetingStudioStore: ObservableObject {
         let trimmed = quickEventInput.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return }
         let result = CalendarFocusBroker.shared.createQuickEvent(from: trimmed)
-        let isKo = appState.lang == .ko
+        let lang = appState.lang
         if result.saved, let parsed = result.parsed {
             quickEventInput = ""
             refreshCalendar()
-            appState.showToast(isKo ? "일정 등록됨: \(parsed.title)" : "Event added: \(parsed.title)")
+            appState.showToast(L10n.tf("meeting.toast.event_added", lang: lang, parsed.title))
         } else if let parsed = result.parsed, result.error == "calendar_permission_required" {
-            appState.showToast(isKo ? "파싱됨(\(parsed.title)) — 캘린더 권한을 허용해 저장하세요" : "Parsed (\(parsed.title)) — grant Calendar access to save")
+            appState.showToast(L10n.tf("meeting.toast.event_parsed_no_perm", lang: lang, parsed.title))
         } else {
-            appState.showToast(isKo ? "자연어 일정을 해석하지 못했습니다" : "Could not parse event expression")
+            appState.showToast(L10n.t("meeting.toast.parse_failed", lang: lang))
         }
     }
 
     func join(_ event: CalendarMeetingEvent, appState: ModivAppState) {
         let opened = CalendarFocusBroker.shared.joinMeeting(event)
         soundscapePlaying = SoundscapeEngine.shared.isPlaying
-        let isKo = appState.lang == .ko
+        let lang = appState.lang
         if opened {
-            appState.showToast(isKo ? "\(event.meetingLink?.platformName ?? "회의") 참가 중" : "Joining \(event.meetingLink?.platformName ?? "meeting")")
+            let platform = event.meetingLink?.platformName ?? L10n.t("meeting.toast.meeting_fallback", lang: lang)
+            appState.showToast(L10n.tf("meeting.toast.joining", lang: lang, platform))
         }
     }
 
     // MARK: - 1-Minute Pre-Meeting Alert Overlay
 
+    func presentPreMeetingOverlay(events: [CalendarMeetingEvent]) {
+        guard !events.isEmpty else { return }
+        activeAlertEvents = MeetingAlertBatchMerger.merge(existing: activeAlertEvents, incoming: events)
+        renderPreMeetingOverlay()
+    }
+
     func presentPreMeetingOverlay(event: CalendarMeetingEvent) {
-        let isKo = (lastAppState?.lang ?? .ko) == .ko
+        presentPreMeetingOverlay(events: [event])
+    }
+
+    private func renderPreMeetingOverlay() {
+        guard !activeAlertEvents.isEmpty else {
+            OverlayPanelManager.shared.hide(slot: .meetingAlert)
+            return
+        }
+        let lang = lastAppState?.lang ?? .en
+        let currentBatch = activeAlertEvents
         let screenFrame = (NSScreen.main ?? NSScreen.screens.first)?.visibleFrame ?? CGRect(x: 0, y: 0, width: 1280, height: 800)
-        let width: CGFloat = 460
-        let height: CGFloat = 232
+        let width: CGFloat = currentBatch.count > 1 ? 500 : 460
+        let height: CGFloat = currentBatch.count > 1
+            ? min(440, 118 + CGFloat(currentBatch.count) * 104)
+            : 232
         let frame = CGRect(
             x: screenFrame.midX - width / 2,
             y: screenFrame.midY - height / 2 + 80,
@@ -237,41 +296,63 @@ final class MeetingStudioStore: ObservableObject {
             appearance: lastAppState?.nsAppearance,
             activates: true,
             ignoresMouseEvents: false,
-            onEscape: {
-                CalendarFocusBroker.shared.dismissAlert(eventID: event.id)
-                OverlayPanelManager.shared.hide(slot: .meetingAlert)
+            onEscape: { [weak self] in
+                Task { @MainActor [weak self] in
+                    self?.dismissAllActiveAlerts()
+                }
             }
         ) {
             MeetingAlertOverlayView(
-                event: event,
-                isKo: isKo,
-                onJoin: {
-                    _ = CalendarFocusBroker.shared.joinMeeting(event)
-                    CalendarFocusBroker.shared.dismissAlert(eventID: event.id)
-                    OverlayPanelManager.shared.hide(slot: .meetingAlert)
+                events: currentBatch,
+                lang: lang,
+                onJoin: { [weak self] ev in
+                    _ = CalendarFocusBroker.shared.joinMeeting(ev)
+                    self?.dismissSingleAlert(ev)
                 },
-                onSnooze: {
-                    CalendarFocusBroker.shared.snoozeAlert(eventID: event.id, minutes: 5)
-                    OverlayPanelManager.shared.hide(slot: .meetingAlert)
+                onSnooze: { [weak self] ev in
+                    self?.snoozeSingleAlert(ev)
                 },
-                onDismiss: {
-                    CalendarFocusBroker.shared.dismissAlert(eventID: event.id)
-                    OverlayPanelManager.shared.hide(slot: .meetingAlert)
+                onDismiss: { [weak self] ev in
+                    self?.dismissSingleAlert(ev)
+                },
+                onDismissAll: { [weak self] in
+                    self?.dismissAllActiveAlerts()
                 }
             )
         }
     }
 
+    private func dismissSingleAlert(_ event: CalendarMeetingEvent) {
+        CalendarFocusBroker.shared.dismissAlert(event: event)
+        activeAlertEvents = MeetingAlertBatchMerger.removing(event: event, from: activeAlertEvents)
+        renderPreMeetingOverlay()
+    }
+
+    private func snoozeSingleAlert(_ event: CalendarMeetingEvent) {
+        CalendarFocusBroker.shared.snoozeAlert(event: event, minutes: 5)
+        activeAlertEvents = MeetingAlertBatchMerger.removing(event: event, from: activeAlertEvents)
+        renderPreMeetingOverlay()
+    }
+
+    private func dismissAllActiveAlerts() {
+        for ev in activeAlertEvents {
+            CalendarFocusBroker.shared.dismissAlert(event: ev)
+        }
+        activeAlertEvents = []
+        OverlayPanelManager.shared.hide(slot: .meetingAlert)
+    }
+
     func previewPreMeetingAlert() {
+        let lang = lastAppState?.lang ?? .en
         let sample = upcomingEvents.first ?? CalendarMeetingEvent(
             id: "preview-\(UUID().uuidString)",
-            title: (lastAppState?.lang ?? .ko) == .ko ? "제품 디자인 주간 리뷰" : "Weekly Product Design Review",
+            title: L10n.t("meeting.alert.sample_title", lang: lang),
             startDate: Date().addingTimeInterval(60),
             endDate: Date().addingTimeInterval(1860),
             calendarName: "Modiv",
             meetingLink: ParsedMeetingLink(url: "https://meet.google.com/abc-defg-hij", platformName: "Google Meet", iconSymbol: "video.badge.checkmark")
         )
-        presentPreMeetingOverlay(event: sample)
+        presentPreMeetingOverlay(events: [sample])
     }
 
     // MARK: - Pomodoro Engine
@@ -494,6 +575,15 @@ final class MeetingStudioStore: ObservableObject {
             autoFadeOutOnJoin = (raw != "false")
             CalendarFocusBroker.shared.autoFadeOutSoundscapeOnJoin = autoFadeOutOnJoin
         }
+        if let raw = try? host.vault.getKV(pluginID: FlagshipCatalog.meetingID, key: "calendar_selection_json"),
+           let data = raw.data(using: .utf8),
+           let cfg = try? JSONDecoder().decode(CalendarSelectionConfig.self, from: data) {
+            calendarSelection = cfg
+            CalendarFocusBroker.shared.calendarSelection = cfg
+        } else {
+            calendarSelection = .allEnabled
+            CalendarFocusBroker.shared.calendarSelection = .allEnabled
+        }
     }
 
     private func saveJSONKV<T: Encodable>(key: String, value: T) {
@@ -511,7 +601,7 @@ struct MeetingHubStudioView: View {
     @ObservedObject var appState: ModivAppState
     let availableWidth: CGFloat
 
-    private var isKo: Bool { appState.lang == .ko }
+    private var lang: ResolvedLanguage { appState.lang }
     private var twoColumns: Bool { availableWidth >= 860 }
 
     var body: some View {
@@ -547,21 +637,21 @@ struct MeetingHubStudioView: View {
     private var quickEventBar: some View {
         HStack(spacing: 10) {
             Field(
-                hint: isKo ? "자연어 빠른 일정 등록 (예: 내일 오후 3시 30분 디자인 리뷰 45분)" : "Quick natural language event (e.g., tomorrow 2:30pm Design Sync 45m)",
+                hint: L10n.t("meeting.quick.hint", lang: lang),
                 value: $store.quickEventInput,
                 icon: "calendar.badge.plus"
             )
             .onSubmit { store.submitQuickEvent(appState: appState) }
 
-            Primary(title: isKo ? "등록" : "Add", icon: "plus") {
+            Primary(title: L10n.t("meeting.quick.add", lang: lang), icon: "plus") {
                 store.submitQuickEvent(appState: appState)
             }
 
-            Action("bell.badge.fill", isKo ? "1분 전 알림 미리보기" : "Preview Alert", kind: .soft) {
+            Action("bell.badge.fill", L10n.t("meeting.action.preview_alert", lang: lang), kind: .soft) {
                 store.previewPreMeetingAlert()
             }
 
-            Tool("arrow.clockwise", isKo ? "일정 새로고침" : "Refresh", side: 30) {
+            Tool("arrow.clockwise", L10n.t("meeting.action.refresh", lang: lang), side: 30) {
                 store.refreshCalendar()
             }
         }
@@ -569,11 +659,19 @@ struct MeetingHubStudioView: View {
         .elevatedCard(16)
     }
 
-    // MARK: - Left Column: Mini Calendar + Upcoming Meetings + Multi-Timezone Slider
+    // MARK: - Left Column: Mini Calendar + Calendar Selection + Upcoming Meetings + Multi-Timezone Slider
 
     private var calendarAndTimezoneColumn: some View {
         VStack(alignment: .leading, spacing: 12) {
             miniMonthlyCalendarCard
+            MeetingCalendarSelectionCard(
+                calendars: store.availableCalendars,
+                selection: store.calendarSelection,
+                isAuthorized: store.isCalendarAuthorized,
+                lang: lang,
+                onToggle: { store.toggleCalendarSelection(calendarID: $0) },
+                onSelectAll: { store.selectAllCalendars() }
+            )
             upcomingMeetingsCard
             multiTimezoneSliderCard
         }
@@ -582,7 +680,7 @@ struct MeetingHubStudioView: View {
     private var miniMonthlyCalendarCard: some View {
         let cal = Calendar.current
         let monthTitle = monthHeaderString(store.displayedMonth)
-        let weekdaySymbols = isKo ? ["일", "월", "화", "수", "목", "금", "토"] : ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"]
+        let weekdaySymbols = MeetingL10n.weekdaySymbols(lang: lang)
         let days = calendarDaysForMonth(store.displayedMonth, calendar: cal)
         let gridCols = Array(repeating: GridItem(.flexible(minimum: 0), spacing: 4), count: 7)
 
@@ -592,13 +690,13 @@ struct MeetingHubStudioView: View {
             tint: FlagshipPalette.primary,
             headerTrailing: {
                 HStack(spacing: 4) {
-                    Tool("chevron.left", isKo ? "이전 달" : "Prev Month", side: 24) { store.shiftMonth(by: -1) }
-                    Action("", isKo ? "오늘" : "Today", kind: .soft) {
+                    Tool("chevron.left", L10n.t("meeting.calendar.prev_month", lang: lang), side: 24) { store.shiftMonth(by: -1) }
+                    Action("", L10n.t("meeting.calendar.today", lang: lang), kind: .soft) {
                         store.displayedMonth = Date()
                         store.selectedDate = Date()
                         store.refreshCalendar()
                     }
-                    Tool("chevron.right", isKo ? "다음 달" : "Next Month", side: 24) { store.shiftMonth(by: 1) }
+                    Tool("chevron.right", L10n.t("meeting.calendar.next_month", lang: lang), side: 24) { store.shiftMonth(by: 1) }
                 }
             }
         ) {
@@ -654,12 +752,12 @@ struct MeetingHubStudioView: View {
         let list = dayEvents.isEmpty ? store.upcomingEvents : dayEvents
 
         return FlagshipSectionCard(
-            title: isKo ? "일정 · 50종 화상회의 원클릭 참가" : "Schedule & 50+ Video Join",
+            title: L10n.t("meeting.schedule.title", lang: lang),
             icon: "video.fill",
             tint: FlagshipPalette.secondary,
             headerTrailing: {
                 StatusPill(
-                    label: isKo ? "\(MeetingLinkParser.supportedPlatformCount)종 파서" : "\(MeetingLinkParser.supportedPlatformCount) Parsers",
+                    label: L10n.tf("meeting.schedule.parsers_badge", lang: lang, MeetingLinkParser.supportedPlatformCount),
                     tone: .neutral
                 )
             }
@@ -667,7 +765,7 @@ struct MeetingHubStudioView: View {
             if list.isEmpty {
                 VStack(spacing: 6) {
                     Glyph("calendar.badge.checkmark", 20).foregroundStyle(M.quiet)
-                    Text(isKo ? "예정된 회의가 없습니다" : "No upcoming meetings")
+                    Text(L10n.t("meeting.schedule.empty", lang: lang))
                         .font(M.Fonts.label)
                         .foregroundStyle(M.sub)
                 }
@@ -699,13 +797,13 @@ struct MeetingHubStudioView: View {
 
                             let mins = ev.minutesUntilStart()
                             if !ev.isAllDay && mins >= 0 && mins <= 180 {
-                                Text(isKo ? "\(mins)분 후" : "in \(mins)m")
+                                Text(L10n.tf("meeting.schedule.in_minutes", lang: lang, mins))
                                     .font(M.Fonts.metric)
                                     .foregroundStyle(mins <= 5 ? M.warn : M.sub)
                             }
 
                             if ev.meetingLink != nil {
-                                Primary(title: isKo ? "참가" : "Join", icon: "video.fill") {
+                                Primary(title: L10n.t("meeting.schedule.join", lang: lang), icon: "video.fill") {
                                     store.join(ev, appState: appState)
                                 }
                             }
@@ -726,18 +824,18 @@ struct MeetingHubStudioView: View {
         )
         let hrs = store.timezoneOffsetMinutes / 60.0
         let offsetBadge = store.timezoneOffsetMinutes == 0
-            ? (isKo ? "현재 시각" : "Now")
+            ? L10n.t("meeting.tz.current_time", lang: lang)
             : String(format: "%+.1fh", hrs)
 
         return FlagshipSectionCard(
-            title: isKo ? "멀티 타임존 인터랙티브 슬라이더" : "Interactive Multi-Timezone Slider",
+            title: L10n.t("meeting.tz.title", lang: lang),
             icon: "globe.asia.australia.fill",
             tint: FlagshipPalette.cyan,
             headerTrailing: {
                 HStack(spacing: 6) {
                     StatusPill(label: offsetBadge, tone: store.timezoneOffsetMinutes == 0 ? .neutral : .accent)
                     if store.timezoneOffsetMinutes != 0 {
-                        Action("", isKo ? "현재로" : "Now", kind: .soft) {
+                        Action("", L10n.t("meeting.tz.reset_now", lang: lang), kind: .soft) {
                             store.timezoneOffsetMinutes = 0
                         }
                     }
@@ -752,7 +850,7 @@ struct MeetingHubStudioView: View {
                     ForEach(rows) { row in
                         HStack(spacing: 10) {
                             VStack(alignment: .leading, spacing: 1) {
-                                Text(isKo ? row.slot.cityKo : row.slot.cityEn)
+                                Text(MeetingL10n.cityName(row.slot, lang: lang))
                                     .font(M.Fonts.label)
                                     .fontWeight(.semibold)
                                     .foregroundStyle(M.ink)
@@ -770,7 +868,7 @@ struct MeetingHubStudioView: View {
                                     .background(M.warn.opacity(0.14), in: Capsule())
                             }
                             StatusPill(
-                                label: row.isWorkHours ? (isKo ? "업무" : "Work") : (isKo ? "비업무" : "Off"),
+                                label: row.isWorkHours ? L10n.t("meeting.tz.work", lang: lang) : L10n.t("meeting.tz.off", lang: lang),
                                 tone: row.isWorkHours ? .ok : .neutral
                             )
                             Text(row.timeString)
@@ -791,13 +889,13 @@ struct MeetingHubStudioView: View {
 
     private func monthHeaderString(_ date: Date) -> String {
         let fmt = DateFormatter()
-        fmt.locale = Locale(identifier: isKo ? "ko_KR" : "en_US")
-        fmt.dateFormat = isKo ? "yyyy년 M월" : "MMMM yyyy"
+        fmt.locale = MeetingL10n.locale(for: lang)
+        fmt.setLocalizedDateFormatFromTemplate("yMMMM")
         return fmt.string(from: date)
     }
 
     private func timeRangeString(start: Date, end: Date, allDay: Bool) -> String {
-        if allDay { return isKo ? "종일" : "All Day" }
+        if allDay { return L10n.t("meeting.schedule.all_day", lang: lang) }
         let fmt = DateFormatter()
         fmt.dateFormat = "HH:mm"
         return "\(fmt.string(from: start)) – \(fmt.string(from: end))"
@@ -826,7 +924,7 @@ struct MeetingPopoverCompactView: View {
     @ObservedObject var host: PluginHost
     @ObservedObject var appState: ModivAppState
 
-    private var isKo: Bool { appState.lang == .ko }
+    private var lang: ResolvedLanguage { appState.lang }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
@@ -834,10 +932,10 @@ struct MeetingPopoverCompactView: View {
             if let next = store.upcomingEvents.first {
                 VStack(alignment: .leading, spacing: 6) {
                     HStack {
-                        StatusPill(label: isKo ? "다음 회의" : "Up Next", icon: "video.fill", tone: .accent)
+                        StatusPill(label: L10n.t("meeting.popover.up_next", lang: lang), icon: "video.fill", tone: .accent)
                         Spacer()
                         let mins = next.minutesUntilStart()
-                        Text(mins <= 0 ? (isKo ? "진행 중" : "Now") : (isKo ? "\(mins)분 후" : "in \(mins)m"))
+                        Text(mins <= 0 ? L10n.t("meeting.schedule.now", lang: lang) : L10n.tf("meeting.schedule.in_minutes", lang: lang, mins))
                             .font(M.Fonts.metric)
                             .foregroundStyle(mins <= 5 ? M.warn : M.sub)
                     }
@@ -846,7 +944,7 @@ struct MeetingPopoverCompactView: View {
                         .foregroundStyle(M.ink)
                         .lineLimit(1)
                     if let link = next.meetingLink {
-                        Primary(title: isKo ? "\(link.platformName) 참가" : "Join \(link.platformName)", icon: link.iconSymbol) {
+                        Primary(title: L10n.tf("meeting.schedule.join_platform", lang: lang, link.platformName), icon: link.iconSymbol) {
                             store.join(next, appState: appState)
                         }
                     }
@@ -857,7 +955,7 @@ struct MeetingPopoverCompactView: View {
             } else {
                 HStack(spacing: 8) {
                     Glyph("calendar", 15).foregroundStyle(M.sub)
-                    Text(isKo ? "예정된 회의 없음" : "No upcoming meetings")
+                    Text(L10n.t("meeting.popover.no_upcoming", lang: lang))
                         .font(M.Fonts.label)
                         .foregroundStyle(M.sub)
                     Spacer()
@@ -869,7 +967,7 @@ struct MeetingPopoverCompactView: View {
             // Compact Pomodoro Bar
             HStack(spacing: 10) {
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(isKo ? "딥워크 타이머" : "Deep Work")
+                    Text(L10n.t("meeting.popover.deep_work", lang: lang))
                         .font(M.Fonts.caption)
                         .foregroundStyle(M.sub)
                     Text(store.formattedRemainingTime)
@@ -878,11 +976,11 @@ struct MeetingPopoverCompactView: View {
                 }
                 Spacer()
                 if store.focusPhase == .focusing {
-                    Action("pause.fill", isKo ? "일시정지" : "Pause", kind: .selected) {
+                    Action("pause.fill", L10n.t("meeting.focus.pause", lang: lang), kind: .selected) {
                         store.pausePomodoro()
                     }
                 } else {
-                    Primary(title: isKo ? "집중 시작" : "Focus", icon: "play.fill") {
+                    Primary(title: L10n.t("meeting.popover.focus_short", lang: lang), icon: "play.fill") {
                         store.startPomodoro(appState: appState)
                     }
                 }
@@ -894,13 +992,13 @@ struct MeetingPopoverCompactView: View {
             VStack(alignment: .leading, spacing: 8) {
                 HStack {
                     Glyph("waveform", 13).foregroundStyle(FlagshipPalette.indigo)
-                    Text(isKo ? "집중 사운드스케이프" : "Focus Soundscape")
+                    Text(L10n.t("meeting.popover.soundscape", lang: lang))
                         .font(M.Fonts.label)
                         .fontWeight(.semibold)
                     Spacer()
                     Action(
                         store.soundscapePlaying ? "stop.fill" : "play.fill",
-                        store.soundscapePlaying ? (isKo ? "정지" : "Stop") : (isKo ? "재생" : "Play"),
+                        store.soundscapePlaying ? L10n.t("meeting.sound.stop", lang: lang) : L10n.t("meeting.sound.play", lang: lang),
                         kind: store.soundscapePlaying ? .destructive : .selected
                     ) {
                         store.toggleSoundscape()
@@ -911,7 +1009,7 @@ struct MeetingPopoverCompactView: View {
                         Button {
                             store.applySoundscapePreset(preset)
                         } label: {
-                            Text(isKo ? preset.nameKo : preset.nameEn)
+                            Text(MeetingL10n.presetName(preset, lang: lang))
                                 .font(M.Fonts.caption)
                                 .foregroundStyle(store.soundscapeConfig == preset.config ? M.selectedInk : M.sub)
                                 .padding(.horizontal, 8)
@@ -930,7 +1028,7 @@ struct MeetingPopoverCompactView: View {
             HStack {
                 StatusPill(label: "0 MB DSP", tone: .ok)
                 Spacer()
-                Text(isKo ? "50+ 화상회의 지원" : "50+ Video Platforms")
+                Text(L10n.t("meeting.popover.video_platforms", lang: lang))
                     .font(M.Fonts.caption)
                     .foregroundStyle(M.quiet)
             }
@@ -939,60 +1037,5 @@ struct MeetingPopoverCompactView: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .background(M.cell, in: M.shape(14))
         .onAppear { store.ensureActivated(host: host, appState: appState) }
-    }
-}
-
-// MARK: - 1-Minute Pre-Meeting Floating Alert Overlay (OverlayPanelManager.meetingAlert)
-
-struct MeetingAlertOverlayView: View {
-    let event: CalendarMeetingEvent
-    let isKo: Bool
-    let onJoin: () -> Void
-    let onSnooze: () -> Void
-    let onDismiss: () -> Void
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            HStack(spacing: 10) {
-                Glyph("bell.badge.fill", 20)
-                    .foregroundStyle(M.warn)
-                    .frame(width: 40, height: 40)
-                    .background(M.warn.opacity(0.16), in: M.shape(12))
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(isKo ? "잠시 후 회의가 시작됩니다" : "Meeting Starting Soon")
-                        .font(M.Fonts.caption)
-                        .foregroundStyle(M.warn)
-                    Text(event.title)
-                        .font(M.Fonts.heading)
-                        .foregroundStyle(M.ink)
-                        .lineLimit(1)
-                }
-                Spacer()
-                Tool("xmark", "Esc", side: 26, action: onDismiss)
-            }
-
-            HStack(spacing: 8) {
-                if let link = event.meetingLink {
-                    StatusPill(label: link.platformName, icon: link.iconSymbol, tone: .ok)
-                }
-                StatusPill(label: event.calendarName, tone: .neutral)
-                Spacer()
-                KeyCap(label: "Esc")
-            }
-
-            Spacer(minLength: 4)
-
-            HStack(spacing: 8) {
-                if event.meetingLink != nil {
-                    Primary(title: isKo ? "지금 참가" : "Join Now", icon: "video.fill", action: onJoin)
-                }
-                Action("clock.arrow.circlepath", isKo ? "5분 스누즈" : "Snooze 5m", kind: .soft, action: onSnooze)
-                Spacer()
-                Action("", isKo ? "닫기" : "Dismiss", kind: .plain, action: onDismiss)
-            }
-        }
-        .padding(20)
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .crystal(.floating, 24)
     }
 }
