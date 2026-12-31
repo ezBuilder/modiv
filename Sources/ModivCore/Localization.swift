@@ -691,6 +691,7 @@ public enum L10n {
             .merging(L10nSoulverTables.table(for: lang)) { _, soulverValue in soulverValue }
             .merging(L10nPDFStudioTables.table(for: lang)) { _, pdfStudioValue in pdfStudioValue }
             .merging(L10nMediaConvTables.table(for: lang)) { _, mediaConvValue in mediaConvValue }
+            .merging(L10nTimeTrackTables.table(for: lang)) { _, timeTrackValue in timeTrackValue }
     }
 
     private static func baseTable(for lang: ResolvedLanguage) -> [String: String] {
@@ -729,6 +730,7 @@ public enum L10n {
         if let hit = L10nSoulverTables.table(for: lang)[key] { return hit }
         if let hit = L10nPDFStudioTables.table(for: lang)[key] { return hit }
         if let hit = L10nMediaConvTables.table(for: lang)[key] { return hit }
+        if let hit = L10nTimeTrackTables.table(for: lang)[key] { return hit }
         if let hit = baseTable(for: lang)[key] { return hit }
         return enTable[key] ?? koTable[key] ?? key
     }

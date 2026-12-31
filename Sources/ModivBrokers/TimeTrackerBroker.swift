@@ -43,6 +43,8 @@ public struct ActivitySession: Identifiable, Codable, Sendable, Equatable {
     public var projectTag: String
     public var startedAt: Date
     public var durationSeconds: Int
+    public var isManual: Bool
+    public var note: String
 
     public init(
         id: UUID = UUID(),
@@ -51,7 +53,9 @@ public struct ActivitySession: Identifiable, Codable, Sendable, Equatable {
         category: ActivityCategory,
         projectTag: String = "일반",
         startedAt: Date = Date(),
-        durationSeconds: Int
+        durationSeconds: Int,
+        isManual: Bool = false,
+        note: String = ""
     ) {
         self.id = id
         self.bundleID = bundleID
@@ -60,20 +64,97 @@ public struct ActivitySession: Identifiable, Codable, Sendable, Equatable {
         self.projectTag = projectTag
         self.startedAt = startedAt
         self.durationSeconds = durationSeconds
+        self.isManual = isManual
+        self.note = note
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case id, bundleID, appName, category, projectTag, startedAt, durationSeconds, isManual, note
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.id = try c.decodeIfPresent(UUID.self, forKey: .id) ?? UUID()
+        self.bundleID = try c.decode(String.self, forKey: .bundleID)
+        self.appName = try c.decode(String.self, forKey: .appName)
+        self.category = try c.decode(ActivityCategory.self, forKey: .category)
+        self.projectTag = try c.decodeIfPresent(String.self, forKey: .projectTag) ?? "일반"
+        self.startedAt = try c.decode(Date.self, forKey: .startedAt)
+        self.durationSeconds = try c.decode(Int.self, forKey: .durationSeconds)
+        self.isManual = try c.decodeIfPresent(Bool.self, forKey: .isManual) ?? false
+        self.note = try c.decodeIfPresent(String.self, forKey: .note) ?? ""
     }
 }
 
 public struct AppCategoryRule: Identifiable, Codable, Sendable, Equatable {
     public var id: UUID
     public var bundlePrefix: String
+    public var matchField: RuleMatchField
+    public var matchMode: RuleMatchMode
+    public var pattern: String?
     public var category: ActivityCategory
     public var projectTag: String
+    public var isEnabled: Bool
 
-    public init(id: UUID = UUID(), bundlePrefix: String, category: ActivityCategory, projectTag: String = "기본") {
+    public var effectivePattern: String {
+        if let p = pattern, !p.isEmpty { return p }
+        return bundlePrefix
+    }
+
+    public init(
+        id: UUID = UUID(),
+        bundlePrefix: String,
+        category: ActivityCategory,
+        projectTag: String = "기본",
+        matchField: RuleMatchField = .bundleID,
+        matchMode: RuleMatchMode = .prefix,
+        isEnabled: Bool = true
+    ) {
         self.id = id
         self.bundlePrefix = bundlePrefix
+        self.matchField = matchField
+        self.matchMode = matchMode
+        self.pattern = bundlePrefix
         self.category = category
         self.projectTag = projectTag
+        self.isEnabled = isEnabled
+    }
+
+    public init(
+        id: UUID = UUID(),
+        matchField: RuleMatchField,
+        matchMode: RuleMatchMode,
+        pattern: String,
+        category: ActivityCategory,
+        projectTag: String = "기본",
+        isEnabled: Bool = true
+    ) {
+        self.id = id
+        self.bundlePrefix = pattern
+        self.matchField = matchField
+        self.matchMode = matchMode
+        self.pattern = pattern
+        self.category = category
+        self.projectTag = projectTag
+        self.isEnabled = isEnabled
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case id, bundlePrefix, matchField, matchMode, pattern, category, projectTag, isEnabled
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.id = try c.decodeIfPresent(UUID.self, forKey: .id) ?? UUID()
+        let bp = try c.decodeIfPresent(String.self, forKey: .bundlePrefix) ?? ""
+        let pat = try c.decodeIfPresent(String.self, forKey: .pattern)
+        self.bundlePrefix = bp.isEmpty ? (pat ?? "") : bp
+        self.pattern = pat ?? bp
+        self.matchField = try c.decodeIfPresent(RuleMatchField.self, forKey: .matchField) ?? .bundleID
+        self.matchMode = try c.decodeIfPresent(RuleMatchMode.self, forKey: .matchMode) ?? .prefix
+        self.category = try c.decode(ActivityCategory.self, forKey: .category)
+        self.projectTag = try c.decodeIfPresent(String.self, forKey: .projectTag) ?? "기본"
+        self.isEnabled = try c.decodeIfPresent(Bool.self, forKey: .isEnabled) ?? true
     }
 
     public static let builtInDefaults: [AppCategoryRule] = [
@@ -99,6 +180,9 @@ public struct DailyProductivitySummary: Sendable, Equatable {
     public let hourlySeconds: [Int]
     public let categoryTotals: [(category: ActivityCategory, seconds: Int)]
     public let topApps: [(appName: String, category: ActivityCategory, seconds: Int)]
+    public let topAppEntries: [AppUsageSummary]
+    public let projectTotals: [ProjectUsageSummary]
+    public let dailyBreakdown: [DayUsageSummary]
 
     public init(
         totalActiveSeconds: Int,
@@ -106,7 +190,10 @@ public struct DailyProductivitySummary: Sendable, Equatable {
         focusScore: Int,
         hourlySeconds: [Int],
         categoryTotals: [(category: ActivityCategory, seconds: Int)],
-        topApps: [(appName: String, category: ActivityCategory, seconds: Int)]
+        topApps: [(appName: String, category: ActivityCategory, seconds: Int)],
+        topAppEntries: [AppUsageSummary] = [],
+        projectTotals: [ProjectUsageSummary] = [],
+        dailyBreakdown: [DayUsageSummary] = []
     ) {
         self.totalActiveSeconds = totalActiveSeconds
         self.deepWorkSeconds = deepWorkSeconds
@@ -114,11 +201,33 @@ public struct DailyProductivitySummary: Sendable, Equatable {
         self.hourlySeconds = hourlySeconds
         self.categoryTotals = categoryTotals
         self.topApps = topApps
+        self.topAppEntries = topAppEntries
+        self.projectTotals = projectTotals
+        self.dailyBreakdown = dailyBreakdown
     }
 
     public static func == (lhs: DailyProductivitySummary, rhs: DailyProductivitySummary) -> Bool {
-        lhs.totalActiveSeconds == rhs.totalActiveSeconds && lhs.focusScore == rhs.focusScore && lhs.deepWorkSeconds == rhs.deepWorkSeconds
+        lhs.totalActiveSeconds == rhs.totalActiveSeconds
+            && lhs.focusScore == rhs.focusScore
+            && lhs.deepWorkSeconds == rhs.deepWorkSeconds
+            && lhs.hourlySeconds == rhs.hourlySeconds
+            && lhs.topAppEntries == rhs.topAppEntries
+            && lhs.projectTotals == rhs.projectTotals
+            && lhs.dailyBreakdown == rhs.dailyBreakdown
     }
+}
+
+public enum TimeTrackImportResult: Sendable, Equatable {
+    case loaded(sessionCount: Int, ruleCount: Int)
+    case empty
+    case corrupted(reason: String)
+}
+
+public enum TimeTrackUndoKind: String, Sendable, Equatable {
+    case manualAdd
+    case manualEdit
+    case manualDelete
+    case reapplyRules
 }
 
 // MARK: - TimeTrackerBroker
@@ -126,22 +235,60 @@ public struct DailyProductivitySummary: Sendable, Equatable {
 public final class TimeTrackerBroker: @unchecked Sendable {
     public static let shared = TimeTrackerBroker()
     private static let ownerID = "modiv.timetrack"
+    private static let maxUndoDepth = 20
 
     private let lock = NSLock()
+    private let samplingQueue = DispatchQueue(label: "app.ezbuilder.modiv.timetrack.sampling", qos: .utility)
+
     private var sessions: [ActivitySession] = []
     private var rules: [AppCategoryRule] = AppCategoryRule.builtInDefaults
     private var isTracking: Bool = true
-    private var idleCutoffSeconds: Double = 120.0
+    private var retentionDays: Int = TimeTrackRetentionStore.defaultRetentionDays
+    private var clockState: TimeTrackActivityClockState = TimeTrackActivityClockState(idleCutoffSeconds: 120.0, maxTickCreditSeconds: 30.0)
+
+    private var isDirty: Bool = false
+    private var lastPersistMonotonic: Double = -1e9
+    private var persistBatchInterval: TimeInterval = 30.0
+    private var persistenceBlockedDueToCorruption: Bool = false
+    private var lastImportError: String? = nil
+    private var isTornDown: Bool = false
+
+    private var undoStack: [(kind: TimeTrackUndoKind, sessions: [ActivitySession])] = []
+    private var revision: Int = 0
+
+    private var samplingTimer: DispatchSourceTimer?
+    private var workspaceObservers: [NSObjectProtocol] = []
+    private var distributedObservers: [NSObjectProtocol] = []
+    private var isRunning: Bool = false
 
     public var onPersistState: (@Sendable (String) -> Void)?
+    public var idleSecondsProvider: @Sendable () -> Double = { TimeTrackSystemIdle.currentIdleSeconds() }
+    public var monotonicSecondsProvider: @Sendable () -> Double = { ProcessInfo.processInfo.systemUptime }
+    public var wallDateProvider: @Sendable () -> Date = { Date() }
+    public var frontmostAppProvider: (@Sendable () -> (bundleID: String, appName: String)?)?
 
     public init() {}
 
-    private struct PersistedState: Codable {
+    deinit {
+        stop()
+    }
+
+    private struct PersistedStateV2: Codable {
+        var version: Int
+        var dailyBuckets: [String: [ActivitySession]]
+        var rules: [AppCategoryRule]
+        var isTracking: Bool
+        var retentionDays: Int
+        var idleCutoffSeconds: Double
+    }
+
+    private struct LegacyPersistedState: Codable {
         var sessions: [ActivitySession]
         var rules: [AppCategoryRule]
         var isTracking: Bool
     }
+
+    // MARK: - State Accessors
 
     public func currentSessions() -> [ActivitySession] {
         lock.lock()
@@ -155,15 +302,10 @@ public final class TimeTrackerBroker: @unchecked Sendable {
         return rules
     }
 
-    public func setRules(_ newRules: [AppCategoryRule]) {
+    public func currentRevision() -> Int {
         lock.lock()
-        rules = newRules
-        let state = PersistedState(sessions: sessions, rules: rules, isTracking: isTracking)
-        let cb = onPersistState
-        lock.unlock()
-        if let cb, let data = try? JSONEncoder().encode(state), let json = String(data: data, encoding: .utf8) {
-            cb(json)
-        }
+        defer { lock.unlock() }
+        return revision
     }
 
     public func trackingEnabled() -> Bool {
@@ -172,157 +314,702 @@ public final class TimeTrackerBroker: @unchecked Sendable {
         return isTracking
     }
 
+    public func currentRetentionDays() -> Int {
+        lock.lock()
+        defer { lock.unlock() }
+        return retentionDays
+    }
+
+    public func currentIdleCutoffSeconds() -> Double {
+        lock.lock()
+        defer { lock.unlock() }
+        return clockState.idleCutoffSeconds
+    }
+
+    public func activePauseReasons() -> Set<TimeTrackPauseReason> {
+        lock.lock()
+        defer { lock.unlock() }
+        return clockState.pauseReasons
+    }
+
+    public func isPersistenceProtectedDueToCorruption() -> Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        return persistenceBlockedDueToCorruption
+    }
+
+    public func currentImportError() -> String? {
+        lock.lock()
+        defer { lock.unlock() }
+        return lastImportError
+    }
+
+    public func isSamplingRunning() -> Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        return isRunning
+    }
+
+    public func setPersistBatchInterval(_ seconds: TimeInterval) {
+        lock.lock()
+        persistBatchInterval = max(0, seconds)
+        lock.unlock()
+    }
+
+    public func setIdleCutoffSeconds(_ seconds: Double) {
+        lock.lock()
+        clockState.idleCutoffSeconds = max(10.0, seconds)
+        isDirty = true
+        revision += 1
+        lock.unlock()
+        flushPersistence()
+    }
+
+    public func setRetentionDays(_ days: Int, referenceDate: Date = Date(), calendar: Calendar = .current) {
+        lock.lock()
+        retentionDays = max(0, days)
+        if retentionDays > 0 {
+            let pruned = TimeTrackRetentionStore.prune(sessions, retentionDays: retentionDays, referenceDate: referenceDate, calendar: calendar)
+            sessions = pruned.kept
+        }
+        isDirty = true
+        revision += 1
+        lock.unlock()
+        flushPersistence()
+    }
+
+    @discardableResult
+    public func pruneExpiredSessions(referenceDate: Date = Date(), calendar: Calendar = .current) -> Int {
+        lock.lock()
+        let days = retentionDays
+        guard days > 0 else {
+            lock.unlock()
+            return 0
+        }
+        let result = TimeTrackRetentionStore.prune(sessions, retentionDays: days, referenceDate: referenceDate, calendar: calendar)
+        if result.prunedCount > 0 {
+            sessions = result.kept
+            isDirty = true
+            revision += 1
+        }
+        lock.unlock()
+        if result.prunedCount > 0 {
+            flushPersistence()
+        }
+        return result.prunedCount
+    }
+
+    public func setRules(_ newRules: [AppCategoryRule]) {
+        lock.lock()
+        rules = newRules
+        isDirty = true
+        revision += 1
+        lock.unlock()
+        flushPersistence()
+    }
+
+    public func moveRule(fromIndex: Int, toIndex: Int) {
+        lock.lock()
+        guard rules.indices.contains(fromIndex), rules.indices.contains(toIndex), fromIndex != toIndex else {
+            lock.unlock()
+            return
+        }
+        let item = rules.remove(at: fromIndex)
+        rules.insert(item, at: toIndex)
+        isDirty = true
+        revision += 1
+        lock.unlock()
+        flushPersistence()
+    }
+
     public func setTrackingEnabled(_ enabled: Bool) {
         lock.lock()
         isTracking = enabled
+        clockState.resetAnchor()
+        isDirty = true
+        revision += 1
         lock.unlock()
-        persistNow()
+        flushPersistence()
     }
+
+    // MARK: - Classification & Rule Re-Apply
 
     public func classify(bundleID: String, appName: String) -> (ActivityCategory, String) {
         let curRules = currentRules()
-        for r in curRules where bundleID.lowercased().hasPrefix(r.bundlePrefix.lowercased()) {
-            return (r.category, r.projectTag)
-        }
-        let lower = (bundleID + " " + appName).lowercased()
-        if lower.contains("xcode") || lower.contains("code") || lower.contains("term") || lower.contains("git") {
-            return (.coding, "개발")
-        }
-        if lower.contains("figma") || lower.contains("sketch") || lower.contains("photo") {
-            return (.design, "디자인")
-        }
-        if lower.contains("slack") || lower.contains("zoom") || lower.contains("mail") || lower.contains("meet") {
-            return (.communication, "협업")
-        }
-        if lower.contains("safari") || lower.contains("chrome") || lower.contains("arc") || lower.contains("firefox") {
-            return (.browsing, "웹")
-        }
-        return (.other, "일반")
+        return TimeTrackRuleEngine.classify(bundleID: bundleID, appName: appName, rules: curRules)
     }
 
-    /// 1회 샘플 기록 (연속 동일 앱이면 기존 세그먼트에 자동 병합해 메모리·디스크 절약).
-    public func recordSample(bundleID: String, appName: String, durationSeconds: Int = 5, now: Date = Date(), idleSeconds: Double = 0) {
-        guard idleSeconds < idleCutoffSeconds, durationSeconds > 0 else { return }
+    public func previewReapplyRules(_ customRules: [AppCategoryRule]? = nil, includeManual: Bool = false) -> RuleReapplyPreview {
+        lock.lock()
+        let curSessions = sessions
+        let targetRules = customRules ?? rules
+        lock.unlock()
+        return TimeTrackRuleEngine.previewReapply(sessions: curSessions, rules: targetRules, includeManual: includeManual)
+    }
+
+    @discardableResult
+    public func reapplyRulesToHistory(includeManual: Bool = false) -> Int {
+        lock.lock()
+        let result = TimeTrackRuleEngine.applyRules(to: sessions, rules: rules, includeManual: includeManual)
+        guard result.changedCount > 0 else {
+            lock.unlock()
+            return 0
+        }
+        pushUndoLocked(kind: .reapplyRules, snapshot: sessions)
+        sessions = result.updated
+        isDirty = true
+        revision += 1
+        lock.unlock()
+        flushPersistence()
+        return result.changedCount
+    }
+
+    // MARK: - Manual Session CRUD & Undo
+
+    @discardableResult
+    public func addManualSession(
+        appName: String,
+        bundleID: String = "modiv.manual",
+        category: ActivityCategory,
+        projectTag: String,
+        startedAt: Date,
+        durationSeconds: Int,
+        note: String = ""
+    ) -> ActivitySession {
+        let clampedDuration = max(60, durationSeconds)
+        let cleanApp = appName.trimmingCharacters(in: .whitespacesAndNewlines)
+        let cleanTag = projectTag.trimmingCharacters(in: .whitespacesAndNewlines)
+        let entry = ActivitySession(
+            bundleID: bundleID.isEmpty ? "modiv.manual" : bundleID,
+            appName: cleanApp.isEmpty ? "Manual" : cleanApp,
+            category: category,
+            projectTag: cleanTag.isEmpty ? "일반" : cleanTag,
+            startedAt: startedAt,
+            durationSeconds: clampedDuration,
+            isManual: true,
+            note: note
+        )
+        lock.lock()
+        pushUndoLocked(kind: .manualAdd, snapshot: sessions)
+        sessions.append(entry)
+        sessions.sort { $0.startedAt < $1.startedAt }
+        isDirty = true
+        revision += 1
+        lock.unlock()
+        flushPersistence()
+        return entry
+    }
+
+    @discardableResult
+    public func updateSession(
+        id: UUID,
+        appName: String? = nil,
+        category: ActivityCategory? = nil,
+        projectTag: String? = nil,
+        startedAt: Date? = nil,
+        durationSeconds: Int? = nil,
+        note: String? = nil
+    ) -> Bool {
+        lock.lock()
+        guard let idx = sessions.firstIndex(where: { $0.id == id }) else {
+            lock.unlock()
+            return false
+        }
+        pushUndoLocked(kind: .manualEdit, snapshot: sessions)
+        if let appName {
+            let trimmed = appName.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !trimmed.isEmpty { sessions[idx].appName = trimmed }
+        }
+        if let category { sessions[idx].category = category }
+        if let projectTag {
+            let trimmed = projectTag.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !trimmed.isEmpty { sessions[idx].projectTag = trimmed }
+        }
+        if let startedAt { sessions[idx].startedAt = startedAt }
+        if let durationSeconds { sessions[idx].durationSeconds = max(1, durationSeconds) }
+        if let note { sessions[idx].note = note }
+        sessions[idx].isManual = true
+        sessions.sort { $0.startedAt < $1.startedAt }
+        isDirty = true
+        revision += 1
+        lock.unlock()
+        flushPersistence()
+        return true
+    }
+
+    @discardableResult
+    public func deleteSession(id: UUID) -> Bool {
+        lock.lock()
+        guard let idx = sessions.firstIndex(where: { $0.id == id }) else {
+            lock.unlock()
+            return false
+        }
+        pushUndoLocked(kind: .manualDelete, snapshot: sessions)
+        sessions.remove(at: idx)
+        isDirty = true
+        revision += 1
+        lock.unlock()
+        flushPersistence()
+        return true
+    }
+
+    public func canUndo() -> Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        return !undoStack.isEmpty
+    }
+
+    public func lastUndoKind() -> TimeTrackUndoKind? {
+        lock.lock()
+        defer { lock.unlock() }
+        return undoStack.last?.kind
+    }
+
+    @discardableResult
+    public func undoLastMutation() -> TimeTrackUndoKind? {
+        lock.lock()
+        guard let last = undoStack.popLast() else {
+            lock.unlock()
+            return nil
+        }
+        sessions = last.sessions
+        isDirty = true
+        revision += 1
+        lock.unlock()
+        flushPersistence()
+        return last.kind
+    }
+
+    private func pushUndoLocked(kind: TimeTrackUndoKind, snapshot: [ActivitySession]) {
+        undoStack.append((kind: kind, sessions: snapshot))
+        if undoStack.count > Self.maxUndoDepth {
+            undoStack.removeFirst(undoStack.count - Self.maxUndoDepth)
+        }
+    }
+
+    // MARK: - Recording & Accurate Tick Sampling
+
+    /// 1회 샘플 기록 (연속 동일 앱이면 기존 세그먼트에 병합, 500개 강제 삭제 없음).
+    public func recordSample(
+        bundleID: String,
+        appName: String,
+        durationSeconds: Int = 5,
+        now: Date = Date(),
+        idleSeconds: Double = 0
+    ) {
+        lock.lock()
+        let cutoff = clockState.idleCutoffSeconds
+        let paused = clockState.isPaused
+        lock.unlock()
+
+        guard !paused, idleSeconds.isFinite, idleSeconds < cutoff, durationSeconds > 0 else { return }
+        recordMeasuredSample(bundleID: bundleID, appName: appName, startedAt: now, durationSeconds: durationSeconds)
+    }
+
+    private func recordMeasuredSample(
+        bundleID: String,
+        appName: String,
+        startedAt: Date,
+        durationSeconds: Int
+    ) {
+        guard durationSeconds > 0 else { return }
         let (cat, tag) = classify(bundleID: bundleID, appName: appName)
+
         lock.lock()
         if let lastIdx = sessions.indices.last,
+           !sessions[lastIdx].isManual,
            sessions[lastIdx].bundleID == bundleID,
-           now.timeIntervalSince(sessions[lastIdx].startedAt.addingTimeInterval(Double(sessions[lastIdx].durationSeconds))) < 30 {
-            sessions[lastIdx].durationSeconds += durationSeconds
+           sessions[lastIdx].category == cat,
+           sessions[lastIdx].projectTag == tag {
+            let lastEnd = sessions[lastIdx].startedAt.addingTimeInterval(Double(sessions[lastIdx].durationSeconds))
+            let gap = startedAt.timeIntervalSince(lastEnd)
+            if gap >= -1.0 && gap < 30.0 {
+                sessions[lastIdx].durationSeconds += durationSeconds
+            } else {
+                sessions.append(
+                    ActivitySession(
+                        bundleID: bundleID,
+                        appName: appName,
+                        category: cat,
+                        projectTag: tag,
+                        startedAt: startedAt,
+                        durationSeconds: durationSeconds
+                    )
+                )
+            }
         } else {
-            sessions.append(ActivitySession(bundleID: bundleID, appName: appName, category: cat, projectTag: tag, startedAt: now, durationSeconds: durationSeconds))
-            if sessions.count > 500 {
-                sessions.removeFirst(sessions.count - 500)
+            sessions.append(
+                ActivitySession(
+                    bundleID: bundleID,
+                    appName: appName,
+                    category: cat,
+                    projectTag: tag,
+                    startedAt: startedAt,
+                    durationSeconds: durationSeconds
+                )
+            )
+        }
+        isDirty = true
+        revision += 1
+        lock.unlock()
+
+        persistIfDue()
+    }
+
+    /// Performs one elapsed-time sampling tick using the configured clock/idle/frontmost providers.
+    /// Can be driven by the background timer or invoked directly in headless tests.
+    @discardableResult
+    public func sampleTick() -> TimeTrackTickDecision {
+        lock.lock()
+        guard isTracking else {
+            clockState.resetAnchor()
+            lock.unlock()
+            return .anchored
+        }
+        let idle = idleSecondsProvider()
+        let mono = monotonicSecondsProvider()
+        let now = wallDateProvider()
+        let decision = clockState.processTick(now: now, monotonicSeconds: mono, idleSeconds: idle)
+        let customFrontmost = frontmostAppProvider
+        lock.unlock()
+
+        if case .record(let startedAt, let durationSeconds) = decision {
+            if let customFrontmost {
+                if let app = customFrontmost(), !app.bundleID.isEmpty {
+                    recordMeasuredSample(
+                        bundleID: app.bundleID,
+                        appName: app.appName,
+                        startedAt: startedAt,
+                        durationSeconds: durationSeconds
+                    )
+                }
+            } else {
+                DispatchQueue.main.async { [weak self] in
+                    guard let self else { return }
+                    guard let app = NSWorkspace.shared.frontmostApplication,
+                          let bid = app.bundleIdentifier else { return }
+                    self.recordMeasuredSample(
+                        bundleID: bid,
+                        appName: app.localizedName ?? bid,
+                        startedAt: startedAt,
+                        durationSeconds: durationSeconds
+                    )
+                }
             }
         }
-        lock.unlock()
-        persistNow()
+        return decision
     }
+
+    public func pauseForSystemEvent(_ reason: TimeTrackPauseReason) {
+        flushPersistence()
+        lock.lock()
+        clockState.pause(reason: reason)
+        revision += 1
+        lock.unlock()
+    }
+
+    public func resumeFromSystemEvent(_ reason: TimeTrackPauseReason) {
+        lock.lock()
+        clockState.resume(reason: reason)
+        revision += 1
+        lock.unlock()
+    }
+
+    // MARK: - Aggregation & Queries
 
     public func summarize(for sessionsInput: [ActivitySession]? = nil) -> DailyProductivitySummary {
         let list = sessionsInput ?? currentSessions()
-        var total = 0
-        var deep = 0
-        var weighted = 0.0
-        var hourly = [Int](repeating: 0, count: 24)
-        var byCat: [ActivityCategory: Int] = [:]
-        var byApp: [String: (ActivityCategory, Int)] = [:]
-        let cal = Calendar.current
+        return TimeTrackAggregator.summarize(sessions: list, period: .all, calendar: .current)
+    }
 
-        for s in list {
-            total += s.durationSeconds
-            if s.category == .coding || s.category == .design || s.category == .writing {
-                deep += s.durationSeconds
-            }
-            weighted += Double(s.durationSeconds) * s.category.productivityWeight
-            let hr = cal.component(.hour, from: s.startedAt)
-            if hr >= 0 && hr < 24 { hourly[hr] += s.durationSeconds }
-            byCat[s.category, default: 0] += s.durationSeconds
-            let cur = byApp[s.appName] ?? (s.category, 0)
-            byApp[s.appName] = (s.category, cur.1 + s.durationSeconds)
-        }
+    public func summarize(
+        period: TimeTrackPeriod,
+        calendar: Calendar = .current,
+        sessionsInput: [ActivitySession]? = nil
+    ) -> DailyProductivitySummary {
+        let list = sessionsInput ?? currentSessions()
+        return TimeTrackAggregator.summarize(sessions: list, period: period, calendar: calendar)
+    }
 
-        let score = total > 0 ? max(0, min(100, Int(((weighted / Double(total)) * 100.0).rounded()))) : 0
-        let catList = byCat.map { ($0.key, $0.value) }.sorted { $0.1 > $1.1 }
-        let appList = byApp.map { ($0.key, $0.value.0, $0.value.1) }.sorted { $0.2 > $1.2 }
-
-        return DailyProductivitySummary(
-            totalActiveSeconds: total,
-            deepWorkSeconds: deep,
-            focusScore: score,
-            hourlySeconds: hourly,
-            categoryTotals: catList,
-            topApps: appList
+    public func sessions(
+        in period: TimeTrackPeriod,
+        projectTag: String? = nil,
+        calendar: Calendar = .current
+    ) -> [ActivitySession] {
+        TimeTrackAggregator.sessionsOverlapping(
+            sessions: currentSessions(),
+            period: period,
+            projectTag: projectTag,
+            calendar: calendar
         )
     }
 
-    public func exportCSV() -> String {
-        var lines = ["started_at,app_name,bundle_id,category,project,duration_seconds"]
-        let iso = ISO8601DateFormatter()
-        for s in currentSessions() {
-            lines.append("\(iso.string(from: s.startedAt)),\"\(s.appName)\",\(s.bundleID),\(s.category.rawValue),\"\(s.projectTag)\",\(s.durationSeconds)")
+    public func distinctProjectTags() -> [String] {
+        lock.lock()
+        var set = Set(sessions.map(\.projectTag))
+        for r in rules where !r.projectTag.isEmpty {
+            set.insert(r.projectTag)
         }
-        return lines.joined(separator: "\n")
+        lock.unlock()
+        return set.filter { !$0.isEmpty }.sorted()
+    }
+
+    // MARK: - CSV & JSON Serialization
+
+    public func exportCSV() -> String {
+        exportCSV(period: .all, projectTag: nil, calendar: .current)
+    }
+
+    public func exportCSV(
+        period: TimeTrackPeriod,
+        projectTag: String? = nil,
+        calendar: Calendar = .current
+    ) -> String {
+        TimeTrackCSVExporter.export(
+            sessions: currentSessions(),
+            period: period,
+            projectTag: projectTag,
+            calendar: calendar
+        )
     }
 
     public func exportJSON() -> String {
         lock.lock()
-        let st = PersistedState(sessions: sessions, rules: rules, isTracking: isTracking)
+        let buckets = TimeTrackRetentionStore.bucketByDay(sessions, calendar: .current)
+        let st = PersistedStateV2(
+            version: 2,
+            dailyBuckets: buckets,
+            rules: rules,
+            isTracking: isTracking,
+            retentionDays: retentionDays,
+            idleCutoffSeconds: clockState.idleCutoffSeconds
+        )
         lock.unlock()
-        guard let data = try? JSONEncoder().encode(st), let s = String(data: data, encoding: .utf8) else { return "{}" }
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.sortedKeys]
+        guard let data = try? encoder.encode(st), let s = String(data: data, encoding: .utf8) else { return "{}" }
         return s
     }
 
-    public func importJSON(_ json: String) {
-        guard let data = json.data(using: .utf8),
-              let decoded = try? JSONDecoder().decode(PersistedState.self, from: data) else { return }
+    @discardableResult
+    public func importJSON(_ json: String) -> TimeTrackImportResult {
+        let trimmed = json.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else {
+            return .empty
+        }
+        guard let data = trimmed.data(using: .utf8) else {
+            lock.lock()
+            persistenceBlockedDueToCorruption = true
+            lastImportError = "invalid_utf8"
+            lock.unlock()
+            return .corrupted(reason: "invalid_utf8")
+        }
+
+        let decoder = JSONDecoder()
+
+        if let v2 = try? decoder.decode(PersistedStateV2.self, from: data) {
+            let loadedSessions = TimeTrackRetentionStore.flattenBuckets(v2.dailyBuckets)
+            lock.lock()
+            sessions = loadedSessions
+            rules = v2.rules
+            isTracking = v2.isTracking
+            retentionDays = max(0, v2.retentionDays)
+            clockState.idleCutoffSeconds = max(10.0, v2.idleCutoffSeconds)
+            clockState.resetAnchor()
+            persistenceBlockedDueToCorruption = false
+            lastImportError = nil
+            isDirty = false
+            revision += 1
+            lock.unlock()
+            return .loaded(sessionCount: loadedSessions.count, ruleCount: v2.rules.count)
+        }
+
+        if let legacy = try? decoder.decode(LegacyPersistedState.self, from: data) {
+            let sorted = legacy.sessions.sorted { $0.startedAt < $1.startedAt }
+            lock.lock()
+            sessions = sorted
+            rules = legacy.rules
+            isTracking = legacy.isTracking
+            clockState.resetAnchor()
+            persistenceBlockedDueToCorruption = false
+            lastImportError = nil
+            isDirty = false
+            revision += 1
+            lock.unlock()
+            return .loaded(sessionCount: sorted.count, ruleCount: legacy.rules.count)
+        }
+
         lock.lock()
-        sessions = decoded.sessions
-        rules = decoded.rules
-        isTracking = decoded.isTracking
+        persistenceBlockedDueToCorruption = true
+        lastImportError = "corrupted_json"
         lock.unlock()
+        return .corrupted(reason: "corrupted_json")
     }
 
-    private func persistNow() {
-        let json = exportJSON()
+    public func acknowledgeCorruptionAndReset() {
         lock.lock()
+        persistenceBlockedDueToCorruption = false
+        lastImportError = nil
+        isDirty = true
+        revision += 1
+        lock.unlock()
+        flushPersistence()
+    }
+
+    // MARK: - Batched Persistence
+
+    private func persistIfDue() {
+        lock.lock()
+        guard isDirty, !persistenceBlockedDueToCorruption, !isTornDown else {
+            lock.unlock()
+            return
+        }
+        let nowMono = monotonicSecondsProvider()
+        guard nowMono - lastPersistMonotonic >= persistBatchInterval else {
+            lock.unlock()
+            return
+        }
+        lock.unlock()
+        flushPersistence()
+    }
+
+    public func flushPersistence() {
+        lock.lock()
+        guard isDirty, !persistenceBlockedDueToCorruption, !isTornDown else {
+            lock.unlock()
+            return
+        }
         let cb = onPersistState
+        let nowMono = monotonicSecondsProvider()
+        isDirty = false
+        lastPersistMonotonic = nowMono
         lock.unlock()
-        cb?(json)
+
+        guard let cb else { return }
+        let json = exportJSON()
+        cb(json)
     }
 
-    public func start() {
-        DemandDrivenScheduler.shared.register(owner: Self.ownerID, tier: .menuBar, interval: 5.0) { [weak self] in
-            guard let self, self.trackingEnabled() else { return }
-            let idle = CGEventSource.secondsSinceLastEventType(.hidSystemState, eventType: .null)
-            DispatchQueue.main.async {
-                guard let app = NSWorkspace.shared.frontmostApplication,
-                      let bid = app.bundleIdentifier else { return }
-                self.recordSample(bundleID: bid, appName: app.localizedName ?? bid, durationSeconds: 5, idleSeconds: idle)
+    // MARK: - Lifecycle (Background Timer + System Sleep/Lock/Session Observers)
+
+    public func start(interval: TimeInterval = 5.0) {
+        lock.lock()
+        isTornDown = false
+        guard !isRunning else {
+            lock.unlock()
+            return
+        }
+        isRunning = true
+        clockState.resetAnchor()
+
+        let wsCenter = NSWorkspace.shared.notificationCenter
+        let distCenter = DistributedNotificationCenter.default()
+
+        let wsNames: [(Notification.Name, Bool, TimeTrackPauseReason)] = [
+            (NSWorkspace.willSleepNotification, true, .systemSleep),
+            (NSWorkspace.didWakeNotification, false, .systemSleep),
+            (NSWorkspace.screensDidSleepNotification, true, .screenSleep),
+            (NSWorkspace.screensDidWakeNotification, false, .screenSleep),
+            (NSWorkspace.sessionDidResignActiveNotification, true, .sessionResigned),
+            (NSWorkspace.sessionDidBecomeActiveNotification, false, .sessionResigned)
+        ]
+        workspaceObservers = wsNames.map { name, isPause, reason in
+            wsCenter.addObserver(forName: name, object: nil, queue: nil) { [weak self] _ in
+                if isPause {
+                    self?.pauseForSystemEvent(reason)
+                } else {
+                    self?.resumeFromSystemEvent(reason)
+                }
             }
         }
+
+        let lockObs = distCenter.addObserver(
+            forName: Notification.Name("com.apple.screenIsLocked"),
+            object: nil,
+            queue: nil
+        ) { [weak self] _ in
+            self?.pauseForSystemEvent(.screenLocked)
+        }
+        let unlockObs = distCenter.addObserver(
+            forName: Notification.Name("com.apple.screenIsUnlocked"),
+            object: nil,
+            queue: nil
+        ) { [weak self] _ in
+            self?.resumeFromSystemEvent(.screenLocked)
+        }
+        distributedObservers = [lockObs, unlockObs]
+
+        let timer = DispatchSource.makeTimerSource(queue: samplingQueue)
+        let clampedInterval = max(0.05, interval)
+        timer.schedule(
+            deadline: .now() + clampedInterval,
+            repeating: clampedInterval,
+            leeway: .milliseconds(min(500, Int(clampedInterval * 100)))
+        )
+        timer.setEventHandler { [weak self] in
+            self?.sampleTick()
+        }
+        samplingTimer = timer
+        timer.resume()
+        lock.unlock()
     }
 
     public func stop() {
+        flushPersistence()
+
+        lock.lock()
+        isRunning = false
+        clockState.resetAnchor()
+        samplingTimer?.setEventHandler {}
+        samplingTimer?.cancel()
+        samplingTimer = nil
+
+        let wsObs = workspaceObservers
+        let distObs = distributedObservers
+        workspaceObservers.removeAll()
+        distributedObservers.removeAll()
+        lock.unlock()
+
+        let wsCenter = NSWorkspace.shared.notificationCenter
+        for obs in wsObs { wsCenter.removeObserver(obs) }
+        let distCenter = DistributedNotificationCenter.default()
+        for obs in distObs { distCenter.removeObserver(obs) }
+
         DemandDrivenScheduler.shared.unregister(owner: Self.ownerID)
     }
 
     public func teardown() {
+        // 1. Flush any dirty sessions BEFORE clearing memory
+        flushPersistence()
+        // 2. Stop timer and system observers
         stop()
+        // 3. Block further persistence & clear callback BEFORE clearing in-memory sessions
         lock.lock()
+        isTornDown = true
+        onPersistState = nil
+        isDirty = false
         sessions.removeAll()
+        undoStack.removeAll()
+        clockState.resetAnchor()
         lock.unlock()
     }
 
     public func estimatedMemoryBytes() -> UInt64 {
-        UInt64(14 * 1024 + currentSessions().count * 128)
+        UInt64(16 * 1024 + currentSessions().count * 160)
     }
 
     public func execute(command: String, arguments: [String: String]) -> [String: Any] {
         switch command {
         case "timetrack.status":
-            let sum = summarize()
-            return ["ok": true, "total_seconds": sum.totalActiveSeconds, "focus_score": sum.focusScore]
+            let sum = summarize(period: .day(Date()))
+            return [
+                "ok": true,
+                "total_seconds": sum.totalActiveSeconds,
+                "deep_work_seconds": sum.deepWorkSeconds,
+                "focus_score": sum.focusScore,
+                "is_tracking": trackingEnabled(),
+                "is_running": isSamplingRunning()
+            ]
         default:
             return ["ok": false, "error": "unknown_timetrack_command", "command": command]
         }
