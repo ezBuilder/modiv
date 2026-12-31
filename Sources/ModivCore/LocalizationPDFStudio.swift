@@ -19,6 +19,11 @@ public enum L10nPDFStudioTables {
 
     public static let koTable: [String: String] = [
         "pdfstudio.menubar.summary": "PDF 프로",
+        "pdfstudio.alert.unencrypted_title": "결과에 암호가 유지되지 않습니다",
+        "pdfstudio.alert.unencrypted_merge_message": "암호가 걸린 PDF를 합치면 결과 PDF는 암호 없이 저장됩니다. 계속할까요?",
+        "pdfstudio.alert.unencrypted_png_message": "암호가 걸린 PDF를 PNG 이미지로 내보내면 결과 파일에는 암호가 적용되지 않습니다. 계속할까요?",
+        "pdfstudio.alert.continue": "계속",
+        "pdfstudio.alert.cancel": "취소",
         "pdfstudio.kpi.selected_title": "선택된 PDF",
         "pdfstudio.kpi.selected_count": "%d개",
         "pdfstudio.kpi.selected_empty": "PDF 파일을 선택하세요",
@@ -102,6 +107,11 @@ public enum L10nPDFStudioTables {
 
     public static let enTable: [String: String] = [
         "pdfstudio.menubar.summary": "PDF Pro",
+        "pdfstudio.alert.unencrypted_title": "Output Will Not Be Encrypted",
+        "pdfstudio.alert.unencrypted_merge_message": "Merging encrypted PDFs saves the combined PDF without a password. Continue?",
+        "pdfstudio.alert.unencrypted_png_message": "Exporting an encrypted PDF to PNG images saves unencrypted image files. Continue?",
+        "pdfstudio.alert.continue": "Continue",
+        "pdfstudio.alert.cancel": "Cancel",
         "pdfstudio.kpi.selected_title": "Selected PDFs",
         "pdfstudio.kpi.selected_count": "%d",
         "pdfstudio.kpi.selected_empty": "Select PDF files",
@@ -185,6 +195,11 @@ public enum L10nPDFStudioTables {
 
     public static let jaTable: [String: String] = [
         "pdfstudio.menubar.summary": "PDF プロ",
+        "pdfstudio.alert.unencrypted_title": "出力ファイルにパスワードは引き継がれません",
+        "pdfstudio.alert.unencrypted_merge_message": "パスワード付きPDFを結合すると、出力PDFはパスワードなしで保存されます。続行しますか？",
+        "pdfstudio.alert.unencrypted_png_message": "パスワード付きPDFをPNG画像として書き出すと、出力ファイルは暗号化されません。続行しますか？",
+        "pdfstudio.alert.continue": "続行",
+        "pdfstudio.alert.cancel": "キャンセル",
         "pdfstudio.kpi.selected_title": "選択中のPDF",
         "pdfstudio.kpi.selected_count": "%d件",
         "pdfstudio.kpi.selected_empty": "PDFファイルを選択してください",
@@ -268,6 +283,11 @@ public enum L10nPDFStudioTables {
 
     public static let zhHansTable: [String: String] = [
         "pdfstudio.menubar.summary": "PDF 专业版",
+        "pdfstudio.alert.unencrypted_title": "输出文件将不包含密码",
+        "pdfstudio.alert.unencrypted_merge_message": "合并加密 PDF 后，生成的合并 PDF 将不带密码保存。是否继续？",
+        "pdfstudio.alert.unencrypted_png_message": "将加密 PDF 导出为 PNG 图片后，输出的图片文件不带密码保护。是否继续？",
+        "pdfstudio.alert.continue": "继续",
+        "pdfstudio.alert.cancel": "取消",
         "pdfstudio.kpi.selected_title": "已选 PDF",
         "pdfstudio.kpi.selected_count": "%d 个",
         "pdfstudio.kpi.selected_empty": "请选择 PDF 文件",
@@ -351,6 +371,11 @@ public enum L10nPDFStudioTables {
 
     public static let zhHantTable: [String: String] = [
         "pdfstudio.menubar.summary": "PDF 專業版",
+        "pdfstudio.alert.unencrypted_title": "輸出檔案將不包含密碼",
+        "pdfstudio.alert.unencrypted_merge_message": "合併加密 PDF 後，產生的合併 PDF 將不帶密碼儲存。是否繼續？",
+        "pdfstudio.alert.unencrypted_png_message": "將加密 PDF 匯出為 PNG 圖片後，輸出的圖片檔案不具密碼保護。是否繼續？",
+        "pdfstudio.alert.continue": "繼續",
+        "pdfstudio.alert.cancel": "取消",
         "pdfstudio.kpi.selected_title": "已選 PDF",
         "pdfstudio.kpi.selected_count": "%d 個",
         "pdfstudio.kpi.selected_empty": "請選擇 PDF 檔案",
@@ -434,6 +459,11 @@ public enum L10nPDFStudioTables {
 
     public static let esTable: [String: String] = [
         "pdfstudio.menubar.summary": "PDF Pro",
+        "pdfstudio.alert.unencrypted_title": "El resultado no tendra contrasena",
+        "pdfstudio.alert.unencrypted_merge_message": "Al combinar PDF cifrados, el PDF resultante se guarda sin contrasena. ¿Continuar?",
+        "pdfstudio.alert.unencrypted_png_message": "Al exportar un PDF cifrado a imagenes PNG, los archivos resultantes no estaran cifrados. ¿Continuar?",
+        "pdfstudio.alert.continue": "Continuar",
+        "pdfstudio.alert.cancel": "Cancelar",
         "pdfstudio.kpi.selected_title": "PDF seleccionados",
         "pdfstudio.kpi.selected_count": "%d",
         "pdfstudio.kpi.selected_empty": "Selecciona archivos PDF",
@@ -517,6 +547,11 @@ public enum L10nPDFStudioTables {
 
     public static let deTable: [String: String] = [
         "pdfstudio.menubar.summary": "PDF Pro",
+        "pdfstudio.alert.unencrypted_title": "Ausgabe wird nicht verschluesselt",
+        "pdfstudio.alert.unencrypted_merge_message": "Beim Zusammenfuehren verschluesselter PDFs wird die Ausgabedatei ohne Passwort gespeichert. Fortfahren?",
+        "pdfstudio.alert.unencrypted_png_message": "Beim Exportieren eines verschluesselten PDFs als PNG werden unverschluesselte Bilddateien gespeichert. Fortfahren?",
+        "pdfstudio.alert.continue": "Fortfahren",
+        "pdfstudio.alert.cancel": "Abbrechen",
         "pdfstudio.kpi.selected_title": "Ausgewählte PDFs",
         "pdfstudio.kpi.selected_count": "%d",
         "pdfstudio.kpi.selected_empty": "PDF-Dateien auswählen",
@@ -600,6 +635,11 @@ public enum L10nPDFStudioTables {
 
     public static let frTable: [String: String] = [
         "pdfstudio.menubar.summary": "PDF Pro",
+        "pdfstudio.alert.unencrypted_title": "Le resultat ne sera pas chiffre",
+        "pdfstudio.alert.unencrypted_merge_message": "La fusion de PDF chiffres enregistre le PDF combine sans mot de passe. Continuer ?",
+        "pdfstudio.alert.unencrypted_png_message": "L'export d'un PDF chiffre en images PNG cree des fichiers non chiffres. Continuer ?",
+        "pdfstudio.alert.continue": "Continuer",
+        "pdfstudio.alert.cancel": "Annuler",
         "pdfstudio.kpi.selected_title": "PDF sélectionnés",
         "pdfstudio.kpi.selected_count": "%d",
         "pdfstudio.kpi.selected_empty": "Sélectionnez des PDF",
@@ -683,6 +723,11 @@ public enum L10nPDFStudioTables {
 
     public static let ptBRTable: [String: String] = [
         "pdfstudio.menubar.summary": "PDF Pro",
+        "pdfstudio.alert.unencrypted_title": "O resultado nao tera senha",
+        "pdfstudio.alert.unencrypted_merge_message": "Ao mesclar PDFs criptografados, o PDF combinado sera salvo sem senha. Continuar?",
+        "pdfstudio.alert.unencrypted_png_message": "Ao exportar um PDF criptografado para PNG, os arquivos de imagem nao serao criptografados. Continuar?",
+        "pdfstudio.alert.continue": "Continuar",
+        "pdfstudio.alert.cancel": "Cancelar",
         "pdfstudio.kpi.selected_title": "PDFs selecionados",
         "pdfstudio.kpi.selected_count": "%d",
         "pdfstudio.kpi.selected_empty": "Selecione arquivos PDF",
@@ -766,6 +811,11 @@ public enum L10nPDFStudioTables {
 
     public static let itTable: [String: String] = [
         "pdfstudio.menubar.summary": "PDF Pro",
+        "pdfstudio.alert.unencrypted_title": "Il risultato non sara protetto da password",
+        "pdfstudio.alert.unencrypted_merge_message": "Unendo PDF crittografati, il PDF risultante viene salvato senza password. Continuare?",
+        "pdfstudio.alert.unencrypted_png_message": "Esportando un PDF crittografato in immagini PNG, i file risultanti non saranno crittografati. Continuare?",
+        "pdfstudio.alert.continue": "Continua",
+        "pdfstudio.alert.cancel": "Annulla",
         "pdfstudio.kpi.selected_title": "PDF selezionati",
         "pdfstudio.kpi.selected_count": "%d",
         "pdfstudio.kpi.selected_empty": "Seleziona file PDF",

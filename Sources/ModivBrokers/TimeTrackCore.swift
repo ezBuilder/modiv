@@ -27,6 +27,8 @@ public struct TimeTrackActivityClockState: Sendable, Equatable {
     public var accumulatedFraction: Double
     public var idleCutoffSeconds: Double
     public var maxTickCreditSeconds: Double
+    public var isIdle: Bool
+    public private(set) var lastIdleRollbackCutoff: Date?
 
     public init(
         pauseReasons: Set<TimeTrackPauseReason> = [],
@@ -34,7 +36,9 @@ public struct TimeTrackActivityClockState: Sendable, Equatable {
         lastWallDate: Date? = nil,
         accumulatedFraction: Double = 0,
         idleCutoffSeconds: Double = 120.0,
-        maxTickCreditSeconds: Double = 30.0
+        maxTickCreditSeconds: Double = 30.0,
+        isIdle: Bool = false,
+        lastIdleRollbackCutoff: Date? = nil
     ) {
         self.pauseReasons = pauseReasons
         self.lastMonotonicSeconds = lastMonotonicSeconds
@@ -42,6 +46,8 @@ public struct TimeTrackActivityClockState: Sendable, Equatable {
         self.accumulatedFraction = accumulatedFraction
         self.idleCutoffSeconds = max(10.0, idleCutoffSeconds)
         self.maxTickCreditSeconds = max(5.0, maxTickCreditSeconds)
+        self.isIdle = isIdle
+        self.lastIdleRollbackCutoff = lastIdleRollbackCutoff
     }
 
     public var isPaused: Bool { !pauseReasons.isEmpty }
@@ -68,14 +74,29 @@ public struct TimeTrackActivityClockState: Sendable, Equatable {
         idleSeconds: Double
     ) -> TimeTrackTickDecision {
         if !pauseReasons.isEmpty {
+            isIdle = false
+            lastIdleRollbackCutoff = nil
             resetAnchor()
             return .paused(pauseReasons)
         }
 
         if !idleSeconds.isFinite || idleSeconds >= idleCutoffSeconds {
+            if !isIdle, idleSeconds.isFinite {
+                // On the exact transition from active -> idle, compute the last-input timestamp
+                // so the broker can trim the trailing pre-idle window (up to idleCutoffSeconds)
+                // that was speculatively credited before the idle threshold elapsed.
+                let clampedIdle = min(max(0, idleSeconds), idleCutoffSeconds + maxTickCreditSeconds)
+                lastIdleRollbackCutoff = now.addingTimeInterval(-clampedIdle)
+            } else {
+                lastIdleRollbackCutoff = nil
+            }
+            isIdle = true
             resetAnchor()
             return .idle(idleSeconds)
         }
+
+        isIdle = false
+        lastIdleRollbackCutoff = nil
 
         guard let prevMono = lastMonotonicSeconds, let prevWall = lastWallDate else {
             lastMonotonicSeconds = monotonicSeconds
@@ -741,6 +762,40 @@ public enum TimeTrackRetentionStore {
             }
         }
         return (kept, pruned)
+    }
+
+    /// Trims automatically recorded activity that occurred strictly after `cutoff`
+    /// (used when transitioning into idle so the trailing pre-idle wait window is not credited as active work).
+    /// Manual sessions are never modified.
+    public static func trimAutoSessionsAfter(
+        _ sessions: [ActivitySession],
+        cutoff: Date
+    ) -> (kept: [ActivitySession], trimmedSeconds: Int) {
+        var kept: [ActivitySession] = []
+        var trimmedSeconds = 0
+        kept.reserveCapacity(sessions.count)
+
+        for var s in sessions {
+            if s.isManual {
+                kept.append(s)
+                continue
+            }
+            let end = s.startedAt.addingTimeInterval(Double(max(0, s.durationSeconds)))
+            if end <= cutoff {
+                kept.append(s)
+            } else if s.startedAt >= cutoff {
+                trimmedSeconds += max(0, s.durationSeconds)
+            } else {
+                let remaining = max(0, Int(floor(cutoff.timeIntervalSince(s.startedAt))))
+                let removed = max(0, s.durationSeconds - remaining)
+                trimmedSeconds += removed
+                if remaining > 0 {
+                    s.durationSeconds = remaining
+                    kept.append(s)
+                }
+            }
+        }
+        return (kept, trimmedSeconds)
     }
 }
 

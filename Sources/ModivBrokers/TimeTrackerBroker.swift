@@ -259,6 +259,8 @@ public final class TimeTrackerBroker: @unchecked Sendable {
     private var samplingTimer: DispatchSourceTimer?
     private var workspaceObservers: [NSObjectProtocol] = []
     private var distributedObservers: [NSObjectProtocol] = []
+    private var dayChangedObserver: NSObjectProtocol?
+    private var lastPrunedDayKey: String?
     private var isRunning: Bool = false
 
     public var onPersistState: (@Sendable (String) -> Void)?
@@ -381,12 +383,49 @@ public final class TimeTrackerBroker: @unchecked Sendable {
     @discardableResult
     public func pruneExpiredSessions(referenceDate: Date = Date(), calendar: Calendar = .current) -> Int {
         lock.lock()
+        guard !persistenceBlockedDueToCorruption else {
+            lock.unlock()
+            return 0
+        }
+        lastPrunedDayKey = TimeTrackRetentionStore.dayKey(for: referenceDate, calendar: calendar)
         let days = retentionDays
         guard days > 0 else {
             lock.unlock()
             return 0
         }
         let result = TimeTrackRetentionStore.prune(sessions, retentionDays: days, referenceDate: referenceDate, calendar: calendar)
+        if result.prunedCount > 0 {
+            sessions = result.kept
+            isDirty = true
+            revision += 1
+        }
+        lock.unlock()
+        if result.prunedCount > 0 {
+            flushPersistence()
+        }
+        return result.prunedCount
+    }
+
+    @discardableResult
+    public func pruneIfDayChanged(referenceDate: Date? = nil, calendar: Calendar = .current) -> Int {
+        let ref = referenceDate ?? wallDateProvider()
+        let todayKey = TimeTrackRetentionStore.dayKey(for: ref, calendar: calendar)
+        lock.lock()
+        guard !persistenceBlockedDueToCorruption else {
+            lock.unlock()
+            return 0
+        }
+        if lastPrunedDayKey == todayKey {
+            lock.unlock()
+            return 0
+        }
+        lastPrunedDayKey = todayKey
+        let days = retentionDays
+        guard days > 0 else {
+            lock.unlock()
+            return 0
+        }
+        let result = TimeTrackRetentionStore.prune(sessions, retentionDays: days, referenceDate: ref, calendar: calendar)
         if result.prunedCount > 0 {
             sessions = result.kept
             isDirty = true
@@ -670,8 +709,29 @@ public final class TimeTrackerBroker: @unchecked Sendable {
         let mono = monotonicSecondsProvider()
         let now = wallDateProvider()
         let decision = clockState.processTick(now: now, monotonicSeconds: mono, idleSeconds: idle)
+        let rollbackCutoff: Date?
+        if case .idle = decision {
+            rollbackCutoff = clockState.lastIdleRollbackCutoff
+        } else {
+            rollbackCutoff = nil
+        }
+        var didTrimIdleTail = false
+        if let cutoff = rollbackCutoff {
+            let trimmed = TimeTrackRetentionStore.trimAutoSessionsAfter(sessions, cutoff: cutoff)
+            if trimmed.trimmedSeconds > 0 {
+                sessions = trimmed.kept
+                isDirty = true
+                revision += 1
+                didTrimIdleTail = true
+            }
+        }
         let customFrontmost = frontmostAppProvider
         lock.unlock()
+
+        _ = pruneIfDayChanged(referenceDate: now, calendar: .current)
+        if didTrimIdleTail {
+            persistIfDue()
+        }
 
         if case .record(let startedAt, let durationSeconds) = decision {
             if let customFrontmost {
@@ -809,28 +869,42 @@ public final class TimeTrackerBroker: @unchecked Sendable {
 
         if let v2 = try? decoder.decode(PersistedStateV2.self, from: data) {
             let loadedSessions = TimeTrackRetentionStore.flattenBuckets(v2.dailyBuckets)
+            let now = wallDateProvider()
+            let loadedRetention = max(0, v2.retentionDays)
+            let pruned = loadedRetention > 0
+                ? TimeTrackRetentionStore.prune(loadedSessions, retentionDays: loadedRetention, referenceDate: now, calendar: .current)
+                : (kept: loadedSessions, prunedCount: 0)
             lock.lock()
-            sessions = loadedSessions
+            sessions = pruned.kept
             rules = v2.rules
             isTracking = v2.isTracking
-            retentionDays = max(0, v2.retentionDays)
+            retentionDays = loadedRetention
             clockState.idleCutoffSeconds = max(10.0, v2.idleCutoffSeconds)
             clockState.resetAnchor()
+            lastPrunedDayKey = TimeTrackRetentionStore.dayKey(for: now, calendar: .current)
             persistenceBlockedDueToCorruption = false
             lastImportError = nil
-            isDirty = false
+            isDirty = pruned.prunedCount > 0
             revision += 1
             lock.unlock()
-            return .loaded(sessionCount: loadedSessions.count, ruleCount: v2.rules.count)
+            if pruned.prunedCount > 0 {
+                flushPersistence()
+            }
+            return .loaded(sessionCount: pruned.kept.count, ruleCount: v2.rules.count)
         }
 
         if let legacy = try? decoder.decode(LegacyPersistedState.self, from: data) {
             let sorted = legacy.sessions.sorted { $0.startedAt < $1.startedAt }
+            let now = wallDateProvider()
             lock.lock()
             sessions = sorted
             rules = legacy.rules
             isTracking = legacy.isTracking
+            // Legacy v1 had no retention setting: default to unlimited (0) so historical records
+            // are never silently deleted before the user explicitly chooses a retention window.
+            retentionDays = 0
             clockState.resetAnchor()
+            lastPrunedDayKey = TimeTrackRetentionStore.dayKey(for: now, calendar: .current)
             persistenceBlockedDueToCorruption = false
             lastImportError = nil
             isDirty = false
@@ -939,6 +1013,15 @@ public final class TimeTrackerBroker: @unchecked Sendable {
         }
         distributedObservers = [lockObs, unlockObs]
 
+        dayChangedObserver = NotificationCenter.default.addObserver(
+            forName: .NSCalendarDayChanged,
+            object: nil,
+            queue: nil
+        ) { [weak self] _ in
+            guard let self else { return }
+            _ = self.pruneIfDayChanged(referenceDate: self.wallDateProvider(), calendar: .current)
+        }
+
         let timer = DispatchSource.makeTimerSource(queue: samplingQueue)
         let clampedInterval = max(0.05, interval)
         timer.schedule(
@@ -966,14 +1049,17 @@ public final class TimeTrackerBroker: @unchecked Sendable {
 
         let wsObs = workspaceObservers
         let distObs = distributedObservers
+        let dayObs = dayChangedObserver
         workspaceObservers.removeAll()
         distributedObservers.removeAll()
+        dayChangedObserver = nil
         lock.unlock()
 
         let wsCenter = NSWorkspace.shared.notificationCenter
         for obs in wsObs { wsCenter.removeObserver(obs) }
         let distCenter = DistributedNotificationCenter.default()
         for obs in distObs { distCenter.removeObserver(obs) }
+        if let dayObs { NotificationCenter.default.removeObserver(dayObs) }
 
         DemandDrivenScheduler.shared.unregister(owner: Self.ownerID)
     }
@@ -990,6 +1076,7 @@ public final class TimeTrackerBroker: @unchecked Sendable {
         isDirty = false
         sessions.removeAll()
         undoStack.removeAll()
+        lastPrunedDayKey = nil
         clockState.resetAnchor()
         lock.unlock()
     }

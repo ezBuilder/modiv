@@ -73,6 +73,12 @@ struct PDFStudioView: View {
     @State private var progressFraction: Double = 0
     @State private var progressLabel: String = ""
     @State private var activeCancelToken: PDFCancellationToken?
+    @State private var pendingUnencryptedAction: PendingUnencryptedAction?
+
+    private enum PendingUnencryptedAction {
+        case merge
+        case exportPNG
+    }
 
     private var lang: ResolvedLanguage { appState.lang }
 
@@ -112,6 +118,35 @@ struct PDFStudioView: View {
         }
         .onDisappear {
             activeCancelToken?.cancel()
+        }
+        .alert(
+            L10n.t("pdfstudio.alert.unencrypted_title", lang: lang),
+            isPresented: Binding(
+                get: { pendingUnencryptedAction != nil },
+                set: { if !$0 { pendingUnencryptedAction = nil } }
+            )
+        ) {
+            Button(L10n.t("pdfstudio.alert.cancel", lang: lang), role: .cancel) {
+                pendingUnencryptedAction = nil
+            }
+            Button(L10n.t("pdfstudio.alert.continue", lang: lang)) {
+                let action = pendingUnencryptedAction
+                pendingUnencryptedAction = nil
+                switch action {
+                case .merge:
+                    performMerge()
+                case .exportPNG:
+                    performExportPNGs()
+                case .none:
+                    break
+                }
+            }
+        } message: {
+            Text(
+                pendingUnencryptedAction == .merge
+                    ? L10n.t("pdfstudio.alert.unencrypted_merge_message", lang: lang)
+                    : L10n.t("pdfstudio.alert.unencrypted_png_message", lang: lang)
+            )
         }
     }
 
@@ -484,6 +519,15 @@ struct PDFStudioView: View {
     }
 
     private func runMerge() {
+        guard !selectedURLs.isEmpty else { return }
+        if activeDocumentPassword != nil || summary?.isEncrypted == true || PDFStudioBroker.shared.containsEncryptedDocument(urls: selectedURLs) {
+            pendingUnencryptedAction = .merge
+            return
+        }
+        performMerge()
+    }
+
+    private func performMerge() {
         guard let first = selectedURLs.first else { return }
         let urls = selectedURLs
         let out = first.deletingLastPathComponent().appendingPathComponent("merged_\(Int(Date().timeIntervalSince1970)).pdf")
@@ -515,6 +559,18 @@ struct PDFStudioView: View {
     }
 
     private func runExportPNGs() {
+        guard let first = selectedURLs.first else {
+            reportStatus(L10n.t("pdfstudio.toast.select_first", lang: lang), tone: .warn)
+            return
+        }
+        if activeDocumentPassword != nil || summary?.isEncrypted == true || PDFStudioBroker.shared.containsEncryptedDocument(urls: [first]) {
+            pendingUnencryptedAction = .exportPNG
+            return
+        }
+        performExportPNGs()
+    }
+
+    private func performExportPNGs() {
         guard let first = selectedURLs.first else {
             reportStatus(L10n.t("pdfstudio.toast.select_first", lang: lang), tone: .warn)
             return

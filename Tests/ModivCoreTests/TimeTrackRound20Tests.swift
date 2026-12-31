@@ -477,4 +477,152 @@ final class TimeTrackRound20Tests: XCTestCase {
             }
         }
     }
+
+    // MARK: - 7. Follow-up: Auto-Prune on Load & Day Change, Legacy v1 & Corruption Protection, Idle Tail Rollback
+
+    func testRetentionAutoPrunesOnLoadAndDayChangeAndProtectsCorruptedAndLegacyV1() {
+        var cal = Calendar(identifier: .gregorian)
+        cal.timeZone = TimeZone(identifier: "UTC")!
+        let day1 = cal.date(from: DateComponents(year: 2026, month: 6, day: 10, hour: 12, minute: 0))!
+        let day2 = cal.date(byAdding: .day, value: 1, to: day1)!
+        let oldExpired = cal.date(byAdding: .day, value: -400, to: day1)!
+        // Exactly 365 days before day1 (kept on day1, expires on day2!)
+        let boundarySessionDate = cal.date(byAdding: .day, value: -365, to: cal.startOfDay(for: day1))!.addingTimeInterval(3600)
+
+        // Build v2 payload with retentionDays = 365 containing 1 expired, 1 boundary, 1 recent session
+        let source = TimeTrackerBroker()
+        source.setRetentionDays(0) // keep all while seeding
+        source.addManualSession(appName: "ExpiredApp", category: .other, projectTag: "Old", startedAt: oldExpired, durationSeconds: 300)
+        source.addManualSession(appName: "BoundaryApp", category: .coding, projectTag: "B", startedAt: boundarySessionDate, durationSeconds: 300)
+        source.addManualSession(appName: "RecentApp", category: .coding, projectTag: "Now", startedAt: day1, durationSeconds: 300)
+        let rawJSON = source.exportJSON().replacingOccurrences(of: "\"retentionDays\":0", with: "\"retentionDays\":365")
+
+        // 1) Importing v2 auto-prunes expired sessions immediately based on wallDateProvider
+        let lock = NSLock()
+        var currentNow = day1
+        var currentMono = 100.0
+        let restored = TimeTrackerBroker()
+        restored.wallDateProvider = {
+            lock.lock(); defer { lock.unlock() }
+            return currentNow
+        }
+        restored.monotonicSecondsProvider = {
+            lock.lock(); defer { lock.unlock() }
+            return currentMono
+        }
+        restored.idleSecondsProvider = { 0.0 }
+        restored.frontmostAppProvider = { ("com.apple.dt.Xcode", "Xcode") }
+
+        let loaded = restored.importJSON(rawJSON)
+        XCTAssertEqual(loaded, .loaded(sessionCount: 2, ruleCount: AppCategoryRule.builtInDefaults.count))
+        XCTAssertFalse(restored.currentSessions().contains(where: { $0.appName == "ExpiredApp" }), "만료된 세션은 불러온 직후 자동 정리되어야 합니다.")
+        XCTAssertTrue(restored.currentSessions().contains(where: { $0.appName == "BoundaryApp" }))
+
+        // 2) Day changes -> next sampleTick auto-prunes newly expired boundary session
+        lock.lock()
+        currentNow = day2
+        currentMono = 110.0
+        lock.unlock()
+        _ = restored.sampleTick()
+        XCTAssertFalse(restored.currentSessions().contains(where: { $0.appName == "BoundaryApp" }), "날짜가 바뀌면 새로 만료된 세션이 자동 정리되어야 합니다.")
+        XCTAssertTrue(restored.currentSessions().contains(where: { $0.appName == "RecentApp" }))
+
+        // 3) Corrupted storage blocks pruning completely
+        let corruptedTracker = TimeTrackerBroker()
+        corruptedTracker.addManualSession(appName: "KeepMe", category: .other, projectTag: "X", startedAt: oldExpired, durationSeconds: 600)
+        _ = corruptedTracker.importJSON("{corrupt")
+        XCTAssertTrue(corruptedTracker.isPersistenceProtectedDueToCorruption())
+        XCTAssertEqual(corruptedTracker.pruneExpiredSessions(referenceDate: day1, calendar: cal), 0)
+        XCTAssertEqual(corruptedTracker.pruneIfDayChanged(referenceDate: day2, calendar: cal), 0)
+        XCTAssertEqual(corruptedTracker.currentSessions().count, 1)
+
+        // 4) Legacy v1 JSON sets retentionDays = 0 (unlimited) so old sessions are never silently deleted
+        let legacyJSON = """
+        {
+          "isTracking": true,
+          "rules": [],
+          "sessions": [
+            {
+              "id": "33333333-3333-3333-3333-333333333333",
+              "bundleID": "com.legacy.app",
+              "appName": "LegacyApp",
+              "category": "coding",
+              "projectTag": "V1",
+              "startedAt": 600000000,
+              "durationSeconds": 900
+            }
+          ]
+        }
+        """
+        let v1Tracker = TimeTrackerBroker()
+        let v1Res = v1Tracker.importJSON(legacyJSON)
+        XCTAssertEqual(v1Res, .loaded(sessionCount: 1, ruleCount: 0))
+        XCTAssertEqual(v1Tracker.currentRetentionDays(), 0, "옛 v1 데이터는 사용자가 고르기 전까지 무제한(0)으로 보존해야 합니다.")
+        XCTAssertEqual(v1Tracker.currentSessions().count, 1)
+    }
+
+    func testIdleTransitionRollsBackTrailingPreIdleActivityWindow() {
+        let tracker = TimeTrackerBroker()
+        tracker.setIdleCutoffSeconds(120.0)
+        tracker.setPersistBatchInterval(3600.0)
+
+        let lock = NSLock()
+        let base = Date(timeIntervalSince1970: 1_800_100_000)
+        var now = base
+        var mono = 1000.0
+        var idle = 0.0
+
+        tracker.wallDateProvider = { lock.lock(); defer { lock.unlock() }; return now }
+        tracker.monotonicSecondsProvider = { lock.lock(); defer { lock.unlock() }; return mono }
+        tracker.idleSecondsProvider = { lock.lock(); defer { lock.unlock() }; return idle }
+        tracker.frontmostAppProvider = { ("com.apple.dt.Xcode", "Xcode") }
+
+        // Anchor tick at t=0
+        _ = tracker.sampleTick()
+
+        // Active for 60s (12 ticks of 5s, idle = 0)
+        for step in 1...12 {
+            lock.lock()
+            now = base.addingTimeInterval(Double(step * 5))
+            mono = 1000.0 + Double(step * 5)
+            idle = 0.0
+            lock.unlock()
+            _ = tracker.sampleTick()
+        }
+        XCTAssertEqual(tracker.summarize().totalActiveSeconds, 60)
+
+        // Add a manual session overlapping the window (minimum 60s) -> must never be rolled back
+        tracker.addManualSession(appName: "ManualCall", category: .communication, projectTag: "Sync", startedAt: base.addingTimeInterval(70), durationSeconds: 60)
+
+        // User stops input at t=60; ticks continue every 5s until t=175 (idle = 5..115)
+        for step in 13...35 {
+            lock.lock()
+            now = base.addingTimeInterval(Double(step * 5))
+            mono = 1000.0 + Double(step * 5)
+            idle = Double((step - 12) * 5)
+            lock.unlock()
+            _ = tracker.sampleTick()
+        }
+        // Before idle cutoff, 60 (active) + 115 (speculative pre-idle) + 60 (manual) = 235s
+        XCTAssertEqual(tracker.summarize().totalActiveSeconds, 235)
+
+        // At t=180, idle reaches 120s -> transitions to .idle and rolls back the 115s pre-idle tail!
+        lock.lock()
+        now = base.addingTimeInterval(180)
+        mono = 1180.0
+        idle = 120.0
+        lock.unlock()
+        let idleDecision = tracker.sampleTick()
+        XCTAssertEqual(idleDecision, .idle(120.0))
+        XCTAssertEqual(tracker.summarize().totalActiveSeconds, 120, "유휴 진입 시 마지막 입력 뒤 선적립된 115초 꼬리만 제거되고 실제 활동 60초 + 수동 60초 = 120초가 남아야 합니다.")
+
+        // Subsequent idle tick must not roll back anything further
+        lock.lock()
+        now = base.addingTimeInterval(185)
+        mono = 1185.0
+        idle = 125.0
+        lock.unlock()
+        _ = tracker.sampleTick()
+        XCTAssertEqual(tracker.summarize().totalActiveSeconds, 120)
+    }
 }

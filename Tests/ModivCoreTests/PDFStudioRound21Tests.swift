@@ -248,7 +248,10 @@ final class PDFStudioRound21Tests: XCTestCase {
         let okOut = tempRoot.appendingPathComponent("e3.pdf")
         let okRes = broker.extractPagesDetailed(from: locked, rangeExpression: "1", outputURL: okOut, password: "modiv-secret")
         XCTAssertEqual(okRes.status, .completed)
-        XCTAssertTrue(broker.extractAllText(inputURL: okOut).contains("Secret Clause 7"))
+        let okOutInfo = try XCTUnwrap(broker.inspect(url: okOut))
+        XCTAssertTrue(okOutInfo.isLocked, "Extracted PDF from an encrypted source must remain password-protected")
+        XCTAssertFalse(broker.extractAllText(inputURL: okOut).contains("Secret Clause 7"))
+        XCTAssertTrue(broker.extractAllText(inputURL: okOut, password: "modiv-secret").contains("Secret Clause 7"))
     }
 
     // MARK: - 3. Honest Compression Size & Text/Vector/Rotation/CropBox Preservation
@@ -548,5 +551,68 @@ final class PDFStudioRound21Tests: XCTestCase {
             let src = try String(contentsOf: file, encoding: .utf8)
             XCTAssertFalse(src.contains("isKo"), "Leftover isKo found in \(file.lastPathComponent)")
         }
+    }
+
+    // MARK: - 7. Encrypted PDF Output Preservation Across All Single-Source Paths
+
+    func testEncryptedPDFSingleSourceOutputsPreservePasswordEncryption() throws {
+        let plain = tempRoot.appendingPathComponent("enc_base_plain.pdf")
+        let encrypted = tempRoot.appendingPathComponent("enc_source.pdf")
+        let password = "keep-secret-r21"
+        try makeTextPDF(
+            at: plain,
+            pageTexts: ["Locked Page 1", "Locked Page 2", "Locked Page 3"],
+            embedLargeImage: true
+        )
+
+        let broker = PDFStudioBroker()
+        let prot = broker.protectPDFDetailed(inputURL: plain, outputURL: encrypted, newPassword: password)
+        XCTAssertEqual(prot.status, .completed)
+
+        XCTAssertTrue(broker.containsEncryptedDocument(urls: [encrypted]))
+        XCTAssertTrue(broker.containsEncryptedDocument(urls: [plain, encrypted]))
+        XCTAssertFalse(broker.containsEncryptedDocument(urls: [plain]))
+
+        func assertLockedWithPassword(_ url: URL, expectedPages: Int, context: String) throws {
+            let reopened = try XCTUnwrap(PDFDocument(url: url), "\(context): failed to reopen")
+            XCTAssertTrue(reopened.isLocked, "\(context): output PDF must remain password-locked")
+            XCTAssertFalse(reopened.unlock(withPassword: "wrong-password"), "\(context): wrong password must fail")
+            XCTAssertTrue(reopened.unlock(withPassword: password), "\(context): original password must unlock output")
+            XCTAssertEqual(reopened.pageCount, expectedPages, "\(context): page count mismatch")
+        }
+
+        // 1. Watermark
+        let wmOut = tempRoot.appendingPathComponent("enc_watermark.pdf")
+        let wmRes = broker.addWatermarkDetailed(inputURL: encrypted, outputURL: wmOut, text: "SECRET", password: password)
+        XCTAssertEqual(wmRes.status, .completed)
+        try assertLockedWithPassword(wmOut, expectedPages: 3, context: "watermark")
+
+        // 2. Extract pages
+        let extOut = tempRoot.appendingPathComponent("enc_extract.pdf")
+        let extRes = broker.extractPagesDetailed(from: encrypted, rangeExpression: "1,3", rotateDegrees: 90, outputURL: extOut, password: password)
+        XCTAssertEqual(extRes.status, .completed)
+        try assertLockedWithPassword(extOut, expectedPages: 2, context: "extract")
+
+        // 3. Page organizer save order
+        let orgOut = tempRoot.appendingPathComponent("enc_organized.pdf")
+        var state = PDFPageOrganizerState(pageCount: 3)
+        XCTAssertTrue(state.movePage(id: state.pages[0].id, by: 2))
+        let orgRes = broker.applyPagePlanDetailed(inputURL: encrypted, outputURL: orgOut, plan: state.pages, password: password)
+        XCTAssertEqual(orgRes.status, .completed)
+        try assertLockedWithPassword(orgOut, expectedPages: 3, context: "organize")
+
+        // 4. Compression (preserve text)
+        let compTextOut = tempRoot.appendingPathComponent("enc_compress_text.pdf")
+        let compTextRes = broker.compressPDFDetailed(inputURL: encrypted, outputURL: compTextOut, preset: .screen72, mode: .preserveText, password: password)
+        XCTAssertEqual(compTextRes.status, .completed)
+        let compTextURL = try XCTUnwrap(compTextRes.outputURL)
+        try assertLockedWithPassword(compTextURL, expectedPages: 3, context: "compress_preserveText")
+
+        // 5. Compression (rasterize images)
+        let compRasterOut = tempRoot.appendingPathComponent("enc_compress_raster.pdf")
+        let compRasterRes = broker.compressPDFDetailed(inputURL: encrypted, outputURL: compRasterOut, preset: .screen72, mode: .rasterizeImages, password: password)
+        XCTAssertEqual(compRasterRes.status, .completed)
+        let compRasterURL = try XCTUnwrap(compRasterRes.outputURL)
+        try assertLockedWithPassword(compRasterURL, expectedPages: 3, context: "compress_rasterizeImages")
     }
 }
