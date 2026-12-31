@@ -405,4 +405,212 @@ final class PowerRound12Tests: XCTestCase {
             }
         }
     }
+
+    // MARK: - Round 14 Task 0: Safe Calibration Suspend/Teardown & View-Independent Progress
+
+    func testCalibrationCoordinatorSuspendAbortsOnceAndPersistsState() {
+        let broker = PowerBroker()
+        let original = ChargeGuardConfig(
+            enabled: true,
+            limitPercent: 80,
+            sailingDeltaPercent: 5,
+            heatProtectionEnabled: true,
+            heatLimitCelsius: 39.0,
+            topUpActive: false
+        )
+        let lock = NSLock()
+        var writes: [(String, [UInt8])] = []
+        var persistedStates: [BatteryCalibrationState] = []
+        var restoredConfigs: [ChargeGuardConfig] = []
+
+        let telemetry = BatteryCalibrationTelemetry(
+            percentage: 65,
+            hasBattery: true,
+            isPluggedIn: true,
+            temperatureC: 31.0,
+            smcCapability: writableCap
+        )
+
+        let coordinator = BatteryCalibrationCoordinator(
+            pollInterval: 10.0,
+            telemetryProvider: { telemetry },
+            commandExecutor: { cmd, cap in
+                broker.executeCalibrationCommand(cmd, smcCapability: cap) { key, bytes in
+                    lock.lock()
+                    writes.append((key, bytes))
+                    lock.unlock()
+                    return true
+                }
+            },
+            onStateChange: { st in
+                lock.lock()
+                persistedStates.append(st)
+                lock.unlock()
+            },
+            onRestoreConfig: { cfg in
+                lock.lock()
+                restoredConfigs.append(cfg)
+                lock.unlock()
+            }
+        )
+
+        let eligibility = coordinator.start(currentChargeConfig: original, telemetry: telemetry)
+        XCTAssertEqual(eligibility, .allowed)
+        XCTAssertEqual(coordinator.currentState().phase, .dischargingToTarget)
+        XCTAssertTrue(coordinator.isTimerRunning())
+
+        // Suspend while discharging -> must abort, send single restore CH0B [0x00], persist state
+        let suspendOK = coordinator.suspend(telemetry: telemetry)
+        XCTAssertTrue(suspendOK)
+        XCTAssertFalse(coordinator.isTimerRunning())
+        XCTAssertEqual(coordinator.currentState().phase, .aborted)
+        XCTAssertEqual(coordinator.currentState().lastAbortReason, .userCancelled)
+        XCTAssertFalse(coordinator.currentState().restoreFailed)
+
+        // Calling teardown after suspend must NOT send a duplicate restore write
+        let teardownOK = coordinator.teardown(telemetry: telemetry)
+        XCTAssertTrue(teardownOK)
+
+        lock.lock()
+        let finalWrites = writes
+        let finalPersisted = persistedStates
+        let finalRestored = restoredConfigs
+        lock.unlock()
+
+        XCTAssertEqual(finalWrites.count, 2, "Expected 1 inhibit write on start + 1 restore write on suspend")
+        XCTAssertEqual(finalWrites[0].0, "CH0B")
+        XCTAssertEqual(finalWrites[0].1, [0x02])
+        XCTAssertEqual(finalWrites[1].0, "CH0B")
+        XCTAssertEqual(finalWrites[1].1, [0x00])
+        XCTAssertEqual(finalRestored, [original])
+        XCTAssertEqual(finalPersisted.last?.phase, .aborted)
+        XCTAssertEqual(finalPersisted.last?.restoreFailed, false)
+    }
+
+    func testCalibrationCoordinatorTeardownRecordsRestoreFailure() {
+        let broker = PowerBroker()
+        let original = ChargeGuardConfig(enabled: true, limitPercent: 75)
+        let lock = NSLock()
+        var allowWrite = true
+        var writeCount = 0
+        var persistedStates: [BatteryCalibrationState] = []
+
+        let telemetry = BatteryCalibrationTelemetry(
+            percentage: 15,
+            hasBattery: true,
+            isPluggedIn: true,
+            temperatureC: 30.0,
+            smcCapability: writableCap
+        )
+
+        let coordinator = BatteryCalibrationCoordinator(
+            pollInterval: 10.0,
+            telemetryProvider: { telemetry },
+            commandExecutor: { cmd, cap in
+                broker.executeCalibrationCommand(cmd, smcCapability: cap) { _, _ in
+                    lock.lock()
+                    writeCount += 1
+                    let ok = allowWrite
+                    lock.unlock()
+                    return ok
+                }
+            },
+            onStateChange: { st in
+                lock.lock()
+                persistedStates.append(st)
+                lock.unlock()
+            }
+        )
+
+        // Start at 15% -> enters chargingToFull
+        XCTAssertEqual(coordinator.start(currentChargeConfig: original, telemetry: telemetry), .allowed)
+        XCTAssertEqual(coordinator.currentState().phase, .chargingToFull)
+
+        // Simulate SMC write failure during teardown restore
+        lock.lock()
+        allowWrite = false
+        lock.unlock()
+
+        let ok = coordinator.teardown(telemetry: telemetry)
+        XCTAssertFalse(ok)
+        XCTAssertFalse(coordinator.isTimerRunning())
+        XCTAssertEqual(coordinator.currentState().phase, .aborted)
+        XCTAssertTrue(coordinator.currentState().restoreFailed)
+        XCTAssertEqual(coordinator.currentState().lastAbortReason, .hardwareControlUnavailable)
+
+        lock.lock()
+        let totalWrites = writeCount
+        let lastPersisted = persistedStates.last
+        lock.unlock()
+
+        XCTAssertEqual(totalWrites, 2, "1 start write + 1 failed restore attempt")
+        XCTAssertEqual(lastPersisted?.restoreFailed, true)
+        XCTAssertEqual(lastPersisted?.lastAbortReason, .hardwareControlUnavailable)
+    }
+
+    func testCalibrationCoordinatorAdvancesWithoutViewOpen() {
+        let broker = PowerBroker()
+        let original = ChargeGuardConfig(enabled: true, limitPercent: 80)
+        let lock = NSLock()
+        var currentPct = 60
+        let reachedCharging = expectation(description: "Background timer advances discharging -> chargingToFull")
+        var fulfilled = false
+
+        let coordinator = BatteryCalibrationCoordinator(
+            pollInterval: 0.03,
+            telemetryProvider: { [writableCap] in
+                lock.lock()
+                let pct = currentPct
+                lock.unlock()
+                return BatteryCalibrationTelemetry(
+                    percentage: pct,
+                    hasBattery: true,
+                    isPluggedIn: true,
+                    temperatureC: 31.0,
+                    smcCapability: writableCap
+                )
+            },
+            commandExecutor: { cmd, cap in
+                broker.executeCalibrationCommand(cmd, smcCapability: cap) { _, _ in true }
+            },
+            onStateChange: { st in
+                if st.phase == .chargingToFull {
+                    lock.lock()
+                    if !fulfilled {
+                        fulfilled = true
+                        reachedCharging.fulfill()
+                    }
+                    lock.unlock()
+                }
+            }
+        )
+
+        XCTAssertEqual(coordinator.start(currentChargeConfig: original), .allowed)
+        XCTAssertEqual(coordinator.currentState().phase, .dischargingToTarget)
+
+        // Simulate battery dropping to 15% while no Studio view is open
+        lock.lock()
+        currentPct = 15
+        lock.unlock()
+
+        wait(for: [reachedCharging], timeout: 2.0)
+        XCTAssertEqual(coordinator.currentState().phase, .chargingToFull)
+
+        _ = coordinator.teardown()
+        XCTAssertFalse(coordinator.isTimerRunning())
+    }
+
+    func testCalibrationStateLegacyJSONWithoutRestoreFailedDecodes() throws {
+        let legacyJSON = """
+        {
+            "phase": "aborted",
+            "config": { "targetDischargePercent": 15, "holdDurationSeconds": 3600 },
+            "lastAbortReason": "userCancelled"
+        }
+        """
+        let decoded = try JSONDecoder().decode(BatteryCalibrationState.self, from: Data(legacyJSON.utf8))
+        XCTAssertEqual(decoded.phase, .aborted)
+        XCTAssertEqual(decoded.lastAbortReason, .userCancelled)
+        XCTAssertFalse(decoded.restoreFailed)
+    }
 }
