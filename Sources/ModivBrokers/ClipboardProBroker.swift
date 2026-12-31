@@ -179,8 +179,12 @@ public final class ClipboardProBroker: @unchecked Sendable {
     public static let extendedPasswordManagerBundles: Set<String> = [
         "me.proton.pass.electron",
         "ch.protonmail.pass",
-        "com.siber.roboform",
+        "com.sibersystems.RoboForm",
+        "com.sibersystems.RoboFormMac",
+        "com.markmcguill.strongbox",
         "com.markmcguill.strongbox.mac",
+        "com.markmcguill.strongbox.pro",
+        "com.nordsec.nordpass",
         "com.outercorner.secrets",
         "net.antelle.keeweb",
         "com.1password.1password-appstore",
@@ -1477,15 +1481,15 @@ public final class ClipboardProBroker: @unchecked Sendable {
     }
 
     public static func escapeLikePattern(_ query: String) -> String {
-        var escaped = ""
-        escaped.reserveCapacity(query.count + 4)
-        for ch in query {
-            if ch == "\\" || ch == "%" || ch == "_" {
+        // SQLite reads the pattern by code point: a "_" with a combining mark after it is still a wildcard there.
+        var escaped = String.UnicodeScalarView()
+        for scalar in query.unicodeScalars {
+            if scalar == "\\" || scalar == "%" || scalar == "_" {
                 escaped.append("\\")
             }
-            escaped.append(ch)
+            escaped.append(scalar)
         }
-        return escaped
+        return String(escaped)
     }
 
     private func queryLikeFallbackLocked(db: OpaquePointer, query: String, kind: ClipboardItemKind?, pinboardID: String?, limit: Int) -> [ClipboardEntry] {

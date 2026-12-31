@@ -120,93 +120,29 @@ fn is_concealed_pasteboard_type(pb_type: &str) -> bool {
 }
 
 fn is_password_manager_app(app: &str) -> bool {
-    let lower = app.to_ascii_lowercase();
-    const BLOCKED_APPS: &[&str] = &[
-        "1password",
-        "keychain",
-        "bitwarden",
-        "keepass",
-        "keeweb",
-        "dashlane",
-        "lastpass",
-        "proton pass",
-        "enpass",
-        "nordpass",
-        "roboform",
-        "strongbox",
-        "secrets",
-        "passwords",
+    let lower = app.trim().to_lowercase();
+    // Distinctive product names, found in display names and bundle ids alike.
+    const PRODUCTS: &[&str] = &[
+        "1password", "onepassword", "bitwarden", "keepass", "keeweb", "dashlane", "lastpass", "proton pass",
+        "protonpass", "proton.pass", "protonmail.pass", "enpass", "nordpass", "roboform", "strongbox",
     ];
-    BLOCKED_APPS.iter().any(|blocked| lower.contains(blocked))
+    // Everyday words: only the whole name counts, so that "AWS Secrets Manager" is not taken for a password app.
+    const WHOLE_NAMES: &[&str] = &[
+        "secrets", "com.outercorner.secrets", "passwords", "암호", "com.apple.passwords", "keychain access",
+        "키체인 접근", "com.apple.keychainaccess",
+    ];
+    WHOLE_NAMES.contains(&lower.as_str()) || PRODUCTS.iter().any(|name| lower.contains(name))
 }
 
-fn is_html_tag_or_comment(slice: &str) -> Option<usize> {
-    if !slice.starts_with('<') {
-        return None;
-    }
-    if slice.starts_with("<!--") {
-        return slice.find("-->").map(|end| end + 3);
-    }
-    let bytes = slice.as_bytes();
-    if bytes.len() < 3 {
-        return None;
-    }
-    let mut idx = 1;
-    if bytes[idx] == b'/' {
-        idx += 1;
-        if idx >= bytes.len() {
-            return None;
-        }
-    }
-    if !bytes[idx].is_ascii_alphabetic() {
-        return None;
-    }
-    idx += 1;
-    while idx < bytes.len() {
-        let b = bytes[idx];
-        if b.is_ascii_alphanumeric() || b == b'-' || b == b':' {
-            idx += 1;
-        } else {
-            break;
-        }
-    }
-    let name = &slice[if bytes[1] == b'/' { 2 } else { 1 }..idx];
-    let lower_name = name.to_ascii_lowercase();
-    // Only strip well-known HTML formatting/document tags so code generics like Vec<String>
-    // or C++ #include <iostream> are never corrupted.
-    const HTML_TAGS: &[&str] = &[
-        "a", "abbr", "b", "blockquote", "br", "code", "div", "em", "font", "h1", "h2", "h3",
-        "h4", "h5", "h6", "head", "hr", "html", "i", "img", "li", "link", "meta", "ol", "p",
-        "pre", "s", "script", "section", "small", "span", "strong", "style", "sub", "sup",
-        "table", "tbody", "td", "tfoot", "th", "thead", "title", "tr", "u", "ul", "body",
-        "article", "aside", "footer", "header", "main", "nav", "figure", "figcaption",
-    ];
-    if !HTML_TAGS.contains(&lower_name.as_str()) {
-        return None;
-    }
-    if idx < bytes.len() {
-        let next = bytes[idx];
-        if next != b'>' && next != b'/' && !next.is_ascii_whitespace() {
-            return None;
-        }
-    }
-    let mut in_quote: Option<u8> = None;
-    while idx < bytes.len() {
-        let b = bytes[idx];
-        if let Some(q) = in_quote {
-            if b == q {
-                in_quote = None;
-            }
-        } else if b == b'"' || b == b'\'' {
-            in_quote = Some(b);
-        } else if b == b'>' {
-            return Some(idx + 1);
-        }
-        idx += 1;
-    }
-    None
+/// Length of the ANSI CSI sequence `rest` starts with (ECMA-48: parameter and intermediate bytes, then one final byte).
+fn ansi_csi_len(rest: &str) -> Option<usize> {
+    let body = rest.strip_prefix("\x1b[")?.as_bytes();
+    let end = body.iter().position(|b| !(0x20..=0x3F).contains(b))?;
+    (0x40..=0x7E).contains(&body[end]).then_some(end + 3)
 }
 
+/// Removes terminal colors and invisible characters. The input is plain text, so anything in angle brackets is
+/// what the user copied (HTML source, `Option<U>`, `#include <span>`) and stays.
 fn strip_formatting(input: &str) -> String {
     let mut out = String::with_capacity(input.len());
     let mut idx = 0;
@@ -215,25 +151,13 @@ fn strip_formatting(input: &str) -> String {
         let Some(ch) = rest.chars().next() else {
             break;
         };
-        if ch == '\x1b' {
-            let mut consumed = ch.len_utf8();
-            if rest[consumed..].starts_with('[') {
-                consumed += 1;
-                for c in rest[consumed..].chars() {
-                    consumed += c.len_utf8();
-                    if c.is_ascii_alphabetic() {
-                        break;
-                    }
-                }
-            }
-            idx += consumed;
+        if let Some(len) = ansi_csi_len(rest) {
+            idx += len;
             continue;
         }
-        if ch == '<' {
-            if let Some(tag_len) = is_html_tag_or_comment(rest) {
-                idx += tag_len;
-                continue;
-            }
+        if ch == '\x1b' {
+            idx += ch.len_utf8();
+            continue;
         }
         if matches!(ch, '\u{200B}' | '\u{200C}' | '\u{200D}' | '\u{FEFF}' | '\r') {
             idx += ch.len_utf8();
@@ -344,13 +268,14 @@ fn handle_clipboard_event(state: &mut ClipboardState, evt: ClipboardEventPayload
     );
     const MAX_ENTRIES: usize = 200;
     while state.entries.len() > MAX_ENTRIES {
-        // Evict the oldest unpinned entry so pinned and recently re-copied items are never lost.
+        // Evict the oldest unpinned entry; never a pinned one, nor the one just copied (index 0), even when all others are pinned.
         let evict_idx = state
             .entries
             .iter()
             .enumerate()
+            .skip(1)
             .filter(|(_, e)| !e.pinned)
-            .min_by_key(|(_, e)| e.timestamp_ms)
+            .min_by_key(|(idx, e)| (e.timestamp_ms, std::cmp::Reverse(*idx)))
             .map(|(idx, _)| idx);
         if let Some(idx) = evict_idx {
             state.entries.remove(idx);
@@ -852,9 +777,32 @@ mod tests {
     }
 
     #[test]
-    fn strip_formatting_removes_html_tags_ansi_and_zero_width() {
-        assert_eq!(strip_formatting("<b>Hello</b> <span class=\"x\">World</span>"), "Hello World");
-        assert_eq!(strip_formatting("\x1b[31mred\x1b[0m<!-- note -->\u{200B}ok"), "redok");
+    fn strip_formatting_keeps_markup_the_user_copied() {
+        for text in ["#include <span>", "let x: Option<U> = None;", "if (x <a && y > b) { return 1; }", "<div class=\"app\"><img src=\"a.png\"></div>", "a <!-- note --> b"] {
+            assert_eq!(strip_formatting(text), text);
+        }
+    }
+
+    #[test]
+    fn strip_formatting_removes_ansi_and_zero_width() {
+        assert_eq!(strip_formatting("\x1b[31mred\x1b[0m\u{200B}ok"), "redok");
+        assert_eq!(strip_formatting("\x1b[2~text"), "text");
+        assert_eq!(strip_formatting("\x1b[12한글"), "[12한글");
+    }
+
+    #[test]
+    fn a_new_copy_survives_when_every_other_entry_is_pinned() {
+        let mut state = ClipboardState::new();
+        for i in 0..200 {
+            assert!(handle_clipboard_event(&mut state, make_event(&format!("pin-{i}"), i, None, vec![])));
+            state.entries[0].pinned = true;
+        }
+        for (text, ts) in [("new-1", 900), ("new-2", 901)] {
+            assert!(handle_clipboard_event(&mut state, make_event(text, ts, None, vec![])));
+            assert_eq!(state.entries[0].plain_text, text);
+        }
+        assert_eq!(state.entries.iter().filter(|e| e.pinned).count(), 200);
+        assert_eq!(state.entries.len(), 201);
     }
 
     #[test]
@@ -892,7 +840,12 @@ mod tests {
         assert!(is_password_manager_app("Strongbox"));
         assert!(is_password_manager_app("KeeWeb"));
         assert!(is_password_manager_app("RoboForm"));
-        assert!(!is_password_manager_app("Notes"));
+        for app in ["me.proton.pass.electron", "ProtonPass", "com.agilebits.onepassword7", "Secrets", "암호", "com.nordsec.nordpass"] {
+            assert!(is_password_manager_app(app), "{app}");
+        }
+        for app in ["Notes", "AWS Secrets Manager"] {
+            assert!(!is_password_manager_app(app), "{app}");
+        }
     }
 
     #[test]

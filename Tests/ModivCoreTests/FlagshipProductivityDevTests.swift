@@ -135,6 +135,12 @@ final class FlagshipProductivityDevTests: XCTestCase {
             XCTAssertTrue(eval.isPasswordManager)
         }
 
+        // Written out, not read from the set: ids as the App Store and Homebrew list them.
+        for bundleID in ["com.SiberSystems.RoboForm", "com.sibersystems.RoboFormMac", "com.markmcguill.strongbox", "com.markmcguill.strongbox.mac", "com.nordsec.nordpass", "com.outercorner.Secrets"] {
+            XCTAssertTrue(ClipboardProBroker.evaluatePrivacy(pasteboardTypeRawValues: ["public.utf8-plain-text"], sourceAppBundleID: bundleID).isPasswordManager, bundleID)
+        }
+        XCTAssertFalse(ClipboardProBroker.evaluatePrivacy(pasteboardTypeRawValues: ["public.utf8-plain-text"], sourceAppBundleID: "com.apple.Notes").shouldBlock)
+
         for marker in [
             "de.petermaurer.TransientPasteboardType",
             "Pasteboard generator type",
@@ -149,6 +155,7 @@ final class FlagshipProductivityDevTests: XCTestCase {
 
     func testClipboardLikeEscapeAndDuplicateFTS5SourceAppSync() throws {
         XCTAssertEqual(ClipboardProBroker.escapeLikePattern("foo_bar%baz\\q"), "foo\\_bar\\%baz\\\\q")
+        XCTAssertEqual(Array(ClipboardProBroker.escapeLikePattern("_\u{0301}").unicodeScalars), Array("\\_\u{0301}".unicodeScalars))
 
         let fm = FileManager.default
         let tmp = fm.temporaryDirectory.appendingPathComponent("modiv-clip-fts-sync-\(UUID().uuidString)", isDirectory: true)
@@ -165,6 +172,9 @@ final class FlagshipProductivityDevTests: XCTestCase {
 
         let byNewApp = broker.search(query: "VSCode")
         XCTAssertEqual(byNewApp.entries.first?.id, first.id)
+
+        XCTAssertTrue(broker.search(query: "Notes").entries.isEmpty, "이전 앱 이름이 색인에 남음")
+        XCTAssertTrue(broker.search(query: "%").entries.isEmpty)
 
         let likeMismatch = broker.search(query: "tokenXexact")
         XCTAssertTrue(likeMismatch.entries.isEmpty)
