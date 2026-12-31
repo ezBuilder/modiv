@@ -676,6 +676,7 @@ public enum L10n {
             .merging(L10nWindowTables.table(for: lang)) { _, windowValue in windowValue }
             .merging(L10nCaptureTables.table(for: lang)) { _, captureValue in captureValue }
             .merging(L10nAutoFolderTables.table(for: lang)) { _, autoFolderValue in autoFolderValue }
+            .merging(L10nExpanderTables.table(for: lang)) { _, expanderValue in expanderValue }
     }
 
     private static func baseTable(for lang: ResolvedLanguage) -> [String: String] {
@@ -699,6 +700,7 @@ public enum L10n {
             ?? L10nWindowTables.table(for: lang)[key]
             ?? L10nCaptureTables.table(for: lang)[key]
             ?? L10nAutoFolderTables.table(for: lang)[key]
+            ?? L10nExpanderTables.table(for: lang)[key]
             ?? baseTable(for: lang)[key] {
             return hit
         }
