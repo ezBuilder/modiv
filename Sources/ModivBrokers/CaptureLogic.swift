@@ -181,6 +181,9 @@ public struct CaptureAnnotationEngine: Sendable, Equatable {
     public private(set) var undoStack: [[CaptureAnnotationItem]] = []
     public private(set) var redoStack: [[CaptureAnnotationItem]] = []
     public let maxHistory: Int
+    private var activeMoveSnapshot: [CaptureAnnotationItem]?
+    private var activeMoveElementID: UUID?
+    private var activeMoveOriginalItem: CaptureAnnotationItem?
 
     public static let minStrokeWidth: CGFloat = 2.0
     public static let maxStrokeWidth: CGFloat = 10.0
@@ -212,6 +215,9 @@ public struct CaptureAnnotationEngine: Sendable, Equatable {
         selectedID = nil
         undoStack.removeAll()
         redoStack.removeAll()
+        activeMoveSnapshot = nil
+        activeMoveElementID = nil
+        activeMoveOriginalItem = nil
     }
 
     public mutating func add(_ element: CaptureAnnotationItem) {
@@ -335,6 +341,55 @@ public struct CaptureAnnotationEngine: Sendable, Equatable {
         pushUndoSnapshot()
         elements[idx].strokeWidth = next
         return next
+    }
+
+    /// Begins a mouse drag-to-move session. A single undo snapshot is recorded only on `endMoveElement()`
+    /// if the element actually moved from its starting position.
+    @discardableResult
+    public mutating func beginMoveElement(id: UUID) -> Bool {
+        guard let item = elements.first(where: { $0.id == id }) else { return false }
+        selectedID = id
+        activeMoveSnapshot = elements
+        activeMoveElementID = id
+        activeMoveOriginalItem = item
+        return true
+    }
+
+    /// Translates the actively dragged element relative to its position at `beginMoveElement(id:)`.
+    @discardableResult
+    public mutating func updateMoveElement(id: UUID, dxNormalized: CGFloat, dyNormalized: CGFloat) -> Bool {
+        guard activeMoveElementID == id,
+              let original = activeMoveOriginalItem,
+              let idx = elements.firstIndex(where: { $0.id == id }) else { return false }
+        let moved = original.translated(dx: dxNormalized, dy: dyNormalized)
+        guard moved != elements[idx] else { return false }
+        elements[idx] = moved
+        return true
+    }
+
+    /// Finalizes the active drag-to-move session. Commits exactly one undo entry when the element moved.
+    @discardableResult
+    public mutating func endMoveElement() -> Bool {
+        guard let snapshot = activeMoveSnapshot,
+              let id = activeMoveElementID,
+              let original = activeMoveOriginalItem else {
+            activeMoveSnapshot = nil
+            activeMoveElementID = nil
+            activeMoveOriginalItem = nil
+            return false
+        }
+        activeMoveSnapshot = nil
+        activeMoveElementID = nil
+        activeMoveOriginalItem = nil
+        guard let current = elements.first(where: { $0.id == id }), current != original else {
+            return false
+        }
+        undoStack.append(snapshot)
+        if undoStack.count > maxHistory {
+            undoStack.removeFirst(undoStack.count - maxHistory)
+        }
+        redoStack.removeAll()
+        return true
     }
 
     /// Top-most hit-test in normalized 0...1 coordinates.
@@ -491,6 +546,68 @@ public enum CaptureDisplayGeometry {
             fontSize: fontSize,
             label: label
         )
+    }
+
+    /// Converts an AppKit global rect (bottom-left origin relative to the primary display)
+    /// into a CoreGraphics / ScreenCaptureKit global rect (top-left origin relative to the primary display).
+    public static func globalTopLeftRect(fromAppKitRect appKitRect: CGRect, primaryDisplayHeight: CGFloat) -> CGRect {
+        let normalized = appKitRect.standardized
+        let topY = primaryDisplayHeight - normalized.maxY
+        return CGRect(x: normalized.minX, y: topY, width: normalized.width, height: normalized.height)
+    }
+
+    /// Converts a CoreGraphics / ScreenCaptureKit global rect (top-left origin)
+    /// back into an AppKit global rect (bottom-left origin).
+    public static func appKitRect(fromGlobalTopLeftRect topLeftRect: CGRect, primaryDisplayHeight: CGFloat) -> CGRect {
+        let normalized = topLeftRect.standardized
+        let bottomY = primaryDisplayHeight - normalized.maxY
+        return CGRect(x: normalized.minX, y: bottomY, width: normalized.width, height: normalized.height)
+    }
+
+    /// Converts a global top-left rect into a display-local `SCStreamConfiguration.sourceRect` (points, top-left origin).
+    /// Returns nil when the rect does not intersect the display bounds by at least 1x1 point.
+    public static func displayLocalSourceRect(globalTopLeftRect: CGRect, displayBounds: CGRect) -> CGRect? {
+        let clipped = globalTopLeftRect.standardized.intersection(displayBounds)
+        guard !clipped.isNull, clipped.width >= 1, clipped.height >= 1 else { return nil }
+        return CGRect(
+            x: clipped.origin.x - displayBounds.origin.x,
+            y: clipped.origin.y - displayBounds.origin.y,
+            width: clipped.width,
+            height: clipped.height
+        )
+    }
+
+    /// Places the compact scroll-capture status HUD outside the selected capture region
+    /// so it never occludes content being stitched, clamped inside the display's visible frame.
+    public static func scrollHUDFrame(
+        selectionAppKitRect: CGRect,
+        visibleFrames: [CGRect],
+        hudSize: CGSize = CGSize(width: 348, height: 64),
+        margin: CGFloat = 12
+    ) -> CGRect {
+        let fallback = CGRect(x: 0, y: 0, width: 1280, height: 800)
+        let center = CGPoint(x: selectionAppKitRect.midX, y: selectionAppKitRect.midY)
+        let screen = visibleFrames.first(where: { $0.contains(center) })
+            ?? visibleFrames.first(where: { $0.intersects(selectionAppKitRect) })
+            ?? visibleFrames.first
+            ?? fallback
+
+        let w = min(hudSize.width, max(220, screen.width - margin * 2))
+        let h = min(hudSize.height, max(48, screen.height - margin * 2))
+        let x = max(screen.minX + margin, min(screen.maxX - w - margin, selectionAppKitRect.midX - w / 2))
+
+        // Prefer directly above the selection (AppKit top = maxY), then below, then inside top edge as last resort.
+        let aboveY = selectionAppKitRect.maxY + margin
+        let belowY = selectionAppKitRect.minY - h - margin
+        let y: CGFloat
+        if aboveY + h <= screen.maxY - margin {
+            y = aboveY
+        } else if belowY >= screen.minY + margin {
+            y = belowY
+        } else {
+            y = max(screen.minY + margin, min(screen.maxY - h - margin, screen.maxY - h - margin))
+        }
+        return CGRect(x: x, y: y, width: w, height: h)
     }
 }
 

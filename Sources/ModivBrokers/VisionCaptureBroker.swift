@@ -35,6 +35,7 @@ public enum CaptureMode: String, Codable, Sendable, CaseIterable, Identifiable {
     case timer3s
     case timer5s
     case ocrArea
+    case scrollArea
 
     public var id: String { rawValue }
 }
@@ -213,6 +214,13 @@ public struct CaptureOutput: Sendable {
         self.mode = mode
         self.ocr = ocr
     }
+}
+
+public enum ScrollCaptureError: String, Sendable, Equatable, Error {
+    case permissionDenied
+    case invalidRegion
+    case captureFailed
+    case encodeFailed
 }
 
 public struct PixelEdgeMeasurement: Sendable, Equatable {
@@ -477,7 +485,7 @@ public final class VisionCaptureBroker: @unchecked Sendable {
 
         let args: [String]
         switch mode {
-        case .area, .ocrArea:
+        case .area, .ocrArea, .scrollArea:
             args = ["-i", "-x", "-t", "png"]
         case .window:
             args = ["-i", "-w", "-x", "-t", "png"]
@@ -485,6 +493,77 @@ public final class VisionCaptureBroker: @unchecked Sendable {
             args = ["-x", "-t", "png"]
         }
         return await runScreenCaptureCLIAsync(args: args, mode: mode, runOCR: mode == .ocrArea, joinOCRLines: joinOCRLines)
+    }
+
+    /// Captures a single region frame via ScreenCaptureKit using global top-left coordinates
+    /// (matching `CGDisplayBounds`) and exact per-display backing scale factor.
+    public func captureRegionImage(
+        globalTopLeftRect: CGRect,
+        excludingWindowIDs: [CGWindowID] = []
+    ) async -> Result<CGImage, ScrollCaptureError> {
+        guard PermissionCenter.shared.isGranted(.screenRecording) else {
+            return .failure(.permissionDenied)
+        }
+        let targetRect = globalTopLeftRect.standardized
+        guard targetRect.width >= 16, targetRect.height >= 16 else {
+            return .failure(.invalidRegion)
+        }
+        guard let content = try? await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true) else {
+            return .failure(.captureFailed)
+        }
+
+        // Choose the display containing the selection center, falling back to largest intersection.
+        let center = CGPoint(x: targetRect.midX, y: targetRect.midY)
+        let matchedDisplay: SCDisplay? = content.displays.first { display in
+            CGDisplayBounds(display.displayID).contains(center)
+        } ?? content.displays.max { lhs, rhs in
+            let la = targetRect.intersection(CGDisplayBounds(lhs.displayID))
+            let ra = targetRect.intersection(CGDisplayBounds(rhs.displayID))
+            let lArea = la.isNull ? 0 : la.width * la.height
+            let rArea = ra.isNull ? 0 : ra.width * ra.height
+            return lArea < rArea
+        }
+
+        guard let scDisplay = matchedDisplay else {
+            return .failure(.invalidRegion)
+        }
+        let displayBounds = CGDisplayBounds(scDisplay.displayID)
+        guard let sourceRect = CaptureDisplayGeometry.displayLocalSourceRect(
+            globalTopLeftRect: targetRect,
+            displayBounds: displayBounds
+        ) else {
+            return .failure(.invalidRegion)
+        }
+
+        let excludedSet = Set(excludingWindowIDs)
+        let excludedWindows = excludedSet.isEmpty
+            ? []
+            : content.windows.filter { excludedSet.contains($0.windowID) }
+
+        let filter = SCContentFilter(display: scDisplay, excludingWindows: excludedWindows)
+        let cfg = SCStreamConfiguration()
+        let scale = await backingScale(forDisplayID: scDisplay.displayID)
+        let px = CaptureDisplayGeometry.pixelDimensions(
+            logicalWidth: sourceRect.width,
+            logicalHeight: sourceRect.height,
+            backingScale: scale
+        )
+        cfg.sourceRect = sourceRect
+        cfg.width = px.width
+        cfg.height = px.height
+        cfg.showsCursor = false
+
+        guard let cgImg = try? await SCScreenshotManager.captureImage(contentFilter: filter, configuration: cfg) else {
+            return .failure(.captureFailed)
+        }
+        trackImageMemory(cgImg.bytesPerRow * cgImg.height)
+        return .success(cgImg)
+    }
+
+    /// Returns the primary display height in points (used to convert between AppKit bottom-left
+    /// and CoreGraphics / ScreenCaptureKit top-left global coordinate spaces).
+    public func primaryDisplayHeight() -> CGFloat {
+        CGDisplayBounds(CGMainDisplayID()).height
     }
 
     @MainActor

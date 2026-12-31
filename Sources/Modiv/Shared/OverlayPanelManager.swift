@@ -110,6 +110,11 @@ public final class OverlayPanelManager {
         panels[slot]?.isVisible == true
     }
 
+    public func windowNumber(for slot: OverlaySlot) -> CGWindowID? {
+        guard let num = panels[slot]?.windowNumber, num > 0 else { return nil }
+        return CGWindowID(num)
+    }
+
     public func activeSlots() -> [OverlaySlot] {
         OverlaySlot.allCases.filter { isVisible(slot: $0) }
     }

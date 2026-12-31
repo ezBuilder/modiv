@@ -150,7 +150,28 @@ public enum L10nCaptureTables {
         "capture.pop.area": "Area Shot",
         "capture.pop.ocr": "Snap OCR",
         "capture.pop.loupe": "Color Loupe",
-        "capture.pop.compress": "Compress Clip"
+        "capture.pop.compress": "Compress Clip",
+        // Scroll capture
+        "capture.action.scroll": "Scroll Capture",
+        "capture.scroll.select_hint": "Drag to select scroll area (Esc to cancel)",
+        "capture.scroll.status_started": "Scroll down inside the selected region",
+        "capture.scroll.status_capturing": "Stitching scrolled frames...",
+        "capture.scroll.status_scroll_hint": "Waiting for scroll movement...",
+        "capture.scroll.status_rewind_ignored": "Scrolled up — rewind ignored",
+        "capture.scroll.status_lost": "Lost the match. Scroll back a little to continue.",
+        "capture.scroll.metrics_fmt": "%d frames · %d px · %.1f MB",
+        "capture.scroll.done": "Done",
+        "capture.scroll.cancel": "Cancel",
+        "capture.scroll.close": "Close",
+        "capture.scroll.save_partial": "Save Partial",
+        "capture.scroll.toast_done_fmt": "Saved scroll capture (%dx%d).",
+        "capture.scroll.toast_cancelled": "Scroll capture cancelled.",
+        "capture.scroll.err_permission": "Screen Recording permission is required for scroll capture.",
+        "capture.scroll.err_no_overlap": "Stopped: no overlap found between frames.",
+        "capture.scroll.err_ambiguous": "Stopped: repeating or solid pattern is ambiguous.",
+        "capture.scroll.err_height_limit": "Stopped: maximum height limit reached.",
+        "capture.scroll.err_memory_limit": "Stopped: memory limit reached.",
+        "capture.scroll.err_capture_failed": "Stopped: frame capture failed."
     ]
 
     public static let ko: [String: String] = [
@@ -269,7 +290,27 @@ public enum L10nCaptureTables {
         "capture.pop.area": "영역 캡처",
         "capture.pop.ocr": "OCR 스냅",
         "capture.pop.loupe": "스포이드",
-        "capture.pop.compress": "클립보드 압축"
+        "capture.pop.compress": "클립보드 압축",
+        "capture.action.scroll": "스크롤 캡처",
+        "capture.scroll.select_hint": "스크롤 캡처 영역을 드래그하세요 (Esc 취소)",
+        "capture.scroll.status_started": "선택한 영역 안에서 아래로 스크롤하세요",
+        "capture.scroll.status_capturing": "스크롤 프레임을 이어 붙이는 중...",
+        "capture.scroll.status_scroll_hint": "스크롤 이동을 기다리는 중...",
+        "capture.scroll.status_rewind_ignored": "위로 스크롤됨 — 되감기 무시됨",
+        "capture.scroll.status_lost": "이어지는 곳을 놓쳤습니다. 조금 되돌리면 계속됩니다.",
+        "capture.scroll.metrics_fmt": "%d프레임 · %d px · %.1f MB",
+        "capture.scroll.done": "완료",
+        "capture.scroll.cancel": "취소",
+        "capture.scroll.close": "닫기",
+        "capture.scroll.save_partial": "여기까지 저장",
+        "capture.scroll.toast_done_fmt": "스크롤 캡처 저장 완료 (%dx%d).",
+        "capture.scroll.toast_cancelled": "스크롤 캡처를 취소했습니다.",
+        "capture.scroll.err_permission": "스크롤 캡처를 위해 화면 기록 권한이 필요합니다.",
+        "capture.scroll.err_no_overlap": "중단됨: 프레임 간 겹치는 영역을 찾지 못했습니다.",
+        "capture.scroll.err_ambiguous": "중단됨: 반복 무늬 또는 단색 구간이 모호합니다.",
+        "capture.scroll.err_height_limit": "중단됨: 최대 높이 상한에 도달했습니다.",
+        "capture.scroll.err_memory_limit": "중단됨: 메모리 상한에 도달했습니다.",
+        "capture.scroll.err_capture_failed": "중단됨: 프레임 캡처에 실패했습니다."
     ]
 
     public static let ja: [String: String] = [
@@ -388,7 +429,27 @@ public enum L10nCaptureTables {
         "capture.pop.area": "範囲",
         "capture.pop.ocr": "OCR",
         "capture.pop.loupe": "スポイト",
-        "capture.pop.compress": "圧縮"
+        "capture.pop.compress": "圧縮",
+        "capture.action.scroll": "スクロール",
+        "capture.scroll.select_hint": "範囲をドラッグで選択 (Escでキャンセル)",
+        "capture.scroll.status_started": "選択範囲内を下にスクロールしてください",
+        "capture.scroll.status_capturing": "フレームを連結しています...",
+        "capture.scroll.status_scroll_hint": "スクロールを待機中...",
+        "capture.scroll.status_rewind_ignored": "上方向スクロール — 無視しました",
+        "capture.scroll.status_lost": "つながりを見失いました。少し戻すと続行します。",
+        "capture.scroll.metrics_fmt": "%d枚 · %d px · %.1f MB",
+        "capture.scroll.done": "完了",
+        "capture.scroll.cancel": "キャンセル",
+        "capture.scroll.close": "閉じる",
+        "capture.scroll.save_partial": "ここまで保存",
+        "capture.scroll.toast_done_fmt": "スクロールキャプチャ保存完了 (%dx%d)。",
+        "capture.scroll.toast_cancelled": "スクロールキャプチャをキャンセルしました。",
+        "capture.scroll.err_permission": "スクロールキャプチャには画面収録権限が必要です。",
+        "capture.scroll.err_no_overlap": "停止: フレーム間の重なりが見つかりません。",
+        "capture.scroll.err_ambiguous": "停止: 繰り返し模様または単色で判別できません。",
+        "capture.scroll.err_height_limit": "停止: 最大高さの上限に達しました。",
+        "capture.scroll.err_memory_limit": "停止: メモリ上限に達しました。",
+        "capture.scroll.err_capture_failed": "停止: フレームの取得に失敗しました。"
     ]
 
     public static let zhHans: [String: String] = [
@@ -507,7 +568,27 @@ public enum L10nCaptureTables {
         "capture.pop.area": "区域",
         "capture.pop.ocr": "OCR",
         "capture.pop.loupe": "取色",
-        "capture.pop.compress": "压缩"
+        "capture.pop.compress": "压缩",
+        "capture.action.scroll": "滚动截图",
+        "capture.scroll.select_hint": "拖动选择滚动区域 (按 Esc 取消)",
+        "capture.scroll.status_started": "请在所选区域内向下滚动",
+        "capture.scroll.status_capturing": "正在拼接滚动画面...",
+        "capture.scroll.status_scroll_hint": "等待滚动操作...",
+        "capture.scroll.status_rewind_ignored": "向上滚动 — 已忽略回退",
+        "capture.scroll.status_lost": "未能衔接，请往回滚动一点以继续。",
+        "capture.scroll.metrics_fmt": "%d 帧 · %d px · %.1f MB",
+        "capture.scroll.done": "完成",
+        "capture.scroll.cancel": "取消",
+        "capture.scroll.close": "关闭",
+        "capture.scroll.save_partial": "保存当前部分",
+        "capture.scroll.toast_done_fmt": "已保存滚动截图 (%dx%d)。",
+        "capture.scroll.toast_cancelled": "已取消滚动截图。",
+        "capture.scroll.err_permission": "滚动截图需要屏幕录制权限。",
+        "capture.scroll.err_no_overlap": "已停止: 未找到相邻帧重叠区域。",
+        "capture.scroll.err_ambiguous": "已停止: 重复纹理或纯色区域存在歧义。",
+        "capture.scroll.err_height_limit": "已停止: 已达到最大高度上限。",
+        "capture.scroll.err_memory_limit": "已停止: 已达到内存上限。",
+        "capture.scroll.err_capture_failed": "已停止: 帧捕获失败。"
     ]
 
     public static let zhHant: [String: String] = [
@@ -626,7 +707,27 @@ public enum L10nCaptureTables {
         "capture.pop.area": "區域",
         "capture.pop.ocr": "OCR",
         "capture.pop.loupe": "取色",
-        "capture.pop.compress": "壓縮"
+        "capture.pop.compress": "壓縮",
+        "capture.action.scroll": "捲動截圖",
+        "capture.scroll.select_hint": "拖曳選取捲動區域 (按 Esc 取消)",
+        "capture.scroll.status_started": "請在選取區域內向下捲動",
+        "capture.scroll.status_capturing": "正在拼接捲動畫面...",
+        "capture.scroll.status_scroll_hint": "等待捲動操作...",
+        "capture.scroll.status_rewind_ignored": "向上捲動 — 已忽略回捲",
+        "capture.scroll.status_lost": "未能銜接，請往回捲動一點以繼續。",
+        "capture.scroll.metrics_fmt": "%d 幀 · %d px · %.1f MB",
+        "capture.scroll.done": "完成",
+        "capture.scroll.cancel": "取消",
+        "capture.scroll.close": "關閉",
+        "capture.scroll.save_partial": "儲存目前部分",
+        "capture.scroll.toast_done_fmt": "已儲存捲動截圖 (%dx%d)。",
+        "capture.scroll.toast_cancelled": "已取消捲動截圖。",
+        "capture.scroll.err_permission": "捲動截圖需要螢幕錄製權限。",
+        "capture.scroll.err_no_overlap": "已停止: 找不到相鄰幀重疊區域。",
+        "capture.scroll.err_ambiguous": "已停止: 重複紋理或純色區域無法判定。",
+        "capture.scroll.err_height_limit": "已停止: 已達最大高度上限。",
+        "capture.scroll.err_memory_limit": "已停止: 已達記憶體上限。",
+        "capture.scroll.err_capture_failed": "已停止: 影格擷取失敗。"
     ]
 
     public static let es: [String: String] = [
@@ -745,7 +846,27 @@ public enum L10nCaptureTables {
         "capture.pop.area": "Área",
         "capture.pop.ocr": "OCR",
         "capture.pop.loupe": "Color",
-        "capture.pop.compress": "Comprimir"
+        "capture.pop.compress": "Comprimir",
+        "capture.action.scroll": "Captura con scroll",
+        "capture.scroll.select_hint": "Arrastra para elegir el área (Esc para cancelar)",
+        "capture.scroll.status_started": "Desplázate hacia abajo en el área elegida",
+        "capture.scroll.status_capturing": "Uniendo fotogramas...",
+        "capture.scroll.status_scroll_hint": "Esperando desplazamiento...",
+        "capture.scroll.status_rewind_ignored": "Desplazamiento hacia arriba ignorado",
+        "capture.scroll.status_lost": "Se perdió la unión. Retrocede un poco para seguir.",
+        "capture.scroll.metrics_fmt": "%d fotogr. · %d px · %.1f MB",
+        "capture.scroll.done": "Listo",
+        "capture.scroll.cancel": "Cancelar",
+        "capture.scroll.close": "Cerrar",
+        "capture.scroll.save_partial": "Guardar parcial",
+        "capture.scroll.toast_done_fmt": "Captura con scroll guardada (%dx%d).",
+        "capture.scroll.toast_cancelled": "Captura con scroll cancelada.",
+        "capture.scroll.err_permission": "Se requiere permiso de grabación de pantalla.",
+        "capture.scroll.err_no_overlap": "Detenido: no hay solapamiento entre fotogramas.",
+        "capture.scroll.err_ambiguous": "Detenido: patrón repetido o sólido ambiguo.",
+        "capture.scroll.err_height_limit": "Detenido: límite de altura alcanzado.",
+        "capture.scroll.err_memory_limit": "Detenido: límite de memoria alcanzado.",
+        "capture.scroll.err_capture_failed": "Detenido: error al capturar fotograma."
     ]
 
     public static let de: [String: String] = [
@@ -864,7 +985,27 @@ public enum L10nCaptureTables {
         "capture.pop.area": "Bereich",
         "capture.pop.ocr": "OCR",
         "capture.pop.loupe": "Pipette",
-        "capture.pop.compress": "Komprim."
+        "capture.pop.compress": "Komprim.",
+        "capture.action.scroll": "Scroll-Aufnahme",
+        "capture.scroll.select_hint": "Bereich ziehen zum Auswählen (Esc zum Abbrechen)",
+        "capture.scroll.status_started": "Im ausgewählten Bereich nach unten scrollen",
+        "capture.scroll.status_capturing": "Bilder werden zusammengefügt...",
+        "capture.scroll.status_scroll_hint": "Warte auf Scroll-Bewegung...",
+        "capture.scroll.status_rewind_ignored": "Nach oben gescrollt — ignoriert",
+        "capture.scroll.status_lost": "Anschluss verloren. Etwas zurückscrollen, um fortzufahren.",
+        "capture.scroll.metrics_fmt": "%d Frames · %d px · %.1f MB",
+        "capture.scroll.done": "Fertig",
+        "capture.scroll.cancel": "Abbrechen",
+        "capture.scroll.close": "Schließen",
+        "capture.scroll.save_partial": "Teil speichern",
+        "capture.scroll.toast_done_fmt": "Scroll-Aufnahme gespeichert (%dx%d).",
+        "capture.scroll.toast_cancelled": "Scroll-Aufnahme abgebrochen.",
+        "capture.scroll.err_permission": "Bildschirmaufnahme-Berechtigung erforderlich.",
+        "capture.scroll.err_no_overlap": "Gestoppt: Keine Überlappung zwischen Bildern.",
+        "capture.scroll.err_ambiguous": "Gestoppt: Wiederholendes oder einfarbiges Muster.",
+        "capture.scroll.err_height_limit": "Gestoppt: Maximale Höhe erreicht.",
+        "capture.scroll.err_memory_limit": "Gestoppt: Speicherlimit erreicht.",
+        "capture.scroll.err_capture_failed": "Gestoppt: Frame-Aufnahme fehlgeschlagen."
     ]
 
     public static let fr: [String: String] = [
@@ -983,7 +1124,27 @@ public enum L10nCaptureTables {
         "capture.pop.area": "Zone",
         "capture.pop.ocr": "OCR",
         "capture.pop.loupe": "Pipette",
-        "capture.pop.compress": "Compresser"
+        "capture.pop.compress": "Compresser",
+        "capture.action.scroll": "Capture défilante",
+        "capture.scroll.select_hint": "Glissez pour choisir la zone (Esc pour annuler)",
+        "capture.scroll.status_started": "Faites défiler vers le bas dans la zone",
+        "capture.scroll.status_capturing": "Assemblage des images...",
+        "capture.scroll.status_scroll_hint": "En attente du défilement...",
+        "capture.scroll.status_rewind_ignored": "Défilement vers le haut ignoré",
+        "capture.scroll.status_lost": "Raccord perdu. Revenez un peu en arrière pour continuer.",
+        "capture.scroll.metrics_fmt": "%d images · %d px · %.1f MB",
+        "capture.scroll.done": "Terminer",
+        "capture.scroll.cancel": "Annuler",
+        "capture.scroll.close": "Fermer",
+        "capture.scroll.save_partial": "Enreg. partiel",
+        "capture.scroll.toast_done_fmt": "Capture défilante enregistrée (%dx%d).",
+        "capture.scroll.toast_cancelled": "Capture défilante annulée.",
+        "capture.scroll.err_permission": "Autorisation d'enregistrement d'écran requise.",
+        "capture.scroll.err_no_overlap": "Arrêt : aucun chevauchement détecté.",
+        "capture.scroll.err_ambiguous": "Arrêt : motif répétitif ou uni ambigu.",
+        "capture.scroll.err_height_limit": "Arrêt : hauteur maximale atteinte.",
+        "capture.scroll.err_memory_limit": "Arrêt : limite mémoire atteinte.",
+        "capture.scroll.err_capture_failed": "Arrêt : échec de capture."
     ]
 
     public static let ptBR: [String: String] = [
@@ -1102,7 +1263,27 @@ public enum L10nCaptureTables {
         "capture.pop.area": "Área",
         "capture.pop.ocr": "OCR",
         "capture.pop.loupe": "Cor",
-        "capture.pop.compress": "Comprimir"
+        "capture.pop.compress": "Comprimir",
+        "capture.action.scroll": "Captura rolável",
+        "capture.scroll.select_hint": "Arraste para selecionar a área (Esc cancela)",
+        "capture.scroll.status_started": "Role para baixo dentro da área selecionada",
+        "capture.scroll.status_capturing": "Unindo quadros...",
+        "capture.scroll.status_scroll_hint": "Aguardando rolagem...",
+        "capture.scroll.status_rewind_ignored": "Rolagem para cima ignorada",
+        "capture.scroll.status_lost": "Encaixe perdido. Volte um pouco para continuar.",
+        "capture.scroll.metrics_fmt": "%d quadros · %d px · %.1f MB",
+        "capture.scroll.done": "Concluir",
+        "capture.scroll.cancel": "Cancelar",
+        "capture.scroll.close": "Fechar",
+        "capture.scroll.save_partial": "Salvar parcial",
+        "capture.scroll.toast_done_fmt": "Captura rolável salva (%dx%d).",
+        "capture.scroll.toast_cancelled": "Captura rolável cancelada.",
+        "capture.scroll.err_permission": "Permissão de gravação de tela necessária.",
+        "capture.scroll.err_no_overlap": "Parado: sem sobreposição entre quadros.",
+        "capture.scroll.err_ambiguous": "Parado: padrão repetitivo ou sólido ambíguo.",
+        "capture.scroll.err_height_limit": "Parado: limite máximo de altura atingido.",
+        "capture.scroll.err_memory_limit": "Parado: limite de memória atingido.",
+        "capture.scroll.err_capture_failed": "Parado: falha ao capturar quadro."
     ]
 
     public static let it: [String: String] = [
@@ -1221,6 +1402,26 @@ public enum L10nCaptureTables {
         "capture.pop.area": "Area",
         "capture.pop.ocr": "OCR",
         "capture.pop.loupe": "Colore",
-        "capture.pop.compress": "Comprimi"
+        "capture.pop.compress": "Comprimi",
+        "capture.action.scroll": "Cattura scroll",
+        "capture.scroll.select_hint": "Trascina per selezionare l'area (Esc per annullare)",
+        "capture.scroll.status_started": "Scorri verso il basso nell'area scelta",
+        "capture.scroll.status_capturing": "Unione dei fotogrammi...",
+        "capture.scroll.status_scroll_hint": "In attesa di scorrimento...",
+        "capture.scroll.status_rewind_ignored": "Scorrimento in alto ignorato",
+        "capture.scroll.status_lost": "Aggancio perso. Torna un po' indietro per continuare.",
+        "capture.scroll.metrics_fmt": "%d frame · %d px · %.1f MB",
+        "capture.scroll.done": "Fine",
+        "capture.scroll.cancel": "Annulla",
+        "capture.scroll.close": "Chiudi",
+        "capture.scroll.save_partial": "Salva parziale",
+        "capture.scroll.toast_done_fmt": "Cattura scroll salvata (%dx%d).",
+        "capture.scroll.toast_cancelled": "Cattura scroll annullata.",
+        "capture.scroll.err_permission": "Permesso registrazione schermo richiesto.",
+        "capture.scroll.err_no_overlap": "Arresto: nessuna sovrapposizione trovata.",
+        "capture.scroll.err_ambiguous": "Arresto: motivo ripetuto o tinta unita ambigui.",
+        "capture.scroll.err_height_limit": "Arresto: altezza massima raggiunta.",
+        "capture.scroll.err_memory_limit": "Arresto: limite memoria raggiunto.",
+        "capture.scroll.err_capture_failed": "Arresto: errore cattura frame."
     ]
 }

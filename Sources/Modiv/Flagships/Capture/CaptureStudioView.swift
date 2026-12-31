@@ -113,6 +113,7 @@ struct CaptureStudioView: View {
     @State private var isCapturing: Bool = false
     @State private var screenRecordingGranted: Bool = PermissionCenter.shared.isGranted(.screenRecording)
     @State private var windows: [ShareableWindowSummary] = []
+    @StateObject private var scrollCoordinator = ScrollCaptureCoordinator()
 
     private var lang: ResolvedLanguage { appState.lang }
     private let pluginID = FlagshipCatalog.captureID
@@ -124,6 +125,10 @@ struct CaptureStudioView: View {
                     FlagshipPermissionBanner(kind: .screenRecording, lang: lang) {
                         screenRecordingGranted = PermissionCenter.shared.isGranted(.screenRecording)
                     }
+                }
+
+                if scrollCoordinator.isActive {
+                    scrollCaptureStatusBanner
                 }
 
                 quickLauncherBar
@@ -191,6 +196,10 @@ struct CaptureStudioView: View {
                     Action("rectangle.dashed", L10nCaptureTables.t("capture.action.area", lang: lang), kind: .selected) {
                         triggerCapture(mode: .area)
                     }
+                    Action("arrow.up.and.down.text.horizontal", L10nCaptureTables.t("capture.action.scroll", lang: lang), kind: .selected) {
+                        triggerScrollCapture()
+                    }
+                    .disabled(isCapturing || scrollCoordinator.isActive)
                     Action("macwindow", L10nCaptureTables.t("capture.action.window", lang: lang), kind: .soft) {
                         triggerCapture(mode: .window)
                     }
@@ -631,7 +640,81 @@ struct CaptureStudioView: View {
         }
     }
 
+    // MARK: - Scroll Capture Status Banner
+
+    private var scrollCaptureStatusBanner: some View {
+        let s = scrollCoordinator.snapshot
+        let mb = Double(s.estimatedBytes) / (1024.0 * 1024.0)
+        return HStack(spacing: 10) {
+            Glyph("arrow.up.and.down.text.horizontal", 15)
+                .foregroundStyle(FlagshipPalette.primary)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(scrollBannerTitle)
+                    .font(M.Fonts.label)
+                    .foregroundStyle(M.ink)
+                Text(L10nCaptureTables.tf("capture.scroll.metrics_fmt", lang: lang, s.acceptedCount, s.totalHeight, mb))
+                    .font(M.Fonts.metric)
+                    .foregroundStyle(M.sub)
+            }
+            Spacer()
+            if scrollCoordinator.phase == .capturing {
+                Action("checkmark.circle.fill", L10nCaptureTables.t("capture.scroll.done", lang: lang), kind: .primary) {
+                    scrollCoordinator.finishAndSave()
+                }
+                .disabled(s.totalHeight <= 0)
+            }
+            Action("xmark", L10nCaptureTables.t("capture.scroll.cancel", lang: lang), kind: .soft) {
+                scrollCoordinator.cancel()
+            }
+        }
+        .padding(12)
+        .background(M.over, in: M.shape(14))
+    }
+
+    private var scrollBannerTitle: String {
+        switch scrollCoordinator.phase {
+        case .idle:
+            return ""
+        case .selecting:
+            return L10nCaptureTables.t("capture.scroll.select_hint", lang: lang)
+        case .capturing:
+            let key = scrollCoordinator.lastNoticeKey ?? "capture.scroll.status_started"
+            return L10nCaptureTables.t(key, lang: lang)
+        case .failed(let failure, _):
+            return L10nCaptureTables.t(ScrollCaptureCoordinator.failureMessageKey(for: failure), lang: lang)
+        }
+    }
+
     // MARK: - Actions & Vault Persistence
+
+    private func triggerScrollCapture() {
+        screenRecordingGranted = PermissionCenter.shared.isGranted(.screenRecording)
+        guard screenRecordingGranted else {
+            appState.showToast(L10nCaptureTables.t("capture.scroll.err_permission", lang: lang))
+            return
+        }
+        scrollCoordinator.beginSelection(
+            lang: lang,
+            appearance: appState.nsAppearance,
+            onComplete: { output in
+                saveCapturedImage(pngData: output.pngData, image: output.image, mode: .scrollArea, ocr: nil)
+                loadedAnnotatorImage = output.image
+                annotatorSourceToken = UUID()
+                tab = .annotator
+                appState.showToast(L10nCaptureTables.tf("capture.scroll.toast_done_fmt", lang: lang, output.width, output.height))
+            },
+            onCancel: {
+                appState.showToast(L10nCaptureTables.t("capture.scroll.toast_cancelled", lang: lang))
+            },
+            onPermissionDenied: {
+                screenRecordingGranted = false
+                appState.showToast(L10nCaptureTables.t("capture.scroll.err_permission", lang: lang))
+            },
+            onFailureToast: { failure in
+                appState.showToast(L10nCaptureTables.t(ScrollCaptureCoordinator.failureMessageKey(for: failure), lang: lang))
+            }
+        )
+    }
 
     private func triggerCapture(mode: CaptureMode) {
         isCapturing = true

@@ -101,6 +101,10 @@ struct CaptureAnnotatorView: View {
 
     @State private var engine = CaptureAnnotationEngine()
     @State private var draftElement: CaptureAnnotationItem?
+    @State private var movingElementID: UUID?
+    /// Set only by clicking an element: a just-drawn shape stays selected, but drawing over it must not drag it.
+    @State private var clickedElementID: UUID?
+    @State private var moveStartNorm: CGPoint?
     @State private var rulerMeasurement: PixelEdgeMeasurement?
     @State private var redactedPreview: CGImage?
     @State private var keyMonitor: Any?
@@ -148,6 +152,9 @@ struct CaptureAnnotatorView: View {
     private func resetCanvasState() {
         engine.reset()
         draftElement = nil
+        movingElementID = nil
+        clickedElementID = nil
+        moveStartNorm = nil
         rulerMeasurement = nil
         redactedPreview = nil
     }
@@ -558,6 +565,33 @@ struct CaptureAnnotatorView: View {
             return
         }
 
+        // If a drag starts on an existing element (and we are not already drawing a new element),
+        // move that element with a single undo step for the entire drag gesture.
+        if let activeID = movingElementID, let origin = moveStartNorm {
+            let dx = curNorm.x - origin.x
+            let dy = curNorm.y - origin.y
+            if engine.updateMoveElement(id: activeID, dxNormalized: dx, dyNormalized: dy) {
+                if engine.selectedElement?.tool.isRedaction == true {
+                    rebuildRedactedPreview(rawImage: rawImage)
+                }
+            }
+            return
+        }
+
+        if draftElement == nil,
+           let hitID = engine.hitTest(point: startNorm),
+           hitID == clickedElementID, hitID == engine.selectedID,
+           engine.beginMoveElement(id: hitID) {
+            movingElementID = hitID
+            moveStartNorm = startNorm
+            _ = engine.updateMoveElement(
+                id: hitID,
+                dxNormalized: curNorm.x - startNorm.x,
+                dyNormalized: curNorm.y - startNorm.y
+            )
+            return
+        }
+
         draftElement = CaptureAnnotationItem(
             tool: selectedTool,
             start: startNorm,
@@ -574,6 +608,15 @@ struct CaptureAnnotatorView: View {
             handleDragChanged(value, in: fitted, rawImage: rawImage)
             return
         }
+        if movingElementID != nil {
+            let committed = engine.endMoveElement()
+            movingElementID = nil
+            moveStartNorm = nil
+            if committed && engine.selectedElement?.tool.isRedaction == true {
+                rebuildRedactedPreview(rawImage: rawImage)
+            }
+            return
+        }
         guard let finished = draftElement else { return }
         draftElement = nil
 
@@ -582,9 +625,11 @@ struct CaptureAnnotatorView: View {
         if isTap && selectedTool != .stepNumber && selectedTool != .textCallout {
             if let hit = engine.hitTest(point: finished.start) {
                 engine.select(id: hit)
+                clickedElementID = hit
                 return
             }
             engine.select(id: nil)
+            clickedElementID = nil
             return
         }
 
