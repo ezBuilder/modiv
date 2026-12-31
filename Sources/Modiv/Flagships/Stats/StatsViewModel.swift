@@ -80,6 +80,7 @@ final class StatsViewModel: ObservableObject {
     let samplingController: StatsSamplingController
     var alertNotifier: ((StatsAlertEvent) -> Void)?
 
+    private let hostAlertNotifier = StatsAlertHostNotifier()
     private weak var boundHost: PluginHost?
     private let telemetry: MachTelemetryBroker
     private let privacyMonitor: HardwarePrivacyMonitor
@@ -120,6 +121,8 @@ final class StatsViewModel: ObservableObject {
 
     func activate(host: PluginHost) {
         boundHost = host
+        hostAlertNotifier.activate(host: host)
+        alertNotifier = hostAlertNotifier.makeNotifier()
         loadSettingsFromVault(host: host)
 
         guard !isActivated else {
@@ -141,6 +144,8 @@ final class StatsViewModel: ObservableObject {
     func suspend() {
         isActivated = false
         isUIVisible = false
+        hostAlertNotifier.suspend()
+        alertNotifier = nil
         stopAlertWatchTimer()
         removeWakeObserver()
         scheduler.unregister(owner: Self.pluginID)
@@ -151,6 +156,8 @@ final class StatsViewModel: ObservableObject {
     func teardown() {
         isActivated = false
         isUIVisible = false
+        hostAlertNotifier.teardown()
+        alertNotifier = nil
         stopAlertWatchTimer()
         removeWakeObserver()
         scheduler.unregister(owner: Self.pluginID)
@@ -259,7 +266,7 @@ final class StatsViewModel: ObservableObject {
             let (snap, priv) = await Task.detached(priority: .utility) {
                 (broker.snapshot(at: now), privMon.snapshot())
             }.value
-            guard let self else { return }
+            guard let self, self.isActivated else { return }
             self.applyFullSnapshot(snap, privacy: priv, at: now)
         }
     }
