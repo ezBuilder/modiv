@@ -301,6 +301,8 @@ public struct CalendarMeetingEvent: Identifiable, Codable, Sendable, Equatable {
     public let calendarID: String
     public let location: String
     public let meetingLink: ParsedMeetingLink?
+    public let isCanceled: Bool
+    public let isDeclined: Bool
 
     public init(
         id: String,
@@ -311,7 +313,9 @@ public struct CalendarMeetingEvent: Identifiable, Codable, Sendable, Equatable {
         calendarName: String,
         calendarID: String = "",
         location: String = "",
-        meetingLink: ParsedMeetingLink? = nil
+        meetingLink: ParsedMeetingLink? = nil,
+        isCanceled: Bool = false,
+        isDeclined: Bool = false
     ) {
         self.id = id
         self.title = title
@@ -322,6 +326,23 @@ public struct CalendarMeetingEvent: Identifiable, Codable, Sendable, Equatable {
         self.calendarID = calendarID
         self.location = location
         self.meetingLink = meetingLink
+        self.isCanceled = isCanceled
+        self.isDeclined = isDeclined
+    }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        self.id = try container.decode(String.self, forKey: .id)
+        self.title = try container.decode(String.self, forKey: .title)
+        self.startDate = try container.decode(Date.self, forKey: .startDate)
+        self.endDate = try container.decode(Date.self, forKey: .endDate)
+        self.isAllDay = try container.decodeIfPresent(Bool.self, forKey: .isAllDay) ?? false
+        self.calendarName = try container.decodeIfPresent(String.self, forKey: .calendarName) ?? ""
+        self.calendarID = try container.decodeIfPresent(String.self, forKey: .calendarID) ?? ""
+        self.location = try container.decodeIfPresent(String.self, forKey: .location) ?? ""
+        self.meetingLink = try container.decodeIfPresent(ParsedMeetingLink.self, forKey: .meetingLink)
+        self.isCanceled = try container.decodeIfPresent(Bool.self, forKey: .isCanceled) ?? false
+        self.isDeclined = try container.decodeIfPresent(Bool.self, forKey: .isDeclined) ?? false
     }
 
     public func minutesUntilStart(from now: Date = Date()) -> Int {
@@ -431,20 +452,54 @@ public final class CalendarFocusBroker: @unchecked Sendable {
     private let fm = FileManager.default
     private var eventStore: EKEventStore?
     private var eventStoreObserver: NSObjectProtocol?
+    private var sleepObserver: NSObjectProtocol?
+    private var wakeObserver: NSObjectProtocol?
     private var alertTimer: DispatchSourceTimer?
 
     private var dataDirURL: URL
     private var sessionsFileURL: URL
     private var sessionsCache: [FocusSessionRecord] = []
-    private var alertedEventIDs: Set<String> = []
-    private var snoozedUntil: [String: Date] = [:]
+    private var alertEngine = MeetingAlertEngine()
+    private var _calendarSelection: CalendarSelectionConfig = .allEnabled
 
-    public var alertLeadMinutes: Int = 1
+    public var alertLeadMinutes: Int {
+        get {
+            lock.lock()
+            defer { lock.unlock() }
+            return alertEngine.alertLeadMinutes
+        }
+        set {
+            lock.lock()
+            alertEngine.alertLeadMinutes = max(1, newValue)
+            lock.unlock()
+        }
+    }
+
+    public var calendarSelection: CalendarSelectionConfig {
+        get {
+            lock.lock()
+            defer { lock.unlock() }
+            return _calendarSelection
+        }
+        set {
+            lock.lock()
+            _calendarSelection = newValue
+            lock.unlock()
+        }
+    }
+
     public var autoFadeOutSoundscapeOnJoin: Bool = true
     public var autoFadeInSoundscapeOnFocus: Bool = true
 
     public var onEventsChanged: (() -> Void)?
     public var onPreMeetingAlert: ((CalendarMeetingEvent) -> Void)?
+    public var onPreMeetingAlerts: (([CalendarMeetingEvent]) -> Void)?
+
+    /// Optional injectable providers for headless testing without real EventKit access.
+    public var customAlertEventsProvider: ((Date) -> [CalendarMeetingEvent])?
+    public var customNowProvider: (() -> Date)?
+    public var alertInitialDelaySeconds: TimeInterval = 10.0
+    public var alertPollIntervalSeconds: TimeInterval = 15.0
 
     public init(vaultDataURL: URL? = nil) {
         let dir = (vaultDataURL ?? Self.defaultDataDirectory()).standardizedFileURL
@@ -491,7 +546,8 @@ public final class CalendarFocusBroker: @unchecked Sendable {
 
     public func startObserving() {
         lock.lock()
-        if eventStoreObserver == nil && isCalendarAuthorized() {
+        let usesCustomProvider = (customAlertEventsProvider != nil)
+        if !usesCustomProvider && eventStoreObserver == nil && isCalendarAuthorized() {
             let store = ensureEventStoreLocked()
             eventStoreObserver = NotificationCenter.default.addObserver(
                 forName: .EKEventStoreChanged,
@@ -501,9 +557,29 @@ public final class CalendarFocusBroker: @unchecked Sendable {
                 self?.onEventsChanged?()
             }
         }
+        if sleepObserver == nil {
+            sleepObserver = NSWorkspace.shared.notificationCenter.addObserver(
+                forName: NSWorkspace.willSleepNotification,
+                object: nil,
+                queue: nil
+            ) { [weak self] _ in
+                self?.recordSystemWillSleep()
+            }
+        }
+        if wakeObserver == nil {
+            wakeObserver = NSWorkspace.shared.notificationCenter.addObserver(
+                forName: NSWorkspace.didWakeNotification,
+                object: nil,
+                queue: nil
+            ) { [weak self] _ in
+                self?.recordSystemDidWake()
+            }
+        }
         if alertTimer == nil {
+            let initialDelay = max(0.01, alertInitialDelaySeconds)
+            let interval = max(0.05, alertPollIntervalSeconds)
             let timer = DispatchSource.makeTimerSource(queue: DispatchQueue.global(qos: .utility))
-            timer.schedule(deadline: .now() + 10.0, repeating: 15.0, leeway: .seconds(2))
+            timer.schedule(deadline: .now() + initialDelay, repeating: interval, leeway: .milliseconds(200))
             timer.setEventHandler { [weak self] in
                 self?.checkPreMeetingAlert()
             }
@@ -519,6 +595,14 @@ public final class CalendarFocusBroker: @unchecked Sendable {
             NotificationCenter.default.removeObserver(obs)
             eventStoreObserver = nil
         }
+        if let obs = sleepObserver {
+            NSWorkspace.shared.notificationCenter.removeObserver(obs)
+            sleepObserver = nil
+        }
+        if let obs = wakeObserver {
+            NSWorkspace.shared.notificationCenter.removeObserver(obs)
+            wakeObserver = nil
+        }
         alertTimer?.setEventHandler {}
         alertTimer?.cancel()
         alertTimer = nil
@@ -530,8 +614,10 @@ public final class CalendarFocusBroker: @unchecked Sendable {
         lock.lock()
         onEventsChanged = nil
         onPreMeetingAlert = nil
-        alertedEventIDs.removeAll()
-        snoozedUntil.removeAll()
+        onPreMeetingAlerts = nil
+        customAlertEventsProvider = nil
+        customNowProvider = nil
+        alertEngine.reset()
         eventStore = nil
         lock.unlock()
     }
@@ -549,16 +635,56 @@ public final class CalendarFocusBroker: @unchecked Sendable {
         return store
     }
 
+    /// Returns all available EventKit calendars when authorized; returns empty when unauthorized without prompting.
+    public func availableCalendars() -> [CalendarDescriptor] {
+        guard isCalendarAuthorized() else { return [] }
+        let store = ensureEventStore()
+        let ekCalendars = store.calendars(for: .event)
+        return ekCalendars
+            .map { cal in
+                CalendarDescriptor(
+                    id: cal.calendarIdentifier,
+                    title: cal.title,
+                    sourceTitle: cal.source?.title ?? "",
+                    colorHex: Self.hexColor(from: cal.cgColor)
+                )
+            }
+            .sorted { lhs, rhs in
+                if lhs.sourceTitle != rhs.sourceTitle {
+                    return lhs.sourceTitle.localizedCaseInsensitiveCompare(rhs.sourceTitle) == .orderedAscending
+                }
+                return lhs.title.localizedCaseInsensitiveCompare(rhs.title) == .orderedAscending
+            }
+    }
+
+    private static func hexColor(from cgColor: CGColor?) -> String {
+        guard let cgColor,
+              let rgb = NSColor(cgColor: cgColor)?.usingColorSpace(.sRGB) else {
+            return "#0A84FF"
+        }
+        let r = Int(round(max(0, min(1, rgb.redComponent)) * 255))
+        let g = Int(round(max(0, min(1, rgb.greenComponent)) * 255))
+        let b = Int(round(max(0, min(1, rgb.blueComponent)) * 255))
+        return String(format: "#%02X%02X%02X", r, g, b)
+    }
+
     /// Fetches calendar events within `[start, end]`, automatically parsing 50+ video meeting URLs.
+    /// Uses `calendarSelection` by default so UI lists and pre-meeting alerts share the exact same calendar filter.
     public func fetchEvents(from start: Date, to end: Date, selectedCalendarIDs: Set<String>? = nil) -> [CalendarMeetingEvent] {
         guard isCalendarAuthorized() else { return [] }
         let store = ensureEventStore()
-        let calendars: [EKCalendar]?
-        if let selected = selectedCalendarIDs, !selected.isEmpty {
-            let filtered = store.calendars(for: .event).filter { selected.contains($0.calendarIdentifier) }
-            calendars = filtered.isEmpty ? nil : filtered
+        let allCalendars = store.calendars(for: .event)
+        let calendars: [EKCalendar]
+        if let selected = selectedCalendarIDs {
+            guard !selected.isEmpty else { return [] }
+            let filtered = allCalendars.filter { selected.contains($0.calendarIdentifier) }
+            guard !filtered.isEmpty else { return [] }
+            calendars = filtered
         } else {
-            calendars = nil
+            let selection = self.calendarSelection
+            let filtered = allCalendars.filter { selection.isEnabled(calendarID: $0.calendarIdentifier) }
+            guard !filtered.isEmpty else { return [] }
+            calendars = filtered
         }
         let predicate = store.predicateForEvents(withStart: start, end: end, calendars: calendars)
         let ekEvents = store.events(matching: predicate).sorted { $0.startDate < $1.startDate }
@@ -566,6 +692,8 @@ public final class CalendarFocusBroker: @unchecked Sendable {
         return ekEvents.map { ev in
             let link = MeetingLinkParser.extract(url: ev.url, location: ev.location, notes: ev.notes)
             let uid = "\(ev.eventIdentifier ?? UUID().uuidString)_\(Int(ev.startDate.timeIntervalSince1970))"
+            let isCanceled = (ev.status == .canceled)
+            let isDeclined = ev.attendees?.contains(where: { $0.isCurrentUser && $0.participantStatus == .declined }) ?? false
             return CalendarMeetingEvent(
                 id: uid,
                 title: ev.title?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false ? ev.title! : "Untitled",
@@ -575,7 +703,9 @@ public final class CalendarFocusBroker: @unchecked Sendable {
                 calendarName: ev.calendar.title,
                 calendarID: ev.calendar.calendarIdentifier,
                 location: ev.location ?? "",
-                meetingLink: link
+                meetingLink: link,
+                isCanceled: isCanceled,
+                isDeclined: isDeclined
             )
         }
     }
@@ -630,48 +760,84 @@ public final class CalendarFocusBroker: @unchecked Sendable {
 
     // MARK: - 1-Minute Pre-Meeting Alert Trigger
 
-    public func snoozeAlert(eventID: String, minutes: Int = 5) {
+    public func recordSystemWillSleep(at date: Date? = nil) {
+        let now = date ?? customNowProvider?() ?? Date()
         lock.lock()
-        snoozedUntil[eventID] = Date().addingTimeInterval(Double(max(1, minutes)) * 60.0)
-        alertedEventIDs.remove(eventID)
+        alertEngine.recordSystemWillSleep(at: now)
+        lock.unlock()
+    }
+
+    public func recordSystemDidWake(at date: Date? = nil) {
+        let now = date ?? customNowProvider?() ?? Date()
+        lock.lock()
+        alertEngine.recordSystemDidWake(at: now)
+        lock.unlock()
+    }
+
+    public func snoozeAlert(event: CalendarMeetingEvent, minutes: Int = 5, now: Date? = nil) {
+        let ref = now ?? customNowProvider?() ?? Date()
+        lock.lock()
+        alertEngine.snooze(event: event, minutes: minutes, now: ref)
+        lock.unlock()
+    }
+
+    public func snoozeAlert(eventID: String, minutes: Int = 5, now: Date? = nil) {
+        let ref = now ?? customNowProvider?() ?? Date()
+        lock.lock()
+        alertEngine.snooze(eventID: eventID, minutes: minutes, now: ref)
+        lock.unlock()
+    }
+
+    public func dismissAlert(event: CalendarMeetingEvent) {
+        lock.lock()
+        alertEngine.dismiss(event: event)
         lock.unlock()
     }
 
     public func dismissAlert(eventID: String) {
         lock.lock()
-        alertedEventIDs.insert(eventID)
-        snoozedUntil.removeValue(forKey: eventID)
+        alertEngine.dismiss(eventID: eventID)
         lock.unlock()
     }
 
-    /// Evaluates whether an event should trigger the pre-meeting overlay right now.
-    public func evaluateAlertCandidate(events: [CalendarMeetingEvent], now: Date = Date()) -> CalendarMeetingEvent? {
-        let leadSec = Double(max(1, alertLeadMinutes)) * 60.0
+    /// Evaluates all meeting events due to alert right now (supporting simultaneous meetings, snooze re-alert,
+    /// recurring/rescheduled occurrences, sleep/wake suppression, and declined/canceled/calendar filtering).
+    public func evaluateAlertCandidates(events: [CalendarMeetingEvent], now: Date = Date()) -> [CalendarMeetingEvent] {
         lock.lock()
-        let alerted = alertedEventIDs
-        let snoozed = snoozedUntil
-        lock.unlock()
+        defer { lock.unlock() }
+        return alertEngine.evaluateDueEvents(events: events, selection: _calendarSelection, now: now)
+    }
 
-        for ev in events where !ev.isAllDay {
-            if alerted.contains(ev.id) { continue }
-            if let until = snoozed[ev.id], now < until { continue }
-            let delta = ev.startDate.timeIntervalSince(now)
-            if delta <= leadSec && delta >= -60.0 {
-                return ev
-            }
-        }
-        return nil
+    /// Legacy single-candidate wrapper kept for backward compatibility.
+    public func evaluateAlertCandidate(events: [CalendarMeetingEvent], now: Date = Date()) -> CalendarMeetingEvent? {
+        evaluateAlertCandidates(events: events, now: now).first
+    }
+
+    public func checkPreMeetingAlertNow() {
+        checkPreMeetingAlert()
     }
 
     private func checkPreMeetingAlert() {
-        guard isCalendarAuthorized() else { return }
-        let upcoming = fetchUpcomingEvents(hoursAhead: 2)
-        if let candidate = evaluateAlertCandidate(events: upcoming) {
-            lock.lock()
-            alertedEventIDs.insert(candidate.id)
-            lock.unlock()
-            DispatchQueue.main.async { [weak self] in
-                self?.onPreMeetingAlert?(candidate)
+        let now = customNowProvider?() ?? Date()
+        let upcoming: [CalendarMeetingEvent]
+        if let provider = customAlertEventsProvider {
+            upcoming = provider(now)
+        } else {
+            guard isCalendarAuthorized() else { return }
+            upcoming = fetchUpcomingEvents(hoursAhead: 2)
+        }
+
+        let candidates = evaluateAlertCandidates(events: upcoming, now: now)
+        guard !candidates.isEmpty else { return }
+
+        DispatchQueue.main.async { [weak self] in
+            guard let self else { return }
+            if let batchHandler = self.onPreMeetingAlerts {
+                batchHandler(candidates)
+            } else if let singleHandler = self.onPreMeetingAlert {
+                for event in candidates {
+                    singleHandler(event)
+                }
             }
         }
     }

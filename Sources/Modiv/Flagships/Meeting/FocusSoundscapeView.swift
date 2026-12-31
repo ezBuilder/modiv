@@ -11,7 +11,7 @@ struct FocusSoundscapeView: View {
     @State private var selectedCategory: String = "Deep Work"
     @State private var wavePhase: Double = 0
 
-    private var isKo: Bool { appState.lang == .ko }
+    private var lang: ResolvedLanguage { appState.lang }
 
     private let categories = ["Deep Work", "Coding", "Design", "Writing", "Review"]
 
@@ -27,7 +27,7 @@ struct FocusSoundscapeView: View {
 
     private var pomodoroCard: some View {
         FlagshipSectionCard(
-            title: isKo ? "딥워크 포모도로 세션" : "Deep Work Pomodoro",
+            title: L10n.t("meeting.focus.card_title", lang: lang),
             icon: "timer",
             tint: FlagshipPalette.primary,
             headerTrailing: {
@@ -115,23 +115,23 @@ struct FocusSoundscapeView: View {
                         HStack(spacing: 8) {
                             if store.focusPhase == .focusing || store.focusPhase == .onBreak {
                                 Primary(
-                                    title: isKo ? "일시정지" : "Pause",
+                                    title: L10n.t("meeting.focus.pause", lang: lang),
                                     icon: "pause.fill"
                                 ) { store.pausePomodoro() }
                             } else {
                                 Primary(
                                     title: store.focusPhase == .paused
-                                        ? (isKo ? "재개" : "Resume")
-                                        : (isKo ? "집중 시작" : "Start Focus"),
+                                        ? L10n.t("meeting.focus.resume", lang: lang)
+                                        : L10n.t("meeting.focus.start", lang: lang),
                                     icon: "play.fill"
                                 ) { store.startPomodoro(appState: appState) }
                             }
 
-                            Tool("checkmark", isKo ? "세션 완료 및 회고" : "Finish & Reflect", side: 32) {
+                            Tool("checkmark", L10n.t("meeting.focus.finish_reflect", lang: lang), side: 32) {
                                 store.completeSessionNow()
                             }
 
-                            Tool("arrow.counterclockwise", isKo ? "초기화" : "Reset", side: 32) {
+                            Tool("arrow.counterclockwise", L10n.t("meeting.focus.reset", lang: lang), side: 32) {
                                 store.resetPomodoro()
                             }
                         }
@@ -139,7 +139,7 @@ struct FocusSoundscapeView: View {
                         // Distraction Shield Apps
                         VStack(alignment: .leading, spacing: 5) {
                             HStack {
-                                Text(isKo ? "집중 중 자동 숨김 앱" : "Auto-Hide Distraction Apps")
+                                Text(L10n.t("meeting.focus.distraction_title", lang: lang))
                                     .font(M.Fonts.caption)
                                     .foregroundStyle(M.sub)
                                 Spacer()
@@ -147,11 +147,11 @@ struct FocusSoundscapeView: View {
                                     let hidden = store.hideEnabledDistractionApps()
                                     appState.showToast(
                                         hidden > 0
-                                            ? (isKo ? "방해 앱 \(hidden)개 숨김 완료" : "Hidden \(hidden) apps")
-                                            : (isKo ? "실행 중인 대상 앱 없음" : "No running target apps")
+                                            ? L10n.tf("meeting.toast.hidden_apps", lang: lang, hidden)
+                                            : L10n.t("meeting.toast.no_running_apps", lang: lang)
                                     )
                                 } label: {
-                                    Text(isKo ? "지금 숨기기" : "Hide Now")
+                                    Text(L10n.t("meeting.focus.hide_now", lang: lang))
                                         .font(M.Fonts.caption)
                                         .foregroundStyle(M.accent)
                                 }
@@ -184,7 +184,7 @@ struct FocusSoundscapeView: View {
                 // 1-Line Reflection Composer (after completing session)
                 if store.focusPhase == .awaitingReflection {
                     VStack(alignment: .leading, spacing: 8) {
-                        Text(isKo ? "세션 완료 · 1줄 회고를 남겨 기록하세요" : "Session complete — add a 1-line reflection")
+                        Text(L10n.t("meeting.focus.reflection_prompt", lang: lang))
                             .font(M.Fonts.label)
                             .fontWeight(.semibold)
                             .foregroundStyle(M.ok)
@@ -207,14 +207,14 @@ struct FocusSoundscapeView: View {
 
                         HStack(spacing: 8) {
                             Field(
-                                hint: isKo ? "이번 집중에서 달성한 핵심 성과..." : "Key outcome from this focus block...",
+                                hint: L10n.t("meeting.focus.reflection_hint", lang: lang),
                                 value: $reflectionText,
                                 icon: "text.quote"
                             )
-                            Primary(title: isKo ? "저장" : "Save", icon: "checkmark") {
+                            Primary(title: L10n.t("meeting.focus.save", lang: lang), icon: "checkmark") {
                                 store.saveReflection(category: selectedCategory, note: reflectionText)
                                 reflectionText = ""
-                                appState.showToast(isKo ? "딥워크 세션 기록 완료" : "Focus session saved")
+                                appState.showToast(L10n.t("meeting.toast.session_saved", lang: lang))
                             }
                         }
                     }
@@ -229,7 +229,7 @@ struct FocusSoundscapeView: View {
 
     private var soundscapeMixerCard: some View {
         FlagshipSectionCard(
-            title: isKo ? "온디바이스 DSP 사운드스케이프" : "On-Device DSP Soundscape",
+            title: L10n.t("meeting.sound.card_title", lang: lang),
             icon: "waveform.circle.fill",
             tint: FlagshipPalette.indigo,
             headerTrailing: {
@@ -240,7 +240,7 @@ struct FocusSoundscapeView: View {
                     } label: {
                         HStack(spacing: 5) {
                             Glyph(store.soundscapePlaying ? "stop.fill" : "play.fill", 10.5)
-                            Text(store.soundscapePlaying ? (isKo ? "페이드 아웃" : "Fade Out") : (isKo ? "재생" : "Play"))
+                            Text(store.soundscapePlaying ? L10n.t("meeting.sound.fade_out", lang: lang) : L10n.t("meeting.sound.play", lang: lang))
                                 .font(M.Fonts.small)
                         }
                         .foregroundStyle(.white)
@@ -296,7 +296,7 @@ struct FocusSoundscapeView: View {
                         } label: {
                             HStack(spacing: 4) {
                                 Glyph(preset.iconSymbol, 10.5)
-                                Text(isKo ? preset.nameKo : preset.nameEn)
+                                Text(MeetingL10n.presetName(preset, lang: lang))
                                     .font(M.Fonts.caption)
                             }
                             .foregroundStyle(isCurrent ? M.selectedInk : M.sub)
@@ -312,7 +312,7 @@ struct FocusSoundscapeView: View {
                 FlagshipSliderRow(
                     icon: "speaker.wave.2.fill",
                     tint: FlagshipPalette.primary,
-                    title: isKo ? "마스터 볼륨" : "Master Volume",
+                    title: L10n.t("meeting.sound.master_volume", lang: lang),
                     valueLabel: "\(Int((store.soundscapeConfig.masterVolume * 100).rounded()))%",
                     value: Binding(
                         get: { store.soundscapeConfig.masterVolume * 100.0 },
@@ -329,8 +329,8 @@ struct FocusSoundscapeView: View {
                             icon: layer.iconSymbol,
                             tint: layerTint(layer),
                             title: layer == .binaural
-                                ? store.soundscapeConfig.binauralMode.label(isKo: isKo)
-                                : layer.title(isKo: isKo),
+                                ? MeetingL10n.binauralLabel(store.soundscapeConfig.binauralMode, lang: lang)
+                                : MeetingL10n.layerTitle(layer, lang: lang),
                             valueLabel: "\(Int(val.rounded()))%",
                             value: Binding(
                                 get: { store.soundscapeConfig.gain(for: layer) * 100.0 },
@@ -343,7 +343,7 @@ struct FocusSoundscapeView: View {
 
                 // Binaural Beat Frequency Mode Selector
                 HStack(spacing: 10) {
-                    Text(isKo ? "바이노럴 주파수" : "Binaural Mode")
+                    Text(L10n.t("meeting.sound.binaural_mode", lang: lang))
                         .font(M.Fonts.caption)
                         .foregroundStyle(M.sub)
                     Spacer()
@@ -363,7 +363,7 @@ struct FocusSoundscapeView: View {
                     FlagshipToggleRow(
                         icon: "play.circle",
                         tint: FlagshipPalette.primary,
-                        title: isKo ? "집중 자동 재생" : "Auto Play on Focus",
+                        title: L10n.t("meeting.sound.auto_play_focus", lang: lang),
                         isOn: Binding(
                             get: { store.autoFadeInOnFocus },
                             set: { store.setAutoFadeInOnFocus($0) }
@@ -372,7 +372,7 @@ struct FocusSoundscapeView: View {
                     FlagshipToggleRow(
                         icon: "video.slash",
                         tint: FlagshipPalette.cyan,
-                        title: isKo ? "회의 자동 음소거" : "Auto Mute on Call",
+                        title: L10n.t("meeting.sound.auto_mute_call", lang: lang),
                         isOn: Binding(
                             get: { store.autoFadeOutOnJoin },
                             set: { store.setAutoFadeOutOnJoin($0) }
@@ -391,11 +391,11 @@ struct FocusSoundscapeView: View {
         let cols = Array(repeating: GridItem(.flexible(minimum: 0), spacing: 5), count: 7)
 
         return FlagshipSectionCard(
-            title: isKo ? "주간 딥워크 히트맵 (28일)" : "Deep Work Heatmap (28 Days)",
+            title: L10n.t("meeting.focus.heatmap_title", lang: lang),
             icon: "chart.bar.xaxis",
             tint: FlagshipPalette.secondary,
             headerTrailing: {
-                Text(isKo ? "최근 7일 \(total7d)분 · 28일 \(total28d)분" : "7d \(total7d)m · 28d \(total28d)m")
+                Text(L10n.tf("meeting.focus.heatmap_summary", lang: lang, total7d, total28d))
                     .font(M.Fonts.metric)
                     .foregroundStyle(M.sub)
             }
@@ -422,7 +422,7 @@ struct FocusSoundscapeView: View {
                         ForEach(store.recentSessions.prefix(3)) { rec in
                             HStack(spacing: 8) {
                                 StatusPill(label: rec.category, tone: .accent)
-                                Text(rec.reflection.isEmpty ? (isKo ? "회고 없음" : "No reflection") : rec.reflection)
+                                Text(rec.reflection.isEmpty ? L10n.t("meeting.focus.no_reflection", lang: lang) : rec.reflection)
                                     .font(M.Fonts.label)
                                     .foregroundStyle(M.ink)
                                     .lineLimit(1)
@@ -443,11 +443,11 @@ struct FocusSoundscapeView: View {
 
     private var phaseLabel: String {
         switch store.focusPhase {
-        case .idle: return isKo ? "대기" : "Ready"
-        case .focusing: return isKo ? "집중 중" : "Focusing"
-        case .paused: return isKo ? "일시정지" : "Paused"
-        case .onBreak: return isKo ? "휴식 중" : "Break"
-        case .awaitingReflection: return isKo ? "회고 작성" : "Reflect"
+        case .idle: return L10n.t("meeting.focus.phase.idle", lang: lang)
+        case .focusing: return L10n.t("meeting.focus.phase.focusing", lang: lang)
+        case .paused: return L10n.t("meeting.focus.phase.paused", lang: lang)
+        case .onBreak: return L10n.t("meeting.focus.phase.on_break", lang: lang)
+        case .awaitingReflection: return L10n.t("meeting.focus.phase.reflect", lang: lang)
         }
     }
 
