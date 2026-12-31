@@ -202,34 +202,42 @@ struct CleanerExecutionReportBanner: View {
                     .font(M.Fonts.label)
                     .fontWeight(.semibold)
                     .foregroundStyle(M.ink)
+                Spacer()
+                Tool("xmark", t("cleaner.preview.cancel"), side: 22) {
+                    onDismiss()
+                }
+            }
 
+            HStack(spacing: 6) {
                 StatusPill(
                     label: "\(t("cleaner.report.trashed")) \(report.trashed.count)",
                     tone: .ok
                 )
+                .fixedSize(horizontal: true, vertical: false)
                 if !report.skipped.isEmpty {
                     StatusPill(
                         label: "\(t("cleaner.report.skipped")) \(report.skipped.count)",
                         tone: .warn
                     )
+                    .fixedSize(horizontal: true, vertical: false)
                 }
                 if !report.failed.isEmpty {
                     StatusPill(
                         label: "\(t("cleaner.report.failed")) \(report.failed.count)",
                         tone: .danger
                     )
+                    .fixedSize(horizontal: true, vertical: false)
                 }
                 StatusPill(
                     label: "\(t("cleaner.report.reclaimed")) \(CleanerSunburstView.formatBytes(report.reclaimedBytes))",
                     tone: .accent
                 )
+                .fixedSize(horizontal: true, vertical: false)
                 if report.matchesPreview {
                     StatusPill(label: t("cleaner.report.matches_preview"), tone: .neutral)
+                        .fixedSize(horizontal: true, vertical: false)
                 }
-                Spacer()
-                Tool("xmark", t("cleaner.preview.cancel"), side: 22) {
-                    onDismiss()
-                }
+                Spacer(minLength: 0)
             }
 
             if !report.skipped.isEmpty || !report.failed.isEmpty {
@@ -560,6 +568,12 @@ struct CleanerUndoHistoryTabView: View {
                                     .foregroundStyle(M.quiet)
                                     .lineLimit(1)
                                     .truncationMode(.middle)
+                                if !rec.isRestorable, let reasonKey = rec.unrestorableReason, !reasonKey.isEmpty {
+                                    Text(t(reasonKey))
+                                        .font(M.Fonts.caption)
+                                        .foregroundStyle(M.warn)
+                                        .lineLimit(2)
+                                }
                             }
 
                             Spacer(minLength: 8)
@@ -570,6 +584,8 @@ struct CleanerUndoHistoryTabView: View {
 
                             if rec.isRestored {
                                 StatusPill(label: t("cleaner.undo.restored"), tone: .ok)
+                            } else if !rec.isRestorable {
+                                StatusPill(label: t("cleaner.undo.not_restorable"), tone: .warn)
                             } else {
                                 Action("arrow.uturn.backward", t("cleaner.undo.restore"), kind: .selected) {
                                     let outcome = viewModel.restoreTrashRecord(rec)

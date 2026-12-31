@@ -127,6 +127,7 @@ public enum CleanerFailureReason: Sendable, Codable, Equatable {
     case destinationUnsafe(String)
     case restoreFailed(String)
     case recordNotFound
+    case notRestorable(String)
 
     public var localizationKey: String {
         switch self {
@@ -136,6 +137,260 @@ public enum CleanerFailureReason: Sendable, Codable, Equatable {
         case .destinationUnsafe: return "cleaner.reason.dest_unsafe"
         case .restoreFailed: return "cleaner.reason.restore_failed"
         case .recordNotFound: return "cleaner.reason.record_not_found"
+        case .notRestorable: return "cleaner.reason.not_restorable"
+        }
+    }
+}
+
+// MARK: - Error Classification
+
+public enum CleanerErrorClassifier {
+    /// 파일 이동/휴지통 실패 원인이 권한 부족(EACCES/EPERM/NSFileWriteNoPermissionError 등)인지 판별한다.
+    /// 권한 부족이 아닌 I/O·부재·용량 부족·읽기 전용 볼륨 오류는 절대 관리자 권한 이동으로 넘기지 않는다.
+    public static func isPermissionDenied(_ error: Error) -> Bool {
+        var current: NSError? = error as NSError
+        var depth = 0
+        while let nsErr = current, depth < 8 {
+            depth += 1
+            if nsErr.domain == NSCocoaErrorDomain {
+                if nsErr.code == NSFileWriteNoPermissionError || nsErr.code == NSFileReadNoPermissionError {
+                    return true
+                }
+            } else if nsErr.domain == NSPOSIXErrorDomain {
+                if nsErr.code == Int(EACCES) || nsErr.code == Int(EPERM) {
+                    return true
+                }
+            } else if nsErr.domain == NSOSStatusErrorDomain {
+                if nsErr.code == -5000 || nsErr.code == -54 || nsErr.code == -60005 {
+                    return true
+                }
+            }
+            current = nsErr.userInfo[NSUnderlyingErrorKey] as? NSError
+        }
+        return false
+    }
+}
+
+// MARK: - Injectable Uninstall System Collaborators (launchctl, Process Termination, Admin Move)
+
+public protocol CleanerLaunchctlRunner: Sendable {
+    @discardableResult
+    func run(arguments: [String]) -> (exitCode: Int32, stdout: String)
+}
+
+public struct SystemLaunchctlRunner: CleanerLaunchctlRunner {
+    public init() {}
+
+    @discardableResult
+    public func run(arguments: [String]) -> (exitCode: Int32, stdout: String) {
+        let pipe = Pipe()
+        let proc = Process()
+        proc.executableURL = URL(fileURLWithPath: "/bin/launchctl")
+        proc.arguments = arguments
+        proc.standardOutput = pipe
+        proc.standardError = FileHandle.nullDevice
+        do {
+            try proc.run()
+            proc.waitUntilExit()
+            let data = pipe.fileHandleForReading.readDataToEndOfFile()
+            let stdout = String(data: data, encoding: .utf8) ?? ""
+            return (proc.terminationStatus, stdout)
+        } catch {
+            return (-1, "")
+        }
+    }
+}
+
+public protocol CleanerAppTerminator: Sendable {
+    func terminateAppAndHelpers(bundleID: String, targetPaths: [String])
+}
+
+public struct SystemCleanerAppTerminator: CleanerAppTerminator {
+    public let launchctlRunner: CleanerLaunchctlRunner
+
+    public init(launchctlRunner: CleanerLaunchctlRunner = SystemLaunchctlRunner()) {
+        self.launchctlRunner = launchctlRunner
+    }
+
+    public func terminateAppAndHelpers(bundleID: String, targetPaths: [String]) {
+        let lowerID = bundleID.lowercased()
+        guard lowerID != "app.ezbuilder.modiv" else { return }
+        let myPID = getpid()
+        let uid = getuid()
+
+        // 1) NSRunningApplication 정상 종료
+        for running in NSRunningApplication.runningApplications(withBundleIdentifier: bundleID) {
+            running.terminate()
+        }
+
+        // 2) launchctl list에서 해당 번들/벤더 launchd 잡 bootout (재기동 원천 차단)
+        var keywords: [String] = [lowerID]
+        if lowerID.contains("logi.optionsplus") || lowerID.contains("logi.pluginservice") {
+            keywords.append(contentsOf: ["com.logi.cp-dev-mgr", "com.logi.optionsplus", "com.logi.pluginservice", "com.logitech.logirightsight"])
+        }
+        let listRes = launchctlRunner.run(arguments: ["list"])
+        if listRes.exitCode == 0 {
+            for line in listRes.stdout.split(separator: "\n") {
+                let cols = line.split(whereSeparator: \.isWhitespace)
+                guard let labelSub = cols.last else { continue }
+                let label = String(labelSub)
+                let lowerLabel = label.lowercased()
+                if lowerLabel.contains("modiv") { continue }
+                if keywords.contains(where: { lowerLabel.contains($0) }) {
+                    _ = launchctlRunner.run(arguments: ["bootout", "gui/\(uid)/\(label)"])
+                    _ = launchctlRunner.run(arguments: ["remove", label])
+                }
+            }
+        }
+
+        // 3) proc_listallpids로 삭제 대상 경로 또는 헬퍼 키워드와 일치하는 백그라운드 PID 직접 종료
+        let stdTargets = targetPaths.map { URL(fileURLWithPath: $0).standardizedFileURL.path.lowercased() }
+        let est = proc_listallpids(nil, 0)
+        guard est > 0 else { return }
+        var pids = [pid_t](repeating: 0, count: Int(est) + 128)
+        let count = proc_listallpids(&pids, Int32(pids.count * MemoryLayout<pid_t>.stride))
+        guard count > 0 else { return }
+        var nameBuf = [CChar](repeating: 0, count: Int(MAXPATHLEN))
+        var killedPIDs: [pid_t] = []
+
+        for i in 0..<min(Int(count), pids.count) {
+            let pid = pids[i]
+            guard pid > 0, pid != myPID else { continue }
+            let len = proc_pidpath(pid, &nameBuf, UInt32(nameBuf.count))
+            guard len > 0 else { continue }
+            let pathLower = String(cString: nameBuf).lowercased()
+            if pathLower.contains("modiv") { continue }
+            let underTarget = stdTargets.contains { !$0.isEmpty && pathLower.hasPrefix($0) }
+            let matchLogiHelper = (lowerID.contains("logi.optionsplus") || lowerID.contains("logi.pluginservice"))
+                && (pathLower.contains("logioptions") || pathLower.contains("logipluginservice") || pathLower.contains("logirightsight"))
+            if underTarget || matchLogiHelper {
+                kill(pid, SIGTERM)
+                killedPIDs.append(pid)
+            }
+        }
+
+        if !killedPIDs.isEmpty {
+            usleep(250_000)
+            for pid in killedPIDs where kill(pid, 0) == 0 {
+                kill(pid, SIGKILL)
+            }
+        }
+    }
+}
+
+public struct CleanerAdminTrashItem: Sendable, Equatable {
+    public let sourcePath: String
+    public let destinationPath: String
+    public let isLaunchdPlist: Bool
+
+    public init(sourcePath: String, destinationPath: String, isLaunchdPlist: Bool) {
+        self.sourcePath = sourcePath
+        self.destinationPath = destinationPath
+        self.isLaunchdPlist = isLaunchdPlist
+    }
+}
+
+public struct CleanerAdminTrashResultItem: Sendable, Equatable {
+    public let sourcePath: String
+    public let trashedPath: String?
+    public let succeeded: Bool
+    public let isRestorable: Bool
+    public let unrestorableReason: String?
+    public let failureMessage: String?
+
+    public init(
+        sourcePath: String,
+        trashedPath: String?,
+        succeeded: Bool,
+        isRestorable: Bool,
+        unrestorableReason: String? = nil,
+        failureMessage: String? = nil
+    ) {
+        self.sourcePath = sourcePath
+        self.trashedPath = trashedPath
+        self.succeeded = succeeded
+        self.isRestorable = isRestorable
+        self.unrestorableReason = unrestorableReason
+        self.failureMessage = failureMessage
+    }
+}
+
+public protocol CleanerAdminTrashPerformer: Sendable {
+    func moveItemsWithAdminPrivileges(
+        _ items: [CleanerAdminTrashItem],
+        uid: uid_t
+    ) -> [CleanerAdminTrashResultItem]
+}
+
+public struct AppleScriptAdminTrashPerformer: CleanerAdminTrashPerformer {
+    public init() {}
+
+    public func moveItemsWithAdminPrivileges(
+        _ items: [CleanerAdminTrashItem],
+        uid: uid_t
+    ) -> [CleanerAdminTrashResultItem] {
+        guard !items.isEmpty else { return [] }
+        let fm = FileManager.default
+        var shellParts: [String] = []
+        for item in items {
+            let escaped = item.sourcePath.replacingOccurrences(of: "'", with: "'\\''")
+            if item.isLaunchdPlist {
+                shellParts.append("/bin/launchctl bootout gui/\(uid) '\(escaped)' 2>/dev/null || true")
+                shellParts.append("/bin/launchctl bootout system '\(escaped)' 2>/dev/null || true")
+                shellParts.append("/bin/launchctl unload -w '\(escaped)' 2>/dev/null || true")
+            }
+            let destEsc = item.destinationPath.replacingOccurrences(of: "'", with: "'\\''")
+            shellParts.append("/bin/mv -f -- '\(escaped)' '\(destEsc)'")
+        }
+        let scriptBody = shellParts.joined(separator: " && ")
+        let appleScriptSrc = "do shell script \"\(scriptBody.replacingOccurrences(of: "\\", with: "\\\\").replacingOccurrences(of: "\"", with: "\\\""))\" with administrator privileges"
+        var err: NSDictionary?
+        if let script = NSAppleScript(source: appleScriptSrc) {
+            _ = script.executeAndReturnError(&err)
+        }
+        let errMessage = (err?[NSAppleScript.errorBriefMessage] as? String)
+            ?? (err?[NSAppleScript.errorMessage] as? String)
+
+        return items.map { item in
+            let sourceGone = !fm.fileExists(atPath: item.sourcePath)
+            let destExists = fm.fileExists(atPath: item.destinationPath)
+            if sourceGone {
+                let actualTrashPath = destExists ? item.destinationPath : nil
+                let parentPath = URL(fileURLWithPath: item.sourcePath).deletingLastPathComponent().path
+                let parentWritable = fm.isWritableFile(atPath: parentPath)
+                if actualTrashPath == nil {
+                    return CleanerAdminTrashResultItem(
+                        sourcePath: item.sourcePath,
+                        trashedPath: nil,
+                        succeeded: true,
+                        isRestorable: false,
+                        unrestorableReason: "cleaner.undo.trash_path_unknown"
+                    )
+                } else if !parentWritable {
+                    return CleanerAdminTrashResultItem(
+                        sourcePath: item.sourcePath,
+                        trashedPath: actualTrashPath,
+                        succeeded: true,
+                        isRestorable: false,
+                        unrestorableReason: "cleaner.undo.requires_admin_restore"
+                    )
+                } else {
+                    return CleanerAdminTrashResultItem(
+                        sourcePath: item.sourcePath,
+                        trashedPath: actualTrashPath,
+                        succeeded: true,
+                        isRestorable: true
+                    )
+                }
+            } else {
+                return CleanerAdminTrashResultItem(
+                    sourcePath: item.sourcePath,
+                    trashedPath: nil,
+                    succeeded: false,
+                    isRestorable: false,
+                    failureMessage: errMessage ?? "Administrator move failed"
+                )
+            }
         }
     }
 }
@@ -512,7 +767,8 @@ public struct CleanerSafetyGuard: Sendable {
         allowedRoots: [URL]? = nil,
         targetBundleID: String? = nil,
         otherInstalledBundleIDs: Set<String> = [],
-        protectUserDocumentSubtrees: Bool = false
+        protectUserDocumentSubtrees: Bool = false,
+        ignoredRunningBundleIDs: Set<String> = []
     ) -> CleanerSkipReason? {
         if let reason = isProtectedOrSymlinkEscape(rawPath, protectUserDocumentSubtrees: protectUserDocumentSubtrees) {
             return reason
@@ -541,7 +797,8 @@ public struct CleanerSafetyGuard: Sendable {
         }
 
         // 실행 중인 앱 보호: 실행 중인 앱의 번들 자체 또는 번들 ID에 귀속되는 데이터는 절대 지우지 않는다.
-        let running = runningAppProvider.runningApps()
+        let ignoredLower = Set(ignoredRunningBundleIDs.map { $0.lowercased() })
+        let running = runningAppProvider.runningApps().filter { !ignoredLower.contains($0.bundleID.lowercased()) }
         if let runningConflict = runningAppConflict(forPath: stdPath, resolvedPath: resolvedPath, runningApps: running) {
             return .appIsRunning(bundleID: runningConflict)
         }

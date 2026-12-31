@@ -119,6 +119,8 @@ public struct CleanerTrashRecord: Identifiable, Sendable, Codable, Equatable {
     public let diskBytes: UInt64
     public let trashedAt: Date
     public var restoredAt: Date?
+    public let isRestorable: Bool
+    public let unrestorableReason: String?
 
     public var isRestored: Bool { restoredAt != nil }
 
@@ -132,7 +134,9 @@ public struct CleanerTrashRecord: Identifiable, Sendable, Codable, Equatable {
         reason: String,
         diskBytes: UInt64,
         trashedAt: Date = Date(),
-        restoredAt: Date? = nil
+        restoredAt: Date? = nil,
+        isRestorable: Bool = true,
+        unrestorableReason: String? = nil
     ) {
         self.id = id
         self.batchID = batchID
@@ -144,10 +148,13 @@ public struct CleanerTrashRecord: Identifiable, Sendable, Codable, Equatable {
         self.diskBytes = diskBytes
         self.trashedAt = trashedAt
         self.restoredAt = restoredAt
+        self.isRestorable = isRestorable && !trashedPath.isEmpty
+        self.unrestorableReason = unrestorableReason
     }
 
     private enum CodingKeys: String, CodingKey {
         case id, batchID, originalPath, trashedPath, displayName, category, reason, diskBytes, trashedAt, restoredAt
+        case isRestorable, unrestorableReason
         // 구버전 호환 키
         case path, sizeBytes
     }
@@ -160,7 +167,8 @@ public struct CleanerTrashRecord: Identifiable, Sendable, Codable, Equatable {
             ?? c.decodeIfPresent(String.self, forKey: .path)
             ?? ""
         self.originalPath = decodedOrig
-        self.trashedPath = try c.decodeIfPresent(String.self, forKey: .trashedPath) ?? ""
+        let decodedTrash = try c.decodeIfPresent(String.self, forKey: .trashedPath) ?? ""
+        self.trashedPath = decodedTrash
         self.displayName = try c.decodeIfPresent(String.self, forKey: .displayName)
             ?? URL(fileURLWithPath: decodedOrig).lastPathComponent
         self.category = try c.decodeIfPresent(String.self, forKey: .category) ?? "Cleaner"
@@ -170,6 +178,8 @@ public struct CleanerTrashRecord: Identifiable, Sendable, Codable, Equatable {
             ?? 0
         self.trashedAt = try c.decodeIfPresent(Date.self, forKey: .trashedAt) ?? Date(timeIntervalSince1970: 0)
         self.restoredAt = try c.decodeIfPresent(Date.self, forKey: .restoredAt)
+        self.isRestorable = try c.decodeIfPresent(Bool.self, forKey: .isRestorable) ?? !decodedTrash.isEmpty
+        self.unrestorableReason = try c.decodeIfPresent(String.self, forKey: .unrestorableReason)
     }
 
     public func encode(to encoder: Encoder) throws {
@@ -184,6 +194,8 @@ public struct CleanerTrashRecord: Identifiable, Sendable, Codable, Equatable {
         try c.encode(diskBytes, forKey: .diskBytes)
         try c.encode(trashedAt, forKey: .trashedAt)
         try c.encodeIfPresent(restoredAt, forKey: .restoredAt)
+        try c.encode(isRestorable, forKey: .isRestorable)
+        try c.encodeIfPresent(unrestorableReason, forKey: .unrestorableReason)
     }
 }
 
@@ -411,7 +423,8 @@ public final class CleanerSafeTrashEngine: @unchecked Sendable {
         allowedRoots: [URL]? = nil,
         otherInstalledBundleIDs: Set<String> = [],
         protectUserDocumentSubtrees: Bool = false,
-        duplicateGroupTotalCounts: [String: Int] = [:]
+        duplicateGroupTotalCounts: [String: Int] = [:],
+        ignoredRunningBundleIDs: Set<String> = []
     ) -> CleanerDeletionPlan {
         var seenPaths = Set<String>()
         var uniqueRequests: [CleanerPreviewRequestItem] = []
@@ -433,7 +446,8 @@ public final class CleanerSafeTrashEngine: @unchecked Sendable {
                 allowedRoots: allowedRoots,
                 targetBundleID: req.targetBundleID,
                 otherInstalledBundleIDs: otherInstalledBundleIDs,
-                protectUserDocumentSubtrees: protectUserDocumentSubtrees
+                protectUserDocumentSubtrees: protectUserDocumentSubtrees,
+                ignoredRunningBundleIDs: ignoredRunningBundleIDs
             ) {
                 items.append(CleanerPreviewItem(
                     path: req.path,
@@ -649,6 +663,13 @@ public final class CleanerSafeTrashEngine: @unchecked Sendable {
     public func restore(recordID: String) -> CleanerRestoreOutcome {
         guard let record = undoStore.record(id: recordID) else {
             return .failed(recordID: recordID, originalPath: "", reason: .recordNotFound)
+        }
+        guard record.isRestorable else {
+            return .failed(
+                recordID: record.id,
+                originalPath: record.originalPath,
+                reason: .notRestorable(record.unrestorableReason ?? "")
+            )
         }
         guard !record.trashedPath.isEmpty, trashPerformer.fileExists(atPath: record.trashedPath) else {
             return .failed(recordID: record.id, originalPath: record.originalPath, reason: .trashedItemMissing)

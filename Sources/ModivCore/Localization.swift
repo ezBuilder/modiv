@@ -702,6 +702,7 @@ public enum L10n {
             ?? L10nCaptureTables.table(for: lang)[key]
             ?? L10nAutoFolderTables.table(for: lang)[key]
             ?? L10nExpanderTables.table(for: lang)[key]
+            ?? L10nCleanerTables.table(for: lang)[key]
             ?? baseTable(for: lang)[key] {
             return hit
         }

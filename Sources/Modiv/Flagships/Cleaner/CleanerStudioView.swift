@@ -79,6 +79,7 @@ final class CleanerViewModel: ObservableObject {
     @Published var selectedLargeFilePaths: Set<String> = []
     private var duplicateCancellation: CleanerScanCancellation?
     private var pendingPlanCompletion: (() -> Void)?
+    private var pendingUninstallBundleID: String?
 
     private weak var boundHost: PluginHost?
     private let cleaner: CleanerAuditBroker
@@ -316,7 +317,27 @@ final class CleanerViewModel: ObservableObject {
         let paths = Array(selectedArtifactPaths)
         let res: [String: Any]
         if let app = selectedApp {
-            res = cleaner.uninstallAppCompletely(bundleID: app.bundleID, paths: paths)
+            let plan = cleaner.buildUninstallPreview(bundleID: app.bundleID, paths: paths, ignoreRunningTargetApp: true)
+            let report = cleaner.executeUninstall(plan: plan, bundleID: app.bundleID)
+            lastExecutionReport = report
+            persistUndoHistory()
+            let trashed = report.trashed.map(\.originalPath)
+            var blocked: [String] = []
+            for skipped in report.skipped {
+                if case .missingAtExecution = skipped.reason { continue }
+                blocked.append(skipped.path)
+            }
+            let failed = report.failed.map(\.path)
+            let freedBytes = report.reclaimedBytes
+            res = [
+                "ok": failed.isEmpty && blocked.isEmpty,
+                "trashed": trashed,
+                "blocked": blocked,
+                "failed": failed,
+                "freed_bytes": freedBytes,
+                "freed_mb": ((Double(freedBytes) / 1_048_576.0) * 100).rounded() / 100,
+                "batch_id": report.batchID
+            ]
             if !FileManager.default.fileExists(atPath: app.path) {
                 selectedApp = nil
                 inspectedArtifacts = []
@@ -327,9 +348,33 @@ final class CleanerViewModel: ObservableObject {
             loadInstalledAppsAsync()
         } else {
             res = cleaner.trashPaths(paths)
+            persistUndoHistory()
         }
         refreshFreeSpaceSummary()
         return res
+    }
+
+    func presentUninstallPreview() {
+        let paths = Array(selectedArtifactPaths)
+        guard let app = selectedApp, !paths.isEmpty else { return }
+        let plan = cleaner.buildUninstallPreview(
+            bundleID: app.bundleID,
+            paths: paths,
+            ignoreRunningTargetApp: true
+        )
+        pendingUninstallBundleID = app.bundleID
+        pendingPlanCompletion = { [weak self] in
+            guard let self else { return }
+            if !FileManager.default.fileExists(atPath: app.path) {
+                self.selectedApp = nil
+                self.inspectedArtifacts = []
+                self.selectedArtifactPaths = []
+            } else {
+                self.selectApp(app)
+            }
+            self.loadInstalledAppsAsync()
+        }
+        pendingDeletionPlan = plan
     }
 
     func trashSentinelLeftovers(_ event: TrashSentinelEvent) -> [String: Any] {
@@ -507,7 +552,14 @@ final class CleanerViewModel: ObservableObject {
     func confirmPendingDeletionPlan() -> CleanerExecutionReport? {
         guard let plan = pendingDeletionPlan else { return nil }
         pendingDeletionPlan = nil
-        let report = cleaner.executeDeletionPlan(plan)
+        let uninstallBundleID = pendingUninstallBundleID
+        pendingUninstallBundleID = nil
+        let report: CleanerExecutionReport
+        if let bid = uninstallBundleID {
+            report = cleaner.executeUninstall(plan: plan, bundleID: bid)
+        } else {
+            report = cleaner.executeDeletionPlan(plan)
+        }
         lastExecutionReport = report
         persistUndoHistory()
         refreshFreeSpaceSummary()
@@ -518,6 +570,7 @@ final class CleanerViewModel: ObservableObject {
 
     func cancelPendingDeletionPlan() {
         pendingDeletionPlan = nil
+        pendingUninstallBundleID = nil
         pendingPlanCompletion = nil
     }
 
@@ -1066,10 +1119,7 @@ struct CleanerStudioView: View {
                             title: isKo ? "앱 본체 + 선택 잔여물 완전 삭제" : "Uninstall App & Leftovers",
                             icon: "trash"
                         ) {
-                            let res = viewModel.trashSelectedArtifacts()
-                            let trashed = (res["trashed"] as? [String])?.count ?? 0
-                            let mb = (res["freed_mb"] as? Double) ?? 0
-                            appState.showToast(isKo ? String(format: "%d건 완전 삭제(휴지통) · %.1f MB 회수", trashed, mb) : String(format: "Uninstalled %d items · %.1f MB", trashed, mb))
+                            viewModel.presentUninstallPreview()
                         }
                         .disabled(viewModel.selectedArtifactPaths.isEmpty)
                     }

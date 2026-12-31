@@ -234,6 +234,10 @@ public final class CleanerAuditBroker: @unchecked Sendable {
     public let safetyGuard: CleanerSafetyGuard
     public let trashEngine: CleanerSafeTrashEngine
     public let duplicateScanner: CleanerDuplicateScanner
+    private let launchctlRunner: CleanerLaunchctlRunner
+    private let appTerminator: CleanerAppTerminator
+    private let adminTrashPerformer: CleanerAdminTrashPerformer
+    private let trashDirectory: URL
 
     private let sentinelLock = NSLock()
     private var fsEventStream: FSEventStreamRef?
@@ -261,7 +265,11 @@ public final class CleanerAuditBroker: @unchecked Sendable {
         diskScanner: DiskMapScanner = .shared,
         runningAppProvider: CleanerRunningAppProvider = WorkspaceRunningAppProvider(),
         trashPerformer: CleanerTrashPerformer = SystemTrashPerformer(),
-        undoStore: CleanerUndoStore = CleanerUndoStore()
+        undoStore: CleanerUndoStore = CleanerUndoStore(),
+        launchctlRunner: CleanerLaunchctlRunner = SystemLaunchctlRunner(),
+        appTerminator: CleanerAppTerminator? = nil,
+        adminTrashPerformer: CleanerAdminTrashPerformer = AppleScriptAdminTrashPerformer(),
+        trashDirectory: URL? = nil
     ) {
         self.applicationsDir = applicationsDir
         self.libraryDir = libraryDir
@@ -278,7 +286,12 @@ public final class CleanerAuditBroker: @unchecked Sendable {
             undoStore: undoStore
         )
         self.duplicateScanner = CleanerDuplicateScanner(safetyGuard: guardObj)
-        self.sentinelTrashDir = derivedHome.appendingPathComponent(".Trash")
+        self.launchctlRunner = launchctlRunner
+        self.appTerminator = appTerminator ?? SystemCleanerAppTerminator(launchctlRunner: launchctlRunner)
+        self.adminTrashPerformer = adminTrashPerformer
+        let resolvedTrash = (trashDirectory ?? derivedHome.appendingPathComponent(".Trash")).standardizedFileURL
+        self.trashDirectory = resolvedTrash
+        self.sentinelTrashDir = resolvedTrash
     }
 
     deinit {
@@ -554,109 +567,348 @@ public final class CleanerAuditBroker: @unchecked Sendable {
         )
     }
 
-    /// 앱 본체(.app) + 사용자/시스템 잔여물을 완전 삭제(휴지통 이동)한다.
-    /// 권한이 필요한 `/Applications` 또는 `/Library` 항목은 macOS 네이티브 관리자 인증으로 launchd 언로드 후 안전하게 휴지통으로 이동한다.
-    public func uninstallAppCompletely(bundleID: String, paths: [String]) -> [String: Any] {
-        guard bundleID.lowercased() != "app.ezbuilder.modiv" else {
-            return ["ok": false, "trashed": [String](), "blocked": paths, "failed": [String](), "freed_bytes": UInt64(0), "freed_mb": 0.0]
-        }
-
-        // 1. 실행 중인 대상 앱 + 백그라운드 헬퍼/에이전트 프로세스 & launchd 잡 완전 종료
-        terminateAppAndHelpers(bundleID: bundleID, targetPaths: paths)
-
-        let fm = FileManager.default
+    /// 앱 완전 삭제 허용 루트 목록 (사용자 라이브러리 + LaunchAgents + 앱 설치 경로 + 시스템 라이브러리)
+    private func uninstallAllowedRoots() -> [URL] {
+        let userHome = libraryDir.deletingLastPathComponent().standardizedFileURL
         let userAllowedRoots = (Self.allowedLibrarySubdirs + ["LaunchAgents"]).map {
-            libraryDir.appendingPathComponent($0).standardizedFileURL.path + "/"
+            libraryDir.appendingPathComponent($0).standardizedFileURL
         }
-        let userHome = fm.homeDirectoryForCurrentUser
         let appRoots = [
-            "/Applications/",
-            "/Applications/Utilities/",
-            userHome.appendingPathComponent("Applications").standardizedFileURL.path + "/"
+            applicationsDir.standardizedFileURL,
+            URL(fileURLWithPath: "/Applications"),
+            URL(fileURLWithPath: "/Applications/Utilities"),
+            userHome.appendingPathComponent("Applications").standardizedFileURL
         ]
         let systemAllowedRoots = [
-            "/Library/LaunchAgents/",
-            "/Library/LaunchDaemons/",
-            "/Library/Application Support/",
-            "/Library/Preferences/"
+            URL(fileURLWithPath: "/Library/LaunchAgents"),
+            URL(fileURLWithPath: "/Library/LaunchDaemons"),
+            URL(fileURLWithPath: "/Library/Application Support"),
+            URL(fileURLWithPath: "/Library/Preferences")
         ]
-        let allAllowedRoots = userAllowedRoots + appRoots + systemAllowedRoots
+        return userAllowedRoots + appRoots + systemAllowedRoots
+    }
 
-        var trashed: [String] = []
-        var blocked: [String] = []
-        var failed: [String] = []
-        var needsAdmin: [(path: String, size: UInt64)] = []
-        var freedBytes: UInt64 = 0
+    /// 앱 완전 삭제 실행 전 미리보기 계획을 생성한다.
+    /// - 8회차 보호 검사(보호 경로, 제어문자, 심볼릭 링크 탈출, 다른 설치 앱 소속, 허용 루트)와 파일 지문(TOCTOU)을 기록한다.
+    /// - 대상 앱 자체는 실행 직전 종료 예정이므로 미리보기 단계에서는 `ignoredRunningBundleIDs`에 포함하되,
+    ///   다른 실행 중 앱의 파일은 즉시 차단한다.
+    public func buildUninstallPreview(
+        bundleID: String,
+        paths: [String],
+        ignoreRunningTargetApp: Bool = true
+    ) -> CleanerDeletionPlan {
+        let lowerID = bundleID.lowercased()
+        let allowedRoots = uninstallAllowedRoots()
+        let otherBundleIDs = collectAllInstalledBundleIDs().subtracting([lowerID])
+        let requests = paths.map { rawPath in
+            CleanerPreviewRequestItem(
+                path: rawPath,
+                category: rawPath.hasSuffix(".app") ? "App Bundle" : "App Leftover",
+                reason: "Uninstall \(bundleID)",
+                targetBundleID: bundleID
+            )
+        }
+        if lowerID == "app.ezbuilder.modiv" {
+            let blockedItems = requests.map { req in
+                CleanerPreviewItem(
+                    path: req.path,
+                    displayName: req.displayName,
+                    category: req.category,
+                    reason: req.reason,
+                    diskBytes: 0,
+                    fingerprint: nil,
+                    skipReason: .protectedPath,
+                    targetBundleID: req.targetBundleID
+                )
+            }
+            return CleanerDeletionPlan(
+                items: blockedItems,
+                plannedReclaimBytes: 0,
+                allowedRoots: allowedRoots,
+                otherInstalledBundleIDs: otherBundleIDs,
+                protectUserDocumentSubtrees: true
+            )
+        }
+        return trashEngine.buildPreview(
+            requests: requests,
+            allowedRoots: allowedRoots,
+            otherInstalledBundleIDs: otherBundleIDs,
+            protectUserDocumentSubtrees: true,
+            ignoredRunningBundleIDs: ignoreRunningTargetApp ? [lowerID] : []
+        )
+    }
+
+    /// 앱 완전 삭제 미리보기 계획을 8회차 안전장치(보호 재검증, TOCTOU, 권한 부족 한정 관리자 이동, 항목별 되돌리기 기록)로 실행한다.
+    public func executeUninstall(
+        plan: CleanerDeletionPlan,
+        bundleID: String,
+        beforeExecuteItem: ((String) -> Void)? = nil
+    ) -> CleanerExecutionReport {
+        let batchID = UUID().uuidString
+        let lowerID = bundleID.lowercased()
+        if lowerID == "app.ezbuilder.modiv" {
+            let skipped = plan.items.map {
+                CleanerSkippedOutcome(path: $0.path, displayName: $0.displayName, reason: .protectedPath)
+            }
+            return CleanerExecutionReport(
+                planID: plan.id,
+                batchID: batchID,
+                trashed: [],
+                skipped: skipped,
+                failed: [],
+                reclaimedBytes: 0,
+                plannedReclaimBytes: plan.plannedReclaimBytes,
+                plannedTrashCount: plan.willTrashItems.count
+            )
+        }
+
+        // 1. 삭제 예정 항목이 있을 때만 대상 앱 + 헬퍼/launchd 잡 종료
+        let candidateTargets = plan.willTrashItems.map(\.path)
+        if !candidateTargets.isEmpty {
+            appTerminator.terminateAppAndHelpers(bundleID: bundleID, targetPaths: candidateTargets)
+        }
+
+        var trashed: [CleanerTrashRecord] = []
+        var skipped: [CleanerSkippedOutcome] = []
+        var failed: [CleanerFailedOutcome] = []
+        var needsAdmin: [(item: CleanerPreviewItem, expectedFP: CleanerFileFingerprint)] = []
+        var reclaimed: UInt64 = 0
         let uid = getuid()
 
-        for rawPath in paths {
-            // 제어 문자(\n, \r, \0) 포함 경로는 셸/AppleScript 주입 방지를 위해 즉시 차단
-            if rawPath.contains("\n") || rawPath.contains("\r") || rawPath.contains("\0") {
-                blocked.append(rawPath)
+        for item in plan.items {
+            if let presetSkip = item.skipReason {
+                skipped.append(CleanerSkippedOutcome(
+                    path: item.path,
+                    displayName: item.displayName,
+                    reason: presetSkip
+                ))
                 continue
             }
-            let url = URL(fileURLWithPath: rawPath).standardizedFileURL
-            let stdPath = url.path
-            let resolvedPath = url.resolvingSymlinksInPath().standardizedFileURL.path
-            let linkAllowed = !isProtectedPath(stdPath) && allAllowedRoots.contains(where: { stdPath.hasPrefix($0) })
-            let targetAllowed = !isProtectedPath(resolvedPath) && allAllowedRoots.contains(where: { resolvedPath.hasPrefix($0) })
-            // 심볼릭 링크가 허용 루트 밖 보호 경로를 가리키면 즉시 차단 (root 권한 상승 악용 방지)
-            if !linkAllowed || !targetAllowed {
-                blocked.append(stdPath)
+
+            beforeExecuteItem?(item.path)
+
+            // 실행 직전 안전 가드 재검증 (앱 종료 실패·다른 실행 앱·심볼릭 링크 교체 차단)
+            if let recheckSkip = safetyGuard.validateForTrash(
+                rawPath: item.path,
+                allowedRoots: plan.allowedRoots,
+                targetBundleID: item.targetBundleID,
+                otherInstalledBundleIDs: plan.otherInstalledBundleIDs,
+                protectUserDocumentSubtrees: plan.protectUserDocumentSubtrees
+            ) {
+                skipped.append(CleanerSkippedOutcome(
+                    path: item.path,
+                    displayName: item.displayName,
+                    reason: recheckSkip
+                ))
                 continue
             }
-            guard fm.fileExists(atPath: stdPath) else { continue }
-            let size = diskScanner.fastDirectorySize(at: url, maxEntries: 15_000)
+
+            // TOCTOU 검증: 미리보기 시점과 현재 디스크의 inode/크기/수정시각 일치 확인
+            guard let expectedFP = item.fingerprint else {
+                skipped.append(CleanerSkippedOutcome(
+                    path: item.path,
+                    displayName: item.displayName,
+                    reason: .changedSinceScan
+                ))
+                continue
+            }
+            guard let currentFP = CleanerFileFingerprint.capture(at: item.path) else {
+                skipped.append(CleanerSkippedOutcome(
+                    path: item.path,
+                    displayName: item.displayName,
+                    reason: .missingAtExecution
+                ))
+                continue
+            }
+            if expectedFP != currentFP {
+                skipped.append(CleanerSkippedOutcome(
+                    path: item.path,
+                    displayName: item.displayName,
+                    reason: .changedSinceScan
+                ))
+                continue
+            }
 
             // 사용자 LaunchAgent plist는 삭제 전 반드시 launchctl bootout으로 서비스 해제
-            if stdPath.hasSuffix(".plist") && stdPath.contains("/LaunchAgents/") {
-                runLaunchctl(["bootout", "gui/\(uid)", stdPath])
-                runLaunchctl(["unload", "-w", stdPath])
+            if item.path.hasSuffix(".plist") && item.path.contains("/LaunchAgents/") {
+                _ = launchctlRunner.run(arguments: ["bootout", "gui/\(uid)", item.path])
+                _ = launchctlRunner.run(arguments: ["unload", "-w", item.path])
             }
 
+            // 일반 휴지통 이동 시도 (권한 부족일 때만 관리자 이동으로 넘기고, 그 외 오류는 실패로 보고)
             do {
-                try fm.trashItem(at: url, resultingItemURL: nil)
-                trashed.append(stdPath)
-                freedBytes &+= size
+                let resultingURL = try trashEngine.trashPerformer.moveToTrash(itemURL: URL(fileURLWithPath: item.path))
+                let record = CleanerTrashRecord(
+                    batchID: batchID,
+                    originalPath: item.path,
+                    trashedPath: resultingURL.standardizedFileURL.path,
+                    displayName: item.displayName,
+                    category: item.category,
+                    reason: item.reason,
+                    diskBytes: item.diskBytes,
+                    trashedAt: Date(),
+                    isRestorable: true
+                )
+                trashed.append(record)
+                reclaimed &+= item.diskBytes
             } catch {
-                needsAdmin.append((stdPath, size))
+                if CleanerErrorClassifier.isPermissionDenied(error) {
+                    needsAdmin.append((item, expectedFP))
+                } else {
+                    failed.append(CleanerFailedOutcome(
+                        path: item.path,
+                        displayName: item.displayName,
+                        reason: .trashFailed(error.localizedDescription)
+                    ))
+                }
             }
         }
 
-        // 2. root 소유 /Applications 또는 /Library 항목은 관리자 인증 1회로 launchctl bootout + ~/.Trash 이동
+        // 2. 권한 부족 항목만 관리자 인증으로 휴지통 이동 (이동 직전 안전·TOCTOU 재검증 + 실제 휴지통 위치 기록)
         if !needsAdmin.isEmpty {
-            let trashPath = userHome.appendingPathComponent(".Trash").path
             let ts = Int(Date().timeIntervalSince1970)
-            var shellParts: [String] = []
-            for (idx, item) in needsAdmin.enumerated() {
-                let escaped = item.path.replacingOccurrences(of: "'", with: "'\\''")
-                if item.path.hasSuffix(".plist") && (item.path.contains("/LaunchAgents/") || item.path.contains("/LaunchDaemons/")) {
-                    shellParts.append("/bin/launchctl bootout gui/\(uid) '\(escaped)' 2>/dev/null || true")
-                    shellParts.append("/bin/launchctl bootout system '\(escaped)' 2>/dev/null || true")
-                    shellParts.append("/bin/launchctl unload -w '\(escaped)' 2>/dev/null || true")
+            var verifiedAdminItems: [(preview: CleanerPreviewItem, request: CleanerAdminTrashItem)] = []
+
+            for (idx, entry) in needsAdmin.enumerated() {
+                let item = entry.item
+                if let recheckSkip = safetyGuard.validateForTrash(
+                    rawPath: item.path,
+                    allowedRoots: plan.allowedRoots,
+                    targetBundleID: item.targetBundleID,
+                    otherInstalledBundleIDs: plan.otherInstalledBundleIDs,
+                    protectUserDocumentSubtrees: plan.protectUserDocumentSubtrees
+                ) {
+                    skipped.append(CleanerSkippedOutcome(
+                        path: item.path,
+                        displayName: item.displayName,
+                        reason: recheckSkip
+                    ))
+                    continue
                 }
+                guard let currentFP = CleanerFileFingerprint.capture(at: item.path) else {
+                    skipped.append(CleanerSkippedOutcome(
+                        path: item.path,
+                        displayName: item.displayName,
+                        reason: .missingAtExecution
+                    ))
+                    continue
+                }
+                if entry.expectedFP != currentFP {
+                    skipped.append(CleanerSkippedOutcome(
+                        path: item.path,
+                        displayName: item.displayName,
+                        reason: .changedSinceScan
+                    ))
+                    continue
+                }
+
                 let baseName = URL(fileURLWithPath: item.path).lastPathComponent
-                let destName = "\(baseName)_\(ts)_\(idx)"
-                let destEsc = ((trashPath as NSString).appendingPathComponent(destName)).replacingOccurrences(of: "'", with: "'\\''")
-                shellParts.append("/bin/mv -f -- '\(escaped)' '\(destEsc)'")
+                let destPath = trashDirectory.appendingPathComponent("\(baseName)_\(ts)_\(idx)").path
+                let isPlist = item.path.hasSuffix(".plist")
+                    && (item.path.contains("/LaunchAgents/") || item.path.contains("/LaunchDaemons/"))
+                verifiedAdminItems.append((
+                    preview: item,
+                    request: CleanerAdminTrashItem(
+                        sourcePath: item.path,
+                        destinationPath: destPath,
+                        isLaunchdPlist: isPlist
+                    )
+                ))
             }
-            let scriptBody = shellParts.joined(separator: " && ")
-            let appleScriptSrc = "do shell script \"\(scriptBody.replacingOccurrences(of: "\\", with: "\\\\").replacingOccurrences(of: "\"", with: "\\\""))\" with administrator privileges"
-            var err: NSDictionary?
-            if let script = NSAppleScript(source: appleScriptSrc) {
-                _ = script.executeAndReturnError(&err)
-            }
-            // 삭제 직후 남아있는 헬퍼 프로세스가 있다면 1회 더 정리
-            terminateAppAndHelpers(bundleID: bundleID, targetPaths: paths)
-            for item in needsAdmin {
-                if !fm.fileExists(atPath: item.path) {
-                    trashed.append(item.path)
-                    freedBytes &+= item.size
-                } else {
-                    failed.append(item.path)
+
+            if !verifiedAdminItems.isEmpty {
+                let adminResults = adminTrashPerformer.moveItemsWithAdminPrivileges(
+                    verifiedAdminItems.map(\.request),
+                    uid: uid
+                )
+                let resultsBySource = Dictionary(uniqueKeysWithValues: adminResults.map { ($0.sourcePath, $0) })
+
+                // 삭제 직후 남아있는 헬퍼 프로세스가 있다면 1회 더 정리
+                appTerminator.terminateAppAndHelpers(
+                    bundleID: bundleID,
+                    targetPaths: verifiedAdminItems.map(\.preview.path)
+                )
+
+                for entry in verifiedAdminItems {
+                    let item = entry.preview
+                    if let res = resultsBySource[item.path], res.succeeded {
+                        let actualTrashPath = res.trashedPath ?? ""
+                        let canRestore = res.isRestorable && !actualTrashPath.isEmpty
+                        let reasonKey = canRestore
+                            ? nil
+                            : (res.unrestorableReason ?? (actualTrashPath.isEmpty ? "cleaner.undo.trash_path_unknown" : "cleaner.undo.requires_admin_restore"))
+                        let record = CleanerTrashRecord(
+                            batchID: batchID,
+                            originalPath: item.path,
+                            trashedPath: actualTrashPath,
+                            displayName: item.displayName,
+                            category: item.category,
+                            reason: item.reason,
+                            diskBytes: item.diskBytes,
+                            trashedAt: Date(),
+                            isRestorable: canRestore,
+                            unrestorableReason: reasonKey
+                        )
+                        trashed.append(record)
+                        reclaimed &+= item.diskBytes
+                    } else {
+                        let msg = resultsBySource[item.path]?.failureMessage ?? "Administrator move failed"
+                        failed.append(CleanerFailedOutcome(
+                            path: item.path,
+                            displayName: item.displayName,
+                            reason: .trashFailed(msg)
+                        ))
+                    }
                 }
             }
         }
+
+        if !trashed.isEmpty {
+            trashEngine.undoStore.append(trashed)
+        }
+
+        return CleanerExecutionReport(
+            planID: plan.id,
+            batchID: batchID,
+            executedAt: Date(),
+            trashed: trashed,
+            skipped: skipped,
+            failed: failed,
+            reclaimedBytes: reclaimed,
+            plannedReclaimBytes: plan.plannedReclaimBytes,
+            plannedTrashCount: plan.willTrashItems.count
+        )
+    }
+
+    /// 앱 본체(.app) + 사용자/시스템 잔여물을 완전 삭제(휴지통 이동)한다.
+    /// 8회차 보호 검사, 검사 뒤 바뀐 파일(TOCTOU) 확인, 권한 부족 한정 관리자 이동, 항목별 되돌리기 기록을 모두 거친다.
+    public func uninstallAppCompletely(bundleID: String, paths: [String]) -> [String: Any] {
+        guard bundleID.lowercased() != "app.ezbuilder.modiv" else {
+            return [
+                "ok": false,
+                "trashed": [String](),
+                "blocked": paths,
+                "failed": [String](),
+                "freed_bytes": UInt64(0),
+                "freed_mb": 0.0
+            ]
+        }
+
+        let plan = buildUninstallPreview(bundleID: bundleID, paths: paths, ignoreRunningTargetApp: true)
+        let report = executeUninstall(plan: plan, bundleID: bundleID)
+
+        let trashed = report.trashed.map(\.originalPath)
+        var blocked: [String] = []
+        let failed = report.failed.map(\.path)
+        for skipped in report.skipped {
+            if case .missingAtExecution = skipped.reason {
+                // 이미 없는 경로는 기존 계약대로 차단 목록에 넣지 않음
+                continue
+            } else {
+                blocked.append(skipped.path)
+            }
+        }
+        let freedBytes = report.reclaimedBytes
 
         return [
             "ok": failed.isEmpty && blocked.isEmpty,
@@ -664,90 +916,9 @@ public final class CleanerAuditBroker: @unchecked Sendable {
             "blocked": blocked,
             "failed": failed,
             "freed_bytes": freedBytes,
-            "freed_mb": ((Double(freedBytes) / 1_048_576.0) * 100).rounded() / 100
+            "freed_mb": ((Double(freedBytes) / 1_048_576.0) * 100).rounded() / 100,
+            "batch_id": report.batchID
         ]
-    }
-
-    /// 대상 앱 본체 + 삭제 경로 하위에서 실행 중인 모든 백그라운드 헬퍼/에이전트 프로세스와 launchd 서비스를 안전하게 종료한다.
-    private func terminateAppAndHelpers(bundleID: String, targetPaths: [String]) {
-        let lowerID = bundleID.lowercased()
-        let myPID = getpid()
-        let uid = getuid()
-
-        // 1) NSRunningApplication 정상 종료
-        for running in NSRunningApplication.runningApplications(withBundleIdentifier: bundleID) {
-            running.terminate()
-        }
-
-        // 2) launchctl list에서 해당 번들/벤더 launchd 잡 bootout (재기동 원천 차단)
-        var keywords: [String] = [lowerID]
-        if lowerID.contains("logi.optionsplus") || lowerID.contains("logi.pluginservice") {
-            keywords.append(contentsOf: ["com.logi.cp-dev-mgr", "com.logi.optionsplus", "com.logi.pluginservice", "com.logitech.logirightsight"])
-        }
-        let listPipe = Pipe()
-        let listProc = Process()
-        listProc.executableURL = URL(fileURLWithPath: "/bin/launchctl")
-        listProc.arguments = ["list"]
-        listProc.standardOutput = listPipe
-        listProc.standardError = FileHandle.nullDevice
-        if (try? listProc.run()) != nil {
-            listProc.waitUntilExit()
-            let out = String(data: listPipe.fileHandleForReading.readDataToEndOfFile(), encoding: .utf8) ?? ""
-            for line in out.split(separator: "\n") {
-                let cols = line.split(whereSeparator: \.isWhitespace)
-                guard let labelSub = cols.last else { continue }
-                let label = String(labelSub)
-                let lowerLabel = label.lowercased()
-                if lowerLabel.contains("modiv") { continue }
-                if keywords.contains(where: { lowerLabel.contains($0) }) {
-                    runLaunchctl(["bootout", "gui/\(uid)/\(label)"])
-                    runLaunchctl(["remove", label])
-                }
-            }
-        }
-
-        // 3) proc_listallpids로 삭제 대상 경로 또는 헬퍼 키워드와 일치하는 백그라운드 PID 직접 종료
-        let stdTargets = targetPaths.map { URL(fileURLWithPath: $0).standardizedFileURL.path.lowercased() }
-        let est = proc_listallpids(nil, 0)
-        guard est > 0 else { return }
-        var pids = [pid_t](repeating: 0, count: Int(est) + 128)
-        let count = proc_listallpids(&pids, Int32(pids.count * MemoryLayout<pid_t>.stride))
-        guard count > 0 else { return }
-        var nameBuf = [CChar](repeating: 0, count: Int(MAXPATHLEN))
-        var killedPIDs: [pid_t] = []
-
-        for i in 0..<min(Int(count), pids.count) {
-            let pid = pids[i]
-            guard pid > 0, pid != myPID else { continue }
-            let len = proc_pidpath(pid, &nameBuf, UInt32(nameBuf.count))
-            guard len > 0 else { continue }
-            let pathLower = String(cString: nameBuf).lowercased()
-            if pathLower.contains("modiv") { continue }
-            let underTarget = stdTargets.contains { !$0.isEmpty && pathLower.hasPrefix($0) }
-            let matchLogiHelper = (lowerID.contains("logi.optionsplus") || lowerID.contains("logi.pluginservice"))
-                && (pathLower.contains("logioptions") || pathLower.contains("logipluginservice") || pathLower.contains("logirightsight"))
-            if underTarget || matchLogiHelper {
-                kill(pid, SIGTERM)
-                killedPIDs.append(pid)
-            }
-        }
-
-        if !killedPIDs.isEmpty {
-            usleep(250_000)
-            for pid in killedPIDs where kill(pid, 0) == 0 {
-                kill(pid, SIGKILL)
-            }
-        }
-    }
-
-    private func runLaunchctl(_ args: [String]) {
-        let p = Process()
-        p.executableURL = URL(fileURLWithPath: "/bin/launchctl")
-        p.arguments = args
-        p.standardOutput = FileHandle.nullDevice
-        p.standardError = FileHandle.nullDevice
-        try? p.run()
-        p.waitUntilExit()
     }
 
     // MARK: - 3. FSEvents Trash Sentinel
