@@ -2,6 +2,7 @@ import AppKit
 import ModivBrokers
 import ModivCore
 import SwiftUI
+import UniformTypeIdentifiers
 
 // MARK: - Live Hardware State Bridge (Real-Time Physical Button / Mode-Shift / Tilt Sync)
 
@@ -118,7 +119,7 @@ public struct MXMouseFlagshipModule: FlagshipStudioModule {
 
 // MARK: - Logi Options+ Style 4-Section Navigation Rail
 
-private enum MXStudioSection: String, CaseIterable, Identifiable {
+enum MXStudioSection: String, CaseIterable, Identifiable {
     case buttons
     case pointerScroll
     case easySwitchApps
@@ -126,12 +127,12 @@ private enum MXStudioSection: String, CaseIterable, Identifiable {
 
     var id: String { rawValue }
 
-    func title(isKo: Bool) -> String {
+    func title(lang: ResolvedLanguage) -> String {
         switch self {
-        case .buttons: return isKo ? "버튼" : "Buttons"
-        case .pointerScroll: return isKo ? "포인트 및 스크롤" : "Point & Scroll"
-        case .easySwitchApps: return isKo ? "앱 프로필 · Flow" : "Apps & Flow"
-        case .settingsMigration: return isKo ? "설정 · 동기화" : "Settings & Sync"
+        case .buttons: return L10n.t("mxmouse.section.buttons", lang: lang)
+        case .pointerScroll: return L10n.t("mxmouse.section.pointer_scroll", lang: lang)
+        case .easySwitchApps: return L10n.t("mxmouse.section.apps_flow", lang: lang)
+        case .settingsMigration: return L10n.t("mxmouse.section.settings_sync", lang: lang)
         }
     }
 
@@ -153,9 +154,9 @@ struct MXMouseStudioView: View {
     let availableWidth: CGFloat
 
     @ObservedObject private var liveMonitor = MXMouseLiveMonitor.shared
-    @State private var section: MXStudioSection = .buttons
+    @State private var section: MXStudioSection
     @State private var selectedHotspot: MXHotspot = .modeShift
-    @State private var activeAppBundle: String = "__GLOBAL__"
+    @State private var activeAppBundle: String
     @State private var devices: [MXConnectedDevice] = LogitechHIDPPBroker.shared.discoverLogitechDevices()
     @State private var battery: MXBatterySnapshot? = LogitechHIDPPBroker.shared.batterySnapshot
     @State private var logiConflict: LogiConflictReport = LogitechHIDPPBroker.shared.detectLogiOptionsProcesses()
@@ -165,8 +166,30 @@ struct MXMouseStudioView: View {
     @State private var inputTrusted: Bool = PermissionCenter.shared.isGranted(.inputMonitoring)
     @State private var axTrusted: Bool = PermissionCenter.shared.isGranted(.accessibility)
     @State private var selectedNewAppBundle: String = ""
+    @State private var pendingBackupPreview: MXProfileBackupPreview?
+    @State private var backupErrorMessage: String?
 
-    private var isKo: Bool { appState.lang == .ko }
+    init(
+        host: PluginHost,
+        appState: ModivAppState,
+        availableWidth: CGFloat,
+        initialSection: MXStudioSection = .buttons,
+        initialAppBundle: String = "__GLOBAL__",
+        initialHotspot: MXHotspot = .modeShift,
+        initialBackupPreview: MXProfileBackupPreview? = nil,
+        initialBackupError: String? = nil
+    ) {
+        self.host = host
+        self.appState = appState
+        self.availableWidth = availableWidth
+        _section = State(initialValue: initialSection)
+        _activeAppBundle = State(initialValue: initialAppBundle)
+        _selectedHotspot = State(initialValue: initialHotspot)
+        _pendingBackupPreview = State(initialValue: initialBackupPreview)
+        _backupErrorMessage = State(initialValue: initialBackupError)
+    }
+
+    private var lang: ResolvedLanguage { appState.lang }
     private var isCompact: Bool { availableWidth < 740 }
     private var primaryDevice: MXConnectedDevice? { devices.first }
     private var maxDPI: Int { primaryDevice?.maxDPI ?? 4000 }
@@ -215,7 +238,7 @@ struct MXMouseStudioView: View {
             } else {
                 HStack(alignment: .top, spacing: 16) {
                     leftNavRail
-                        .frame(width: 164)
+                        .frame(width: 184)
                     ScrollView(.vertical, showsIndicators: false) {
                         sectionContent
                             .frame(maxWidth: .infinity, alignment: .topLeading)
@@ -240,7 +263,7 @@ struct MXMouseStudioView: View {
             StatusPill(
                 label: hidConnected
                     ? "HID++ 2.0"
-                    : (primaryDevice != nil ? (isKo ? "MX 감지됨" : "Detected") : "MX Ready"),
+                    : (primaryDevice != nil ? L10n.t("mxmouse.status.detected", lang: lang) : "MX Ready"),
                 tone: hidConnected ? .ok : .accent
             )
 
@@ -258,9 +281,7 @@ struct MXMouseStudioView: View {
             } label: {
                 HStack(spacing: 4) {
                     Glyph(settings.wheelPhysicalMode == .freeSpin ? "wind" : "lines.measurement.horizontal", 10.5)
-                    Text(settings.wheelPhysicalMode == .freeSpin
-                         ? (isKo ? "프리 스핀" : "Free-Spin")
-                         : (isKo ? "래칫" : "Ratchet"))
+                    Text(settings.wheelPhysicalMode.localizedTitle(lang: lang))
                         .font(.system(size: 11, weight: .semibold))
                         .lineLimit(1)
                 }
@@ -271,14 +292,14 @@ struct MXMouseStudioView: View {
             }
             .buttonStyle(.plain)
             .fixedSize()
-            .help(isKo ? "클릭 또는 마우스 맨 위 버튼으로 즉시 전환" : "Toggle Ratchet / Free-Spin")
+            .help(L10n.t("mxmouse.status.toggle_wheel_help", lang: lang))
 
             if logiConflict.isLogiOptionsRunning {
-                StatusPill(label: isKo ? "Logi 공존" : "Coexisting", tone: .warn)
-                    .help(isKo ? "Logi Options+ 실행 중에는 스크롤 이중 후킹을 자동 차단합니다. Options+ 종료 시 자동으로 Modiv 단독 모드로 전환됩니다." : "Logi Options+ coexistence guard active")
+                StatusPill(label: L10n.t("mxmouse.status.logi_coexisting", lang: lang), tone: .warn)
+                    .help(L10n.t("mxmouse.status.logi_coexisting_help", lang: lang))
             } else {
-                StatusPill(label: isKo ? "단독 구동" : "Standalone", tone: .ok)
-                    .help(isKo ? "Logi Options+ 없이 Modiv가 HID++ 2.0과 스크롤을 단독 제어합니다." : "Modiv standalone mode")
+                StatusPill(label: L10n.t("mxmouse.status.standalone", lang: lang), tone: .ok)
+                    .help(L10n.t("mxmouse.status.standalone_help", lang: lang))
             }
 
             Spacer(minLength: 4)
@@ -289,9 +310,9 @@ struct MXMouseStudioView: View {
                     activeAppBundle = "__GLOBAL__"
                 } label: {
                     if activeAppBundle == "__GLOBAL__" {
-                        Label(isKo ? "모든 애플리케이션 (전역)" : "All Applications", systemImage: "checkmark")
+                        Label(L10n.t("mxmouse.profile.all_apps_menu", lang: lang), systemImage: "checkmark")
                     } else {
-                        Text(isKo ? "모든 애플리케이션 (전역)" : "All Applications")
+                        Text(L10n.t("mxmouse.profile.all_apps_menu", lang: lang))
                     }
                 }
                 Divider()
@@ -307,13 +328,13 @@ struct MXMouseStudioView: View {
                     }
                 }
                 Divider()
-                Button(isKo ? "+ 애플리케이션 추가..." : "+ Add Application...") {
+                Button(L10n.t("mxmouse.profile.add_app_menu", lang: lang)) {
                     section = .easySwitchApps
                 }
             } label: {
                 HStack(spacing: 5) {
                     Glyph("app.badge", 11.5)
-                    Text(activeProfile?.appName ?? (isKo ? "전역" : "All Apps"))
+                    Text(activeProfile?.appName ?? L10n.t("mxmouse.profile.all_apps_short", lang: lang))
                         .font(M.Fonts.label)
                         .fontWeight(.medium)
                 }
@@ -326,14 +347,14 @@ struct MXMouseStudioView: View {
             .menuIndicator(.hidden)
             .fixedSize()
 
-            Action("arrow.triangle.2.circlepath", isKo ? "Logi 복제" : "Clone", kind: .soft) {
+            Action("arrow.triangle.2.circlepath", L10n.t("mxmouse.action.clone_logi", lang: lang), kind: .soft) {
                 cloneFromLogiOptionsPlus()
             }
 
-            Action("bolt.horizontal.fill", isKo ? "재동기화" : "Resync", kind: .soft) {
+            Action("bolt.horizontal.fill", L10n.t("mxmouse.action.resync", lang: lang), kind: .soft) {
                 syncHardwareNow()
             }
-            .help(isKo ? "모든 설정은 변경 즉시 실시간 자동 적용됩니다. 펌웨어 전체 재동기화가 필요할 때만 누르세요." : "All settings apply live automatically. Click only for full firmware resync.")
+            .help(L10n.t("mxmouse.action.resync_help", lang: lang))
         }
         .padding(.horizontal, 14)
         .frame(height: 46)
@@ -351,10 +372,11 @@ struct MXMouseStudioView: View {
                 } label: {
                     HStack(spacing: 9) {
                         Glyph(item.icon, 13.5)
-                        Text(item.title(isKo: isKo))
+                        Text(item.title(lang: lang))
                             .font(M.Fonts.label)
                             .fontWeight(active ? .semibold : .medium)
                             .lineLimit(1)
+                            .minimumScaleFactor(0.85)
                         Spacer(minLength: 0)
                     }
                     .foregroundStyle(active ? .white : M.ink)
@@ -374,7 +396,7 @@ struct MXMouseStudioView: View {
                 HStack(spacing: 6) {
                     Glyph(liveBattery?.externalPower == true ? "bolt.fill" : "battery.75percent", 12)
                         .foregroundStyle((liveBattery?.percentage ?? 100) <= 20 ? M.warn : M.ok)
-                    Text(liveBattery.map { "\($0.percentage)%" } ?? (isKo ? "측정 중" : "--"))
+                    Text(liveBattery.map { "\($0.percentage)%" } ?? L10n.t("mxmouse.battery.measuring", lang: lang))
                         .font(M.Fonts.metric)
                         .foregroundStyle(M.ink)
                     Spacer()
@@ -404,7 +426,7 @@ struct MXMouseStudioView: View {
                     Button { section = item } label: {
                         HStack(spacing: 5) {
                             Glyph(item.icon, 11.5)
-                            Text(item.title(isKo: isKo)).font(M.Fonts.label).fontWeight(.semibold)
+                            Text(item.title(lang: lang)).font(M.Fonts.label).fontWeight(.semibold)
                         }
                         .foregroundStyle(active ? .white : M.ink)
                         .padding(.horizontal, 11)
@@ -437,12 +459,16 @@ struct MXMouseStudioView: View {
 
     private var buttonsHeroSection: some View {
         VStack(alignment: .leading, spacing: 14) {
+            if let profile = activeProfile {
+                profileOverrideBanner(profile: profile)
+            }
+
             MXMaster3HeroStageView(
                 settings: settings,
                 activeProfile: activeProfile,
                 selectedHotspot: selectedHotspot,
                 pulsedHotspotID: liveMonitor.pulsedHotspotID,
-                isKo: isKo
+                lang: lang
             ) { spot in
                 selectedHotspot = spot
             }
@@ -452,37 +478,85 @@ struct MXMouseStudioView: View {
         }
     }
 
+    private func profileOverrideBanner(profile: MXAppProfile) -> some View {
+        HStack(spacing: 10) {
+            Glyph("app.badge.checkmark", 13.5).foregroundStyle(M.accent)
+            Text(L10n.tf("mxmouse.profile.editing_banner", lang: lang, profile.appName))
+                .font(M.Fonts.caption)
+                .foregroundStyle(M.ink)
+                .lineLimit(1)
+            Spacer(minLength: 6)
+            StatusPill(
+                label: profile.overrideCount == 0
+                    ? L10n.t("mxmouse.profile.follow_global", lang: lang)
+                    : L10n.tf("mxmouse.profile.override_count", lang: lang, profile.overrideCount),
+                tone: profile.overrideCount == 0 ? .neutral : .accent
+            )
+            if profile.overrideCount > 0 {
+                Action("arrow.uturn.backward", L10n.t("mxmouse.profile.reset_to_global", lang: lang), kind: .soft) {
+                    resetActiveProfileToGlobal()
+                }
+            }
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 8)
+        .background(M.accent.opacity(0.08), in: M.shape(12))
+    }
+
     private var selectedHotspotInspector: some View {
         FlagshipSectionCard(
-            title: "\(selectedHotspot.title(isKo: isKo)) · " + (activeProfile?.appName ?? (isKo ? "전역 커스터마이징" : "Global Customization")),
+            title: "\(selectedHotspot.title(lang: lang)) · " + (activeProfile?.appName ?? L10n.t("mxmouse.hotspot.global_customization", lang: lang)),
             icon: "wand.and.stars",
             tint: M.accent
         ) {
             switch selectedHotspot {
             case .middleWheel:
                 VStack(spacing: 10) {
-                    actionPickerRow(
-                        icon: "computermouse",
-                        title: isKo ? "가운데 휠 클릭" : "Middle Wheel Click",
-                        selection: bindingForMiddleAction
-                    )
-                    HStack(spacing: 10) {
-                        actionPickerRow(
-                            icon: "arrow.left.circle",
-                            title: isKo ? "휠 왼쪽 틸트" : "Wheel Tilt Left",
-                            selection: Binding(
-                                get: { settings.tiltLeftAction },
-                                set: { v in commitSettings { $0.tiltLeftAction = v } }
-                            )
+                    if activeProfile != nil {
+                        optionalActionPickerRow(
+                            icon: "computermouse",
+                            title: L10n.t("mxmouse.inspector.middle_wheel_click", lang: lang),
+                            globalAction: settings.middleAction,
+                            selection: bindingForOptionalMiddleAction
                         )
-                        actionPickerRow(
-                            icon: "arrow.right.circle",
-                            title: isKo ? "휠 오른쪽 틸트" : "Wheel Tilt Right",
-                            selection: Binding(
-                                get: { settings.tiltRightAction },
-                                set: { v in commitSettings { $0.tiltRightAction = v } }
+                        HStack(spacing: 10) {
+                            optionalActionPickerRow(
+                                icon: "arrow.left.circle",
+                                title: L10n.t("mxmouse.inspector.tilt_left", lang: lang),
+                                globalAction: settings.tiltLeftAction,
+                                selection: bindingForOptionalTiltLeftAction
                             )
+                            optionalActionPickerRow(
+                                icon: "arrow.right.circle",
+                                title: L10n.t("mxmouse.inspector.tilt_right", lang: lang),
+                                globalAction: settings.tiltRightAction,
+                                selection: bindingForOptionalTiltRightAction
+                            )
+                        }
+                    } else {
+                        actionPickerRow(
+                            icon: "computermouse",
+                            title: L10n.t("mxmouse.inspector.middle_wheel_click", lang: lang),
+                            selection: bindingForGlobalMiddleAction
                         )
+                        HStack(spacing: 10) {
+                            actionPickerRow(
+                                icon: "arrow.left.circle",
+                                title: L10n.t("mxmouse.inspector.tilt_left", lang: lang),
+                                selection: Binding(
+                                    get: { settings.tiltLeftAction },
+                                    set: { v in commitSettings { $0.tiltLeftAction = v } }
+                                )
+                            )
+                            actionPickerRow(
+                                icon: "arrow.right.circle",
+                                title: L10n.t("mxmouse.inspector.tilt_right", lang: lang),
+                                selection: Binding(
+                                    get: { settings.tiltRightAction },
+                                    set: { v in commitSettings { $0.tiltRightAction = v } }
+                                )
+                            )
+                        }
                     }
                 }
 
@@ -490,7 +564,7 @@ struct MXMouseStudioView: View {
                 VStack(alignment: .leading, spacing: 10) {
                     actionPickerRow(
                         icon: "switch.2",
-                        title: isKo ? "맨 위 버튼 동작 (CID 0x00C4 · 양방향 동기화)" : "Top Button Action (2-Way Sync)",
+                        title: L10n.t("mxmouse.inspector.top_button_action", lang: lang),
                         selection: Binding(
                             get: { settings.modeShiftAction },
                             set: { v in commitSettings { $0.modeShiftAction = v } }
@@ -504,7 +578,7 @@ struct MXMouseStudioView: View {
                             } label: {
                                 HStack(spacing: 6) {
                                     Glyph(mode == .ratchet ? "lines.measurement.horizontal" : "wind", 12)
-                                    Text(isKo ? mode.titleKo : mode.titleEn)
+                                    Text(mode.localizedTitle(lang: lang))
                                         .font(M.Fonts.label)
                                         .fontWeight(.semibold)
                                 }
@@ -522,24 +596,37 @@ struct MXMouseStudioView: View {
                 VStack(spacing: 10) {
                     HStack(spacing: 10) {
                         Glyph("arrow.left.and.right.circle", 14).foregroundStyle(M.accent)
-                        Text(isKo ? "엄지 가로 휠 역할 (0x2150)" : "Thumb Wheel Action")
+                        Text(L10n.t("mxmouse.inspector.thumb_wheel_action", lang: lang))
                             .font(M.Fonts.label)
                             .foregroundStyle(M.ink)
                         Spacer()
-                        Picker("", selection: bindingForThumbRole) {
-                            ForEach(MXThumbWheelRole.allCases) { role in
-                                Text(isKo ? role.titleKo : role.titleEn).tag(role)
+                        if activeProfile != nil {
+                            Picker("", selection: bindingForOptionalThumbRole) {
+                                Text(L10n.tf("mxmouse.profile.follow_global_fmt", lang: lang, settings.thumbWheelRole.localizedTitle(lang: lang)))
+                                    .tag(MXThumbWheelRole?.none)
+                                Divider()
+                                ForEach(MXThumbWheelRole.allCases) { role in
+                                    Text(role.localizedTitle(lang: lang)).tag(Optional(role))
+                                }
                             }
+                            .labelsHidden()
+                            .frame(width: 230)
+                        } else {
+                            Picker("", selection: bindingForGlobalThumbRole) {
+                                ForEach(MXThumbWheelRole.allCases) { role in
+                                    Text(role.localizedTitle(lang: lang)).tag(role)
+                                }
+                            }
+                            .labelsHidden()
+                            .frame(width: 210)
                         }
-                        .labelsHidden()
-                        .frame(width: 210)
                     }
                     .padding(.horizontal, 12)
                     .padding(.vertical, 9)
                     .background(M.over, in: M.shape(11))
 
                     sliderRow(
-                        title: isKo ? "엄지 휠 속도 (Logi 0~100%)" : "Thumb Wheel Speed (Logi %)",
+                        title: L10n.t("mxmouse.inspector.thumb_wheel_speed", lang: lang),
                         valueLabel: "\(Int((settings.thumbWheelSpeed * 100).rounded()))%",
                         value: Binding(
                             get: { settings.thumbWheelSpeed },
@@ -551,38 +638,89 @@ struct MXMouseStudioView: View {
                 }
 
             case .forwardButton:
-                actionPickerRow(
-                    icon: "arrow.forward.circle",
-                    title: isKo ? "앞으로 버튼 (Button 5)" : "Forward Button",
-                    selection: bindingForForwardAction
-                )
+                if activeProfile != nil {
+                    optionalActionPickerRow(
+                        icon: "arrow.forward.circle",
+                        title: L10n.t("mxmouse.inspector.forward_button", lang: lang),
+                        globalAction: settings.forwardAction,
+                        selection: bindingForOptionalForwardAction
+                    )
+                } else {
+                    actionPickerRow(
+                        icon: "arrow.forward.circle",
+                        title: L10n.t("mxmouse.inspector.forward_button", lang: lang),
+                        selection: bindingForGlobalForwardAction
+                    )
+                }
 
             case .backButton:
-                actionPickerRow(
-                    icon: "arrow.backward.circle",
-                    title: isKo ? "뒤로 버튼 (Button 4)" : "Back Button",
-                    selection: bindingForBackAction
-                )
+                if activeProfile != nil {
+                    optionalActionPickerRow(
+                        icon: "arrow.backward.circle",
+                        title: L10n.t("mxmouse.inspector.back_button", lang: lang),
+                        globalAction: settings.backAction,
+                        selection: bindingForOptionalBackAction
+                    )
+                } else {
+                    actionPickerRow(
+                        icon: "arrow.backward.circle",
+                        title: L10n.t("mxmouse.inspector.back_button", lang: lang),
+                        selection: bindingForGlobalBackAction
+                    )
+                }
 
             case .thumbGesture:
                 VStack(alignment: .leading, spacing: 10) {
                     FlagshipToggleRow(
                         icon: "hand.point.up.left.fill",
-                        title: isKo ? "엄지손가락 제스처 버튼 활성화 (HID++ 0x1B04)" : "Enable Thumb Gesture Button",
-                        subtitle: isKo ? "누른 채 상하좌우 드래그 · 창 탐색 / 데스크탑 전환" : "Hold & drag in 4 directions",
+                        title: L10n.t("mxmouse.inspector.enable_thumb_gesture", lang: lang),
+                        subtitle: L10n.t("mxmouse.inspector.enable_thumb_gesture_sub", lang: lang),
                         isOn: Binding(
                             get: { settings.divertThumbGesture },
                             set: { v in commitSettings { $0.divertThumbGesture = v } }
                         )
                     )
-                    MXThumbGestureCompassView(
-                        gestures: Binding(
-                            get: { settings.thumbGestures },
-                            set: { g in commitSettings(syncHW: false) { $0.thumbGestures = g } }
-                        ),
-                        isKo: isKo
-                    ) {
-                        commitSettings(syncHW: false) { _ in }
+                    if let profile = activeProfile {
+                        FlagshipToggleRow(
+                            icon: "app.badge.checkmark",
+                            title: L10n.t("mxmouse.inspector.gesture_override_toggle", lang: lang),
+                            subtitle: L10n.t("mxmouse.inspector.gesture_override_sub", lang: lang),
+                            isOn: Binding(
+                                get: { profile.thumbGestures != nil },
+                                set: { enabled in
+                                    commitSettings(syncHW: false) { s in
+                                        guard let idx = activeProfileIndex, s.appProfiles.indices.contains(idx) else { return }
+                                        s.appProfiles[idx].thumbGestures = enabled ? s.thumbGestures : nil
+                                    }
+                                }
+                            )
+                        )
+                        if profile.thumbGestures != nil {
+                            MXThumbGestureCompassView(
+                                gestures: Binding(
+                                    get: { activeProfile?.thumbGestures ?? settings.thumbGestures },
+                                    set: { g in
+                                        commitSettings(syncHW: false) { s in
+                                            guard let idx = activeProfileIndex, s.appProfiles.indices.contains(idx) else { return }
+                                            s.appProfiles[idx].thumbGestures = g
+                                        }
+                                    }
+                                ),
+                                lang: lang
+                            ) {
+                                commitSettings(syncHW: false) { _ in }
+                            }
+                        }
+                    } else {
+                        MXThumbGestureCompassView(
+                            gestures: Binding(
+                                get: { settings.thumbGestures },
+                                set: { g in commitSettings(syncHW: false) { $0.thumbGestures = g } }
+                            ),
+                            lang: lang
+                        ) {
+                            commitSettings(syncHW: false) { _ in }
+                        }
                     }
                 }
             }
@@ -593,9 +731,13 @@ struct MXMouseStudioView: View {
 
     private var pointerAndScrollSection: some View {
         VStack(alignment: .leading, spacing: 14) {
+            if let profile = activeProfile {
+                appScrollOverrideCard(profile: profile)
+            }
+
             // 포인터 속도 & 하드웨어 DPI
             FlagshipSectionCard(
-                title: isKo ? "포인터 속도 · 하드웨어 DPI (Logi Options+ 1:1 정합)" : "Pointer Speed & Hardware DPI",
+                title: L10n.t("mxmouse.pointer.card_title", lang: lang),
                 icon: "scope",
                 tint: M.accent
             ) {
@@ -615,7 +757,7 @@ struct MXMouseStudioView: View {
                             .foregroundStyle(M.accent)
                         StatusPill(label: "Logi \(logiPct)%", tone: .neutral)
                         Spacer()
-                        Text(isKo ? "macOS 원본 가속 \(String(format: "%.2f", settings.macOSPointerScaling)) (무간섭)" : "macOS \(String(format: "%.2f", settings.macOSPointerScaling))")
+                        Text(L10n.tf("mxmouse.pointer.macos_scaling", lang: lang, String(format: "%.2f", settings.macOSPointerScaling)))
                             .font(M.Fonts.caption)
                             .foregroundStyle(M.sub)
                     }
@@ -657,8 +799,9 @@ struct MXMouseStudioView: View {
                             Button {
                                 commitSettings(syncHW: false, applySystemPointer: true) { $0.pointerCurveMode = mode }
                             } label: {
-                                Text(isKo ? mode.titleKo : mode.titleEn)
+                                Text(mode.localizedTitle(lang: lang))
                                     .font(.system(size: 11, weight: .semibold))
+                                    .lineLimit(1)
                                     .foregroundStyle(selected ? .white : M.ink)
                                     .frame(maxWidth: .infinity)
                                     .frame(height: 30)
@@ -669,7 +812,7 @@ struct MXMouseStudioView: View {
                     }
 
                     sliderRow(
-                        title: isKo ? "macOS 시스템 포인터 가속 (기본 1.50)" : "macOS Tracking Speed",
+                        title: L10n.t("mxmouse.pointer.macos_tracking_speed", lang: lang),
                         valueLabel: String(format: "%.2f", settings.macOSPointerScaling),
                         value: Binding(
                             get: { settings.macOSPointerScaling },
@@ -684,14 +827,14 @@ struct MXMouseStudioView: View {
                         baseGain: settings.pointerSpeedGain,
                         customSlope: settings.customAccelSlope,
                         customThreshold: settings.customAccelThreshold,
-                        isKo: isKo
+                        lang: lang
                     )
                 }
             }
 
             // 스크롤 휠 · SmartShift · 부드러운 스크롤
             FlagshipSectionCard(
-                title: isKo ? "스크롤 휠 · MagSpeed SmartShift" : "Scroll Wheel & MagSpeed SmartShift",
+                title: L10n.t("mxmouse.scroll.card_title", lang: lang),
                 icon: "scroll.fill",
                 tint: FlagshipPalette.cyan
             ) {
@@ -702,9 +845,10 @@ struct MXMouseStudioView: View {
                             Button {
                                 commitSettings(syncHW: false) { $0.scrollEngineMode = mode }
                             } label: {
-                                Text(isKo ? mode.titleKo : mode.titleEn)
+                                Text(mode.localizedTitle(lang: lang))
                                     .font(M.Fonts.label)
                                     .fontWeight(.semibold)
+                                    .lineLimit(1)
                                     .foregroundStyle(selected ? .white : M.ink)
                                     .frame(maxWidth: .infinity)
                                     .frame(height: 32)
@@ -716,7 +860,7 @@ struct MXMouseStudioView: View {
 
                     let gainPreview = MXMagSpeedScrollState.logiScrollPercentToGain(settings.scrollSpeedMultiplier)
                     sliderRow(
-                        title: isKo ? "스크롤 속도 (50% = macOS 기본 1.0x)" : "Scroll Speed (50% = 1.0x Native)",
+                        title: L10n.t("mxmouse.scroll.speed_title", lang: lang),
                         valueLabel: "\(Int((settings.scrollSpeedMultiplier * 100).rounded()))% (\(String(format: "%.1fx", gainPreview)))",
                         value: Binding(
                             get: { settings.scrollSpeedMultiplier },
@@ -727,9 +871,9 @@ struct MXMouseStudioView: View {
                     )
 
                     sliderRow(
-                        title: isKo ? "천천히 굴릴 때 이동량 (저속 부스트 · 고속 유지)" : "Low-Speed Scroll Boost (Preserves Fast Flick)",
+                        title: L10n.t("mxmouse.scroll.low_speed_boost", lang: lang),
                         valueLabel: settings.lowSpeedScrollBoost <= 1.02
-                            ? (isKo ? "1.0x (기본)" : "1.0x (Default)")
+                            ? L10n.t("mxmouse.scroll.default_1x", lang: lang)
                             : String(format: "%.1fx", settings.lowSpeedScrollBoost),
                         value: Binding(
                             get: { settings.lowSpeedScrollBoost },
@@ -743,8 +887,8 @@ struct MXMouseStudioView: View {
                         FlagshipToggleRow(
                             icon: "bolt.circle.fill",
                             tint: FlagshipPalette.amber,
-                            title: isKo ? "SmartShift 자동 프리 스핀" : "SmartShift",
-                            subtitle: isKo ? "감도 \(settings.smartShiftSensitivity)% · 래칫 자동 전환" : "Sens \(settings.smartShiftSensitivity)%",
+                            title: L10n.t("mxmouse.scroll.smartshift_title", lang: lang),
+                            subtitle: L10n.tf("mxmouse.scroll.smartshift_sub", lang: lang, settings.smartShiftSensitivity),
                             isOn: Binding(
                                 get: { settings.smartShiftEnabled },
                                 set: { v in
@@ -764,10 +908,10 @@ struct MXMouseStudioView: View {
                         )
                         FlagshipToggleRow(
                             icon: "arrow.up.arrow.down",
-                            title: isKo ? "스크롤 방향 반전" : "Invert Scroll",
+                            title: L10n.t("mxmouse.scroll.invert_title", lang: lang),
                             subtitle: settings.invertVerticalWheel
-                                ? (isKo ? "반전됨" : "Inverted")
-                                : (isKo ? "표준 (Logi Standard)" : "Standard"),
+                                ? L10n.t("mxmouse.scroll.inverted", lang: lang)
+                                : L10n.t("mxmouse.scroll.standard", lang: lang),
                             isOn: Binding(
                                 get: { settings.invertVerticalWheel },
                                 set: { v in commitSettings(syncHW: false) { $0.invertVerticalWheel = v } }
@@ -777,7 +921,7 @@ struct MXMouseStudioView: View {
 
                     if settings.smartShiftEnabled {
                         sliderRow(
-                            title: isKo ? "SmartShift 전환 감도" : "SmartShift Sensitivity",
+                            title: L10n.t("mxmouse.scroll.smartshift_sensitivity", lang: lang),
                             valueLabel: "\(settings.smartShiftSensitivity)%",
                             value: Binding(
                                 get: { Double(settings.smartShiftSensitivity) },
@@ -803,9 +947,94 @@ struct MXMouseStudioView: View {
                     }
 
                     MXScrollFeelTestPad(
-                        isKo: isKo,
-                        wheelMode: settings.scrollEngineMode,
-                        speedMultiplier: settings.scrollSpeedMultiplier
+                        lang: lang,
+                        wheelMode: activeProfile?.scrollMode ?? settings.scrollEngineMode,
+                        speedMultiplier: activeProfile?.scrollSpeedMultiplier ?? settings.scrollSpeedMultiplier
+                    )
+                }
+            }
+        }
+    }
+
+    private func appScrollOverrideCard(profile: MXAppProfile) -> some View {
+        FlagshipSectionCard(
+            title: L10n.tf("mxmouse.scroll.app_override_title", lang: lang, profile.appName),
+            icon: "app.badge.checkmark",
+            tint: FlagshipPalette.indigo
+        ) {
+            VStack(alignment: .leading, spacing: 10) {
+                HStack(spacing: 8) {
+                    Button {
+                        commitSettings(syncHW: false) { s in
+                            guard let idx = activeProfileIndex, s.appProfiles.indices.contains(idx) else { return }
+                            s.appProfiles[idx].scrollMode = nil
+                        }
+                    } label: {
+                        Text(L10n.t("mxmouse.profile.follow_global", lang: lang))
+                            .font(M.Fonts.caption)
+                            .fontWeight(.semibold)
+                            .lineLimit(1)
+                            .foregroundStyle(profile.scrollMode == nil ? .white : M.ink)
+                            .frame(maxWidth: .infinity)
+                            .frame(height: 30)
+                            .background(profile.scrollMode == nil ? M.primaryFill : M.over, in: M.shape(9))
+                    }
+                    .buttonStyle(.plain)
+
+                    ForEach(MXScrollEngineMode.allCases) { mode in
+                        let selected = profile.scrollMode == mode
+                        Button {
+                            commitSettings(syncHW: false) { s in
+                                guard let idx = activeProfileIndex, s.appProfiles.indices.contains(idx) else { return }
+                                s.appProfiles[idx].scrollMode = mode
+                            }
+                        } label: {
+                            Text(mode.localizedTitle(lang: lang))
+                                .font(M.Fonts.caption)
+                                .fontWeight(.semibold)
+                                .lineLimit(1)
+                                .foregroundStyle(selected ? .white : M.ink)
+                                .frame(maxWidth: .infinity)
+                                .frame(height: 30)
+                                .background(selected ? M.primaryFill : M.over, in: M.shape(9))
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+
+                HStack(spacing: 10) {
+                    FlagshipToggleRow(
+                        icon: "speedometer",
+                        title: L10n.t("mxmouse.scroll.app_speed_title", lang: lang),
+                        subtitle: profile.scrollSpeedMultiplier.map { "\(Int(($0 * 100).rounded()))%" }
+                            ?? L10n.tf("mxmouse.profile.follow_global_fmt", lang: lang, "\(Int((settings.scrollSpeedMultiplier * 100).rounded()))%"),
+                        isOn: Binding(
+                            get: { profile.scrollSpeedMultiplier != nil },
+                            set: { enabled in
+                                commitSettings(syncHW: false) { s in
+                                    guard let idx = activeProfileIndex, s.appProfiles.indices.contains(idx) else { return }
+                                    s.appProfiles[idx].scrollSpeedMultiplier = enabled ? s.scrollSpeedMultiplier : nil
+                                }
+                            }
+                        )
+                    )
+                }
+
+                if let appSpeed = profile.scrollSpeedMultiplier {
+                    sliderRow(
+                        title: L10n.t("mxmouse.scroll.app_speed_title", lang: lang),
+                        valueLabel: "\(Int((appSpeed * 100).rounded()))%",
+                        value: Binding(
+                            get: { activeProfile?.scrollSpeedMultiplier ?? settings.scrollSpeedMultiplier },
+                            set: { v in
+                                commitSettings(syncHW: false) { s in
+                                    guard let idx = activeProfileIndex, s.appProfiles.indices.contains(idx) else { return }
+                                    s.appProfiles[idx].scrollSpeedMultiplier = v
+                                }
+                            }
+                        ),
+                        range: 0.05...1.00,
+                        step: 0.05
                     )
                 }
             }
@@ -817,31 +1046,31 @@ struct MXMouseStudioView: View {
     private var easySwitchAndAppsSection: some View {
         VStack(alignment: .leading, spacing: 14) {
             FlagshipSectionCard(
-                title: isKo ? "Easy-Switch 멀티 호스트 즉시 전환 (HID++ 0x1814)" : "Easy-Switch Instant Host Switch",
+                title: L10n.t("mxmouse.easyswitch.title", lang: lang),
                 icon: "desktopcomputer",
                 tint: FlagshipPalette.cyan
             ) {
                 HStack(spacing: 10) {
                     ForEach([1, 2, 3], id: \.self) { slot in
-                        Action("desktopcomputer", isKo ? "호스트 \(slot) 전환" : "Host \(slot)", kind: .soft, expand: true) {
+                        Action("desktopcomputer", L10n.tf("mxmouse.easyswitch.host_button", lang: lang, slot), kind: .soft, expand: true) {
                             let ok = LogitechHIDPPBroker.shared.switchEasySwitchHost(slot: slot)
                             appState.showToast(ok
-                                ? (isKo ? "Easy-Switch 호스트 \(slot) 전환 명령 전송됨" : "Switched to Host \(slot)")
-                                : (isKo ? "HID++ 채널 연결 후 다시 시도해 주세요" : "Connect HID++ first"))
+                                ? L10n.tf("mxmouse.easyswitch.switched_toast", lang: lang, slot)
+                                : L10n.t("mxmouse.easyswitch.connect_first_toast", lang: lang))
                         }
                     }
                 }
             }
 
             FlagshipSectionCard(
-                title: isKo ? "애플리케이션별 전용 프로필" : "Application-Specific Profiles",
+                title: L10n.t("mxmouse.apps.title", lang: lang),
                 icon: "app.badge.checkmark",
                 tint: FlagshipPalette.indigo
             ) {
                 VStack(alignment: .leading, spacing: 10) {
                     HStack(spacing: 8) {
                         Picker("", selection: $selectedNewAppBundle) {
-                            Text(isKo ? "실행 중인 앱 추가..." : "Select running app...").tag("")
+                            Text(L10n.t("mxmouse.apps.select_running", lang: lang)).tag("")
                             ForEach(runningApps, id: \.bundleID) { app in
                                 Text(app.name).tag(app.bundleID)
                             }
@@ -849,10 +1078,10 @@ struct MXMouseStudioView: View {
                         .labelsHidden()
                         .frame(maxWidth: .infinity)
 
-                        Action("plus", isKo ? "추가" : "Add", kind: .primary) {
+                        Action("plus", L10n.t("mxmouse.apps.add", lang: lang), kind: .primary) {
                             guard !selectedNewAppBundle.isEmpty,
                                   let app = runningApps.first(where: { $0.bundleID == selectedNewAppBundle }),
-                                  !settings.appProfiles.contains(where: { $0.bundleID == app.bundleID }) else { return }
+                                  !settings.appProfiles.contains(where: { MXAppProfile.normalizeBundleID($0.bundleID) == MXAppProfile.normalizeBundleID(app.bundleID) }) else { return }
                             commitSettings(syncHW: false) { s in
                                 s.appProfiles.insert(MXAppProfile(bundleID: app.bundleID, appName: app.name), at: 0)
                             }
@@ -865,12 +1094,13 @@ struct MXMouseStudioView: View {
                         HStack(spacing: 10) {
                             VStack(alignment: .leading, spacing: 2) {
                                 Text(prof.appName).font(M.Fonts.title).foregroundStyle(M.ink)
-                                Text(isKo ? prof.thumbWheelRole.titleKo : prof.thumbWheelRole.titleEn)
+                                Text(profileSummarySubtitle(prof))
                                     .font(M.Fonts.caption)
                                     .foregroundStyle(M.sub)
+                                    .lineLimit(1)
                             }
                             Spacer()
-                            Action("slider.horizontal.3", isKo ? "편집" : "Edit", kind: .soft) {
+                            Action("slider.horizontal.3", L10n.t("mxmouse.apps.edit", lang: lang), kind: .soft) {
                                 activeAppBundle = prof.bundleID
                                 section = .buttons
                             }
@@ -883,7 +1113,7 @@ struct MXMouseStudioView: View {
                                 ModivSwitch(isOn: prof.enabled)
                             }
                             .buttonStyle(.plain)
-                            Tool("trash", isKo ? "삭제" : "Remove", side: 26) {
+                            Tool("trash", L10n.t("mxmouse.apps.remove", lang: lang), side: 26) {
                                 let bid = prof.bundleID
                                 if activeAppBundle == bid { activeAppBundle = "__GLOBAL__" }
                                 commitSettings(syncHW: false) { s in
@@ -899,7 +1129,21 @@ struct MXMouseStudioView: View {
         }
     }
 
-    // MARK: - 4. Settings, Logi 1:1 Sync & Live RAM Comparison
+    private func profileSummarySubtitle(_ prof: MXAppProfile) -> String {
+        if prof.overrideCount == 0 {
+            return L10n.t("mxmouse.profile.follows_all_global", lang: lang)
+        }
+        var parts: [String] = [L10n.tf("mxmouse.profile.override_count", lang: lang, prof.overrideCount)]
+        if let role = prof.thumbWheelRole {
+            parts.append(role.localizedTitle(lang: lang))
+        }
+        if let mode = prof.scrollMode {
+            parts.append(mode.localizedTitle(lang: lang))
+        }
+        return parts.joined(separator: " · ")
+    }
+
+    // MARK: - 4. Settings, Logi 1:1 Sync, JSON Backup & Live RAM Comparison
 
     private var settingsAndMigrationSection: some View {
         VStack(alignment: .leading, spacing: 14) {
@@ -907,38 +1151,75 @@ struct MXMouseStudioView: View {
                 FlagshipKPITile(
                     icon: "memorychip",
                     tint: logiConflict.isLogiOptionsRunning ? M.danger : M.ok,
-                    title: "Logi Options+ 실측 RAM",
+                    title: L10n.t("mxmouse.kpi.logi_ram", lang: lang),
                     value: logiConflict.isLogiOptionsRunning ? String(format: "%.0f MB", logiConflict.totalMemoryMB) : "0 MB",
                     subtitle: logiConflict.isLogiOptionsRunning
-                        ? (isKo ? "\(logiConflict.processes.count)개 상주 데몬" : "\(logiConflict.processes.count) daemons")
-                        : (isKo ? "완전 정리됨" : "Clean")
+                        ? L10n.tf("mxmouse.kpi.daemons_count", lang: lang, logiConflict.processes.count)
+                        : L10n.t("mxmouse.kpi.clean", lang: lang)
                 )
                 FlagshipKPITile(
                     icon: "bolt.shield.fill",
                     tint: M.accent,
-                    title: isKo ? "Modiv MX 실측" : "Modiv MX Footprint",
+                    title: L10n.t("mxmouse.kpi.modiv_footprint", lang: lang),
                     value: String(format: "%.0f KB", Double(MXPointerScrollEngine.shared.estimatedMemoryBytes()) / 1024.0),
-                    subtitle: isKo ? "상주 데몬 0개 · 유휴 CPU 0%" : "0 daemons · 0% idle CPU"
+                    subtitle: L10n.t("mxmouse.kpi.zero_daemons", lang: lang)
                 )
             }
 
+            // 프로필 JSON 백업 · 복원 (버전 검증 + 변경 미리보기 + 마우스 내장 메모리 미기록)
             FlagshipSectionCard(
-                title: isKo ? "Logi Options+ 현재 설정 1:1 복제" : "Clone Current Logi Options+ Settings",
-                icon: "arrow.triangle.2.circlepath.circle.fill",
-                tint: M.accent
+                title: L10n.t("mxmouse.backup.title", lang: lang),
+                icon: "externaldrive.badge.timemachine",
+                tint: FlagshipPalette.indigo
             ) {
                 VStack(alignment: .leading, spacing: 10) {
-                    Text(isKo
-                         ? "현재 맥에 설치된 Logi Options+의 실제 포인터 DPI·스크롤 속도·SmartShift·방향·버튼 매핑을 1:1 그대로 불러와 전환 시 이질감을 0%로 맞춥니다."
-                         : "Reads your exact DPI, scroll speed, SmartShift, direction & buttons directly from Logi Options+ for zero-friction switching.")
+                    Text(L10n.t("mxmouse.backup.desc", lang: lang))
                         .font(M.Fonts.caption)
                         .foregroundStyle(M.sub)
 
                     HStack(spacing: 8) {
-                        Primary(title: isKo ? "Logi Options+ 설정 지금 1:1 가져오기" : "Import Exact Logi Settings", icon: "arrow.down.doc.fill") {
+                        Action("square.and.arrow.up", L10n.t("mxmouse.backup.export_json", lang: lang), kind: .soft) {
+                            exportBackupJSON()
+                        }
+                        Action("square.and.arrow.down", L10n.t("mxmouse.backup.import_json", lang: lang), kind: .primary) {
+                            importBackupJSON()
+                        }
+                    }
+
+                    if let backupErrorMessage {
+                        HStack(spacing: 8) {
+                            Glyph("exclamationmark.triangle.fill", 13).foregroundStyle(M.danger)
+                            Text(backupErrorMessage)
+                                .font(M.Fonts.caption)
+                                .foregroundStyle(M.danger)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+                        .padding(10)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .background(M.danger.opacity(0.10), in: M.shape(10))
+                    }
+
+                    if let preview = pendingBackupPreview {
+                        backupPreviewCard(preview: preview)
+                    }
+                }
+            }
+
+            FlagshipSectionCard(
+                title: L10n.t("mxmouse.logi.clone_title", lang: lang),
+                icon: "arrow.triangle.2.circlepath.circle.fill",
+                tint: M.accent
+            ) {
+                VStack(alignment: .leading, spacing: 10) {
+                    Text(L10n.t("mxmouse.logi.clone_desc", lang: lang))
+                        .font(M.Fonts.caption)
+                        .foregroundStyle(M.sub)
+
+                    HStack(spacing: 8) {
+                        Primary(title: L10n.t("mxmouse.logi.import_now", lang: lang), icon: "arrow.down.doc.fill") {
                             cloneFromLogiOptionsPlus()
                         }
-                        Action("bolt.horizontal.fill", isKo ? "하드웨어에 즉시 기록" : "Write to Hardware", kind: .soft) {
+                        Action("bolt.horizontal.fill", L10n.t("mxmouse.logi.write_hardware", lang: lang), kind: .soft) {
                             syncHardwareNow()
                         }
                     }
@@ -950,7 +1231,7 @@ struct MXMouseStudioView: View {
             }
 
             FlagshipSectionCard(
-                title: isKo ? "HID++ 2.0 하드웨어 프로토콜 실시간 진단" : "HID++ 2.0 Live Diagnostics",
+                title: L10n.t("mxmouse.hid.diag_title", lang: lang),
                 icon: "terminal.fill",
                 tint: M.sub
             ) {
@@ -965,9 +1246,9 @@ struct MXMouseStudioView: View {
                     }
                     let fMap = LogitechHIDPPBroker.shared.resolvedFeatureMap()
                     FlagshipMetricRow(
-                        label: isKo ? "탐색된 HID++ 기능" : "Probed Features",
+                        label: L10n.t("mxmouse.hid.probed_features", lang: lang),
                         value: fMap.isEmpty
-                            ? (isKo ? "하드웨어 적용 시 탐색" : "Sync to probe")
+                            ? L10n.t("mxmouse.hid.sync_to_probe", lang: lang)
                             : fMap.keys.map { $0.displayName }.sorted().joined(separator: " · "),
                         monospaced: false
                     )
@@ -991,66 +1272,181 @@ struct MXMouseStudioView: View {
         }
     }
 
+    private func backupPreviewCard(preview: MXProfileBackupPreview) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack {
+                Glyph("doc.text.magnifyingglass", 13).foregroundStyle(M.accent)
+                Text(L10n.t("mxmouse.backup.preview_title", lang: lang))
+                    .font(M.Fonts.label)
+                    .fontWeight(.semibold)
+                    .foregroundStyle(M.ink)
+                Spacer()
+                Text(L10n.tf("mxmouse.backup.preview_schema", lang: lang, preview.archive.schemaVersion, preview.archive.exportedAtISO8601))
+                    .font(M.Fonts.mono(10))
+                    .foregroundStyle(M.sub)
+                    .lineLimit(1)
+            }
+
+            if !preview.hasChanges {
+                Text(L10n.t("mxmouse.backup.preview_no_changes", lang: lang))
+                    .font(M.Fonts.caption)
+                    .foregroundStyle(M.sub)
+            } else {
+                if !preview.globalChanges.isEmpty {
+                    let labels = preview.globalChanges.map { $0.localizedTitle(lang: lang) }.joined(separator: ", ")
+                    Text(L10n.tf("mxmouse.backup.preview_global_changes", lang: lang, labels))
+                        .font(M.Fonts.caption)
+                        .foregroundStyle(M.ink)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+
+                Text(
+                    L10n.tf(
+                        "mxmouse.backup.preview_profiles_summary",
+                        lang: lang,
+                        preview.addedProfiles.count,
+                        preview.updatedProfiles.count,
+                        preview.removedProfiles.count,
+                        preview.unchangedProfileCount
+                    )
+                )
+                .font(M.Fonts.caption)
+                .foregroundStyle(M.ink)
+            }
+
+            Text(L10n.t("mxmouse.backup.preview_no_hardware_note", lang: lang))
+                .font(M.Fonts.caption)
+                .foregroundStyle(M.accent)
+
+            HStack(spacing: 8) {
+                Primary(title: L10n.t("mxmouse.backup.apply", lang: lang), icon: "checkmark.circle.fill") {
+                    applyPendingBackup(preview)
+                }
+                Action("xmark", L10n.t("mxmouse.backup.cancel", lang: lang), kind: .soft) {
+                    pendingBackupPreview = nil
+                }
+            }
+        }
+        .padding(11)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(M.over, in: M.shape(11))
+    }
+
     // MARK: - Profile-Aware Bindings & Actions
 
-    private var bindingForMiddleAction: Binding<MXButtonAction> {
+    private var bindingForGlobalMiddleAction: Binding<MXButtonAction> {
         Binding(
-            get: { activeProfile?.middleAction ?? settings.middleAction },
+            get: { settings.middleAction },
+            set: { val in commitSettings(syncHW: false) { $0.middleAction = val } }
+        )
+    }
+
+    private var bindingForGlobalBackAction: Binding<MXButtonAction> {
+        Binding(
+            get: { settings.backAction },
+            set: { val in commitSettings(syncHW: false) { $0.backAction = val } }
+        )
+    }
+
+    private var bindingForGlobalForwardAction: Binding<MXButtonAction> {
+        Binding(
+            get: { settings.forwardAction },
+            set: { val in commitSettings(syncHW: false) { $0.forwardAction = val } }
+        )
+    }
+
+    private var bindingForGlobalThumbRole: Binding<MXThumbWheelRole> {
+        Binding(
+            get: { settings.thumbWheelRole },
+            set: { val in commitSettings { $0.thumbWheelRole = val } }
+        )
+    }
+
+    private var bindingForOptionalMiddleAction: Binding<MXButtonAction?> {
+        Binding(
+            get: { activeProfile?.middleAction },
             set: { val in
                 commitSettings(syncHW: false) { s in
-                    if let idx = activeProfileIndex, s.appProfiles.indices.contains(idx) {
-                        s.appProfiles[idx].middleAction = val
-                    } else {
-                        s.middleAction = val
-                    }
+                    guard let idx = activeProfileIndex, s.appProfiles.indices.contains(idx) else { return }
+                    s.appProfiles[idx].middleAction = val
                 }
             }
         )
     }
 
-    private var bindingForBackAction: Binding<MXButtonAction> {
+    private var bindingForOptionalTiltLeftAction: Binding<MXButtonAction?> {
         Binding(
-            get: { activeProfile?.backAction ?? settings.backAction },
+            get: { activeProfile?.tiltLeftAction },
             set: { val in
                 commitSettings(syncHW: false) { s in
-                    if let idx = activeProfileIndex, s.appProfiles.indices.contains(idx) {
-                        s.appProfiles[idx].backAction = val
-                    } else {
-                        s.backAction = val
-                    }
+                    guard let idx = activeProfileIndex, s.appProfiles.indices.contains(idx) else { return }
+                    s.appProfiles[idx].tiltLeftAction = val
                 }
             }
         )
     }
 
-    private var bindingForForwardAction: Binding<MXButtonAction> {
+    private var bindingForOptionalTiltRightAction: Binding<MXButtonAction?> {
         Binding(
-            get: { activeProfile?.forwardAction ?? settings.forwardAction },
+            get: { activeProfile?.tiltRightAction },
             set: { val in
                 commitSettings(syncHW: false) { s in
-                    if let idx = activeProfileIndex, s.appProfiles.indices.contains(idx) {
-                        s.appProfiles[idx].forwardAction = val
-                    } else {
-                        s.forwardAction = val
-                    }
+                    guard let idx = activeProfileIndex, s.appProfiles.indices.contains(idx) else { return }
+                    s.appProfiles[idx].tiltRightAction = val
                 }
             }
         )
     }
 
-    private var bindingForThumbRole: Binding<MXThumbWheelRole> {
+    private var bindingForOptionalBackAction: Binding<MXButtonAction?> {
         Binding(
-            get: { activeProfile?.thumbWheelRole ?? settings.thumbWheelRole },
+            get: { activeProfile?.backAction },
+            set: { val in
+                commitSettings(syncHW: false) { s in
+                    guard let idx = activeProfileIndex, s.appProfiles.indices.contains(idx) else { return }
+                    s.appProfiles[idx].backAction = val
+                }
+            }
+        )
+    }
+
+    private var bindingForOptionalForwardAction: Binding<MXButtonAction?> {
+        Binding(
+            get: { activeProfile?.forwardAction },
+            set: { val in
+                commitSettings(syncHW: false) { s in
+                    guard let idx = activeProfileIndex, s.appProfiles.indices.contains(idx) else { return }
+                    s.appProfiles[idx].forwardAction = val
+                }
+            }
+        )
+    }
+
+    private var bindingForOptionalThumbRole: Binding<MXThumbWheelRole?> {
+        Binding(
+            get: { activeProfile?.thumbWheelRole },
             set: { val in
                 commitSettings { s in
-                    if let idx = activeProfileIndex, s.appProfiles.indices.contains(idx) {
-                        s.appProfiles[idx].thumbWheelRole = val
-                    } else {
-                        s.thumbWheelRole = val
-                    }
+                    guard let idx = activeProfileIndex, s.appProfiles.indices.contains(idx) else { return }
+                    s.appProfiles[idx].thumbWheelRole = val
                 }
             }
         )
+    }
+
+    private func resetActiveProfileToGlobal() {
+        commitSettings(syncHW: false) { s in
+            guard let idx = activeProfileIndex, s.appProfiles.indices.contains(idx) else { return }
+            s.appProfiles[idx].scrollMode = nil
+            s.appProfiles[idx].scrollSpeedMultiplier = nil
+            s.appProfiles[idx].thumbWheelRole = nil
+            s.appProfiles[idx].backAction = nil
+            s.appProfiles[idx].forwardAction = nil
+            s.appProfiles[idx].middleAction = nil
+            s.appProfiles[idx].tiltLeftAction = nil
+            s.appProfiles[idx].tiltRightAction = nil
+            s.appProfiles[idx].thumbGestures = nil
+        }
     }
 
     private func sliderRow(
@@ -1084,7 +1480,7 @@ struct MXMouseStudioView: View {
             Spacer(minLength: 4)
             Picker("", selection: selection) {
                 ForEach(MXButtonAction.allCases) { act in
-                    Text(isKo ? act.titleKo : act.titleEn).tag(act)
+                    Text(act.localizedTitle(lang: lang)).tag(act)
                 }
             }
             .labelsHidden()
@@ -1093,6 +1489,83 @@ struct MXMouseStudioView: View {
         .padding(.horizontal, 11)
         .padding(.vertical, 8)
         .background(M.over, in: M.shape(10))
+    }
+
+    private func optionalActionPickerRow(
+        icon: String,
+        title: String,
+        globalAction: MXButtonAction,
+        selection: Binding<MXButtonAction?>
+    ) -> some View {
+        HStack(spacing: 8) {
+            Glyph(icon, 13.5).foregroundStyle(M.accent)
+            Text(title).font(M.Fonts.label).foregroundStyle(M.ink).lineLimit(1)
+            Spacer(minLength: 4)
+            Picker("", selection: selection) {
+                Text(L10n.tf("mxmouse.profile.follow_global_fmt", lang: lang, globalAction.localizedTitle(lang: lang)))
+                    .tag(MXButtonAction?.none)
+                Divider()
+                ForEach(MXButtonAction.allCases) { act in
+                    Text(act.localizedTitle(lang: lang)).tag(Optional(act))
+                }
+            }
+            .labelsHidden()
+            .frame(width: 210)
+        }
+        .padding(.horizontal, 11)
+        .padding(.vertical, 8)
+        .background(M.over, in: M.shape(10))
+    }
+
+    private func exportBackupJSON() {
+        backupErrorMessage = nil
+        do {
+            let data = try MXProfileBackupCodec.encodeBackup(settings: settings)
+            let panel = NSSavePanel()
+            panel.allowedContentTypes = [.json]
+            panel.canCreateDirectories = true
+            panel.nameFieldStringValue = "modiv-mxmouse-profiles.json"
+            if panel.runModal() == .OK, let url = panel.url {
+                try data.write(to: url, options: .atomic)
+                appState.showToast(L10n.t("mxmouse.backup.exported_toast", lang: lang))
+            }
+        } catch {
+            backupErrorMessage = L10n.t("mxmouse.backup.export_failed", lang: lang)
+        }
+    }
+
+    private func importBackupJSON() {
+        backupErrorMessage = nil
+        let panel = NSOpenPanel()
+        panel.allowedContentTypes = [.json]
+        panel.allowsMultipleSelection = false
+        panel.canChooseDirectories = false
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        guard let data = try? Data(contentsOf: url) else {
+            backupErrorMessage = L10n.t("mxmouse.backup.read_failed", lang: lang)
+            pendingBackupPreview = nil
+            return
+        }
+        switch MXProfileBackupCodec.decodeAndPreview(data: data, against: settings) {
+        case let .success(preview):
+            pendingBackupPreview = preview
+            backupErrorMessage = nil
+        case let .failure(err):
+            pendingBackupPreview = nil
+            backupErrorMessage = err.localizedMessage(lang: lang)
+        }
+    }
+
+    private func applyPendingBackup(_ preview: MXProfileBackupPreview) {
+        MXPointerScrollEngine.shared.applyValidatedBackup(preview)
+        pendingBackupPreview = nil
+        backupErrorMessage = nil
+        if activeAppBundle != "__GLOBAL__",
+           !MXPointerScrollEngine.shared.currentSettings().appProfiles.contains(where: { $0.bundleID == activeAppBundle }) {
+            activeAppBundle = "__GLOBAL__"
+        }
+        liveMonitor.refreshFromEngine()
+        appState.showToast(L10n.t("mxmouse.backup.applied_toast", lang: lang))
     }
 
     private func commitSettings(syncHW: Bool = true, applySystemPointer: Bool = false, _ mutate: (inout MXMouseSettings) -> Void) {
@@ -1111,13 +1584,19 @@ struct MXMouseStudioView: View {
                 defaultDPI: 1000,
                 maxDPI: maxDPI
             )
-            let summary = isKo
-                ? "1:1 복제 완료 · \(liveMonitor.settings.hardwareDPI) DPI (Logi \(logiPct)%) · 휠 \(Int((snap.scrollSpeedNormalized * 100).rounded()))% · 엄지 \(Int((snap.thumbWheelSpeedNormalized * 100).rounded()))% · \(snap.wheelPhysicalMode == .freeSpin ? "프리 스핀" : "래칫")"
-                : "Cloned 1:1 · \(liveMonitor.settings.hardwareDPI) DPI (Logi \(logiPct)%) · Wheel \(Int((snap.scrollSpeedNormalized * 100).rounded()))%"
+            let summary = L10n.tf(
+                "mxmouse.logi.clone_summary",
+                lang: lang,
+                liveMonitor.settings.hardwareDPI,
+                logiPct,
+                Int((snap.scrollSpeedNormalized * 100).rounded()),
+                Int((snap.thumbWheelSpeedNormalized * 100).rounded()),
+                snap.wheelPhysicalMode.localizedTitle(lang: lang)
+            )
             liveMonitor.lastSyncSummary = summary
             appState.showToast(summary)
         } else {
-            appState.showToast(isKo ? "Logi Options+ 설정 DB를 찾지 못했습니다" : "Logi Options+ settings DB not found")
+            appState.showToast(L10n.t("mxmouse.logi.db_not_found", lang: lang))
         }
         refreshAll()
     }
@@ -1126,8 +1605,8 @@ struct MXMouseStudioView: View {
         let ok = MXPointerScrollEngine.shared.syncToHardware(settings)
         refreshAll()
         appState.showToast(ok
-            ? (isKo ? "MX Master 3 하드웨어 동기화 완료 (\(settings.hardwareDPI) DPI)" : "Synced to MX Master 3")
-            : (isKo ? "입력 모니터링 권한 또는 블루투스 연결을 확인해 주세요" : "Check Input Monitoring permission"))
+            ? L10n.tf("mxmouse.hid.sync_done", lang: lang, settings.hardwareDPI)
+            : L10n.t("mxmouse.hid.sync_failed", lang: lang))
     }
 
     private func refreshAll() {
@@ -1153,14 +1632,14 @@ struct MXMousePopoverCompactView: View {
     @ObservedObject private var liveMonitor = MXMouseLiveMonitor.shared
     @State private var battery: MXBatterySnapshot? = LogitechHIDPPBroker.shared.batterySnapshot
 
-    private var isKo: Bool { appState.lang == .ko }
+    private var lang: ResolvedLanguage { appState.lang }
     private var settings: MXMouseSettings { liveMonitor.settings }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             HStack {
                 Glyph("computermouse.fill", 15).foregroundStyle(M.accent)
-                Text(isKo ? "MX 마우스 프로" : "MX Mouse Pro")
+                Text(L10n.t("mxmouse.popover.title", lang: lang))
                     .font(M.Fonts.title)
                     .foregroundStyle(M.ink)
                 Spacer()
@@ -1173,7 +1652,7 @@ struct MXMousePopoverCompactView: View {
 
             VStack(alignment: .leading, spacing: 6) {
                 HStack {
-                    Text("Hardware DPI").font(M.Fonts.caption).foregroundStyle(M.sub)
+                    Text(L10n.t("mxmouse.popover.hardware_dpi", lang: lang)).font(M.Fonts.caption).foregroundStyle(M.sub)
                     Spacer()
                     Text(verbatim: "\(settings.hardwareDPI) DPI").font(M.Fonts.metric).foregroundStyle(M.accent)
                 }
@@ -1200,13 +1679,20 @@ struct MXMousePopoverCompactView: View {
             .elevatedCard(13)
 
             HStack(spacing: 8) {
-                Action("dial.high", settings.wheelPhysicalMode == .ratchet ? (isKo ? "래칫" : "Ratchet") : (isKo ? "프리 스핀" : "Free-Spin"), kind: .selected, expand: true) {
+                Action("dial.high", settings.wheelPhysicalMode.localizedTitle(lang: lang), kind: .selected, expand: true) {
                     MXPointerScrollEngine.shared.updateSettings {
                         $0.wheelPhysicalMode = ($0.wheelPhysicalMode == .ratchet) ? .freeSpin : .ratchet
                     }
                     liveMonitor.refreshFromEngine()
                 }
-                Action("bolt.circle", settings.smartShiftEnabled ? "SmartShift ON" : "SmartShift OFF", kind: settings.smartShiftEnabled ? .primary : .soft, expand: true) {
+                Action(
+                    "bolt.circle",
+                    settings.smartShiftEnabled
+                        ? L10n.t("mxmouse.popover.smartshift_on", lang: lang)
+                        : L10n.t("mxmouse.popover.smartshift_off", lang: lang),
+                    kind: settings.smartShiftEnabled ? .primary : .soft,
+                    expand: true
+                ) {
                     MXPointerScrollEngine.shared.updateSettings { $0.smartShiftEnabled.toggle() }
                     liveMonitor.refreshFromEngine()
                 }
@@ -1214,7 +1700,7 @@ struct MXMousePopoverCompactView: View {
 
             HStack(spacing: 6) {
                 ForEach([1, 2, 3], id: \.self) { slot in
-                    Action("desktopcomputer", "Host \(slot)", kind: .soft, expand: true) {
+                    Action("desktopcomputer", L10n.tf("mxmouse.easyswitch.host_button", lang: lang, slot), kind: .soft, expand: true) {
                         _ = LogitechHIDPPBroker.shared.switchEasySwitchHost(slot: slot)
                     }
                 }
