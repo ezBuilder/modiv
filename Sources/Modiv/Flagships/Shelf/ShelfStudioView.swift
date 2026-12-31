@@ -255,7 +255,7 @@ struct ShelfStudioView: View {
                         (isDropTargeted ? M.ok.opacity(0.16) : M.over),
                         in: M.shape(14)
                     )
-                    .onDrop(of: [.fileURL, .url, .plainText], isTargeted: $isDropTargeted) { providers in
+                    .onDrop(of: [.fileURL, .url, .plainText, .image], isTargeted: $isDropTargeted) { providers in
                         let ok = overlay.handleDroppedProviders(providers)
                         DispatchQueue.main.asyncAfter(deadline: .now() + 0.12) { refreshAll() }
                         return ok
@@ -272,6 +272,31 @@ struct ShelfStudioView: View {
                             addQuickInput()
                         }
                     }
+
+                    ShelfTransferModeAndSafetyBar(
+                        items: items,
+                        mode: settings.dragTransferMode,
+                        lang: appState.lang,
+                        onModeChange: { nextMode in
+                            updateShelfSettings { $0.dragTransferMode = nextMode }
+                        },
+                        onRefreshStatus: {
+                            refreshAll()
+                        },
+                        onPruneMissing: {
+                            let removed = NotchShelfBroker.shared.pruneMissingItems()
+                            refreshAll()
+                            if removed > 0 {
+                                appState.showToast("\(L10n.t("shelf.safety.prune_missing", lang: appState.lang)) (\(removed))")
+                            }
+                        },
+                        onDragAllCompleted: {
+                            if settings.autoClearAfterDrop {
+                                NotchShelfBroker.shared.clearItems()
+                                refreshAll()
+                            }
+                        }
+                    )
 
                     // Stacked Items + Bulk Actions
                     if !items.isEmpty {
@@ -402,18 +427,26 @@ struct ShelfStudioView: View {
     }
 
     private func shelfItemRow(_ item: NotchShelfItem) -> some View {
-        HStack(spacing: 10) {
-            Glyph(item.iconSymbol, 16)
-                .foregroundStyle(FlagshipPalette.primary)
+        let isMissing = item.availability == .missing
+        return HStack(spacing: 10) {
+            Glyph(isMissing ? "exclamationmark.triangle.fill" : item.iconSymbol, 16)
+                .foregroundStyle(isMissing ? M.warn : FlagshipPalette.primary)
                 .frame(width: 32, height: 32)
-                .background(FlagshipPalette.primary.opacity(0.12), in: M.shape(9))
+                .background((isMissing ? M.warn : FlagshipPalette.primary).opacity(0.12), in: M.shape(9))
 
             VStack(alignment: .leading, spacing: 2) {
-                Text(item.title)
-                    .font(M.Fonts.body)
-                    .fontWeight(.medium)
-                    .foregroundStyle(M.ink)
-                    .lineLimit(1)
+                HStack(spacing: 6) {
+                    Text(item.title)
+                        .font(M.Fonts.body)
+                        .fontWeight(.medium)
+                        .foregroundStyle(isMissing ? M.sub : M.ink)
+                        .lineLimit(1)
+                    if isMissing {
+                        StatusPill(label: L10n.t("shelf.safety.missing_badge", lang: appState.lang), tone: .warn)
+                    } else if item.isDirectory {
+                        StatusPill(label: L10n.t("shelf.drag.folder_badge", lang: appState.lang), tone: .neutral)
+                    }
+                }
                 Text(item.path ?? item.urlString ?? (item.textContent ?? ""))
                     .font(M.Fonts.caption)
                     .foregroundStyle(M.sub)
@@ -427,7 +460,7 @@ struct ShelfStudioView: View {
                 .font(M.Fonts.metric)
                 .foregroundStyle(M.sub)
 
-            if item.fileURL != nil {
+            if item.fileURL != nil && !isMissing {
                 Tool("eye", "Quick Look", side: 26) {
                     _ = NotchShelfBroker.shared.openQuickLook(itemIDs: [item.id])
                 }
@@ -442,8 +475,11 @@ struct ShelfStudioView: View {
         }
         .padding(.horizontal, 12)
         .padding(.vertical, 9)
-        .background(M.over, in: M.shape(12))
+        .background(isMissing ? M.warn.opacity(0.08) : M.over, in: M.shape(12))
         .onDrag {
+            guard !isMissing else {
+                return NSItemProvider()
+            }
             defer {
                 NotchShelfBroker.shared.handleDragOutCompleted(itemID: item.id)
                 DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) { refreshAll() }
@@ -784,7 +820,7 @@ struct ShelfPopoverCompactView: View {
             .frame(maxWidth: .infinity)
             .padding(.vertical, 14)
             .background(isDropTargeted ? M.ok.opacity(0.16) : M.over, in: M.shape(12))
-            .onDrop(of: [.fileURL, .url, .plainText], isTargeted: $isDropTargeted) { providers in
+            .onDrop(of: [.fileURL, .url, .plainText, .image], isTargeted: $isDropTargeted) { providers in
                 let ok = NotchOverlayController.shared.handleDroppedProviders(providers)
                 DispatchQueue.main.asyncAfter(deadline: .now() + 0.12) {
                     items = NotchShelfBroker.shared.itemsSnapshot()

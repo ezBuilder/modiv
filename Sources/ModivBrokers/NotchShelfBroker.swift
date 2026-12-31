@@ -58,6 +58,23 @@ public struct NotchShelfItem: Identifiable, Codable, Sendable, Equatable {
         return FileManager.default.fileExists(atPath: path)
     }
 
+    public var availability: ShelfItemAvailability {
+        existsOnDisk ? .available : .missing
+    }
+
+    public var isDirectory: Bool {
+        guard let path, !path.isEmpty else { return false }
+        var isDir: ObjCBool = false
+        return FileManager.default.fileExists(atPath: path, isDirectory: &isDir) && isDir.boolValue
+    }
+
+    public var isImageFile: Bool {
+        guard existsOnDisk, fileURL != nil else { return false }
+        if kind == .image { return true }
+        if let ut = UTType(utType), ut.conforms(to: .image) { return true }
+        return false
+    }
+
     public var iconSymbol: String {
         switch kind {
         case .file:
@@ -195,19 +212,46 @@ public struct ShelfSettings: Codable, Sendable, Equatable {
     public var autoClearAfterDrop: Bool
     public var hudOverrideEnabled: Bool
     public var shakeSensitivity: Double
+    public var dragTransferMode: ShelfDragTransferMode
+    public var ignoredAppBundleIDs: [String]
+
+    private enum CodingKeys: String, CodingKey {
+        case shakeToOpen
+        case notchHoverEnabled
+        case autoClearAfterDrop
+        case hudOverrideEnabled
+        case shakeSensitivity
+        case dragTransferMode
+        case ignoredAppBundleIDs
+    }
 
     public init(
         shakeToOpen: Bool = true,
         notchHoverEnabled: Bool = true,
         autoClearAfterDrop: Bool = true,
         hudOverrideEnabled: Bool = true,
-        shakeSensitivity: Double = 1.0
+        shakeSensitivity: Double = 1.0,
+        dragTransferMode: ShelfDragTransferMode = .copy,
+        ignoredAppBundleIDs: [String] = []
     ) {
         self.shakeToOpen = shakeToOpen
         self.notchHoverEnabled = notchHoverEnabled
         self.autoClearAfterDrop = autoClearAfterDrop
         self.hudOverrideEnabled = hudOverrideEnabled
         self.shakeSensitivity = shakeSensitivity
+        self.dragTransferMode = dragTransferMode
+        self.ignoredAppBundleIDs = ignoredAppBundleIDs
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.shakeToOpen = try c.decodeIfPresent(Bool.self, forKey: .shakeToOpen) ?? true
+        self.notchHoverEnabled = try c.decodeIfPresent(Bool.self, forKey: .notchHoverEnabled) ?? true
+        self.autoClearAfterDrop = try c.decodeIfPresent(Bool.self, forKey: .autoClearAfterDrop) ?? true
+        self.hudOverrideEnabled = try c.decodeIfPresent(Bool.self, forKey: .hudOverrideEnabled) ?? true
+        self.shakeSensitivity = try c.decodeIfPresent(Double.self, forKey: .shakeSensitivity) ?? 1.0
+        self.dragTransferMode = try c.decodeIfPresent(ShelfDragTransferMode.self, forKey: .dragTransferMode) ?? .copy
+        self.ignoredAppBundleIDs = try c.decodeIfPresent([String].self, forKey: .ignoredAppBundleIDs) ?? []
     }
 }
 
@@ -380,6 +424,9 @@ public final class NotchShelfBroker: @unchecked Sendable {
     public var onLANSessionChanged: (@Sendable (LANShareSession) -> Void)?
     public var onPersistSettings: (@Sendable (String) -> Void)?
     public var onPersistItems: (@Sendable (String) -> Void)?
+    public var frontmostBundleIDProvider: @Sendable () -> String? = {
+        NSWorkspace.shared.frontmostApplication?.bundleIdentifier
+    }
 
     public init() {}
 
@@ -438,12 +485,195 @@ public final class NotchShelfBroker: @unchecked Sendable {
     public func importItemsJSON(_ json: String) {
         guard let data = json.data(using: .utf8),
               let decoded = try? JSONDecoder().decode([NotchShelfItem].self, from: data) else { return }
-        let valid = decoded.filter { $0.existsOnDisk }
         lock.lock()
-        items = valid
+        items = decoded
         let cb = onItemsChanged
         lock.unlock()
-        cb?(valid)
+        cb?(decoded)
+    }
+
+    public func missingItems() -> [NotchShelfItem] {
+        itemsSnapshot().filter { $0.availability == .missing }
+    }
+
+    public func availableItems() -> [NotchShelfItem] {
+        itemsSnapshot().filter { $0.availability == .available }
+    }
+
+    /// 원본이 이동되거나 삭제된 누락 항목만 선반 목록에서 정리한다(원본 파일은 절대 건드리지 않음).
+    @discardableResult
+    public func pruneMissingItems() -> Int {
+        lock.lock()
+        let before = items.count
+        items.removeAll { $0.availability == .missing }
+        let removedCount = before - items.count
+        let snapshot = items
+        let cb = onItemsChanged
+        let persist = onPersistItems
+        lock.unlock()
+
+        if removedCount > 0 {
+            cb?(snapshot)
+            if let json = encodeJSON(snapshot) { persist?(json) }
+        }
+        return removedCount
+    }
+
+    /// 브라우저 등에서 드롭된 원시 이미지 데이터를 격리된 임시 폴더에 새 파일로 저장해 선반에 적재한다.
+    @discardableResult
+    public func addImageData(
+        _ data: Data,
+        suggestedName: String = "Shelf-Image",
+        fileExtension: String = "png",
+        storageDirectory: URL? = nil
+    ) -> NotchShelfItem? {
+        guard !data.isEmpty else { return nil }
+        let fm = FileManager.default
+        let dir = storageDirectory ?? fm.temporaryDirectory.appendingPathComponent("modiv-shelf-images", isDirectory: true)
+        do {
+            try fm.createDirectory(at: dir, withIntermediateDirectories: true)
+            let outURL = ShelfFileCollisionHelper.uniqueOutputURL(
+                in: dir,
+                baseName: suggestedName,
+                fileExtension: fileExtension,
+                fileManager: fm
+            )
+            try data.write(to: outURL, options: .atomic)
+            _ = addFileURLs([outURL])
+            return itemsSnapshot().first { $0.path == outURL.standardizedFileURL.path }
+        } catch {
+            return nil
+        }
+    }
+
+    /// 단일 항목 또는 전체 선반 항목의 드래그 아웃 페이로드를 생성한다(누락 원본은 제외).
+    public func dragOutPayload(itemIDs: [UUID]? = nil) -> ShelfDragOutPayload {
+        lock.lock()
+        let snapshot = items
+        let mode = settings.dragTransferMode
+        lock.unlock()
+
+        let targets = itemIDs == nil ? snapshot : snapshot.filter { itemIDs!.contains($0.id) }
+        var fileURLs: [URL] = []
+        var webURLs: [URL] = []
+        var texts: [String] = []
+        var missingCount = 0
+
+        for item in targets {
+            if let url = item.fileURL {
+                if item.existsOnDisk {
+                    fileURLs.append(url)
+                } else {
+                    missingCount += 1
+                }
+            } else if let raw = item.urlString, let url = URL(string: raw) {
+                webURLs.append(url)
+            } else if let text = item.textContent, !text.isEmpty {
+                texts.append(text)
+            }
+        }
+
+        return ShelfDragOutPayload(
+            mode: mode,
+            fileURLs: fileURLs,
+            webURLs: webURLs,
+            texts: texts,
+            skippedMissingCount: missingCount
+        )
+    }
+
+    // MARK: - App Ignore List (Shake-to-Open)
+
+    public func isAppIgnored(bundleID: String?) -> Bool {
+        guard let raw = bundleID?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased(),
+              !raw.isEmpty else { return false }
+        lock.lock()
+        let ignored = settings.ignoredAppBundleIDs
+        lock.unlock()
+        return ignored.contains { $0.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() == raw }
+    }
+
+    public func addIgnoredApp(bundleID: String) {
+        let normalized = bundleID.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !normalized.isEmpty else { return }
+        updateSettings { cfg in
+            if !cfg.ignoredAppBundleIDs.contains(where: { $0.caseInsensitiveCompare(normalized) == .orderedSame }) {
+                cfg.ignoredAppBundleIDs.append(normalized)
+            }
+        }
+    }
+
+    public func removeIgnoredApp(bundleID: String) {
+        let normalized = bundleID.trimmingCharacters(in: .whitespacesAndNewlines)
+        updateSettings { cfg in
+            cfg.ignoredAppBundleIDs.removeAll { $0.caseInsensitiveCompare(normalized) == .orderedSame }
+        }
+    }
+
+    public func shouldTriggerShake(frontmostBundleID: String? = nil) -> Bool {
+        lock.lock()
+        let enabled = settings.shakeToOpen
+        lock.unlock()
+        guard enabled else { return false }
+        let activeID = frontmostBundleID ?? frontmostBundleIDProvider()
+        return !isAppIgnored(bundleID: activeID)
+    }
+
+    // MARK: - Instant Drop Actions (Resize / Convert / Cancellable ZIP)
+
+    public func runResizeImages(
+        itemIDs: [UUID]? = nil,
+        maxDimension: Int = 1280,
+        outputDirectory: URL? = nil,
+        token: ShelfActionCancellationToken? = nil
+    ) -> ShelfInstantActionResult {
+        let snapshot = itemsSnapshot()
+        let targets = itemIDs == nil ? snapshot : snapshot.filter { itemIDs!.contains($0.id) }
+        let imageURLs = targets.filter { $0.isImageFile }.compactMap(\.fileURL)
+        guard !imageURLs.isEmpty else {
+            return .failed("No available image files on the shelf.")
+        }
+        return ShelfInstantActionEngine.resizeImages(
+            urls: imageURLs,
+            maxDimension: maxDimension,
+            outputDirectory: outputDirectory,
+            token: token
+        )
+    }
+
+    public func runConvertImages(
+        itemIDs: [UUID]? = nil,
+        targetFormat: ShelfImageFormat = .png,
+        jpegQuality: Double = 0.88,
+        outputDirectory: URL? = nil,
+        token: ShelfActionCancellationToken? = nil
+    ) -> ShelfInstantActionResult {
+        let snapshot = itemsSnapshot()
+        let targets = itemIDs == nil ? snapshot : snapshot.filter { itemIDs!.contains($0.id) }
+        let imageURLs = targets.filter { $0.isImageFile }.compactMap(\.fileURL)
+        guard !imageURLs.isEmpty else {
+            return .failed("No available image files on the shelf.")
+        }
+        return ShelfInstantActionEngine.convertImages(
+            urls: imageURLs,
+            targetFormat: targetFormat,
+            jpegQuality: jpegQuality,
+            outputDirectory: outputDirectory,
+            token: token
+        )
+    }
+
+    public func runArchiveZIP(
+        itemIDs: [UUID]? = nil,
+        outputDirectory: URL? = nil,
+        token: ShelfActionCancellationToken? = nil
+    ) -> ShelfInstantActionResult {
+        let fileURLs = resolveFileURLs(itemIDs: itemIDs)
+        return ShelfInstantActionEngine.archiveToZIP(
+            urls: fileURLs,
+            outputDirectory: outputDirectory,
+            token: token
+        )
     }
 
     // MARK: - Reference-Only Shelf Operations
@@ -738,7 +968,9 @@ public final class NotchShelfBroker: @unchecked Sendable {
                 let cb = self.onShakeDetected
                 self.lock.unlock()
 
-                if enabled && self.shakeDetector.recordSample(x: loc.x, y: loc.y, timestamp: now, sensitivity: sens) {
+                if enabled
+                    && self.shouldTriggerShake()
+                    && self.shakeDetector.recordSample(x: loc.x, y: loc.y, timestamp: now, sensitivity: sens) {
                     DispatchQueue.main.async {
                         cb?(loc)
                     }
