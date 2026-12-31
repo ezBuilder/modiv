@@ -21,7 +21,8 @@ public struct LinkRouterFlagshipModule: FlagshipStudioModule {
 
     public func liveMenuBarSummary() -> String {
         let count = LinkRouterBroker.shared.currentRules().filter(\.enabled).count
-        return "링크 · \(count)규칙"
+        let lang = AppLanguage.system.resolved()
+        return L10n.tf("linkrouter.menubar.summary", lang: lang, count)
     }
 
     public func estimatedMemoryBytes() -> UInt64 {
@@ -34,13 +35,36 @@ public struct LinkRouterFlagshipModule: FlagshipStudioModule {
         LinkRouterBroker.shared.onPersistRules = { json in
             try? vault.setKV(pluginID: pid, key: "linkrouter_rules_json", value: json)
         }
+        LinkRouterBroker.shared.onPresentPicker = { request, pendingCount in
+            Task { @MainActor in
+                let lang = AppLanguage.system.resolved()
+                LinkRouterPickerPanelController.shared.present(
+                    request: request,
+                    pendingCount: pendingCount,
+                    lang: lang,
+                    onPick: { option, alwaysForHost in
+                        LinkRouterBroker.shared.completeActivePicker(option: option, alwaysForHost: alwaysForHost)
+                    },
+                    onCancel: {
+                        LinkRouterBroker.shared.cancelActivePicker()
+                    }
+                )
+            }
+        }
         if let json = try? vault.getKV(pluginID: pid, key: "linkrouter_rules_json"), !json.isEmpty {
             LinkRouterBroker.shared.importRulesJSON(json)
         }
     }
 
-    public func suspend() {}
-    public func teardown() { LinkRouterBroker.shared.teardown() }
+    public func suspend() {
+        LinkRouterPickerPanelController.shared.dismissSilently()
+        LinkRouterBroker.shared.onPresentPicker = nil
+    }
+
+    public func teardown() {
+        LinkRouterPickerPanelController.shared.dismissSilently()
+        LinkRouterBroker.shared.teardown()
+    }
 }
 
 struct LinkRouterStudioView: View {
@@ -49,183 +73,411 @@ struct LinkRouterStudioView: View {
     let availableWidth: CGFloat
 
     @State private var browsers: [InstalledBrowser] = LinkRouterBroker.shared.discoverInstalledBrowsers()
+    @State private var profilesByBrowser: [String: [BrowserProfile]] = [:]
     @State private var rules: [LinkRouteRule] = LinkRouterBroker.shared.currentRules()
     @State private var history: [LinkRouteResult] = LinkRouterBroker.shared.recentHistory(limit: 15)
     @State private var testURL: String = "https://github.com/apple/swift?utm_source=newsletter&fbclid=xyz123"
     @State private var lastResult: LinkRouteResult?
     @State private var newRuleName: String = ""
     @State private var newPattern: String = ""
+    @State private var newPathPrefix: String = ""
     @State private var newMatchKind: LinkMatchKind = .domainSuffix
+    @State private var newAction: LinkRouteAction = .openBrowser
     @State private var newTargetBundleID: String = "com.apple.Safari"
+    @State private var newProfileDirectory: String = ""
 
-    private var isKo: Bool { appState.lang == .ko }
+    private var lang: ResolvedLanguage { appState.lang }
+
+    private var profileReadyBrowserCount: Int {
+        browsers.filter { LinkRouterBroker.shared.supportsProfiles(bundleID: $0.bundleID) }.count
+    }
+
+    private var totalDetectedProfiles: Int {
+        profilesByBrowser.values.reduce(0) { $0 + $1.count }
+    }
+
+    private var selectedBrowserProfiles: [BrowserProfile] {
+        profilesByBrowser[newTargetBundleID] ?? []
+    }
+
+    private var selectedBrowserName: String {
+        browsers.first(where: { $0.bundleID == newTargetBundleID })?.name ?? newTargetBundleID
+    }
 
     var body: some View {
         ScrollView(.vertical, showsIndicators: false) {
             VStack(alignment: .leading, spacing: 14) {
-                HStack(spacing: 12) {
-                    FlagshipKPITile(
-                        icon: "globe",
-                        tint: M.accent,
-                        title: isKo ? "감지된 브라우저" : "Browsers",
-                        value: "\(browsers.count)",
-                        subtitle: browsers.prefix(3).map(\.name).joined(separator: " · ")
-                    )
-                    FlagshipKPITile(
-                        icon: "arrow.triangle.branch",
-                        tint: M.ok,
-                        title: isKo ? "활성 라우팅 규칙" : "Routing Rules",
-                        value: "\(rules.filter(\.enabled).count)",
-                        subtitle: isKo ? "30+ 트래커 자동 세탁" : "30+ trackers stripped"
-                    )
-                }
-
-                // URL 세탁 & 라우팅 시뮬레이터
-                FlagshipSectionCard(
-                    title: isKo ? "실시간 URL 트래커 세탁 · 라우팅 테스트 (Velja / OpenIn 대체)" : "Live URL Cleaner & Route Tester",
-                    icon: "sparkles",
-                    tint: M.accent
-                ) {
-                    VStack(alignment: .leading, spacing: 8) {
-                        HStack(spacing: 8) {
-                            TextField("https://...", text: $testURL)
-                                .textFieldStyle(.roundedBorder)
-                            Action("wand.and.stars", isKo ? "세탁 · 라우팅" : "Test Route", kind: .primary) {
-                                lastResult = LinkRouterBroker.shared.resolveRoute(urlString: testURL)
-                            }
-                            Action("arrow.up.right.square", isKo ? "열기" : "Open", kind: .soft) {
-                                lastResult = LinkRouterBroker.shared.openRoutedURL(testURL)
-                            }
-                        }
-                        if let res = lastResult {
-                            VStack(alignment: .leading, spacing: 5) {
-                                HStack {
-                                    StatusPill(label: res.matchedRuleName, tone: .accent)
-                                    StatusPill(label: res.targetBundleID, tone: .neutral)
-                                    if !res.strippedParams.isEmpty {
-                                        StatusPill(label: isKo ? "트래커 \(res.strippedParams.count)건 제거" : "\(res.strippedParams.count) stripped", tone: .ok)
-                                    }
-                                }
-                                Text(res.cleanedURL)
-                                    .font(M.Fonts.mono(11))
-                                    .foregroundStyle(M.ink)
-                                    .textSelection(.enabled)
-                            }
-                            .padding(10)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                            .background(M.over, in: M.shape(10))
-                        }
-                    }
-                }
-
-                // 도메인 라우팅 규칙 목록 + 생성 빌더
-                FlagshipSectionCard(
-                    title: isKo ? "도메인별 브라우저 라우팅 규칙" : "Domain Routing Rules",
-                    icon: "list.bullet.rectangle",
-                    tint: FlagshipPalette.indigo
-                ) {
-                    VStack(spacing: 8) {
-                        HStack(spacing: 8) {
-                            TextField(isKo ? "규칙명" : "Name", text: $newRuleName)
-                                .textFieldStyle(.roundedBorder)
-                                .frame(maxWidth: 130)
-                            TextField(isKo ? "도메인/패턴 (예: notion.so)" : "Domain/pattern", text: $newPattern)
-                                .textFieldStyle(.roundedBorder)
-                            Picker("", selection: $newMatchKind) {
-                                ForEach(LinkMatchKind.allCases) { k in Text(k.titleKo).tag(k) }
-                            }
-                            .labelsHidden()
-                            .frame(maxWidth: 110)
-                            Picker("", selection: $newTargetBundleID) {
-                                ForEach(browsers) { b in Text(b.name).tag(b.bundleID) }
-                            }
-                            .labelsHidden()
-                            .frame(maxWidth: 130)
-                            Action("plus", isKo ? "추가" : "Add", kind: .primary) {
-                                let pat = newPattern.trimmingCharacters(in: .whitespacesAndNewlines)
-                                guard !pat.isEmpty else { return }
-                                let rule = LinkRouteRule(
-                                    name: newRuleName.isEmpty ? pat : newRuleName,
-                                    pattern: pat,
-                                    matchKind: newMatchKind,
-                                    targetBundleID: newTargetBundleID
-                                )
-                                rules.insert(rule, at: 0)
-                                LinkRouterBroker.shared.setRules(rules)
-                                newRuleName = ""
-                                newPattern = ""
-                                appState.showToast(isKo ? "새 링크 라우팅 규칙을 추가했습니다" : "Added routing rule")
-                            }
-                        }
-
-                        ForEach(Array(rules.enumerated()), id: \.element.id) { idx, rule in
-                            HStack(spacing: 10) {
-                                VStack(alignment: .leading, spacing: 2) {
-                                    Text(rule.name).font(M.Fonts.title).foregroundStyle(M.ink)
-                                    Text("\(rule.pattern)  ->  \(rule.targetBundleID)")
-                                        .font(M.Fonts.mono(10.5))
-                                        .foregroundStyle(M.sub)
-                                        .lineLimit(1)
-                                }
-                                Spacer()
-                                Button {
-                                    rules[idx].enabled.toggle()
-                                    LinkRouterBroker.shared.setRules(rules)
-                                } label: {
-                                    ModivSwitch(isOn: rule.enabled)
-                                }
-                                .buttonStyle(.plain)
-                                Tool("trash", isKo ? "라우팅 규칙 삭제" : "Delete Rule", side: 24) {
-                                    rules.removeAll { $0.id == rule.id }
-                                    LinkRouterBroker.shared.setRules(rules)
-                                }
-                            }
-                            .padding(10)
-                            .background(M.over, in: M.shape(10))
-                        }
-                    }
-                }
-
-                // 최근 라우팅 기록
-                FlagshipSectionCard(
-                    title: isKo ? "최근 라우팅 · 트래커 세탁 기록" : "Recent Routing History",
-                    icon: "clock.arrow.circlepath",
-                    tint: M.ok
-                ) {
-                    if history.isEmpty {
-                        Text(isKo ? "위에서 URL을 테스트하거나 링크를 열면 최근 세탁 기록이 표시됩니다." : "Test or open a URL above to see history.")
-                            .font(M.Fonts.caption)
-                            .foregroundStyle(M.sub)
-                    } else {
-                        VStack(spacing: 6) {
-                            ForEach(history.prefix(10)) { item in
-                                HStack(spacing: 8) {
-                                    StatusPill(label: item.matchedRuleName, tone: .accent)
-                                    Text(item.cleanedURL).font(M.Fonts.mono(10.5)).foregroundStyle(M.ink).lineLimit(1)
-                                    Spacer()
-                                    if !item.strippedParams.isEmpty {
-                                        StatusPill(label: "-\(item.strippedParams.count)", tone: .ok)
-                                    }
-                                    Tool("doc.on.clipboard", isKo ? "세탁된 URL 복사" : "Copy Cleaned URL", side: 24) {
-                                        ClipboardProBroker.shared.copyPlainString(item.cleanedURL)
-                                        appState.showToast(isKo ? "세탁된 URL을 복사했습니다" : "Copied cleaned URL")
-                                    }
-                                }
-                                .padding(.horizontal, 10)
-                                .padding(.vertical, 6)
-                                .background(M.over, in: M.shape(8))
-                            }
-                        }
-                    }
-                }
+                kpiHeader
+                routeTesterCard
+                routingRulesCard
+                historyCard
             }
             .padding(.bottom, 16)
         }
         .onAppear {
-            browsers = LinkRouterBroker.shared.discoverInstalledBrowsers()
-            if let first = browsers.first { newTargetBundleID = first.bundleID }
-            rules = LinkRouterBroker.shared.currentRules()
-            history = LinkRouterBroker.shared.recentHistory(limit: 15)
+            refreshState()
+        }
+    }
+
+    // MARK: - KPI Header
+
+    private var kpiHeader: some View {
+        HStack(spacing: 12) {
+            FlagshipKPITile(
+                icon: "globe",
+                tint: M.accent,
+                title: L10n.t("linkrouter.kpi.browsers", lang: lang),
+                value: "\(browsers.count)",
+                subtitle: browsers.prefix(3).map(\.name).joined(separator: " · ")
+            )
+            FlagshipKPITile(
+                icon: "arrow.triangle.branch",
+                tint: M.ok,
+                title: L10n.t("linkrouter.kpi.rules", lang: lang),
+                value: "\(rules.filter(\.enabled).count)",
+                subtitle: L10n.t("linkrouter.kpi.rules_sub", lang: lang)
+            )
+            FlagshipKPITile(
+                icon: "person.2",
+                tint: FlagshipPalette.indigo,
+                title: L10n.t("linkrouter.kpi.profiles", lang: lang),
+                value: "\(profileReadyBrowserCount)",
+                subtitle: L10n.tf("linkrouter.kpi.profiles_sub", lang: lang, totalDetectedProfiles)
+            )
+        }
+    }
+
+    // MARK: - Live URL Cleaner & Route Tester
+
+    private var routeTesterCard: some View {
+        FlagshipSectionCard(
+            title: L10n.t("linkrouter.tester.title", lang: lang),
+            icon: "sparkles",
+            tint: M.accent
+        ) {
+            VStack(alignment: .leading, spacing: 8) {
+                HStack(spacing: 8) {
+                    TextField(L10n.t("linkrouter.tester.url_placeholder", lang: lang), text: $testURL)
+                        .textFieldStyle(.roundedBorder)
+                    Action("wand.and.stars", L10n.t("linkrouter.tester.test", lang: lang), kind: .primary) {
+                        lastResult = LinkRouterBroker.shared.resolveRoute(
+                            urlString: testURL,
+                            installedBrowsers: browsers
+                        )
+                        history = LinkRouterBroker.shared.recentHistory(limit: 15)
+                    }
+                    Action("arrow.up.right.square", L10n.t("linkrouter.tester.open", lang: lang), kind: .soft) {
+                        lastResult = LinkRouterBroker.shared.openRoutedURL(testURL)
+                        history = LinkRouterBroker.shared.recentHistory(limit: 15)
+                    }
+                }
+                if let res = lastResult {
+                    VStack(alignment: .leading, spacing: 6) {
+                        HStack(spacing: 6) {
+                            StatusPill(
+                                label: res.matchedRuleName.isEmpty
+                                    ? L10n.t("linkrouter.tester.default_browser", lang: lang)
+                                    : res.matchedRuleName,
+                                tone: .accent
+                            )
+                            if res.action == .askEveryTime {
+                                StatusPill(label: L10n.t("linkrouter.tester.ask_every_time", lang: lang), tone: .warn)
+                            } else if !res.targetBundleID.isEmpty {
+                                StatusPill(label: browserDisplayName(for: res.targetBundleID), tone: .neutral)
+                            }
+                            if let profileDir = res.profileDirectory, !profileDir.isEmpty {
+                                StatusPill(
+                                    label: L10n.tf("linkrouter.profile.badge", lang: lang, profileDisplayName(bundleID: res.targetBundleID, directory: profileDir)),
+                                    tone: .accent
+                                )
+                            }
+                            if res.preservedForAuthOrSignature {
+                                StatusPill(label: L10n.t("linkrouter.tester.auth_preserved", lang: lang), tone: .ok)
+                            } else if !res.strippedParams.isEmpty {
+                                StatusPill(label: L10n.tf("linkrouter.tester.stripped_count", lang: lang, res.strippedParams.count), tone: .ok)
+                            }
+                        }
+
+                        if res.fallbackReason != .none {
+                            Text(fallbackNotice(for: res))
+                                .font(M.Fonts.caption)
+                                .foregroundStyle(M.warn)
+                        }
+
+                        Text(res.cleanedURL)
+                            .font(M.Fonts.mono(11))
+                            .foregroundStyle(M.ink)
+                            .textSelection(.enabled)
+                    }
+                    .padding(10)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background(M.over, in: M.shape(10))
+                }
+            }
+        }
+    }
+
+    // MARK: - Domain Routing Rules Builder & List
+
+    private var routingRulesCard: some View {
+        FlagshipSectionCard(
+            title: L10n.t("linkrouter.rules.title", lang: lang),
+            icon: "list.bullet.rectangle",
+            tint: FlagshipPalette.indigo
+        ) {
+            VStack(alignment: .leading, spacing: 8) {
+                Text(L10n.t("linkrouter.rules.order_hint", lang: lang))
+                    .font(M.Fonts.caption)
+                    .foregroundStyle(M.sub)
+
+                // Row 1: Name, Domain/Pattern, Optional Path Prefix
+                HStack(spacing: 8) {
+                    TextField(L10n.t("linkrouter.rules.name_placeholder", lang: lang), text: $newRuleName)
+                        .textFieldStyle(.roundedBorder)
+                        .frame(maxWidth: 130)
+                    TextField(L10n.t("linkrouter.rules.pattern_placeholder", lang: lang), text: $newPattern)
+                        .textFieldStyle(.roundedBorder)
+                    TextField(L10n.t("linkrouter.rules.path_placeholder", lang: lang), text: $newPathPrefix)
+                        .textFieldStyle(.roundedBorder)
+                        .frame(maxWidth: 170)
+                }
+
+                // Row 2: Match kind, Action, Target browser, Add
+                HStack(spacing: 8) {
+                    Picker("", selection: $newMatchKind) {
+                        ForEach(LinkMatchKind.allCases) { k in
+                            Text(L10n.t("linkrouter.match.\(k.rawValue)", lang: lang)).tag(k)
+                        }
+                    }
+                    .labelsHidden()
+                    .frame(maxWidth: 120)
+
+                    Picker("", selection: $newAction) {
+                        ForEach(LinkRouteAction.allCases) { action in
+                            Text(L10n.t("linkrouter.action.\(action.rawValue)", lang: lang)).tag(action)
+                        }
+                    }
+                    .labelsHidden()
+                    .frame(maxWidth: 125)
+
+                    if newAction == .openBrowser {
+                        Picker("", selection: $newTargetBundleID) {
+                            ForEach(browsers) { b in Text(b.name).tag(b.bundleID) }
+                        }
+                        .labelsHidden()
+                        .frame(maxWidth: 150)
+                        .onChange(of: newTargetBundleID) { _, _ in
+                            newProfileDirectory = ""
+                        }
+                    }
+
+                    Spacer(minLength: 4)
+
+                    Action("plus", L10n.t("linkrouter.rules.add", lang: lang), kind: .primary) {
+                        addNewRule()
+                    }
+                }
+
+                // Row 3: Profile selector or unsupported notice
+                if newAction == .openBrowser && !newTargetBundleID.isEmpty {
+                    if LinkRouterBroker.shared.supportsProfiles(bundleID: newTargetBundleID) {
+                        HStack(spacing: 8) {
+                            Glyph("person.crop.circle", 13).foregroundStyle(M.sub)
+                            Picker("", selection: $newProfileDirectory) {
+                                Text(L10n.t("linkrouter.profile.default_none", lang: lang)).tag("")
+                                ForEach(selectedBrowserProfiles) { prof in
+                                    Text("\(prof.displayName) (\(prof.directoryName))").tag(prof.directoryName)
+                                }
+                            }
+                            .labelsHidden()
+                            .frame(maxWidth: 260)
+                            Spacer()
+                        }
+                    } else {
+                        HStack(spacing: 6) {
+                            Glyph("info.circle", 12).foregroundStyle(M.sub)
+                            Text(L10n.tf("linkrouter.profile.unsupported", lang: lang, selectedBrowserName))
+                                .font(M.Fonts.caption)
+                                .foregroundStyle(M.sub)
+                                .lineLimit(2)
+                        }
+                    }
+                }
+
+                if rules.isEmpty {
+                    Text(L10n.t("linkrouter.rules.empty", lang: lang))
+                        .font(M.Fonts.caption)
+                        .foregroundStyle(M.sub)
+                } else {
+                    ForEach(Array(rules.enumerated()), id: \.element.id) { idx, rule in
+                        ruleRow(idx: idx, rule: rule)
+                    }
+                }
+            }
+        }
+    }
+
+    private func ruleRow(idx: Int, rule: LinkRouteRule) -> some View {
+        HStack(spacing: 10) {
+            VStack(alignment: .leading, spacing: 3) {
+                HStack(spacing: 6) {
+                    Text(rule.name)
+                        .font(M.Fonts.title)
+                        .foregroundStyle(M.ink)
+                        .lineLimit(1)
+                    if rule.action == .askEveryTime {
+                        StatusPill(label: L10n.t("linkrouter.action.askEveryTime", lang: lang), tone: .warn)
+                    } else if let prof = rule.profileDirectory, !prof.isEmpty {
+                        StatusPill(
+                            label: L10n.tf("linkrouter.profile.badge", lang: lang, profileDisplayName(bundleID: rule.targetBundleID, directory: prof)),
+                            tone: .accent
+                        )
+                    }
+                    if let path = rule.pathPrefix, !path.isEmpty {
+                        StatusPill(label: path, tone: .neutral)
+                    }
+                }
+                Text(ruleSummaryLine(rule))
+                    .font(M.Fonts.mono(10.5))
+                    .foregroundStyle(M.sub)
+                    .lineLimit(1)
+            }
+            Spacer(minLength: 4)
+            Tool("chevron.up", L10n.t("linkrouter.rules.move_up", lang: lang), side: 22) {
+                guard idx > 0 else { return }
+                LinkRouterBroker.shared.moveRule(from: idx, to: idx - 1)
+                rules = LinkRouterBroker.shared.currentRules()
+            }
+            .disabled(idx == 0)
+            Tool("chevron.down", L10n.t("linkrouter.rules.move_down", lang: lang), side: 22) {
+                guard idx + 1 < rules.count else { return }
+                LinkRouterBroker.shared.moveRule(from: idx, to: idx + 1)
+                rules = LinkRouterBroker.shared.currentRules()
+            }
+            .disabled(idx + 1 >= rules.count)
+            Button {
+                rules[idx].enabled.toggle()
+                LinkRouterBroker.shared.setRules(rules)
+            } label: {
+                ModivSwitch(isOn: rule.enabled)
+            }
+            .buttonStyle(.plain)
+            Tool("trash", L10n.t("linkrouter.rules.delete", lang: lang), side: 24) {
+                rules.removeAll { $0.id == rule.id }
+                LinkRouterBroker.shared.setRules(rules)
+            }
+        }
+        .padding(10)
+        .background(M.over, in: M.shape(10))
+    }
+
+    // MARK: - Recent History
+
+    private var historyCard: some View {
+        FlagshipSectionCard(
+            title: L10n.t("linkrouter.history.title", lang: lang),
+            icon: "clock.arrow.circlepath",
+            tint: M.ok
+        ) {
+            if history.isEmpty {
+                Text(L10n.t("linkrouter.history.empty", lang: lang))
+                    .font(M.Fonts.caption)
+                    .foregroundStyle(M.sub)
+            } else {
+                VStack(spacing: 6) {
+                    ForEach(history.prefix(10)) { item in
+                        HStack(spacing: 8) {
+                            StatusPill(
+                                label: item.matchedRuleName.isEmpty
+                                    ? L10n.t("linkrouter.tester.default_browser", lang: lang)
+                                    : item.matchedRuleName,
+                                tone: .accent
+                            )
+                            Text(item.cleanedURL)
+                                .font(M.Fonts.mono(10.5))
+                                .foregroundStyle(M.ink)
+                                .lineLimit(1)
+                            Spacer()
+                            if !item.strippedParams.isEmpty {
+                                StatusPill(label: "-\(item.strippedParams.count)", tone: .ok)
+                            }
+                            Tool("doc.on.clipboard", L10n.t("linkrouter.history.copy", lang: lang), side: 24) {
+                                ClipboardProBroker.shared.copyPlainString(item.cleanedURL)
+                                appState.showToast(L10n.t("linkrouter.toast.copied", lang: lang))
+                            }
+                        }
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 6)
+                        .background(M.over, in: M.shape(8))
+                    }
+                }
+            }
+        }
+    }
+
+    // MARK: - Helpers
+
+    private func refreshState() {
+        browsers = LinkRouterBroker.shared.discoverInstalledBrowsers()
+        profilesByBrowser = LinkRouterBroker.shared.discoverAllProfiles(for: browsers)
+        if !browsers.contains(where: { $0.bundleID == newTargetBundleID }),
+           let first = browsers.first {
+            newTargetBundleID = first.bundleID
+            newProfileDirectory = ""
+        }
+        rules = LinkRouterBroker.shared.currentRules()
+        history = LinkRouterBroker.shared.recentHistory(limit: 15)
+    }
+
+    private func addNewRule() {
+        let pat = newPattern.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !pat.isEmpty else { return }
+        let trimmedPath = newPathPrefix.trimmingCharacters(in: .whitespacesAndNewlines)
+        let profileDir: String? = (newAction == .openBrowser && !newProfileDirectory.isEmpty) ? newProfileDirectory : nil
+        let rule = LinkRouteRule(
+            name: newRuleName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? pat : newRuleName,
+            pattern: pat,
+            pathPrefix: trimmedPath.isEmpty ? nil : trimmedPath,
+            matchKind: newMatchKind,
+            targetBundleID: newTargetBundleID,
+            profileDirectory: profileDir,
+            action: newAction
+        )
+        rules.insert(rule, at: 0)
+        LinkRouterBroker.shared.setRules(rules)
+        newRuleName = ""
+        newPattern = ""
+        newPathPrefix = ""
+        newProfileDirectory = ""
+        appState.showToast(L10n.t("linkrouter.toast.rule_added", lang: lang))
+    }
+
+    private func browserDisplayName(for bundleID: String) -> String {
+        browsers.first(where: { $0.bundleID == bundleID })?.name ?? bundleID
+    }
+
+    private func profileDisplayName(bundleID: String, directory: String) -> String {
+        profilesByBrowser[bundleID]?.first(where: { $0.directoryName == directory })?.displayName ?? directory
+    }
+
+    private func ruleSummaryLine(_ rule: LinkRouteRule) -> String {
+        let dest = rule.action == .askEveryTime
+            ? L10n.t("linkrouter.action.askEveryTime", lang: lang)
+            : browserDisplayName(for: rule.targetBundleID)
+        return "\(rule.pattern)  ->  \(dest)"
+    }
+
+    private func fallbackNotice(for res: LinkRouteResult) -> String {
+        let targetName = browserDisplayName(for: res.targetBundleID)
+        switch res.fallbackReason {
+        case .none:
+            return ""
+        case .missingBrowser:
+            return L10n.tf("linkrouter.fallback.missing", lang: lang, targetName)
+        case .selfLoopPrevented:
+            return L10n.tf("linkrouter.fallback.self_loop", lang: lang, targetName)
+        case .noAvailableBrowser:
+            return L10n.t("linkrouter.fallback.none_available", lang: lang)
         }
     }
 }
@@ -234,22 +486,24 @@ struct LinkRouterPopoverCompactView: View {
     @ObservedObject var host: PluginHost
     @ObservedObject var appState: ModivAppState
 
-    private var isKo: Bool { appState.lang == .ko }
+    private var lang: ResolvedLanguage { appState.lang }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             HStack {
                 Glyph("arrow.triangle.branch", 15).foregroundStyle(M.accent)
-                Text(isKo ? "스마트 링크 라우터" : "Link Router").font(M.Fonts.title).foregroundStyle(M.ink)
+                Text(L10n.t("linkrouter.title", lang: lang))
+                    .font(M.Fonts.title)
+                    .foregroundStyle(M.ink)
                 Spacer()
             }
-            Action("wand.and.stars", isKo ? "클립보드 URL 트래커 세탁 후 열기" : "Clean & Open Clipboard URL", kind: .primary, expand: true) {
+            Action("wand.and.stars", L10n.t("linkrouter.compact.clean_open", lang: lang), kind: .primary, expand: true) {
                 let raw = NSPasteboard.general.string(forType: .string) ?? ""
                 if raw.hasPrefix("http") {
                     let res = LinkRouterBroker.shared.openRoutedURL(raw)
-                    appState.showToast(isKo ? "트래커 \(res.strippedParams.count)건 제거 후 열기 완료" : "Opened cleaned URL")
+                    appState.showToast(L10n.tf("linkrouter.toast.opened_cleaned", lang: lang, res.strippedParams.count))
                 } else {
-                    appState.showToast(isKo ? "클립보드에 URL이 없습니다" : "No URL in clipboard")
+                    appState.showToast(L10n.t("linkrouter.toast.no_clipboard_url", lang: lang))
                 }
             }
         }
