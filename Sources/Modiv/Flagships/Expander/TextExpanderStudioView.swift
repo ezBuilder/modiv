@@ -470,14 +470,14 @@ struct TextExpanderStudioView: View {
                                         label: L10nExpanderTables.t("expander.editor.insert_fill", lang: lang),
                                         tint: M.ok
                                     ) {
-                                        snippets[idx].body += "{{fill:항목|기본값}}"
+                                        snippets[idx].body += L10nExpanderTables.t("expander.editor.fill_token", lang: lang)
                                         saveSnippets()
                                     }
                                     tokenChip(
                                         label: L10nExpanderTables.t("expander.editor.insert_choice", lang: lang),
                                         tint: M.ok
                                     ) {
-                                        snippets[idx].body += "{{choice:옵션|항목A,항목B}}"
+                                        snippets[idx].body += L10nExpanderTables.t("expander.editor.choice_token", lang: lang)
                                         saveSnippets()
                                     }
                                 }

@@ -392,7 +392,7 @@ struct TimeTrackStudioView: View {
                     Picker("", selection: $csvProjectFilter) {
                         Text(L10n.t("timetrack.csv.all_projects", lang: lang)).tag("")
                         ForEach(TimeTrackerBroker.shared.distinctProjectTags(), id: \.self) { tag in
-                            Text(tag).tag(tag)
+                            Text(L10nTimeTrackTables.projectTitle(for: tag, lang: lang)).tag(tag)
                         }
                     }
                     .labelsHidden()
@@ -461,7 +461,7 @@ struct TimeTrackStudioView: View {
                                         StatusPill(label: L10n.t("timetrack.sessions.manual_badge", lang: lang), tone: .accent)
                                     }
                                 }
-                                Text("\(shortTime(session.startedAt)) · \(session.projectTag)")
+                                Text("\(shortTime(session.startedAt)) · \(L10nTimeTrackTables.projectTitle(for: session.projectTag, lang: lang))")
                                     .font(M.Fonts.caption)
                                     .foregroundStyle(M.sub)
                                     .lineLimit(1)
@@ -473,7 +473,7 @@ struct TimeTrackStudioView: View {
                             Tool("pencil", L10n.t("timetrack.sessions.edit", lang: lang), side: 24) {
                                 editingSessionID = session.id
                                 draftAppName = session.appName
-                                draftProjectTag = session.projectTag
+                                draftProjectTag = L10nTimeTrackTables.projectTitle(for: session.projectTag, lang: lang)
                                 draftCategory = session.category
                                 draftMinutes = String(max(1, session.durationSeconds / 60))
                                 draftNote = session.note
@@ -586,7 +586,7 @@ struct TimeTrackStudioView: View {
                     Action("plus", L10n.t("timetrack.rules.add", lang: lang), kind: .primary) {
                         let pat = newRulePattern.trimmingCharacters(in: .whitespacesAndNewlines)
                         guard !pat.isEmpty else { return }
-                        let tag = newRuleProjectTag.trimmingCharacters(in: .whitespacesAndNewlines)
+                        let tag = L10nTimeTrackTables.storedProjectTag(from: newRuleProjectTag, lang: lang)
                         let rule = AppCategoryRule(
                             matchField: newRuleField,
                             matchMode: newRuleMode,
@@ -614,7 +614,7 @@ struct TimeTrackStudioView: View {
                             .foregroundStyle(M.ink)
                             .lineLimit(1)
                         StatusPill(label: categoryTitle(rule.category), tone: .neutral)
-                        Text(rule.projectTag)
+                        Text(L10nTimeTrackTables.projectTitle(for: rule.projectTag, lang: lang))
                             .font(M.Fonts.caption)
                             .foregroundStyle(M.sub)
                             .lineLimit(1)
@@ -699,7 +699,7 @@ struct TimeTrackStudioView: View {
                 id: editID,
                 appName: draftAppName,
                 category: draftCategory,
-                projectTag: draftProjectTag,
+                projectTag: L10nTimeTrackTables.storedProjectTag(from: draftProjectTag, lang: lang),
                 durationSeconds: seconds,
                 note: draftNote
             )
@@ -711,7 +711,7 @@ struct TimeTrackStudioView: View {
             _ = TimeTrackerBroker.shared.addManualSession(
                 appName: draftAppName,
                 category: draftCategory,
-                projectTag: draftProjectTag,
+                projectTag: L10nTimeTrackTables.storedProjectTag(from: draftProjectTag, lang: lang),
                 startedAt: start,
                 durationSeconds: seconds,
                 note: draftNote
