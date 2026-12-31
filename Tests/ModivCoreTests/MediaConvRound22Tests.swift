@@ -119,6 +119,9 @@ final class MediaConvRound22Tests: XCTestCase {
         videoBitrate: Int? = nil,
         noisy: Bool = false,
         includeAudio: Bool = true,
+        audioSampleRate: Double = 44100.0,
+        audioChannels: Int = 1,
+        usePCMAudio: Bool = false,
         preferredTransform: CGAffineTransform = .identity
     ) throws {
         let totalFrames = Int(durationSeconds * Double(fps))
@@ -149,15 +152,29 @@ final class MediaConvRound22Tests: XCTestCase {
         )
         writer.add(videoInput)
 
-        let sampleRate = 44100.0
+        let sampleRate = audioSampleRate
+        let channels = max(1, audioChannels)
         var audioInput: AVAssetWriterInput?
         if includeAudio {
-            let audioSettings: [String: Any] = [
-                AVFormatIDKey: kAudioFormatMPEG4AAC,
-                AVSampleRateKey: sampleRate,
-                AVNumberOfChannelsKey: 1,
-                AVEncoderBitRateKey: 64_000
-            ]
+            let audioSettings: [String: Any]
+            if usePCMAudio {
+                audioSettings = [
+                    AVFormatIDKey: kAudioFormatLinearPCM,
+                    AVSampleRateKey: sampleRate,
+                    AVNumberOfChannelsKey: channels,
+                    AVLinearPCMBitDepthKey: 16,
+                    AVLinearPCMIsBigEndianKey: false,
+                    AVLinearPCMIsFloatKey: false,
+                    AVLinearPCMIsNonInterleaved: false
+                ]
+            } else {
+                audioSettings = [
+                    AVFormatIDKey: kAudioFormatMPEG4AAC,
+                    AVSampleRateKey: sampleRate,
+                    AVNumberOfChannelsKey: channels,
+                    AVEncoderBitRateKey: 64_000
+                ]
+            }
             let aInput = AVAssetWriterInput(mediaType: .audio, outputSettings: audioSettings)
             aInput.expectsMediaDataInRealTime = false
             writer.add(aInput)
@@ -215,14 +232,15 @@ final class MediaConvRound22Tests: XCTestCase {
         if let audioInput {
             let totalSamples = Int(sampleRate * durationSeconds)
             let chunkSamples = 1024
+            let bytesPerFrame = UInt32(2 * channels)
             var asbd = AudioStreamBasicDescription(
                 mSampleRate: sampleRate,
                 mFormatID: kAudioFormatLinearPCM,
                 mFormatFlags: kAudioFormatFlagIsSignedInteger | kAudioFormatFlagIsPacked,
-                mBytesPerPacket: 2,
+                mBytesPerPacket: bytesPerFrame,
                 mFramesPerPacket: 1,
-                mBytesPerFrame: 2,
-                mChannelsPerFrame: 1,
+                mBytesPerFrame: bytesPerFrame,
+                mChannelsPerFrame: UInt32(channels),
                 mBitsPerChannel: 16,
                 mReserved: 0
             )
@@ -252,11 +270,14 @@ final class MediaConvRound22Tests: XCTestCase {
                 }
                 while audioInput.isReadyForMoreMediaData && writtenSamples < totalSamples {
                     let count = min(chunkSamples, totalSamples - writtenSamples)
-                    let byteCount = count * 2
-                var samples = [Int16](repeating: 0, count: count)
+                    let byteCount = count * Int(bytesPerFrame)
+                var samples = [Int16](repeating: 0, count: count * channels)
                 for i in 0..<count {
                     let t = Double(writtenSamples + i) / sampleRate
-                    samples[i] = Int16(sin(2.0 * .pi * 440.0 * t) * 8000.0)
+                    let val = Int16(sin(2.0 * .pi * 440.0 * t) * 8000.0)
+                    for ch in 0..<channels {
+                        samples[i * channels + ch] = val
+                    }
                 }
                 var blockBuffer: CMBlockBuffer?
                 CMBlockBufferCreateWithMemoryBlock(
@@ -316,7 +337,7 @@ final class MediaConvRound22Tests: XCTestCase {
         }
         }
 
-        XCTAssertEqual(group.wait(timeout: .now() + 25.0), .success, "Synthetic video writer timed out")
+        XCTAssertEqual(group.wait(timeout: .now() + 90.0), .success, "Synthetic video writer timed out")
 
         let sem = DispatchSemaphore(value: 0)
         writer.finishWriting {
@@ -1214,5 +1235,186 @@ final class MediaConvRound22Tests: XCTestCase {
         let outAsset = AVURLAsset(url: info.outputURL)
         XCTAssertFalse(outAsset.tracks(withMediaType: .video).isEmpty)
         XCTAssertTrue(outAsset.tracks(withMediaType: .audio).isEmpty, "Silent video should remain audio-less")
+    }
+
+    // MARK: - 8. Round 22 Second Follow-up: Bloat Cap & AAC Compatibility
+
+    func testBitratePlanCapsToSourceBitratesWithoutDownscaling() {
+        // Huge target (100MB for 10s -> ~80Mbps), but source is 1.2Mbps video + 64kbps audio
+        let cappedPlan = MediaArchiveBroker.computeVideoBitratePlan(
+            targetBytes: 100 * 1024 * 1024,
+            durationSeconds: 10,
+            naturalSize: CGSize(width: 1280, height: 720),
+            preset: .hd720,
+            hasAudio: true,
+            sourceVideoBitrate: 1_200_000,
+            sourceAudioBitrate: 64_000
+        )
+        XCTAssertLessThanOrEqual(cappedPlan.videoBitrate, 1_200_000, "Video bitrate must be capped at source bitrate")
+        XCTAssertLessThanOrEqual(cappedPlan.audioBitrate, 64_000, "Audio bitrate must be capped at source audio bitrate")
+        XCTAssertEqual(cappedPlan.width, 1280, "Generous target must not downscale resolution even when source bitrate is low")
+        XCTAssertEqual(cappedPlan.height, 720)
+
+        // Small target (1MB for 30s) still compresses below source bitrate
+        let compressedPlan = MediaArchiveBroker.computeVideoBitratePlan(
+            targetBytes: 1 * 1024 * 1024,
+            durationSeconds: 30,
+            naturalSize: CGSize(width: 1280, height: 720),
+            preset: .hd720,
+            hasAudio: true,
+            sourceVideoBitrate: 10_000_000,
+            sourceAudioBitrate: 128_000
+        )
+        XCTAssertLessThan(compressedPlan.videoBitrate, 500_000)
+        XCTAssertLessThan(compressedPlan.width, 1280)
+    }
+
+    func testResolveCompatibleAACSettingsNormalizesRateChannelsAndBitrate() {
+        // 96kHz stereo -> 48kHz stereo
+        let plan96 = MediaArchiveBroker.resolveCompatibleAACSettings(
+            sourceSampleRate: 96_000,
+            sourceChannels: 2,
+            requestedBitrate: 128_000
+        )
+        XCTAssertEqual(plan96.sampleRate, 48_000)
+        XCTAssertEqual(plan96.channels, 2)
+        XCTAssertEqual(plan96.bitrate, 128_000)
+
+        // 88.2kHz stereo -> 44.1kHz stereo
+        let plan88 = MediaArchiveBroker.resolveCompatibleAACSettings(
+            sourceSampleRate: 88_200,
+            sourceChannels: 2,
+            requestedBitrate: 128_000
+        )
+        XCTAssertEqual(plan88.sampleRate, 44_100)
+        XCTAssertEqual(plan88.channels, 2)
+
+        // 8kHz mono with 128kbps requested -> clamped to supported 8kHz mono max (<= 32kbps)
+        let plan8k = MediaArchiveBroker.resolveCompatibleAACSettings(
+            sourceSampleRate: 8_000,
+            sourceChannels: 1,
+            requestedBitrate: 128_000
+        )
+        XCTAssertEqual(plan8k.sampleRate, 8_000)
+        XCTAssertEqual(plan8k.channels, 1)
+        XCTAssertLessThanOrEqual(plan8k.bitrate, 32_000)
+        XCTAssertGreaterThanOrEqual(plan8k.bitrate, 12_000)
+
+        // 6-channel surround -> downmixed to stereo (2ch)
+        let planSurround = MediaArchiveBroker.resolveCompatibleAACSettings(
+            sourceSampleRate: 48_000,
+            sourceChannels: 6,
+            requestedBitrate: 128_000
+        )
+        XCTAssertEqual(planSurround.channels, 2)
+        XCTAssertEqual(planSurround.sampleRate, 48_000)
+    }
+
+    func testTargetSizeLargerThanSourceDoesNotBloatOutput() throws {
+        // 6s noisy 640x360 24fps at 1.2Mbps (~0.95MB) with a huge 100MB target
+        let srcURL = tempRoot.appendingPathComponent("small_noisy.mov")
+        try createSyntheticVideo(
+            at: srcURL,
+            durationSeconds: 6.0,
+            width: 640,
+            height: 360,
+            fps: 24,
+            videoBitrate: 1_200_000,
+            noisy: true,
+            includeAudio: true
+        )
+        let srcBytes = Int64((try srcURL.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0)
+        XCTAssertGreaterThan(srcBytes, 500_000)
+
+        let outURL = tempRoot.appendingPathComponent("small_noisy_100mb_target.mp4")
+        let options = VideoExportOptions(preset: .hd720, targetSizeMB: 100.0)
+
+        let exp = expectation(description: "oversized target export")
+        var result: Result<MediaExportResult, MediaArchiveError>?
+        broker.transcodeVideoMP4Detailed(inputURL: srcURL, outputURL: outURL, options: options) { res in
+            result = res
+            exp.fulfill()
+        }
+        wait(for: [exp], timeout: 45.0)
+
+        guard case .success(let info) = result else {
+            return XCTFail("Oversized target export failed: \(String(describing: result))")
+        }
+        XCTAssertLessThanOrEqual(
+            info.outputBytes,
+            Int64(Double(srcBytes) * 1.10),
+            "Output (\(info.outputBytes)) must not bloat above source (\(srcBytes)) when targetSizeMB >> source size"
+        )
+    }
+
+    func testTargetSizeExportWith96kHzAudioPreservesAudio() throws {
+        let srcURL = tempRoot.appendingPathComponent("audio_96khz.mov")
+        try createSyntheticVideo(
+            at: srcURL,
+            durationSeconds: 2.0,
+            width: 320,
+            height: 180,
+            fps: 15,
+            videoBitrate: 1_000_000,
+            noisy: false,
+            includeAudio: true,
+            audioSampleRate: 96_000.0,
+            audioChannels: 2,
+            usePCMAudio: true
+        )
+
+        let outURL = tempRoot.appendingPathComponent("audio_96khz_out.mp4")
+        let options = VideoExportOptions(preset: .hd720, targetSizeMB: 5.0)
+
+        let exp = expectation(description: "96kHz audio target export")
+        var result: Result<MediaExportResult, MediaArchiveError>?
+        broker.transcodeVideoMP4Detailed(inputURL: srcURL, outputURL: outURL, options: options) { res in
+            result = res
+            exp.fulfill()
+        }
+        wait(for: [exp], timeout: 30.0)
+
+        guard case .success(let info) = result else {
+            return XCTFail("96kHz audio export failed: \(String(describing: result))")
+        }
+        let outAsset = AVURLAsset(url: info.outputURL)
+        let audioTracks = outAsset.tracks(withMediaType: .audio)
+        XCTAssertFalse(audioTracks.isEmpty, "96kHz audio track must not be silently dropped")
+    }
+
+    func testTargetSizeExportWith8kHzMonoAudioAndHighTargetBitratePreservesAudio() throws {
+        let srcURL = tempRoot.appendingPathComponent("audio_8khz_mono.mov")
+        try createSyntheticVideo(
+            at: srcURL,
+            durationSeconds: 2.0,
+            width: 320,
+            height: 180,
+            fps: 15,
+            videoBitrate: 1_000_000,
+            noisy: false,
+            includeAudio: true,
+            audioSampleRate: 8_000.0,
+            audioChannels: 1,
+            usePCMAudio: true
+        )
+
+        let outURL = tempRoot.appendingPathComponent("audio_8khz_mono_out.mp4")
+        // 5MB for 2s -> totalBps >> 1.2Mbps -> audioBitrate = 128kbps
+        let options = VideoExportOptions(preset: .hd720, targetSizeMB: 5.0)
+
+        let exp = expectation(description: "8kHz mono audio target export")
+        var result: Result<MediaExportResult, MediaArchiveError>?
+        broker.transcodeVideoMP4Detailed(inputURL: srcURL, outputURL: outURL, options: options) { res in
+            result = res
+            exp.fulfill()
+        }
+        wait(for: [exp], timeout: 30.0)
+
+        guard case .success(let info) = result else {
+            return XCTFail("8kHz mono audio export failed: \(String(describing: result))")
+        }
+        let outAsset = AVURLAsset(url: info.outputURL)
+        let audioTracks = outAsset.tracks(withMediaType: .audio)
+        XCTAssertFalse(audioTracks.isEmpty, "8kHz mono audio track must not be silently dropped")
     }
 }
