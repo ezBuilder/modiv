@@ -363,4 +363,76 @@ final class StatsRound10Tests: XCTestCase {
             }
         }
     }
+
+    // MARK: - 6. Host Alert Notification Wiring
+
+    @MainActor
+    func testAlertHostNotifierLifecycleActivateOffAndSuspend() throws {
+        let tempRoot = FileManager.default.temporaryDirectory
+            .appendingPathComponent("modiv-stats-notify-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: tempRoot) }
+
+        let host = try PluginHost(vaultRootURL: tempRoot, keychain: InMemoryKeychainVault(), autoRestore: false)
+        host.setLanguage(.ko)
+
+        var delivered: [(title: String, message: String)] = []
+        host.onNotify = { title, message in
+            delivered.append((title, message))
+        }
+
+        let bridge = StatsAlertHostNotifier()
+        let notifier = bridge.makeNotifier()
+        let engine = StatsAlertEngine()
+        let rule = StatsAlertRule(
+            metric: .cpu,
+            enabled: true,
+            threshold: 85,
+            hysteresis: 10,
+            sustainSeconds: 5,
+            cooldownSeconds: 60
+        )
+        let activeConfig = StatsAlertConfig(enabled: true, wakeGraceSeconds: 0, rules: [rule])
+        let offConfig = StatsAlertConfig(enabled: false, wakeGraceSeconds: 0, rules: [rule])
+        let t0 = makeUTCDate(hour: 14, minute: 0, second: 0)
+
+        // 1) activate 전에는 이벤트가 전달돼도 host.onNotify가 불리지 않는다.
+        let preEvent = StatsAlertEvent(metric: .cpu, value: 92, threshold: 85, sustainedSeconds: 5, timestamp: t0)
+        notifier(preEvent)
+        XCTAssertTrue(delivered.isEmpty)
+
+        // 2) activate(host:) 후 임계치 초과 이벤트 발생 -> host.onNotify가 정확히 한 번 불린다.
+        bridge.activate(host: host)
+        // 중복 activate 호출에도 알림이 두 번 나가지 않는다.
+        bridge.activate(host: host)
+        _ = engine.evaluate(sample: StatsTelemetrySample(cpuPercent: 90), config: activeConfig, at: t0, calendar: utcCalendar)
+        let fired = engine.evaluate(sample: StatsTelemetrySample(cpuPercent: 93), config: activeConfig, at: t0.addingTimeInterval(6), calendar: utcCalendar)
+        XCTAssertEqual(fired.count, 1)
+        for ev in fired { notifier(ev) }
+        XCTAssertEqual(delivered.count, 1)
+        XCTAssertEqual(delivered[0].title, L10n.t("stats.alerts.banner_title", lang: .ko))
+        XCTAssertTrue(delivered[0].message.contains("93.0%"))
+
+        // 3) 알림 꺼짐 상태에서는 이벤트가 발생하지 않고 host.onNotify도 불리지 않는다.
+        let offEvents = engine.evaluate(sample: StatsTelemetrySample(cpuPercent: 98), config: offConfig, at: t0.addingTimeInterval(120), calendar: utcCalendar)
+        for ev in offEvents { notifier(ev) }
+        XCTAssertEqual(delivered.count, 1)
+
+        // 4) suspend() 이후에는 이벤트가 전달돼도 host.onNotify가 불리지 않는다.
+        bridge.suspend()
+        _ = engine.evaluate(sample: StatsTelemetrySample(cpuPercent: 96), config: activeConfig, at: t0.addingTimeInterval(180), calendar: utcCalendar)
+        let afterSuspendEvents = engine.evaluate(sample: StatsTelemetrySample(cpuPercent: 96), config: activeConfig, at: t0.addingTimeInterval(186), calendar: utcCalendar)
+        XCTAssertEqual(afterSuspendEvents.count, 1)
+        for ev in afterSuspendEvents { notifier(ev) }
+        XCTAssertEqual(delivered.count, 1)
+
+        // 5) teardown() 이후에도 불리지 않는다.
+        bridge.teardown()
+        notifier(preEvent)
+        XCTAssertEqual(delivered.count, 1)
+
+        // 6) 다시 activate(host:) 하면 정상적으로 1회 전달된다.
+        bridge.activate(host: host)
+        notifier(preEvent)
+        XCTAssertEqual(delivered.count, 2)
+    }
 }
