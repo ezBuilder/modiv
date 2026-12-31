@@ -468,7 +468,7 @@ struct AutoFolderStudioView: View {
         return HStack(spacing: 10) {
             VStack(alignment: .leading, spacing: 3) {
                 HStack(spacing: 6) {
-                    Text(rule.name)
+                    Text(L10nAutoFolderTables.ruleTitle(for: rule.name, lang: lang))
                         .font(M.Fonts.title)
                         .foregroundStyle(M.ink)
                         .lineLimit(1)
@@ -771,7 +771,7 @@ struct AutoFolderStudioView: View {
         return HStack(spacing: 10) {
             VStack(alignment: .leading, spacing: 3) {
                 HStack(spacing: 6) {
-                    Text(record.ruleName)
+                    Text(L10nAutoFolderTables.ruleTitle(for: record.ruleName, lang: lang))
                         .font(M.Fonts.label)
                         .foregroundStyle(M.ink)
                         .lineLimit(1)

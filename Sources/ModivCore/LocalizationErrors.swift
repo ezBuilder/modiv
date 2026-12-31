@@ -167,7 +167,21 @@ public enum L10nErrorTables {
         "error.market.url": "원격 마켓플레이스 URL이 설정되어 있지 않습니다.",
         "error.market.download": "원격 플러그인 다운로드 실패 (HTTP %@)",
         "error.market.upload": "원격 마켓플레이스 업로드 실패 (HTTP %@)",
-        "error.ai.prompt": "프롬프트를 입력해주세요."
+        "error.ai.prompt": "프롬프트를 입력해주세요.",
+        "error.purge.freeze": "워커 동결 및 즉시 종료",
+        "error.purge.freeze_detail": "활성 WASI 인스턴스 언로드 및 대기 IPC 취소 완료",
+        "error.purge.unbind": "멀티플렉서 핸들 일괄 해제",
+        "error.purge.unbind_detail": "단축키·클립보드 팬아웃·스케줄러 바인딩 해제 완료",
+        "error.purge.keychain": "키체인 격리 토큰 파기",
+        "error.purge.keychain_detail": "modiv.plugin.%@ 시크릿 %@건 삭제",
+        "error.purge.kv": "가상 SQLite KV 소거 및 Vacuum",
+        "error.purge.kv_detail": "레코드 %@건 삭제 및 incremental_vacuum 완료",
+        "error.purge.files": "모듈 및 볼트 디렉토리 제거",
+        "error.purge.files_backup": "백업 ZIP 생성 후 모듈·볼트 완전 삭제",
+        "error.purge.files_direct": "모듈 및 볼트 즉시 완전 소거",
+        "error.purge.verify": "사후 0-Byte 무결성 감사",
+        "error.purge.verify_ok": "잔여 파일·설정 0 Bytes — 완전히 삭제됨",
+        "error.purge.verify_left": "잔여 감지: %@ Bytes, KV %@건, 키체인 %@건"
     ]
 
     private static let enTable: [String: String] = [
@@ -254,7 +268,21 @@ public enum L10nErrorTables {
         "error.market.url": "The online store URL is not set.",
         "error.market.download": "Could not download the plugin (HTTP %@)",
         "error.market.upload": "Could not upload to the online store (HTTP %@)",
-        "error.ai.prompt": "Enter a prompt."
+        "error.ai.prompt": "Enter a prompt.",
+        "error.purge.freeze": "Stop running workers",
+        "error.purge.freeze_detail": "Active WASI instances unloaded and pending IPC canceled",
+        "error.purge.unbind": "Release shared handles",
+        "error.purge.unbind_detail": "Shortcut, clipboard and scheduler bindings removed",
+        "error.purge.keychain": "Delete Keychain secrets",
+        "error.purge.keychain_detail": "modiv.plugin.%@: secrets deleted: %@",
+        "error.purge.kv": "Erase stored values and compact the database",
+        "error.purge.kv_detail": "Records deleted: %@, incremental_vacuum done",
+        "error.purge.files": "Remove module and vault folders",
+        "error.purge.files_backup": "Backup ZIP created, then module and vault deleted",
+        "error.purge.files_direct": "Module and vault deleted",
+        "error.purge.verify": "Check that nothing is left",
+        "error.purge.verify_ok": "0 bytes of files and settings left. Fully deleted.",
+        "error.purge.verify_left": "Left behind: %@ bytes, stored values: %@, Keychain items: %@"
     ]
 
     private static let jaTable: [String: String] = [
@@ -341,7 +369,21 @@ public enum L10nErrorTables {
         "error.market.url": "オンラインストアのURLが設定されていません。",
         "error.market.download": "プラグインをダウンロードできませんでした (HTTP %@)",
         "error.market.upload": "オンラインストアにアップロードできませんでした (HTTP %@)",
-        "error.ai.prompt": "プロンプトを入力してください。"
+        "error.ai.prompt": "プロンプトを入力してください。",
+        "error.purge.freeze": "実行中のワーカーを停止",
+        "error.purge.freeze_detail": "動作中の WASI インスタンスを解放し、待機中の IPC を取り消しました",
+        "error.purge.unbind": "共有ハンドルを解放",
+        "error.purge.unbind_detail": "ショートカット、クリップボード、スケジューラの登録を解除しました",
+        "error.purge.keychain": "キーチェーンの秘密情報を削除",
+        "error.purge.keychain_detail": "modiv.plugin.%@: 削除した秘密情報 %@ 件",
+        "error.purge.kv": "保存値を消去してデータベースを圧縮",
+        "error.purge.kv_detail": "レコード %@ 件を削除し、incremental_vacuum を完了しました",
+        "error.purge.files": "モジュールと保管フォルダを削除",
+        "error.purge.files_backup": "バックアップ ZIP を作成し、モジュールと保管データを完全に削除しました",
+        "error.purge.files_direct": "モジュールと保管データを完全に削除しました",
+        "error.purge.verify": "残りがないことを確認",
+        "error.purge.verify_ok": "残りのファイルと設定は 0 バイトです。完全に削除されました。",
+        "error.purge.verify_left": "残り: %@ バイト、保存値 %@ 件、キーチェーン %@ 件"
     ]
 
     private static let zhHansTable: [String: String] = [
@@ -428,7 +470,21 @@ public enum L10nErrorTables {
         "error.market.url": "未设置在线商店网址。",
         "error.market.download": "插件下载失败（HTTP %@）",
         "error.market.upload": "上传到在线商店失败（HTTP %@）",
-        "error.ai.prompt": "请输入提示词。"
+        "error.ai.prompt": "请输入提示词。",
+        "error.purge.freeze": "停止正在运行的工作进程",
+        "error.purge.freeze_detail": "已卸载活动的 WASI 实例并取消等待中的 IPC",
+        "error.purge.unbind": "释放共享句柄",
+        "error.purge.unbind_detail": "已解除快捷键、剪贴板和计划任务的绑定",
+        "error.purge.keychain": "删除钥匙串中的机密信息",
+        "error.purge.keychain_detail": "modiv.plugin.%@：已删除 %@ 条机密信息",
+        "error.purge.kv": "清除存储的值并压缩数据库",
+        "error.purge.kv_detail": "已删除 %@ 条记录，incremental_vacuum 已完成",
+        "error.purge.files": "移除模块和保管库文件夹",
+        "error.purge.files_backup": "已创建备份 ZIP，并彻底删除模块和保管库",
+        "error.purge.files_direct": "已彻底删除模块和保管库",
+        "error.purge.verify": "检查是否有残留",
+        "error.purge.verify_ok": "剩余文件和设置为 0 字节，已彻底删除。",
+        "error.purge.verify_left": "残留：%@ 字节，存储的值 %@ 条，钥匙串 %@ 条"
     ]
 
     private static let zhHantTable: [String: String] = [
@@ -515,7 +571,21 @@ public enum L10nErrorTables {
         "error.market.url": "尚未設定線上商店網址。",
         "error.market.download": "外掛下載失敗（HTTP %@）",
         "error.market.upload": "上傳到線上商店失敗（HTTP %@）",
-        "error.ai.prompt": "請輸入提示詞。"
+        "error.ai.prompt": "請輸入提示詞。",
+        "error.purge.freeze": "停止執行中的工作程序",
+        "error.purge.freeze_detail": "已卸載作用中的 WASI 執行個體並取消等待中的 IPC",
+        "error.purge.unbind": "釋放共用控制代碼",
+        "error.purge.unbind_detail": "已解除快速鍵、剪貼簿和排程的綁定",
+        "error.purge.keychain": "刪除鑰匙圈中的機密資訊",
+        "error.purge.keychain_detail": "modiv.plugin.%@：已刪除 %@ 筆機密資訊",
+        "error.purge.kv": "清除儲存的值並壓縮資料庫",
+        "error.purge.kv_detail": "已刪除 %@ 筆記錄，incremental_vacuum 已完成",
+        "error.purge.files": "移除模組和保管庫檔案夾",
+        "error.purge.files_backup": "已建立備份 ZIP，並徹底刪除模組和保管庫",
+        "error.purge.files_direct": "已徹底刪除模組和保管庫",
+        "error.purge.verify": "檢查是否有殘留",
+        "error.purge.verify_ok": "剩餘檔案和設定為 0 位元組，已徹底刪除。",
+        "error.purge.verify_left": "殘留：%@ 位元組，儲存的值 %@ 筆，鑰匙圈 %@ 筆"
     ]
 
     private static let esTable: [String: String] = [
@@ -602,7 +672,21 @@ public enum L10nErrorTables {
         "error.market.url": "La URL de la tienda en línea no está configurada.",
         "error.market.download": "No se pudo descargar el complemento (HTTP %@)",
         "error.market.upload": "No se pudo subir a la tienda en línea (HTTP %@)",
-        "error.ai.prompt": "Escribe una instrucción."
+        "error.ai.prompt": "Escribe una instrucción.",
+        "error.purge.freeze": "Detener los procesos activos",
+        "error.purge.freeze_detail": "Instancias WASI activas descargadas e IPC pendientes canceladas",
+        "error.purge.unbind": "Liberar los recursos compartidos",
+        "error.purge.unbind_detail": "Vínculos de atajos, portapapeles y programador eliminados",
+        "error.purge.keychain": "Eliminar los secretos del llavero",
+        "error.purge.keychain_detail": "modiv.plugin.%@: secretos eliminados: %@",
+        "error.purge.kv": "Borrar los valores guardados y compactar la base de datos",
+        "error.purge.kv_detail": "Registros eliminados: %@, incremental_vacuum completado",
+        "error.purge.files": "Eliminar las carpetas del módulo y del almacén",
+        "error.purge.files_backup": "ZIP de copia de seguridad creado; módulo y almacén eliminados",
+        "error.purge.files_direct": "Módulo y almacén eliminados",
+        "error.purge.verify": "Comprobar que no queda nada",
+        "error.purge.verify_ok": "Quedan 0 bytes de archivos y ajustes. Eliminado por completo.",
+        "error.purge.verify_left": "Restos: %@ bytes, valores guardados: %@, elementos del llavero: %@"
     ]
 
     private static let deTable: [String: String] = [
@@ -689,7 +773,21 @@ public enum L10nErrorTables {
         "error.market.url": "Die URL des Online-Stores ist nicht festgelegt.",
         "error.market.download": "Plugin konnte nicht geladen werden (HTTP %@)",
         "error.market.upload": "Hochladen in den Online-Store fehlgeschlagen (HTTP %@)",
-        "error.ai.prompt": "Gib einen Prompt ein."
+        "error.ai.prompt": "Gib einen Prompt ein.",
+        "error.purge.freeze": "Laufende Worker beenden",
+        "error.purge.freeze_detail": "Aktive WASI-Instanzen entladen und ausstehende IPC abgebrochen",
+        "error.purge.unbind": "Gemeinsame Handles freigeben",
+        "error.purge.unbind_detail": "Bindungen für Kurzbefehle, Zwischenablage und Zeitplaner entfernt",
+        "error.purge.keychain": "Schlüsselbund-Geheimnisse löschen",
+        "error.purge.keychain_detail": "modiv.plugin.%@: gelöschte Geheimnisse: %@",
+        "error.purge.kv": "Gespeicherte Werte löschen und Datenbank verkleinern",
+        "error.purge.kv_detail": "Gelöschte Einträge: %@, incremental_vacuum abgeschlossen",
+        "error.purge.files": "Modul- und Tresorordner entfernen",
+        "error.purge.files_backup": "Backup-ZIP erstellt, danach Modul und Tresor gelöscht",
+        "error.purge.files_direct": "Modul und Tresor gelöscht",
+        "error.purge.verify": "Auf Rückstände prüfen",
+        "error.purge.verify_ok": "0 Byte an Dateien und Einstellungen übrig. Vollständig gelöscht.",
+        "error.purge.verify_left": "Rückstände: %@ Byte, gespeicherte Werte: %@, Schlüsselbundeinträge: %@"
     ]
 
     private static let frTable: [String: String] = [
@@ -776,7 +874,21 @@ public enum L10nErrorTables {
         "error.market.url": "L'URL de la boutique en ligne n'est pas définie.",
         "error.market.download": "Impossible de télécharger le module (HTTP %@)",
         "error.market.upload": "Impossible d'envoyer vers la boutique en ligne (HTTP %@)",
-        "error.ai.prompt": "Saisissez une instruction."
+        "error.ai.prompt": "Saisissez une instruction.",
+        "error.purge.freeze": "Arrêt des processus actifs",
+        "error.purge.freeze_detail": "Instances WASI actives déchargées et IPC en attente annulées",
+        "error.purge.unbind": "Libération des ressources partagées",
+        "error.purge.unbind_detail": "Liaisons des raccourcis, du presse-papiers et du planificateur supprimées",
+        "error.purge.keychain": "Suppression des secrets du trousseau",
+        "error.purge.keychain_detail": "modiv.plugin.%@ : secrets supprimés : %@",
+        "error.purge.kv": "Effacement des valeurs et compactage de la base de données",
+        "error.purge.kv_detail": "Enregistrements supprimés : %@, incremental_vacuum terminé",
+        "error.purge.files": "Suppression des dossiers du module et du coffre",
+        "error.purge.files_backup": "ZIP de sauvegarde créé, puis module et coffre supprimés",
+        "error.purge.files_direct": "Module et coffre supprimés",
+        "error.purge.verify": "Vérification de l'absence de résidus",
+        "error.purge.verify_ok": "0 octet de fichiers et de réglages restant. Suppression complète.",
+        "error.purge.verify_left": "Résidus : %@ octets, valeurs enregistrées : %@, éléments du trousseau : %@"
     ]
 
     private static let ptBRTable: [String: String] = [
@@ -863,7 +975,21 @@ public enum L10nErrorTables {
         "error.market.url": "A URL da loja on-line não está definida.",
         "error.market.download": "Não foi possível baixar o plugin (HTTP %@)",
         "error.market.upload": "Não foi possível enviar para a loja on-line (HTTP %@)",
-        "error.ai.prompt": "Digite um prompt."
+        "error.ai.prompt": "Digite um prompt.",
+        "error.purge.freeze": "Encerrar processos ativos",
+        "error.purge.freeze_detail": "Instâncias WASI ativas descarregadas e IPC pendentes canceladas",
+        "error.purge.unbind": "Liberar recursos compartilhados",
+        "error.purge.unbind_detail": "Vínculos de atalhos, área de transferência e agendador removidos",
+        "error.purge.keychain": "Apagar segredos das Chaves",
+        "error.purge.keychain_detail": "modiv.plugin.%@: segredos apagados: %@",
+        "error.purge.kv": "Apagar valores salvos e compactar o banco de dados",
+        "error.purge.kv_detail": "Registros apagados: %@, incremental_vacuum concluído",
+        "error.purge.files": "Remover as pastas do módulo e do cofre",
+        "error.purge.files_backup": "ZIP de backup criado; módulo e cofre apagados",
+        "error.purge.files_direct": "Módulo e cofre apagados",
+        "error.purge.verify": "Verificar se não restou nada",
+        "error.purge.verify_ok": "Restam 0 bytes de arquivos e ajustes. Tudo foi apagado.",
+        "error.purge.verify_left": "Restos: %@ bytes, valores salvos: %@, itens das Chaves: %@"
     ]
 
     private static let itTable: [String: String] = [
@@ -950,6 +1076,20 @@ public enum L10nErrorTables {
         "error.market.url": "L'URL dello store online non è impostato.",
         "error.market.download": "Impossibile scaricare il plugin (HTTP %@)",
         "error.market.upload": "Impossibile caricare sullo store online (HTTP %@)",
-        "error.ai.prompt": "Inserisci un prompt."
+        "error.ai.prompt": "Inserisci un prompt.",
+        "error.purge.freeze": "Arresto dei processi attivi",
+        "error.purge.freeze_detail": "Istanze WASI attive scaricate e IPC in attesa annullate",
+        "error.purge.unbind": "Rilascio delle risorse condivise",
+        "error.purge.unbind_detail": "Collegamenti di scorciatoie, appunti e pianificatore rimossi",
+        "error.purge.keychain": "Eliminazione dei segreti dal portachiavi",
+        "error.purge.keychain_detail": "modiv.plugin.%@: segreti eliminati: %@",
+        "error.purge.kv": "Cancellazione dei valori salvati e compattazione del database",
+        "error.purge.kv_detail": "Record eliminati: %@, incremental_vacuum completato",
+        "error.purge.files": "Rimozione delle cartelle del modulo e dell'archivio",
+        "error.purge.files_backup": "ZIP di backup creato, poi modulo e archivio eliminati",
+        "error.purge.files_direct": "Modulo e archivio eliminati",
+        "error.purge.verify": "Verifica dell'assenza di residui",
+        "error.purge.verify_ok": "0 byte di file e impostazioni rimasti. Eliminazione completa.",
+        "error.purge.verify_left": "Residui: %@ byte, valori salvati: %@, elementi del portachiavi: %@"
     ]
 }

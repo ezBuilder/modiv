@@ -152,9 +152,9 @@ struct VaultAuditView: View {
                             Glyph(step.succeeded ? "checkmark.circle.fill" : "xmark.circle.fill", 14)
                                 .foregroundStyle(step.succeeded ? M.ok : M.danger)
                             VStack(alignment: .leading, spacing: 2) {
-                                Text(L10n.tf("store.vault.purge_step", lang: appState.lang, step.step, step.title))
+                                Text(L10n.tf("store.vault.purge_step", lang: appState.lang, step.step, L10nErrorTables.localize(step.title, lang: appState.lang)))
                                     .font(M.Fonts.title)
-                                Text(step.detail)
+                                Text(L10nErrorTables.localize(step.detail, lang: appState.lang))
                                     .font(M.Fonts.caption)
                                     .foregroundStyle(M.sub)
                             }
