@@ -18,6 +18,41 @@ public struct PopAXSelectionSnapshot: Sendable, Equatable {
     }
 }
 
+/// Value handed from the AX queue to a waiting caller. The caller may give up first, so access is locked.
+private final class PopAXResultBox<Value>: @unchecked Sendable {
+    private let lock = NSLock()
+    private var stored: Value?
+
+    var value: Value? {
+        get { lock.withLock { stored } }
+        set { lock.withLock { stored = newValue } }
+    }
+}
+
+/// Decides whether a replacement still may be written. Exactly one of `beginWrite` / `abandon` wins, so a
+/// caller that timed out and copied to the clipboard never sees the text replaced afterwards.
+final class PopReplaceGate: @unchecked Sendable {
+    private enum State { case pending, writing, abandoned }
+    private let lock = NSLock()
+    private var state: State = .pending
+
+    func beginWrite() -> Bool {
+        lock.withLock {
+            guard state == .pending else { return false }
+            state = .writing
+            return true
+        }
+    }
+
+    func abandon() -> Bool {
+        lock.withLock {
+            guard state == .pending else { return false }
+            state = .abandoned
+            return true
+        }
+    }
+}
+
 // MARK: - PopActionsBroker (#24 PopClip Replacement)
 
 public final class PopActionsBroker: @unchecked Sendable {
@@ -61,6 +96,10 @@ public final class PopActionsBroker: @unchecked Sendable {
         NSWorkspace.shared.frontmostApplication?.bundleIdentifier
     }
     public var axSnapshotProvider: (@Sendable () -> PopAXSelectionSnapshot?)?
+    /// Low-level reader that runs on the AX queue. Unlike `axSnapshotProvider`, replacing it keeps the real queueing.
+    var axReader: @Sendable (_ frontmostBundleID: String?, _ messagingTimeout: Float) -> PopAXSelectionSnapshot? = {
+        PopActionsBroker.performSafeAXRead(frontmostBundleID: $0, messagingTimeout: $1)
+    }
     public var axReplaceProvider: (@Sendable (_ expectedBundleID: String?, _ expectedText: String, _ replacement: String) -> PopInPlaceReplaceStatus)?
 
     public init() {}
@@ -300,17 +339,32 @@ public final class PopActionsBroker: @unchecked Sendable {
             return injected()
         }
         let frontBundle = frontmostBundleIDProvider()
+        dispatchPrecondition(condition: .notOnQueue(axQueue))
         let sem = DispatchSemaphore(value: 0)
-        var snapshot: PopAXSelectionSnapshot?
+        let box = PopAXResultBox<PopAXSelectionSnapshot>()
+        let reader = axReader
 
         axQueue.async {
-            snapshot = Self.performSafeAXRead(frontmostBundleID: frontBundle, messagingTimeout: Float(timeoutSeconds))
+            box.value = reader(frontBundle, Float(timeoutSeconds))
             sem.signal()
         }
 
-        let waitResult = sem.wait(timeout: .now() + timeoutSeconds)
-        guard waitResult == .success else { return nil }
-        return snapshot
+        guard sem.wait(timeout: .now() + timeoutSeconds) == .success else { return nil }
+        return box.value
+    }
+
+    /// Reads the selection on the AX queue without blocking the caller. `completion` runs on that queue.
+    func requestSelectionSnapshot(
+        frontmostBundleID: String?,
+        messagingTimeout: Float = 0.20,
+        completion: @escaping @Sendable (PopAXSelectionSnapshot) -> Void
+    ) {
+        let injected = axSnapshotProvider
+        let reader = axReader
+        axQueue.async {
+            let snapshot = injected.map { $0() } ?? reader(frontmostBundleID, messagingTimeout)
+            if let snapshot { completion(snapshot) }
+        }
     }
 
     private static func copyFocusedAXElement(messagingTimeout: Float) -> AXUIElement? {
@@ -369,41 +423,44 @@ public final class PopActionsBroker: @unchecked Sendable {
         }
 
         let sem = DispatchSemaphore(value: 0)
-        var outcome: PopInPlaceReplaceStatus = .fallbackCopiedToClipboard
+        let box = PopAXResultBox<PopInPlaceReplaceStatus>()
+        let gate = PopReplaceGate()
 
         axQueue.async {
-            guard let element = Self.copyFocusedAXElement(messagingTimeout: Float(timeoutSeconds)) else {
-                outcome = .fallbackCopiedToClipboard
-                sem.signal()
-                return
-            }
-
-            var currentSelectedObj: CFTypeRef?
-            guard AXUIElementCopyAttributeValue(element, kAXSelectedTextAttribute as CFString, &currentSelectedObj) == .success,
-                  let currentSelected = currentSelectedObj as? String else {
-                outcome = .contextChanged
-                sem.signal()
-                return
-            }
-            guard currentSelected == expectedText else {
-                outcome = .contextChanged
-                sem.signal()
-                return
-            }
-            guard Self.isAXElementEditable(element) else {
-                outcome = .fallbackCopiedToClipboard
-                sem.signal()
-                return
-            }
-
-            let setErr = AXUIElementSetAttributeValue(element, kAXSelectedTextAttribute as CFString, replacement as CFTypeRef)
-            outcome = (setErr == .success) ? .replacedInPlace : .fallbackCopiedToClipboard
+            box.value = Self.performAXReplace(
+                expectedText: expectedText,
+                replacement: replacement,
+                messagingTimeout: Float(timeoutSeconds),
+                gate: gate
+            )
             sem.signal()
         }
 
-        let waitResult = sem.wait(timeout: .now() + timeoutSeconds)
-        guard waitResult == .success else { return .fallbackCopiedToClipboard }
-        return outcome
+        if sem.wait(timeout: .now() + timeoutSeconds) == .timedOut, !gate.abandon() {
+            // The write already started; its own messaging timeout bounds this second wait.
+            _ = sem.wait(timeout: .now() + timeoutSeconds * 2)
+        }
+        return box.value ?? .fallbackCopiedToClipboard
+    }
+
+    private static func performAXReplace(
+        expectedText: String,
+        replacement: String,
+        messagingTimeout: Float,
+        gate: PopReplaceGate
+    ) -> PopInPlaceReplaceStatus {
+        guard let element = copyFocusedAXElement(messagingTimeout: messagingTimeout) else {
+            return .fallbackCopiedToClipboard
+        }
+        var selectedObj: CFTypeRef?
+        guard AXUIElementCopyAttributeValue(element, kAXSelectedTextAttribute as CFString, &selectedObj) == .success,
+              let currentSelected = selectedObj as? String,
+              currentSelected == expectedText else {
+            return .contextChanged
+        }
+        guard isAXElementEditable(element), gate.beginWrite() else { return .fallbackCopiedToClipboard }
+        let err = AXUIElementSetAttributeValue(element, kAXSelectedTextAttribute as CFString, replacement as CFTypeRef)
+        return err == .success ? .replacedInPlace : .fallbackCopiedToClipboard
     }
 
     // MARK: - Lifecycle
@@ -536,9 +593,7 @@ public final class PopActionsBroker: @unchecked Sendable {
                 return
             }
 
-            self.axQueue.async { [weak self] in
-                guard let self else { return }
-                guard let snapshot = self.readSelectionSnapshotViaAX(timeoutSeconds: 0.20) else { return }
+            self.requestSelectionSnapshot(frontmostBundleID: frontID) { [weak self] snapshot in
                 let items = PopTextTransformEngine.availableBarItems(
                     for: snapshot.selectedText,
                     enabledActions: allowedActions,
@@ -609,7 +664,7 @@ public final class PopActionsBroker: @unchecked Sendable {
         if partition.hasOverflow {
             let moreTitle = localized("popactions.popup.more", fallback: "더보기") + " ▾"
             let overflowItems = partition.overflow
-            var moreBtnRef: PopActionCallbackButton?
+            weak var moreBtnRef: PopActionCallbackButton?
             let moreBtn = PopActionCallbackButton(title: moreTitle) { [weak self] in
                 guard let self, let anchorButton = moreBtnRef else { return }
                 let menu = NSMenu()
