@@ -155,6 +155,25 @@ final class NotchOverlayController: ObservableObject {
                         NotchOverlayController.shared.syncFromBrokers()
                     }
                 }
+            } else if provider.hasItemConformingToTypeIdentifier(UTType.image.identifier) {
+                accepted = true
+                let suggested = provider.suggestedName ?? "Shelf-Image"
+                provider.loadDataRepresentation(forTypeIdentifier: UTType.png.identifier) { data, _ in
+                    if let data, !data.isEmpty {
+                        DispatchQueue.main.async {
+                            _ = NotchShelfBroker.shared.addImageData(data, suggestedName: suggested, fileExtension: "png")
+                            NotchOverlayController.shared.syncFromBrokers()
+                        }
+                        return
+                    }
+                    provider.loadDataRepresentation(forTypeIdentifier: UTType.image.identifier) { rawData, _ in
+                        guard let rawData, !rawData.isEmpty else { return }
+                        DispatchQueue.main.async {
+                            _ = NotchShelfBroker.shared.addImageData(rawData, suggestedName: suggested, fileExtension: "png")
+                            NotchOverlayController.shared.syncFromBrokers()
+                        }
+                    }
+                }
             } else if provider.hasItemConformingToTypeIdentifier(UTType.plainText.identifier) {
                 accepted = true
                 provider.loadItem(forTypeIdentifier: UTType.plainText.identifier, options: nil) { item, _ in
@@ -213,7 +232,7 @@ struct NotchFloatingPanelView: View {
             .fill(M.tint(0x0B101B).opacity(0.96))
             .shadow(color: Color.black.opacity(0.42), radius: 22, y: 10)
         )
-        .onDrop(of: [.fileURL, .url, .plainText], isTargeted: $isDropTargeted) { providers in
+        .onDrop(of: [.fileURL, .url, .plainText, .image], isTargeted: $isDropTargeted) { providers in
             controller.handleDroppedProviders(providers)
         }
         .preferredColorScheme(.dark)

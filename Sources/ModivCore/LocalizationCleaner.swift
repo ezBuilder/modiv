@@ -71,7 +71,11 @@ public enum L10nCleanerTables {
         "cleaner.reason.dest_occupied": "Cannot restore: another file already exists at original path",
         "cleaner.reason.dest_unsafe": "Cannot restore: destination path is unsafe",
         "cleaner.reason.restore_failed": "Failed to restore item",
-        "cleaner.reason.record_not_found": "Trash record not found"
+        "cleaner.reason.record_not_found": "Trash record not found",
+        "cleaner.reason.not_restorable": "Item cannot be restored automatically",
+        "cleaner.undo.not_restorable": "Cannot Restore",
+        "cleaner.undo.requires_admin_restore": "Moved with admin privileges; restore manually from Trash",
+        "cleaner.undo.trash_path_unknown": "Trash destination could not be verified"
     ]
 
     public static let koTable: [String: String] = [
@@ -128,7 +132,11 @@ public enum L10nCleanerTables {
         "cleaner.reason.dest_occupied": "복원 불가: 원래 위치에 이미 다른 파일이 존재함",
         "cleaner.reason.dest_unsafe": "복원 불가: 복원 대상 경로가 안전하지 않음",
         "cleaner.reason.restore_failed": "항목 복원 실패",
-        "cleaner.reason.record_not_found": "삭제 기록을 찾을 수 없음"
+        "cleaner.reason.record_not_found": "삭제 기록을 찾을 수 없음",
+        "cleaner.reason.not_restorable": "자동으로 되돌릴 수 없는 항목",
+        "cleaner.undo.not_restorable": "되돌릴 수 없음",
+        "cleaner.undo.requires_admin_restore": "관리자 권한으로 이동된 항목입니다. 휴지통에서 직접 복원하세요.",
+        "cleaner.undo.trash_path_unknown": "휴지통 이동 위치를 확인할 수 없습니다."
     ]
 
     public static let jaTable: [String: String] = [
@@ -185,7 +193,11 @@ public enum L10nCleanerTables {
         "cleaner.reason.dest_occupied": "復元不可: 元の場所に別のファイルが既に存在します",
         "cleaner.reason.dest_unsafe": "復元不可: 復元先パスが安全ではありません",
         "cleaner.reason.restore_failed": "項目の復元に失敗しました",
-        "cleaner.reason.record_not_found": "削除履歴が見つかりません"
+        "cleaner.reason.record_not_found": "削除履歴が見つかりません",
+        "cleaner.reason.not_restorable": "自動で復元できない項目です",
+        "cleaner.undo.not_restorable": "復元不可",
+        "cleaner.undo.requires_admin_restore": "管理者権限で移動されました。ゴミ箱から手動で復元してください。",
+        "cleaner.undo.trash_path_unknown": "ゴミ箱の移動先を確認できませんでした。"
     ]
 
     public static let zhHansTable: [String: String] = [
@@ -242,7 +254,11 @@ public enum L10nCleanerTables {
         "cleaner.reason.dest_occupied": "无法还原：原位置已存在其他文件",
         "cleaner.reason.dest_unsafe": "无法还原：目标路径不安全",
         "cleaner.reason.restore_failed": "还原项目失败",
-        "cleaner.reason.record_not_found": "未找到删除记录"
+        "cleaner.reason.record_not_found": "未找到删除记录",
+        "cleaner.reason.not_restorable": "此项目无法自动还原",
+        "cleaner.undo.not_restorable": "无法还原",
+        "cleaner.undo.requires_admin_restore": "通过管理员权限移动，请从废纸篓手动还原。",
+        "cleaner.undo.trash_path_unknown": "无法确认废纸篓中的位置。"
     ]
 
     public static let zhHantTable: [String: String] = [
@@ -299,7 +315,11 @@ public enum L10nCleanerTables {
         "cleaner.reason.dest_occupied": "無法還原：原位置已存在其他檔案",
         "cleaner.reason.dest_unsafe": "無法還原：目標路徑不安全",
         "cleaner.reason.restore_failed": "還原項目失敗",
-        "cleaner.reason.record_not_found": "找不到刪除紀錄"
+        "cleaner.reason.record_not_found": "找不到刪除紀錄",
+        "cleaner.reason.not_restorable": "此項目無法自動還原",
+        "cleaner.undo.not_restorable": "無法還原",
+        "cleaner.undo.requires_admin_restore": "透過管理員權限移動，請從垃圾桶手動還原。",
+        "cleaner.undo.trash_path_unknown": "無法確認垃圾桶中的位置。"
     ]
 
     public static let esTable: [String: String] = [
@@ -356,7 +376,11 @@ public enum L10nCleanerTables {
         "cleaner.reason.dest_occupied": "No se puede restaurar: ya existe otro archivo en el destino",
         "cleaner.reason.dest_unsafe": "No se puede restaurar: ruta de destino no segura",
         "cleaner.reason.restore_failed": "Error al restaurar el elemento",
-        "cleaner.reason.record_not_found": "Registro no encontrado"
+        "cleaner.reason.record_not_found": "Registro no encontrado",
+        "cleaner.reason.not_restorable": "Este elemento no se puede restaurar automaticamente",
+        "cleaner.undo.not_restorable": "No restaurable",
+        "cleaner.undo.requires_admin_restore": "Movido con permisos de administrador; restauralo manualmente desde la Papelera.",
+        "cleaner.undo.trash_path_unknown": "No se pudo verificar la ubicacion en la Papelera."
     ]
 
     public static let deTable: [String: String] = [
@@ -413,7 +437,11 @@ public enum L10nCleanerTables {
         "cleaner.reason.dest_occupied": "Zielpfad bereits durch andere Datei belegt",
         "cleaner.reason.dest_unsafe": "Zielpfad ist nicht sicher",
         "cleaner.reason.restore_failed": "Wiederherstellung fehlgeschlagen",
-        "cleaner.reason.record_not_found": "Eintrag nicht gefunden"
+        "cleaner.reason.record_not_found": "Eintrag nicht gefunden",
+        "cleaner.reason.not_restorable": "Element kann nicht automatisch wiederhergestellt werden",
+        "cleaner.undo.not_restorable": "Nicht wiederherstellbar",
+        "cleaner.undo.requires_admin_restore": "Mit Administratorrechten verschoben; manuell aus dem Papierkorb wiederherstellen.",
+        "cleaner.undo.trash_path_unknown": "Speicherort im Papierkorb konnte nicht geprueft werden."
     ]
 
     public static let frTable: [String: String] = [
@@ -470,7 +498,11 @@ public enum L10nCleanerTables {
         "cleaner.reason.dest_occupied": "Impossible de restaurer : un fichier existe deja a l'origine",
         "cleaner.reason.dest_unsafe": "Impossible de restaurer : destination non sure",
         "cleaner.reason.restore_failed": "Echec de la restauration",
-        "cleaner.reason.record_not_found": "Enregistrement introuvable"
+        "cleaner.reason.record_not_found": "Enregistrement introuvable",
+        "cleaner.reason.not_restorable": "Cet element ne peut pas etre restaure automatiquement",
+        "cleaner.undo.not_restorable": "Non restaurable",
+        "cleaner.undo.requires_admin_restore": "Deplace avec droits administrateur; restaurez-le manuellement depuis la Corbeille.",
+        "cleaner.undo.trash_path_unknown": "Emplacement dans la Corbeille impossible a verifier."
     ]
 
     public static let ptBRTable: [String: String] = [
@@ -527,7 +559,11 @@ public enum L10nCleanerTables {
         "cleaner.reason.dest_occupied": "Nao e possivel restaurar: ja existe outro arquivo no destino",
         "cleaner.reason.dest_unsafe": "Nao e possivel restaurar: destino inseguro",
         "cleaner.reason.restore_failed": "Falha ao restaurar item",
-        "cleaner.reason.record_not_found": "Registro nao encontrado"
+        "cleaner.reason.record_not_found": "Registro nao encontrado",
+        "cleaner.reason.not_restorable": "Este item nao pode ser restaurado automaticamente",
+        "cleaner.undo.not_restorable": "Nao restauravel",
+        "cleaner.undo.requires_admin_restore": "Movido com privilegios de administrador; restaure manualmente do Lixo.",
+        "cleaner.undo.trash_path_unknown": "Nao foi possivel verificar o local no Lixo."
     ]
 
     public static let itTable: [String: String] = [
@@ -584,6 +620,10 @@ public enum L10nCleanerTables {
         "cleaner.reason.dest_occupied": "Impossibile ripristinare: esiste gia un file nella posizione originale",
         "cleaner.reason.dest_unsafe": "Impossibile ripristinare: destinazione non sicura",
         "cleaner.reason.restore_failed": "Ripristino fallito",
-        "cleaner.reason.record_not_found": "Record non trovato"
+        "cleaner.reason.record_not_found": "Record non trovato",
+        "cleaner.reason.not_restorable": "Elemento non ripristinabile automaticamente",
+        "cleaner.undo.not_restorable": "Non ripristinabile",
+        "cleaner.undo.requires_admin_restore": "Spostato con privilegi di amministratore; ripristina manualmente dal Cestino.",
+        "cleaner.undo.trash_path_unknown": "Impossibile verificare la posizione nel Cestino."
     ]
 }

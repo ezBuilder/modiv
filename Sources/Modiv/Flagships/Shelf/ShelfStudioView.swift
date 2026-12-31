@@ -125,6 +125,10 @@ struct ShelfStudioView: View {
     @State private var menuBarAnalysis: MenuBarAnalysisSnapshot = MenuBarManagerBroker.shared.analyzeMenuBar()
     @State private var quickTextInput: String = ""
     @State private var isDropTargeted: Bool = false
+    @State private var selectedItemID: UUID? = nil
+    @State private var instantActionRunning: Bool = false
+    @State private var instantActionStatus: String? = nil
+    @State private var activeActionToken: ShelfActionCancellationToken? = nil
     @ObservedObject private var overlay = NotchOverlayController.shared
 
     private var isKo: Bool { appState.lang == .ko }
@@ -255,7 +259,7 @@ struct ShelfStudioView: View {
                         (isDropTargeted ? M.ok.opacity(0.16) : M.over),
                         in: M.shape(14)
                     )
-                    .onDrop(of: [.fileURL, .url, .plainText], isTargeted: $isDropTargeted) { providers in
+                    .onDrop(of: [.fileURL, .url, .plainText, .image], isTargeted: $isDropTargeted) { providers in
                         let ok = overlay.handleDroppedProviders(providers)
                         DispatchQueue.main.asyncAfter(deadline: .now() + 0.12) { refreshAll() }
                         return ok
@@ -273,11 +277,36 @@ struct ShelfStudioView: View {
                         }
                     }
 
+                    ShelfTransferModeAndSafetyBar(
+                        items: items,
+                        mode: settings.dragTransferMode,
+                        lang: appState.lang,
+                        onModeChange: { nextMode in
+                            updateShelfSettings { $0.dragTransferMode = nextMode }
+                        },
+                        onRefreshStatus: {
+                            refreshAll()
+                        },
+                        onPruneMissing: {
+                            let removed = NotchShelfBroker.shared.pruneMissingItems()
+                            refreshAll()
+                            if removed > 0 {
+                                appState.showToast("\(L10n.t("shelf.safety.prune_missing", lang: appState.lang)) (\(removed))")
+                            }
+                        },
+                        onDragAllCompleted: {
+                            if settings.autoClearAfterDrop {
+                                NotchShelfBroker.shared.clearItems()
+                                refreshAll()
+                            }
+                        }
+                    )
+
                     // Stacked Items + Bulk Actions
                     if !items.isEmpty {
                         FlowChipLayout(spacing: 8, rowSpacing: 8) {
                             Action("doc.zipper", isKo ? "ZIP 압축 (ditto)" : "Archive ZIP (ditto)", kind: .selected) {
-                                runZIPAction()
+                                runCancellableZIPAction()
                             }
                             Action("airplayaudio", "AirDrop", kind: .soft) {
                                 _ = NotchShelfBroker.shared.shareViaAirDrop()
@@ -291,14 +320,43 @@ struct ShelfStudioView: View {
                             }
                         }
 
+                        Text(L10n.t("shelf.keys.hint", lang: appState.lang))
+                            .font(M.Fonts.caption)
+                            .foregroundStyle(M.quiet)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+
                         VStack(spacing: 6) {
                             ForEach(items) { item in
                                 shelfItemRow(item)
                             }
                         }
+                        .focusable()
+                        .onKeyPress { keyPress in
+                            handleShelfKeyPress(keyPress)
+                        }
                     }
                 }
             }
+
+            // B3: Instant Drop Actions (Resize / Format Convert / Cancellable ZIP)
+            ShelfInstantActionsCard(
+                items: items,
+                lang: appState.lang,
+                isRunning: instantActionRunning,
+                statusMessage: instantActionStatus,
+                onResize: { maxPx in
+                    runInstantResize(maxDimension: maxPx)
+                },
+                onConvert: { fmt in
+                    runInstantConvert(format: fmt)
+                },
+                onArchiveZIP: {
+                    runCancellableZIPAction()
+                },
+                onCancel: {
+                    cancelRunningInstantAction()
+                }
+            )
 
             // Dynamic Island Notch & HUD Controls
             FlagshipSectionCard(
@@ -398,22 +456,45 @@ struct ShelfStudioView: View {
                     }
                 }
             }
+
+            // B4: Per-App Ignore List (Shake / Trigger Suppression)
+            ShelfAppIgnoreCard(
+                ignoredBundleIDs: settings.ignoredAppBundleIDs,
+                lang: appState.lang,
+                onAdd: { bundleID in
+                    NotchShelfBroker.shared.addIgnoredApp(bundleID: bundleID)
+                    refreshAll()
+                },
+                onRemove: { bundleID in
+                    NotchShelfBroker.shared.removeIgnoredApp(bundleID: bundleID)
+                    refreshAll()
+                }
+            )
         }
     }
 
     private func shelfItemRow(_ item: NotchShelfItem) -> some View {
-        HStack(spacing: 10) {
-            Glyph(item.iconSymbol, 16)
-                .foregroundStyle(FlagshipPalette.primary)
+        let isMissing = item.availability == .missing
+        let isSelected = selectedItemID == item.id
+        return HStack(spacing: 10) {
+            Glyph(isMissing ? "exclamationmark.triangle.fill" : item.iconSymbol, 16)
+                .foregroundStyle(isMissing ? M.warn : FlagshipPalette.primary)
                 .frame(width: 32, height: 32)
-                .background(FlagshipPalette.primary.opacity(0.12), in: M.shape(9))
+                .background((isMissing ? M.warn : FlagshipPalette.primary).opacity(0.12), in: M.shape(9))
 
             VStack(alignment: .leading, spacing: 2) {
-                Text(item.title)
-                    .font(M.Fonts.body)
-                    .fontWeight(.medium)
-                    .foregroundStyle(M.ink)
-                    .lineLimit(1)
+                HStack(spacing: 6) {
+                    Text(item.title)
+                        .font(M.Fonts.body)
+                        .fontWeight(.medium)
+                        .foregroundStyle(isMissing ? M.sub : M.ink)
+                        .lineLimit(1)
+                    if isMissing {
+                        StatusPill(label: L10n.t("shelf.safety.missing_badge", lang: appState.lang), tone: .warn)
+                    } else if item.isDirectory {
+                        StatusPill(label: L10n.t("shelf.drag.folder_badge", lang: appState.lang), tone: .neutral)
+                    }
+                }
                 Text(item.path ?? item.urlString ?? (item.textContent ?? ""))
                     .font(M.Fonts.caption)
                     .foregroundStyle(M.sub)
@@ -427,7 +508,7 @@ struct ShelfStudioView: View {
                 .font(M.Fonts.metric)
                 .foregroundStyle(M.sub)
 
-            if item.fileURL != nil {
+            if item.fileURL != nil && !isMissing {
                 Tool("eye", "Quick Look", side: 26) {
                     _ = NotchShelfBroker.shared.openQuickLook(itemIDs: [item.id])
                 }
@@ -442,8 +523,18 @@ struct ShelfStudioView: View {
         }
         .padding(.horizontal, 12)
         .padding(.vertical, 9)
-        .background(M.over, in: M.shape(12))
+        .background(
+            isSelected ? FlagshipPalette.primary.opacity(0.14) : (isMissing ? M.warn.opacity(0.08) : M.over),
+            in: M.shape(12)
+        )
+        .contentShape(M.shape(12))
+        .onTapGesture {
+            selectedItemID = item.id
+        }
         .onDrag {
+            guard !isMissing else {
+                return NSItemProvider()
+            }
             defer {
                 NotchShelfBroker.shared.handleDragOutCompleted(itemID: item.id)
                 DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) { refreshAll() }
@@ -726,14 +817,116 @@ struct ShelfStudioView: View {
     }
 
     private func runZIPAction() {
-        let res = NotchShelfBroker.shared.compressItemsToZIP()
-        switch res {
-        case .success(let zipURL):
-            _ = NotchShelfBroker.shared.addFileURLs([zipURL])
+        runCancellableZIPAction()
+    }
+
+    private func runInstantResize(maxDimension: Int) {
+        guard !instantActionRunning else { return }
+        let token = ShelfActionCancellationToken()
+        activeActionToken = token
+        instantActionRunning = true
+        instantActionStatus = L10n.t("shelf.actions.running", lang: appState.lang)
+        let label = "\(L10n.t("shelf.actions.resize", lang: appState.lang)) (\(maxDimension)px)"
+        DispatchQueue.global(qos: .userInitiated).async {
+            let result = NotchShelfBroker.shared.runResizeImages(maxDimension: maxDimension, token: token)
+            DispatchQueue.main.async {
+                finishInstantAction(result, label: label)
+            }
+        }
+    }
+
+    private func runInstantConvert(format: ShelfImageFormat) {
+        guard !instantActionRunning else { return }
+        let token = ShelfActionCancellationToken()
+        activeActionToken = token
+        instantActionRunning = true
+        instantActionStatus = L10n.t("shelf.actions.running", lang: appState.lang)
+        let label = "\(L10n.t("shelf.actions.convert", lang: appState.lang)) (\(format.displayLabel))"
+        DispatchQueue.global(qos: .userInitiated).async {
+            let result = NotchShelfBroker.shared.runConvertImages(targetFormat: format, token: token)
+            DispatchQueue.main.async {
+                finishInstantAction(result, label: label)
+            }
+        }
+    }
+
+    private func runCancellableZIPAction() {
+        guard !instantActionRunning else { return }
+        let token = ShelfActionCancellationToken()
+        activeActionToken = token
+        instantActionRunning = true
+        instantActionStatus = L10n.t("shelf.actions.running", lang: appState.lang)
+        let label = L10n.t("shelf.actions.zip", lang: appState.lang)
+        DispatchQueue.global(qos: .userInitiated).async {
+            let result = NotchShelfBroker.shared.runArchiveZIP(token: token)
+            DispatchQueue.main.async {
+                finishInstantAction(result, label: label)
+            }
+        }
+    }
+
+    private func cancelRunningInstantAction() {
+        activeActionToken?.cancel()
+        instantActionStatus = L10n.t("shelf.actions.cancelled", lang: appState.lang)
+    }
+
+    private func finishInstantAction(_ result: ShelfInstantActionResult, label: String) {
+        instantActionRunning = false
+        activeActionToken = nil
+        switch result {
+        case .completed(let createdURLs, _):
+            if !createdURLs.isEmpty {
+                _ = NotchShelfBroker.shared.addFileURLs(createdURLs)
+            }
             refreshAll()
-            appState.showToast(isKo ? "ZIP 압축 완료: \(zipURL.lastPathComponent)" : "Archived: \(zipURL.lastPathComponent)")
-        case .failure(let err):
-            appState.showToast(err.localizedDescription)
+            let msg = "\(label): \(createdURLs.count) file(s)"
+            instantActionStatus = msg
+            appState.showToast(msg)
+        case .cancelled(let createdURLs):
+            if !createdURLs.isEmpty {
+                _ = NotchShelfBroker.shared.addFileURLs(createdURLs)
+            }
+            refreshAll()
+            let msg = L10n.t("shelf.actions.cancelled", lang: appState.lang)
+            instantActionStatus = msg
+            appState.showToast(msg)
+        case .failed(let err):
+            instantActionStatus = err
+            appState.showToast(err)
+        }
+    }
+
+    private func handleShelfKeyPress(_ keyPress: KeyPress) -> KeyPress.Result {
+        guard !items.isEmpty else { return .ignored }
+        switch keyPress.key {
+        case .upArrow:
+            selectedItemID = ShelfKeyboardNavigator.nextSelection(current: selectedItemID, items: items, direction: .moveUp)
+            return .handled
+        case .downArrow:
+            selectedItemID = ShelfKeyboardNavigator.nextSelection(current: selectedItemID, items: items, direction: .moveDown)
+            return .handled
+        case .space:
+            if let targetID = ShelfKeyboardNavigator.nextSelection(current: selectedItemID, items: items, direction: .previewSelected),
+               let item = items.first(where: { $0.id == targetID }),
+               item.availability == .available,
+               item.fileURL != nil {
+                selectedItemID = targetID
+                _ = NotchShelfBroker.shared.openQuickLook(itemIDs: [targetID])
+            }
+            return .handled
+        case .delete, .deleteForward:
+            if let targetID = ShelfKeyboardNavigator.nextSelection(current: selectedItemID, items: items, direction: .removeSelected) {
+                let nextID = ShelfKeyboardNavigator.selectionAfterRemoving(removedID: targetID, from: items)
+                NotchShelfBroker.shared.removeItem(id: targetID)
+                selectedItemID = nextID
+                refreshAll()
+            }
+            return .handled
+        case .escape:
+            selectedItemID = ShelfKeyboardNavigator.nextSelection(current: selectedItemID, items: items, direction: .clearSelection)
+            return .handled
+        default:
+            return .ignored
         }
     }
 
@@ -784,7 +977,7 @@ struct ShelfPopoverCompactView: View {
             .frame(maxWidth: .infinity)
             .padding(.vertical, 14)
             .background(isDropTargeted ? M.ok.opacity(0.16) : M.over, in: M.shape(12))
-            .onDrop(of: [.fileURL, .url, .plainText], isTargeted: $isDropTargeted) { providers in
+            .onDrop(of: [.fileURL, .url, .plainText, .image], isTargeted: $isDropTargeted) { providers in
                 let ok = NotchOverlayController.shared.handleDroppedProviders(providers)
                 DispatchQueue.main.asyncAfter(deadline: .now() + 0.12) {
                     items = NotchShelfBroker.shared.itemsSnapshot()
