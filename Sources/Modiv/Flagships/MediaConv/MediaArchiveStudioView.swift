@@ -71,6 +71,9 @@ struct MediaArchiveStudioView: View {
     @State private var queueItems: [MediaQueueItem] = MediaConversionQueue.shared.items
     @State private var queueRunning: Bool = MediaConversionQueue.shared.isRunning
     @State private var isDropTargeted: Bool = false
+    @State private var activeTaskLabel: String? = nil
+
+    private var isBusy: Bool { activeTaskLabel != nil }
 
     private var lang: ResolvedLanguage { appState.lang }
     private func t(_ key: String) -> String { L10n.t(key, lang: lang) }
@@ -97,7 +100,19 @@ struct MediaArchiveStudioView: View {
                 Spacer()
             }
 
-            if !statusMessage.isEmpty {
+            if let workingLabel = activeTaskLabel {
+                HStack(spacing: 8) {
+                    ProgressView()
+                        .controlSize(.small)
+                    Text(workingLabel)
+                        .font(M.Fonts.label)
+                        .foregroundStyle(M.accent)
+                    Spacer()
+                }
+                .padding(.horizontal, 12)
+                .padding(.vertical, 8)
+                .background(M.accent.opacity(0.10), in: M.shape(10))
+            } else if !statusMessage.isEmpty {
                 StatusPill(label: statusMessage, icon: statusIcon, tone: statusTone)
             }
 
@@ -212,30 +227,41 @@ struct MediaArchiveStudioView: View {
                         isOn: $stripExif
                     )
                     Action("arrow.2.squarepath", t("mediaconv.image.choose_convert"), kind: .primary, expand: true) {
+                        guard !isBusy else { return }
                         let panel = NSOpenPanel()
                         panel.allowedContentTypes = [.image]
                         if panel.runModal() == .OK, let url = panel.url {
-                            let out = url.deletingLastPathComponent().appendingPathComponent("\(url.deletingPathExtension().lastPathComponent)_conv.\(targetFormat.fileExtension)")
-                            let result = MediaArchiveBroker.shared.convertImageDetailed(
-                                inputURL: url,
-                                outputURL: out,
-                                format: targetFormat,
-                                quality: quality,
-                                stripMetadata: stripExif
-                            )
-                            switch result {
-                            case .success(let res):
-                                let base = tf("mediaconv.status.image_done", res.width, res.height, M.formatBytes(res.outputBytes))
-                                if let warn = warningSummary(res.warnings) {
-                                    setStatus("\(base) · \(warn)", tone: .warn)
-                                } else {
-                                    setStatus(base, tone: .ok)
+                            let fmt = targetFormat
+                            let q = quality
+                            let strip = stripExif
+                            let out = url.deletingLastPathComponent().appendingPathComponent("\(url.deletingPathExtension().lastPathComponent)_conv.\(fmt.fileExtension)")
+                            activeTaskLabel = t("mediaconv.status.image_working")
+                            DispatchQueue.global(qos: .userInitiated).async {
+                                let result = MediaArchiveBroker.shared.convertImageDetailed(
+                                    inputURL: url,
+                                    outputURL: out,
+                                    format: fmt,
+                                    quality: q,
+                                    stripMetadata: strip
+                                )
+                                DispatchQueue.main.async {
+                                    activeTaskLabel = nil
+                                    switch result {
+                                    case .success(let res):
+                                        let base = tf("mediaconv.status.image_done", res.width, res.height, M.formatBytes(res.outputBytes))
+                                        if let warn = warningSummary(res.warnings) {
+                                            setStatus("\(base) · \(warn)", tone: .warn)
+                                        } else {
+                                            setStatus(base, tone: .ok)
+                                        }
+                                    case .failure(let err):
+                                        setStatus(t(err.localizationKey), tone: .danger)
+                                    }
                                 }
-                            case .failure(let err):
-                                setStatus(t(err.localizationKey), tone: .danger)
                             }
                         }
                     }
+                    .disabled(isBusy)
                 }
             }
 
@@ -270,17 +296,20 @@ struct MediaArchiveStudioView: View {
 
                     HStack(spacing: 8) {
                         Action("video.badge.checkmark", t("mediaconv.video.transcode_mp4"), kind: .primary, expand: true) {
+                            guard !isBusy else { return }
                             let panel = NSOpenPanel()
                             panel.allowedContentTypes = [.movie]
                             if panel.runModal() == .OK, let url = panel.url {
                                 let out = url.deletingLastPathComponent().appendingPathComponent("\(url.deletingPathExtension().lastPathComponent)_modiv.mp4")
-                                setStatus(t("mediaconv.status.mp4_working"), tone: .accent, toast: false)
+                                let opts = currentVideoOptions()
+                                activeTaskLabel = t("mediaconv.status.mp4_working")
                                 MediaArchiveBroker.shared.transcodeVideoMP4Detailed(
                                     inputURL: url,
                                     outputURL: out,
-                                    options: currentVideoOptions()
+                                    options: opts
                                 ) { result in
                                     DispatchQueue.main.async {
+                                        activeTaskLabel = nil
                                         switch result {
                                         case .success(let res):
                                             let base = tf("mediaconv.status.mp4_done", M.formatBytes(res.outputBytes))
@@ -296,19 +325,23 @@ struct MediaArchiveStudioView: View {
                                 }
                             }
                         }
+                        .disabled(isBusy)
                         Action("waveform", t("mediaconv.video.extract_m4a"), kind: .soft, expand: true) {
+                            guard !isBusy else { return }
                             let panel = NSOpenPanel()
                             panel.allowedContentTypes = [.movie, .audio]
                             if panel.runModal() == .OK, let url = panel.url {
                                 // 원본이 .m4a여도 겹치지 않는 기본 출력 이름 사용 (Broker에서도 동일 파일 보호)
                                 let out = url.deletingLastPathComponent().appendingPathComponent("\(url.deletingPathExtension().lastPathComponent)_audio.m4a")
-                                setStatus(t("mediaconv.status.m4a_working"), tone: .accent, toast: false)
+                                let opts = currentVideoOptions()
+                                activeTaskLabel = t("mediaconv.status.m4a_working")
                                 MediaArchiveBroker.shared.extractAudioM4ADetailed(
                                     inputURL: url,
                                     outputURL: out,
-                                    options: currentVideoOptions()
+                                    options: opts
                                 ) { result in
                                     DispatchQueue.main.async {
+                                        activeTaskLabel = nil
                                         switch result {
                                         case .success(let res):
                                             let base = tf("mediaconv.status.m4a_done", M.formatBytes(res.outputBytes))
@@ -324,6 +357,7 @@ struct MediaArchiveStudioView: View {
                                 }
                             }
                         }
+                        .disabled(isBusy)
                     }
                 }
             }
@@ -545,24 +579,38 @@ struct MediaArchiveStudioView: View {
                         }
                     }
                     Action("doc.zipper", t("mediaconv.archive.choose_folder"), kind: .primary, expand: true) {
+                        guard !isBusy else { return }
                         let panel = NSOpenPanel()
                         panel.canChooseFiles = false
                         panel.canChooseDirectories = true
                         if panel.runModal() == .OK, let dir = panel.url {
-                            let out = dir.deletingLastPathComponent().appendingPathComponent("\(dir.lastPathComponent).\(archiveFormat.fileExtension)")
-                            switch MediaArchiveBroker.shared.createCleanArchiveDetailed(sourceDir: dir, outputURL: out, format: archiveFormat) {
-                            case .success(let res):
-                                let base = tf("mediaconv.status.archive_done", res.outputURL.lastPathComponent)
-                                if let warn = warningSummary(res.warnings) {
-                                    setStatus("\(base) · \(warn)", tone: .warn)
-                                } else {
-                                    setStatus(base, tone: .ok)
+                            let fmt = archiveFormat
+                            let out = dir.deletingLastPathComponent().appendingPathComponent("\(dir.lastPathComponent).\(fmt.fileExtension)")
+                            activeTaskLabel = t("mediaconv.status.archive_working")
+                            DispatchQueue.global(qos: .userInitiated).async {
+                                let result = MediaArchiveBroker.shared.createCleanArchiveDetailed(
+                                    sourceDir: dir,
+                                    outputURL: out,
+                                    format: fmt
+                                )
+                                DispatchQueue.main.async {
+                                    activeTaskLabel = nil
+                                    switch result {
+                                    case .success(let res):
+                                        let base = tf("mediaconv.status.archive_done", res.outputURL.lastPathComponent)
+                                        if let warn = warningSummary(res.warnings) {
+                                            setStatus("\(base) · \(warn)", tone: .warn)
+                                        } else {
+                                            setStatus(base, tone: .ok)
+                                        }
+                                    case .failure(let err):
+                                        setStatus(t(err.localizationKey), tone: .danger)
+                                    }
                                 }
-                            case .failure(let err):
-                                setStatus(t(err.localizationKey), tone: .danger)
                             }
                         }
                     }
+                    .disabled(isBusy)
                 }
             }
 
@@ -574,35 +622,56 @@ struct MediaArchiveStudioView: View {
                 VStack(alignment: .leading, spacing: 10) {
                     HStack(spacing: 8) {
                         Action("doc.text.magnifyingglass", t("mediaconv.archive.inspect_btn"), kind: .soft) {
+                            guard !isBusy else { return }
                             let panel = NSOpenPanel()
                             panel.allowedContentTypes = [.zip]
                             if panel.runModal() == .OK, let url = panel.url {
-                                let report = MediaArchiveBroker.shared.inspectZipArchive(archiveURL: url)
-                                inspectedReport = report
-                                if let err = report.blockingError {
-                                    setStatus(t(err.localizationKey), tone: report.status == .empty ? .warn : .danger, toast: false)
+                                activeTaskLabel = t("mediaconv.status.inspect_working")
+                                DispatchQueue.global(qos: .userInitiated).async {
+                                    let report = MediaArchiveBroker.shared.inspectZipArchive(archiveURL: url)
+                                    DispatchQueue.main.async {
+                                        activeTaskLabel = nil
+                                        inspectedReport = report
+                                        if let err = report.blockingError {
+                                            setStatus(t(err.localizationKey), tone: report.status == .empty ? .warn : .danger, toast: false)
+                                        }
+                                    }
                                 }
                             }
                         }
+                        .disabled(isBusy)
 
                         if let report = inspectedReport {
                             zipStatusPill(report)
                             Spacer()
                             if report.isSafeToExtract {
                                 Action("arrow.down.doc.fill", t("mediaconv.archive.safe_extract"), kind: .primary) {
-                                    let dest = report.archiveURL.deletingPathExtension()
-                                    switch MediaArchiveBroker.shared.safeExtractZipDetailed(archiveURL: report.archiveURL, destinationDir: dest) {
-                                    case .success(let res):
-                                        let base = tf("mediaconv.status.extract_done", res.destinationURL.lastPathComponent)
-                                        if let warn = warningSummary(res.warnings) {
-                                            setStatus("\(base) · \(warn)", tone: .warn)
-                                        } else {
-                                            setStatus(base, tone: .ok)
+                                    guard !isBusy else { return }
+                                    let archiveURL = report.archiveURL
+                                    let dest = archiveURL.deletingPathExtension()
+                                    activeTaskLabel = t("mediaconv.status.extract_working")
+                                    DispatchQueue.global(qos: .userInitiated).async {
+                                        let result = MediaArchiveBroker.shared.safeExtractZipDetailed(
+                                            archiveURL: archiveURL,
+                                            destinationDir: dest
+                                        )
+                                        DispatchQueue.main.async {
+                                            activeTaskLabel = nil
+                                            switch result {
+                                            case .success(let res):
+                                                let base = tf("mediaconv.status.extract_done", res.destinationURL.lastPathComponent)
+                                                if let warn = warningSummary(res.warnings) {
+                                                    setStatus("\(base) · \(warn)", tone: .warn)
+                                                } else {
+                                                    setStatus(base, tone: .ok)
+                                                }
+                                            case .failure(let err):
+                                                setStatus(t(err.localizationKey), tone: .danger)
+                                            }
                                         }
-                                    case .failure(let err):
-                                        setStatus(t(err.localizationKey), tone: .danger)
                                     }
                                 }
+                                .disabled(isBusy)
                             }
                         }
                     }
