@@ -326,6 +326,7 @@ public final class DisplayDDCAdapter: @unchecked Sendable {
     private var cachedColorPreset: [CGDirectDisplayID: UInt16] = [:]
     private var hardwareSnapshots: [CGDirectDisplayID: DDCHardwareSnapshot] = [:]
     private var ultraLowDisplays: Set<CGDirectDisplayID> = []
+    private var unresponsiveDisplays: Set<CGDirectDisplayID> = []
 
     public init(guards: PrivateAPIGuards = .shared) {
         self.guards = guards
@@ -653,47 +654,65 @@ public final class DisplayDDCAdapter: @unchecked Sendable {
         let req = Self.buildRawReadRequestPacket(vcpCode: code)
         let attempts = max(1, min(5, maxAttempts))
         return ddcQueue.sync {
-            readRawVCPOnQueue(service: service, code: code, requestPacket: req, attempts: attempts)
+            var bus = makeBusSession(service)
+            let result = Self.query(&bus, code: code, packet: req, attempts: attempts)
+            noteBusState(bus, for: displayID)
+            return result
         }
     }
 
-    private func readRawVCPOnQueue(
-        service: AnyObject,
+    /// 마지막 통신에서 모니터의 DDC 버스가 응답하지 않았는지 여부.
+    public func isBusUnresponsive(for displayID: CGDirectDisplayID) -> Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        return unresponsiveDisplays.contains(displayID)
+    }
+
+    private func noteBusState(_ bus: DDCBusSession, for displayID: CGDirectDisplayID) {
+        lock.lock()
+        defer { lock.unlock() }
+        if bus.isUnresponsive {
+            unresponsiveDisplays.insert(displayID)
+        } else {
+            unresponsiveDisplays.remove(displayID)
+        }
+    }
+
+    private func makeBusSession(_ service: AnyObject) -> DDCBusSession {
+        let guards = self.guards
+        return DDCBusSession(
+            write: {
+                guards.writeDDC(
+                    service: service,
+                    chipAddress: Self.ddcChipAddress,
+                    dataAddress: Self.ddcDataAddress,
+                    payload: $0
+                )
+            },
+            read: {
+                guards.readDDC(
+                    service: service,
+                    chipAddress: Self.ddcChipAddress,
+                    dataAddress: Self.ddcDataAddress,
+                    length: $0
+                )
+            }
+        )
+    }
+
+    private static func query(
+        _ bus: inout DDCBusSession,
         code: UInt8,
-        requestPacket: Data,
+        packet: Data,
         attempts: Int
     ) -> DDCRawReadResult? {
-        for attempt in 0..<attempts {
-            guard guards.writeDDC(
-                service: service,
-                chipAddress: Self.ddcChipAddress,
-                dataAddress: Self.ddcDataAddress,
-                payload: requestPacket
-            ) else {
-                usleep(20_000)
-                continue
-            }
-            // VESA MCCS 2.2a 표준: VCP Get Write 후 최소 40ms 대기
-            usleep(40_000)
-            if let reply = guards.readDDC(
-                service: service,
-                chipAddress: Self.ddcChipAddress,
-                dataAddress: Self.ddcDataAddress,
-                length: 12
-            ) {
-                // 모니터가 명시적으로 '지원 안 함'(result == 0x01) 응답하면 재시도 없이 즉시 종료
-                if reply.count >= 5 && reply[2] == 0x02 && reply[3] == 0x01 && reply[4] == code {
-                    return nil
-                }
-                if let parsed = Self.parseRawReadReply(reply, expectedCode: code) {
-                    return parsed
-                }
-            }
-            if attempt + 1 < attempts {
-                usleep(20_000)
-            }
-        }
-        return nil
+        bus.query(
+            packet,
+            attempts: attempts,
+            // 모니터가 명시적으로 '지원 안 함'(result == 0x01)으로 응답한 경우
+            isUnsupported: { $0.count >= 5 && $0[2] == 0x02 && $0[3] == 0x01 && $0[4] == code },
+            parse: { parseRawReadReply($0, expectedCode: code) }
+        )
     }
 
     public func readVCP(_ vcp: DDCVCPCode, for displayID: CGDirectDisplayID) -> DDCReadResult? {
@@ -706,19 +725,10 @@ public final class DisplayDDCAdapter: @unchecked Sendable {
         guard let service = avService(for: displayID) else { return false }
         let packet = Self.buildRawWritePacket(vcpCode: code, value: value)
         return ddcQueue.sync {
-            for attempt in 0..<3 {
-                if guards.writeDDC(
-                    service: service,
-                    chipAddress: Self.ddcChipAddress,
-                    dataAddress: Self.ddcDataAddress,
-                    payload: packet
-                ) {
-                    usleep(12_000)
-                    return true
-                }
-                if attempt < 2 { usleep(18_000) }
-            }
-            return false
+            var bus = makeBusSession(service)
+            let ok = bus.send(packet, attempts: 3)
+            noteBusState(bus, for: displayID)
+            return ok
         }
     }
 
@@ -742,12 +752,15 @@ public final class DisplayDDCAdapter: @unchecked Sendable {
             return nil
         }
 
-        let snapshot: DDCHardwareSnapshot = ddcQueue.sync {
+        let snapshot: DDCHardwareSnapshot? = ddcQueue.sync {
+            var bus = makeBusSession(service)
+            defer { noteBusState(bus, for: displayID) }
+
             func query(_ vcp: DDCVCPCode, retries: Int = 2) -> DDCRawReadResult? {
                 let pkt = Self.buildReadRequestPacket(vcp: vcp)
-                let res = readRawVCPOnQueue(service: service, code: vcp.rawValue, requestPacket: pkt, attempts: retries)
+                let res = Self.query(&bus, code: vcp.rawValue, packet: pkt, attempts: retries)
                 // 일부 USB-C 포터블 모니터 I2C 컨트롤러의 연속 명령 응답 충돌 방지 간격
-                usleep(15_000)
+                if !bus.isUnresponsive { usleep(15_000) }
                 return res
             }
 
@@ -770,6 +783,9 @@ public final class DisplayDDCAdapter: @unchecked Sendable {
                 bGain = query(.blueGain, retries: 1)
                 sharp = query(.sharpness, retries: 1)
             }
+
+            // 응답이 끊긴 채 모은 빈 값으로 이전에 읽은 실제 상태를 덮지 않는다.
+            guard !bus.isUnresponsive else { return nil }
 
             let rgbMax = rGain?.maximum ?? gGain?.maximum ?? bGain?.maximum ?? 100
             let toPct: (DDCRawReadResult?) -> Int? = { res in
@@ -800,6 +816,7 @@ public final class DisplayDDCAdapter: @unchecked Sendable {
             )
         }
 
+        guard let snapshot else { return nil }
         applySnapshotToCache(snapshot)
         return snapshot
     }
