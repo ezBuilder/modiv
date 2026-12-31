@@ -346,7 +346,7 @@ struct MarketplaceView: View {
                 appState.selectedTab = .modules
             }
         } catch {
-            appState.showToast(error.localizedDescription)
+            appState.showToast(L10nErrorTables.message(error, lang: appState.lang))
         }
     }
 
@@ -355,7 +355,7 @@ struct MarketplaceView: View {
             let report = try host.purgePlugin(pluginID: entry.id, backupBeforeDelete: false)
             appState.showToast("\(name) · \(report.totalRemainingBytes) Bytes")
         } catch {
-            appState.showToast(error.localizedDescription)
+            appState.showToast(L10nErrorTables.message(error, lang: appState.lang))
         }
     }
 }
@@ -561,7 +561,7 @@ private struct ModuleDetailSheet: View {
                             appState.activePluginID = entry.id
                             appState.selectedTab = .modules
                         } catch {
-                            appState.showToast(error.localizedDescription)
+                            appState.showToast(L10nErrorTables.message(error, lang: appState.lang))
                         }
                         onDismiss()
                     }

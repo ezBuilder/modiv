@@ -247,7 +247,7 @@ public enum ToolbarTier: Equatable {
                 }
             }
         case .failure(let err):
-            updateState = .failed(err.localizedDescription)
+            updateState = .failed(L10nErrorTables.message(err, lang: lang))
             if userInitiated {
                 showToast(t("store.app_update.check_failed"))
             }
@@ -308,9 +308,9 @@ public enum ToolbarTier: Equatable {
                     L10n.tf("store.app_update.opened_installer", lang: self.lang, release.version)
                 )
             } catch {
-                self.updateState = .failed(error.localizedDescription)
+                self.updateState = .failed(L10nErrorTables.message(error, lang: self.lang))
                 self.showToast(
-                    L10n.tf("store.app_update.apply_failed", lang: self.lang, error.localizedDescription)
+                    L10n.tf("store.app_update.apply_failed", lang: self.lang, L10nErrorTables.message(error, lang: self.lang))
                 )
             }
         }

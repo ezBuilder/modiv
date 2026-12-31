@@ -917,7 +917,7 @@ struct HubView: View {
                 appState.selectedTab = .home
             }
         } catch {
-            appState.showToast(error.localizedDescription)
+            appState.showToast(L10nErrorTables.message(error, lang: appState.lang))
         }
     }
 }
