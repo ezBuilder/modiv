@@ -26,7 +26,11 @@ public struct SmartCalcFlagshipModule: FlagshipStudioModule {
         let active = sheets.first(where: { $0.id == engine.selectedSheetID() }) ?? sheets.first
         if let active {
             let ev = engine.evaluateSheet(content: active.content)
-            return L10n.tf("soulver.menubar.summary", lang: lang, SmartMathEngine.formatNumber(ev.grandTotal))
+            if let err = ev.summaryError {
+                return L10n.tf("soulver.menubar.summary", lang: lang, L10n.t(err.localizationKey, lang: lang))
+            }
+            let summary = ev.grandTotalFormatted ?? SmartMathEngine.formatNumber(ev.grandTotal)
+            return L10n.tf("soulver.menubar.summary", lang: lang, summary)
         }
         return L10n.t("soulver.menubar.idle", lang: lang)
     }
@@ -200,10 +204,17 @@ struct SmartCalcStudioView: View {
                                         .foregroundStyle(isActive ? .white : M.ink)
                                         .lineLimit(1)
                                     HStack(spacing: 6) {
-                                        Text(SmartMathEngine.formatNumber(rowEval.grandTotal))
-                                            .font(M.Fonts.mono(10.5))
-                                            .foregroundStyle(isActive ? .white.opacity(0.85) : M.accent)
-                                            .lineLimit(1)
+                                        if let err = rowEval.summaryError {
+                                            Text(L10n.t(err.localizationKey, lang: lang))
+                                                .font(M.Fonts.mono(10.5))
+                                                .foregroundStyle(isActive ? .white.opacity(0.9) : M.danger)
+                                                .lineLimit(1)
+                                        } else {
+                                            Text(rowEval.grandTotalFormatted ?? SmartMathEngine.formatNumber(rowEval.grandTotal))
+                                                .font(M.Fonts.mono(10.5))
+                                                .foregroundStyle(isActive ? .white.opacity(0.85) : M.accent)
+                                                .lineLimit(1)
+                                        }
                                         Spacer()
                                         Text(L10n.tf("soulver.summary.lines", lang: lang, rowEval.numericCount))
                                             .font(M.Fonts.caption)
@@ -277,8 +288,11 @@ struct SmartCalcStudioView: View {
             HStack(spacing: 8) {
                 if isRenaming {
                     TextField(L10n.t("soulver.notes.rename_placeholder", lang: lang), text: $renameDraft)
-                        .textFieldStyle(.roundedBorder)
+                        .textFieldStyle(.plain)
                         .font(M.Fonts.label)
+                        .padding(.horizontal, 9)
+                        .padding(.vertical, 6)
+                        .background(M.over, in: M.shape(9))
                         .frame(maxWidth: 200)
                         .onSubmit { commitRename(sheetID: sheet.id) }
                     Action("checkmark", L10n.t("soulver.notes.save_name", lang: lang), kind: .primary) {
@@ -337,7 +351,7 @@ struct SmartCalcStudioView: View {
                         .font(M.Fonts.caption)
                         .foregroundStyle(M.sub)
                         .lineLimit(1)
-                    TextEditor(text: Binding(
+                    SoulverNoteEditor(text: Binding(
                         get: { sheet.content },
                         set: { newVal in
                             let adjusted = SmartMathEngine.shared.updateSheetContent(
@@ -351,11 +365,9 @@ struct SmartCalcStudioView: View {
                             }
                         }
                     ))
-                    .font(M.Fonts.mono(13))
-                    .lineSpacing(4)
                     .frame(minHeight: 300, maxHeight: .infinity)
-                    .padding(8)
-                    .background(M.over.opacity(0.65), in: M.shape(12))
+                    .padding(6)
+                    .background(M.over, in: M.shape(12))
                 }
                 .frame(maxWidth: .infinity)
 
@@ -383,14 +395,30 @@ struct SmartCalcStudioView: View {
 
             // Footer: Totals + Offline FX Badge + Quick Insert Chips
             HStack(spacing: 8) {
-                StatusPill(
-                    label: L10n.tf("soulver.summary.total", lang: lang, SmartMathEngine.formatNumber(eval.grandTotal)),
-                    tone: .accent
-                )
-                StatusPill(
-                    label: L10n.tf("soulver.summary.avg", lang: lang, SmartMathEngine.formatNumber(eval.average)),
-                    tone: .neutral
-                )
+                if let err = eval.summaryError {
+                    StatusPill(
+                        label: L10n.t(err.localizationKey, lang: lang),
+                        icon: "exclamationmark.triangle",
+                        tone: .danger
+                    )
+                } else {
+                    StatusPill(
+                        label: L10n.tf(
+                            "soulver.summary.total",
+                            lang: lang,
+                            eval.grandTotalFormatted ?? SmartMathEngine.formatNumber(eval.grandTotal)
+                        ),
+                        tone: .accent
+                    )
+                    StatusPill(
+                        label: L10n.tf(
+                            "soulver.summary.avg",
+                            lang: lang,
+                            eval.averageFormatted ?? SmartMathEngine.formatNumber(eval.average)
+                        ),
+                        tone: .neutral
+                    )
+                }
                 StatusPill(
                     label: SmartMathEngine.shared.hasCustomRates()
                         ? L10n.t("soulver.fx.custom_badge", lang: lang)
@@ -494,10 +522,18 @@ struct SmartCalcStudioView: View {
 
             HStack(spacing: 8) {
                 TextField(L10n.t("soulver.fx.currency_placeholder", lang: lang), text: $fxCurrencyDraft)
-                    .textFieldStyle(.roundedBorder)
+                    .textFieldStyle(.plain)
+                    .font(M.Fonts.mono(12))
+                    .padding(.horizontal, 9)
+                    .padding(.vertical, 6)
+                    .background(M.over, in: M.shape(9))
                     .frame(width: 120)
                 TextField(L10n.t("soulver.fx.rate_placeholder", lang: lang), text: $fxRateDraft)
-                    .textFieldStyle(.roundedBorder)
+                    .textFieldStyle(.plain)
+                    .font(M.Fonts.mono(12))
+                    .padding(.horizontal, 9)
+                    .padding(.vertical, 6)
+                    .background(M.over, in: M.shape(9))
                     .frame(width: 110)
                 Action("checkmark", L10n.t("soulver.fx.apply", lang: lang), kind: .primary) {
                     let cleaned = fxRateDraft.replacingOccurrences(of: ",", with: "").trimmingCharacters(in: .whitespaces)
@@ -561,6 +597,95 @@ struct SmartCalcStudioView: View {
     }
 }
 
+// MARK: - SoulverNoteEditor (Borderless, Transparent, No-Scrollbar-Strip NSTextView)
+
+private struct SoulverNoteEditor: NSViewRepresentable {
+    @Binding var text: String
+
+    func makeCoordinator() -> Coordinator {
+        Coordinator(self)
+    }
+
+    func makeNSView(context: Context) -> NSScrollView {
+        let scrollView = NSScrollView()
+        scrollView.drawsBackground = false
+        scrollView.backgroundColor = .clear
+        scrollView.borderType = .noBorder
+        scrollView.hasVerticalScroller = false
+        scrollView.hasHorizontalScroller = false
+        scrollView.autohidesScrollers = true
+
+        let textView = NSTextView()
+        textView.delegate = context.coordinator
+        textView.drawsBackground = false
+        textView.backgroundColor = .clear
+        textView.isRichText = false
+        textView.isEditable = true
+        textView.isSelectable = true
+        textView.allowsUndo = true
+        textView.isAutomaticQuoteSubstitutionEnabled = false
+        textView.isAutomaticDashSubstitutionEnabled = false
+        textView.isAutomaticTextReplacementEnabled = false
+        textView.isAutomaticSpellingCorrectionEnabled = false
+        textView.isVerticallyResizable = true
+        textView.isHorizontallyResizable = false
+        textView.autoresizingMask = [.width]
+        textView.textContainerInset = NSSize(width: 4, height: 6)
+        textView.textContainer?.widthTracksTextView = true
+        textView.textContainer?.containerSize = NSSize(width: 0, height: CGFloat.greatestFiniteMagnitude)
+
+        let font = NSFont.monospacedSystemFont(ofSize: 13, weight: .regular)
+        let style = NSMutableParagraphStyle()
+        style.lineSpacing = 4
+        textView.font = font
+        textView.textColor = .labelColor
+        textView.insertionPointColor = .labelColor
+        textView.defaultParagraphStyle = style
+        textView.typingAttributes = [
+            .font: font,
+            .foregroundColor: NSColor.labelColor,
+            .paragraphStyle: style
+        ]
+        textView.string = text
+
+        scrollView.documentView = textView
+        return scrollView
+    }
+
+    func updateNSView(_ scrollView: NSScrollView, context: Context) {
+        guard let textView = scrollView.documentView as? NSTextView else { return }
+        context.coordinator.parent = self
+        if textView.string != text {
+            let selected = textView.selectedRange()
+            textView.string = text
+            let clamped = NSRange(location: min(selected.location, text.utf16.count), length: 0)
+            textView.setSelectedRange(clamped)
+        }
+        let font = NSFont.monospacedSystemFont(ofSize: 13, weight: .regular)
+        let style = NSMutableParagraphStyle()
+        style.lineSpacing = 4
+        textView.textColor = .labelColor
+        textView.insertionPointColor = .labelColor
+        textView.typingAttributes = [
+            .font: font,
+            .foregroundColor: NSColor.labelColor,
+            .paragraphStyle: style
+        ]
+    }
+
+    final class Coordinator: NSObject, NSTextViewDelegate {
+        var parent: SoulverNoteEditor
+        init(_ parent: SoulverNoteEditor) { self.parent = parent }
+
+        func textDidChange(_ notification: Notification) {
+            guard let tv = notification.object as? NSTextView else { return }
+            if parent.text != tv.string {
+                parent.text = tv.string
+            }
+        }
+    }
+}
+
 // MARK: - SmartCalcPopoverCompactView
 
 struct SmartCalcPopoverCompactView: View {
@@ -585,7 +710,11 @@ struct SmartCalcPopoverCompactView: View {
                 Spacer()
             }
             TextField(L10n.t("soulver.popover.placeholder", lang: lang), text: $quickExpr)
-                .textFieldStyle(.roundedBorder)
+                .textFieldStyle(.plain)
+                .font(M.Fonts.mono(13))
+                .padding(.horizontal, 10)
+                .padding(.vertical, 8)
+                .background(M.over, in: M.shape(10))
             HStack {
                 if let errText {
                     Text(errText)
@@ -593,9 +722,21 @@ struct SmartCalcPopoverCompactView: View {
                         .fontWeight(.semibold)
                         .foregroundStyle(M.danger)
                 } else {
-                    Text(answer.isEmpty ? "-" : answer)
-                        .font(.system(size: 22, weight: .bold, design: .rounded).monospacedDigit())
-                        .foregroundStyle(M.accent)
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text(answer.isEmpty ? "-" : answer)
+                            .font(.system(size: 22, weight: .bold, design: .rounded).monospacedDigit())
+                            .foregroundStyle(M.accent)
+                        if lastLine?.kind == .currency {
+                            Text(
+                                SmartMathEngine.shared.hasCustomRates()
+                                    ? L10n.t("soulver.fx.custom_badge", lang: lang)
+                                    : L10n.tf("soulver.fx.offline_badge", lang: lang, SmartMathEngine.shared.ratesReferenceDate())
+                            )
+                            .font(M.Fonts.caption)
+                            .foregroundStyle(M.sub)
+                            .lineLimit(1)
+                        }
+                    }
                 }
                 Spacer()
                 if errText == nil && !answer.isEmpty {

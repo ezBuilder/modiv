@@ -89,12 +89,35 @@ public struct CalcSheetEvaluation: Sendable, Equatable {
     public let grandTotal: Double
     public let average: Double
     public let numericCount: Int
+    public let grandTotalValue: Double?
+    public let averageValue: Double?
+    public let grandTotalFormatted: String?
+    public let averageFormatted: String?
+    public let summaryUnitLabel: String?
+    public let summaryError: CalcLineError?
 
-    public init(lines: [CalcLineResult], grandTotal: Double, average: Double, numericCount: Int) {
+    public init(
+        lines: [CalcLineResult],
+        grandTotal: Double,
+        average: Double,
+        numericCount: Int,
+        grandTotalValue: Double? = nil,
+        averageValue: Double? = nil,
+        grandTotalFormatted: String? = nil,
+        averageFormatted: String? = nil,
+        summaryUnitLabel: String? = nil,
+        summaryError: CalcLineError? = nil
+    ) {
         self.lines = lines
         self.grandTotal = grandTotal
         self.average = average
         self.numericCount = numericCount
+        self.grandTotalValue = grandTotalValue ?? (summaryError == nil ? grandTotal : nil)
+        self.averageValue = averageValue ?? (summaryError == nil ? average : nil)
+        self.grandTotalFormatted = grandTotalFormatted ?? (summaryError == nil ? SmartMathEngine.formatNumber(grandTotal) : nil)
+        self.averageFormatted = averageFormatted ?? (summaryError == nil ? SmartMathEngine.formatNumber(average) : nil)
+        self.summaryUnitLabel = summaryUnitLabel
+        self.summaryError = summaryError
     }
 }
 
@@ -390,7 +413,13 @@ public final class SmartMathEngine: @unchecked Sendable {
             let resultText = line.error != nil ? "ERR:\(line.error!.rawValue)" : line.formatted
             out.append("| \(line.rawText.replacingOccurrences(of: "|", with: "\\|")) | \(resultText) |")
         }
-        out.append("| **Total** | **\(Self.formatNumber(eval.grandTotal))** |")
+        let totalText: String
+        if let err = eval.summaryError {
+            totalText = "ERR:\(err.rawValue)"
+        } else {
+            totalText = eval.grandTotalFormatted ?? Self.formatNumber(eval.grandTotal)
+        }
+        out.append("| **Total** | **\(totalText)** |")
         return out.joined(separator: "\n")
     }
 
@@ -405,7 +434,9 @@ public final class SmartMathEngine: @unchecked Sendable {
             let ev = evaluateSheet(content: expr)
             return [
                 "ok": ev.lines.last?.error == nil,
-                "total": ev.grandTotal,
+                "total": ev.grandTotalValue as Any,
+                "totalFormatted": ev.grandTotalFormatted ?? "",
+                "summaryError": ev.summaryError?.rawValue ?? "",
                 "formatted": ev.lines.last?.formatted ?? "",
                 "error": ev.lines.last?.error?.rawValue ?? ""
             ]

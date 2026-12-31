@@ -20,11 +20,16 @@ public struct MediaArchiveFlagshipModule: FlagshipStudioModule {
         AnyView(MediaArchivePopoverCompactView(host: host, appState: appState))
     }
 
-    public func liveMenuBarSummary() -> String { "변환 · 아카이브" }
+    public func liveMenuBarSummary() -> String {
+        L10n.t("mediaconv.menubar.summary", lang: AppLanguage.system.resolved())
+    }
+
     public func estimatedMemoryBytes() -> UInt64 { MediaArchiveBroker.shared.estimatedMemoryBytes() }
     public func activate(host: PluginHost) {}
     public func suspend() {}
-    public func teardown() {}
+    public func teardown() {
+        MediaConversionQueue.shared.cancelAll()
+    }
 }
 
 private enum MediaArchiveTab: String, CaseIterable, Identifiable {
@@ -33,11 +38,11 @@ private enum MediaArchiveTab: String, CaseIterable, Identifiable {
     case tweaks
 
     var id: String { rawValue }
-    func title(isKo: Bool) -> String {
+    var localizationKey: String {
         switch self {
-        case .media: return isKo ? "미디어 변환" : "Media Convert"
-        case .archive: return isKo ? "클린 아카이브" : "Clean Archive"
-        case .tweaks: return isKo ? "Mac 슈퍼차지" : "Mac Supercharge"
+        case .media: return "mediaconv.tab.media"
+        case .archive: return "mediaconv.tab.archive"
+        case .tweaks: return "mediaconv.tab.tweaks"
         }
     }
 }
@@ -52,13 +57,26 @@ struct MediaArchiveStudioView: View {
     @State private var quality: Double = 0.85
     @State private var stripExif: Bool = true
     @State private var videoPreset: VideoTranscodePreset = .hd720
+    @State private var trimStartText: String = ""
+    @State private var trimEndText: String = ""
+    @State private var targetSizeMBText: String = ""
     @State private var archiveFormat: CleanArchiveFormat = .zipClean
-    @State private var inspectedZipURL: URL?
-    @State private var inspectedEntries: [String] = []
+    @State private var inspectedReport: ZipInspectionReport?
     @State private var tweaks: MacSuperchargeState = MediaArchiveBroker.shared.readCurrentTweaks()
-    @State private var statusMessage: String = ""
 
-    private var isKo: Bool { appState.lang == .ko }
+    @State private var statusMessage: String = ""
+    @State private var statusTone: StatusPill.Tone = .ok
+    @State private var statusIcon: String = "checkmark.circle.fill"
+
+    @State private var queueItems: [MediaQueueItem] = MediaConversionQueue.shared.items
+    @State private var queueRunning: Bool = MediaConversionQueue.shared.isRunning
+    @State private var isDropTargeted: Bool = false
+
+    private var lang: ResolvedLanguage { appState.lang }
+    private func t(_ key: String) -> String { L10n.t(key, lang: lang) }
+    private func tf(_ key: String, _ args: CVarArg...) -> String {
+        String(format: L10n.t(key, lang: lang), arguments: args)
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
@@ -66,7 +84,7 @@ struct MediaArchiveStudioView: View {
                 ForEach(MediaArchiveTab.allCases) { item in
                     let active = tab == item
                     Button { tab = item } label: {
-                        Text(item.title(isKo: isKo))
+                        Text(t(item.localizationKey))
                             .font(M.Fonts.label)
                             .fontWeight(.semibold)
                             .foregroundStyle(active ? .white : M.ink)
@@ -80,7 +98,7 @@ struct MediaArchiveStudioView: View {
             }
 
             if !statusMessage.isEmpty {
-                StatusPill(label: statusMessage, icon: "checkmark.circle.fill", tone: .ok)
+                StatusPill(label: statusMessage, icon: statusIcon, tone: statusTone)
             }
 
             ScrollView(.vertical, showsIndicators: false) {
@@ -94,13 +112,75 @@ struct MediaArchiveStudioView: View {
                 }
             }
         }
-        .onAppear { tweaks = MediaArchiveBroker.shared.readCurrentTweaks() }
+        .onAppear {
+            tweaks = MediaArchiveBroker.shared.readCurrentTweaks()
+            MediaConversionQueue.shared.setStateObserver { items, running in
+                DispatchQueue.main.async {
+                    self.queueItems = items
+                    self.queueRunning = running
+                }
+            }
+        }
     }
+
+    private func setStatus(_ message: String, tone: StatusPill.Tone, toast: Bool = true) {
+        statusMessage = message
+        statusTone = tone
+        switch tone {
+        case .ok: statusIcon = "checkmark.circle.fill"
+        case .warn: statusIcon = "exclamationmark.triangle.fill"
+        case .danger: statusIcon = "xmark.circle.fill"
+        case .accent: statusIcon = "arrow.triangle.2.circlepath"
+        case .neutral: statusIcon = "info.circle.fill"
+        }
+        if toast {
+            appState.showToast(message)
+        }
+    }
+
+    private func currentVideoOptions() -> VideoExportOptions {
+        let startVal = Double(trimStartText.trimmingCharacters(in: .whitespacesAndNewlines))
+        let endVal = Double(trimEndText.trimmingCharacters(in: .whitespacesAndNewlines))
+        let targetVal = Double(targetSizeMBText.trimmingCharacters(in: .whitespacesAndNewlines))
+        return VideoExportOptions(
+            preset: videoPreset,
+            trimStartSeconds: startVal,
+            trimEndSeconds: endVal,
+            targetSizeMB: targetVal
+        )
+    }
+
+    private func currentQueueConfig() -> MediaQueueJobConfig {
+        MediaQueueJobConfig(
+            imageFormat: targetFormat,
+            imageQuality: quality,
+            imageMaxDimension: nil,
+            stripMetadata: stripExif,
+            videoOptions: currentVideoOptions(),
+            extractAudioOnlyForVideo: false
+        )
+    }
+
+    private func warningSummary(_ warnings: [MediaArchiveWarning]) -> String? {
+        for warn in warnings {
+            switch warn {
+            case .multiFrameDropped(let count):
+                return tf("mediaconv.warn.multi_frame", count)
+            case .targetSizeMissed(_, let actualBytes):
+                return tf("mediaconv.warn.target_missed", M.formatBytes(actualBytes))
+            case .renamedToAvoidOverwrite(_, let actualName):
+                return tf("mediaconv.warn.renamed", actualName)
+            }
+        }
+        return nil
+    }
+
+    // MARK: - Media Section
 
     private var mediaSection: some View {
         VStack(alignment: .leading, spacing: 12) {
             FlagshipSectionCard(
-                title: isKo ? "이미지 고속 포맷 변환 · EXIF GPS 제거 (Permute 대체)" : "Fast Image Converter",
+                title: t("mediaconv.image.title"),
                 icon: "photo.stack",
                 tint: M.accent
             ) {
@@ -121,24 +201,38 @@ struct MediaArchiveStudioView: View {
                         }
                     }
                     HStack {
-                        Text(isKo ? "압축 품질" : "Quality").font(M.Fonts.label).foregroundStyle(M.ink)
+                        Text(t("mediaconv.image.quality")).font(M.Fonts.label).foregroundStyle(M.ink)
                         Slider(value: $quality, in: 0.3...1.0, step: 0.05).tint(M.accent)
                         Text("\(Int((quality * 100).rounded()))%").font(M.Fonts.metric).foregroundStyle(M.accent)
                     }
                     FlagshipToggleRow(
                         icon: "location.slash.fill",
-                        title: isKo ? "EXIF · GPS 위치 정보 자동 제거" : "Strip EXIF & GPS Metadata",
-                        subtitle: isKo ? "공유 전 촬영 위치·카메라 메타데이터 삭제" : "Privacy-safe image export",
+                        title: t("mediaconv.image.strip_exif"),
+                        subtitle: t("mediaconv.image.strip_exif_sub"),
                         isOn: $stripExif
                     )
-                    Action("arrow.2.squarepath", isKo ? "이미지 선택 후 즉시 변환" : "Choose Image & Convert", kind: .primary, expand: true) {
+                    Action("arrow.2.squarepath", t("mediaconv.image.choose_convert"), kind: .primary, expand: true) {
                         let panel = NSOpenPanel()
                         panel.allowedContentTypes = [.image]
                         if panel.runModal() == .OK, let url = panel.url {
                             let out = url.deletingLastPathComponent().appendingPathComponent("\(url.deletingPathExtension().lastPathComponent)_conv.\(targetFormat.fileExtension)")
-                            if let res = MediaArchiveBroker.shared.convertImage(inputURL: url, outputURL: out, format: targetFormat, quality: quality, stripMetadata: stripExif) {
-                                statusMessage = isKo ? "변환 완료: \(res.width)x\(res.height) · \(M.formatBytes(res.outputBytes))" : "Converted \(res.width)x\(res.height)"
-                                appState.showToast(statusMessage)
+                            let result = MediaArchiveBroker.shared.convertImageDetailed(
+                                inputURL: url,
+                                outputURL: out,
+                                format: targetFormat,
+                                quality: quality,
+                                stripMetadata: stripExif
+                            )
+                            switch result {
+                            case .success(let res):
+                                let base = tf("mediaconv.status.image_done", res.width, res.height, M.formatBytes(res.outputBytes))
+                                if let warn = warningSummary(res.warnings) {
+                                    setStatus("\(base) · \(warn)", tone: .warn)
+                                } else {
+                                    setStatus(base, tone: .ok)
+                                }
+                            case .failure(let err):
+                                setStatus(t(err.localizationKey), tone: .danger)
                             }
                         }
                     }
@@ -146,7 +240,7 @@ struct MediaArchiveStudioView: View {
             }
 
             FlagshipSectionCard(
-                title: isKo ? "비디오 MP4 트랜스코딩 · M4A 오디오 추출 (AVFoundation)" : "Video MP4 & M4A Audio Export",
+                title: t("mediaconv.video.title"),
                 icon: "film.stack",
                 tint: FlagshipPalette.indigo
             ) {
@@ -155,10 +249,11 @@ struct MediaArchiveStudioView: View {
                         ForEach(VideoTranscodePreset.allCases) { p in
                             let active = videoPreset == p
                             Button { videoPreset = p } label: {
-                                Text(p.titleKo)
+                                Text(t(p.localizationKey))
                                     .font(M.Fonts.label)
                                     .fontWeight(.semibold)
                                     .foregroundStyle(active ? .white : M.ink)
+                                    .lineLimit(1)
                                     .frame(maxWidth: .infinity)
                                     .frame(height: 28)
                                     .background(active ? M.primaryFill : M.over, in: M.shape(8))
@@ -166,31 +261,65 @@ struct MediaArchiveStudioView: View {
                             .buttonStyle(.plain)
                         }
                     }
+
                     HStack(spacing: 8) {
-                        Action("video.badge.checkmark", isKo ? "비디오 -> MP4 변환" : "Transcode MP4", kind: .primary, expand: true) {
+                        numericInputField(label: t("mediaconv.video.trim_start"), text: $trimStartText)
+                        numericInputField(label: t("mediaconv.video.trim_end"), text: $trimEndText)
+                        numericInputField(label: t("mediaconv.video.target_mb"), text: $targetSizeMBText)
+                    }
+
+                    HStack(spacing: 8) {
+                        Action("video.badge.checkmark", t("mediaconv.video.transcode_mp4"), kind: .primary, expand: true) {
                             let panel = NSOpenPanel()
                             panel.allowedContentTypes = [.movie]
                             if panel.runModal() == .OK, let url = panel.url {
                                 let out = url.deletingLastPathComponent().appendingPathComponent("\(url.deletingPathExtension().lastPathComponent)_modiv.mp4")
-                                statusMessage = isKo ? "MP4 변환 진행 중..." : "Transcoding MP4..."
-                                MediaArchiveBroker.shared.transcodeVideoMP4(inputURL: url, outputURL: out, preset: videoPreset) { ok, bytes in
+                                setStatus(t("mediaconv.status.mp4_working"), tone: .accent, toast: false)
+                                MediaArchiveBroker.shared.transcodeVideoMP4Detailed(
+                                    inputURL: url,
+                                    outputURL: out,
+                                    options: currentVideoOptions()
+                                ) { result in
                                     DispatchQueue.main.async {
-                                        statusMessage = ok ? (isKo ? "MP4 변환 완료 (\(M.formatBytes(bytes)))" : "MP4 done") : (isKo ? "변환 실패" : "Failed")
-                                        appState.showToast(statusMessage)
+                                        switch result {
+                                        case .success(let res):
+                                            let base = tf("mediaconv.status.mp4_done", M.formatBytes(res.outputBytes))
+                                            if let warn = warningSummary(res.warnings) {
+                                                setStatus("\(base) · \(warn)", tone: .warn)
+                                            } else {
+                                                setStatus(base, tone: .ok)
+                                            }
+                                        case .failure(let err):
+                                            setStatus(t(err.localizationKey), tone: .danger)
+                                        }
                                     }
                                 }
                             }
                         }
-                        Action("waveform", isKo ? "비디오 -> M4A 오디오 추출" : "Extract M4A Audio", kind: .soft, expand: true) {
+                        Action("waveform", t("mediaconv.video.extract_m4a"), kind: .soft, expand: true) {
                             let panel = NSOpenPanel()
                             panel.allowedContentTypes = [.movie, .audio]
                             if panel.runModal() == .OK, let url = panel.url {
-                                let out = url.deletingLastPathComponent().appendingPathComponent("\(url.deletingPathExtension().lastPathComponent).m4a")
-                                statusMessage = isKo ? "M4A 오디오 추출 중..." : "Extracting M4A..."
-                                MediaArchiveBroker.shared.extractAudioM4A(inputURL: url, outputURL: out) { ok, bytes in
+                                // 원본이 .m4a여도 겹치지 않는 기본 출력 이름 사용 (Broker에서도 동일 파일 보호)
+                                let out = url.deletingLastPathComponent().appendingPathComponent("\(url.deletingPathExtension().lastPathComponent)_audio.m4a")
+                                setStatus(t("mediaconv.status.m4a_working"), tone: .accent, toast: false)
+                                MediaArchiveBroker.shared.extractAudioM4ADetailed(
+                                    inputURL: url,
+                                    outputURL: out,
+                                    options: currentVideoOptions()
+                                ) { result in
                                     DispatchQueue.main.async {
-                                        statusMessage = ok ? (isKo ? "M4A 추출 완료 (\(M.formatBytes(bytes)))" : "M4A done") : (isKo ? "추출 실패" : "Failed")
-                                        appState.showToast(statusMessage)
+                                        switch result {
+                                        case .success(let res):
+                                            let base = tf("mediaconv.status.m4a_done", M.formatBytes(res.outputBytes))
+                                            if let warn = warningSummary(res.warnings) {
+                                                setStatus("\(base) · \(warn)", tone: .warn)
+                                            } else {
+                                                setStatus(base, tone: .ok)
+                                            }
+                                        case .failure(let err):
+                                            setStatus(t(err.localizationKey), tone: .danger)
+                                        }
                                     }
                                 }
                             }
@@ -198,13 +327,204 @@ struct MediaArchiveStudioView: View {
                     }
                 }
             }
+
+            queueSection
         }
     }
+
+    private func numericInputField(label: String, text: Binding<String>) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text(label)
+                .font(M.Fonts.caption)
+                .foregroundStyle(M.sub)
+            TextField(t("mediaconv.video.optional_placeholder"), text: text)
+                .textFieldStyle(.plain)
+                .font(M.Fonts.mono(11.5))
+                .foregroundStyle(M.ink)
+                .padding(.horizontal, 8)
+                .frame(height: 28)
+                .background(M.over, in: M.shape(8))
+        }
+        .frame(maxWidth: .infinity)
+    }
+
+    private var queueSection: some View {
+        FlagshipSectionCard(
+            title: t("mediaconv.queue.title"),
+            icon: "tray.full.fill",
+            tint: FlagshipPalette.cyan
+        ) {
+            VStack(alignment: .leading, spacing: 10) {
+                HStack(spacing: 8) {
+                    Action("plus.circle", t("mediaconv.queue.add_files"), kind: .soft) {
+                        let panel = NSOpenPanel()
+                        panel.allowsMultipleSelection = true
+                        panel.allowedContentTypes = [.image, .movie, .audio]
+                        if panel.runModal() == .OK, !panel.urls.isEmpty {
+                            MediaConversionQueue.shared.enqueue(urls: panel.urls)
+                        }
+                    }
+                    if queueRunning {
+                        Action("stop.circle", t("mediaconv.queue.cancel_all"), kind: .soft) {
+                            MediaConversionQueue.shared.cancelAll()
+                        }
+                    } else {
+                        let hasPending = queueItems.contains { $0.status == .pending }
+                        if hasPending {
+                            Action("play.fill", t("mediaconv.queue.start"), kind: .primary) {
+                                MediaConversionQueue.shared.start(config: currentQueueConfig()) { summary in
+                                    DispatchQueue.main.async {
+                                        let msg = tf("mediaconv.queue.summary", summary.succeeded, summary.failed, summary.cancelled)
+                                        let tone: StatusPill.Tone = summary.failed > 0 ? .warn : .ok
+                                        setStatus(msg, tone: tone)
+                                    }
+                                }
+                            }
+                        }
+                        let hasFailed = queueItems.contains {
+                            if case .failed = $0.status { return true }
+                            return false
+                        }
+                        if hasFailed {
+                            Action("arrow.clockwise", t("mediaconv.queue.retry_failed"), kind: .soft) {
+                                MediaConversionQueue.shared.retryFailed(config: currentQueueConfig()) { summary in
+                                    DispatchQueue.main.async {
+                                        let msg = tf("mediaconv.queue.summary", summary.succeeded, summary.failed, summary.cancelled)
+                                        let tone: StatusPill.Tone = summary.failed > 0 ? .warn : .ok
+                                        setStatus(msg, tone: tone)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    Spacer()
+                    if !queueItems.isEmpty && !queueRunning {
+                        Action("trash", t("mediaconv.queue.clear_done"), kind: .soft) {
+                            MediaConversionQueue.shared.clearCompleted()
+                        }
+                    }
+                }
+
+                VStack(alignment: .leading, spacing: 6) {
+                    if queueItems.isEmpty {
+                        HStack(spacing: 8) {
+                            Glyph("arrow.down.doc", 14).foregroundStyle(M.sub)
+                            Text(t("mediaconv.queue.drop_hint"))
+                                .font(M.Fonts.caption)
+                                .foregroundStyle(M.sub)
+                        }
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(12)
+                        .background(isDropTargeted ? M.accent.opacity(0.14) : M.over, in: M.shape(10))
+                    } else {
+                        ForEach(queueItems) { item in
+                            queueRow(item)
+                        }
+                    }
+                }
+                .onDrop(of: [.fileURL], isTargeted: $isDropTargeted) { providers in
+                    handleDroppedProviders(providers)
+                }
+            }
+        }
+    }
+
+    private func queueRow(_ item: MediaQueueItem) -> some View {
+        HStack(spacing: 8) {
+            Glyph(iconName(for: item.kind), 13)
+                .foregroundStyle(M.accent)
+            VStack(alignment: .leading, spacing: 3) {
+                Text(item.fileName)
+                    .font(M.Fonts.label)
+                    .foregroundStyle(M.ink)
+                    .lineLimit(1)
+                if item.status == .running {
+                    ProgressView(value: item.progress, total: 1.0)
+                        .tint(M.accent)
+                } else if case .failed(let err) = item.status {
+                    Text(t(err.localizationKey))
+                        .font(M.Fonts.caption)
+                        .foregroundStyle(M.danger)
+                        .lineLimit(1)
+                } else if let warn = warningSummary(item.warnings) {
+                    Text(warn)
+                        .font(M.Fonts.caption)
+                        .foregroundStyle(M.warn)
+                        .lineLimit(1)
+                }
+            }
+            Spacer()
+            queueStatusPill(item)
+            if item.status == .pending || item.status == .running {
+                Button {
+                    MediaConversionQueue.shared.cancelItem(id: item.id)
+                } label: {
+                    Glyph("xmark", 10).foregroundStyle(M.sub)
+                        .frame(width: 22, height: 22)
+                        .background(M.over, in: Circle())
+                }
+                .buttonStyle(.plain)
+            } else {
+                Button {
+                    MediaConversionQueue.shared.removeItem(id: item.id)
+                } label: {
+                    Glyph("xmark", 10).foregroundStyle(M.sub)
+                        .frame(width: 22, height: 22)
+                        .background(M.over, in: Circle())
+                }
+                .buttonStyle(.plain)
+            }
+        }
+        .padding(.horizontal, 10)
+        .padding(.vertical, 7)
+        .background(M.over, in: M.shape(9))
+    }
+
+    private func queueStatusPill(_ item: MediaQueueItem) -> some View {
+        switch item.status {
+        case .pending:
+            return StatusPill(label: t("mediaconv.queue.status.pending"), tone: .neutral)
+        case .running:
+            return StatusPill(label: tf("mediaconv.queue.status.running", Int((item.progress * 100).rounded())), tone: .accent)
+        case .succeeded:
+            return StatusPill(label: t("mediaconv.queue.status.succeeded"), tone: .ok)
+        case .failed:
+            return StatusPill(label: t("mediaconv.queue.status.failed"), tone: .danger)
+        case .cancelled:
+            return StatusPill(label: t("mediaconv.queue.status.cancelled"), tone: .warn)
+        }
+    }
+
+    private func iconName(for kind: MediaQueueItemKind) -> String {
+        switch kind {
+        case .image: return "photo"
+        case .video: return "film"
+        case .audio: return "waveform"
+        case .unsupported: return "questionmark.square"
+        }
+    }
+
+    private func handleDroppedProviders(_ providers: [NSItemProvider]) -> Bool {
+        var accepted = false
+        for provider in providers where provider.hasItemConformingToTypeIdentifier(UTType.fileURL.identifier) {
+            accepted = true
+            provider.loadItem(forTypeIdentifier: UTType.fileURL.identifier, options: nil) { item, _ in
+                if let data = item as? Data, let url = URL(dataRepresentation: data, relativeTo: nil) {
+                    MediaConversionQueue.shared.enqueue(urls: [url])
+                } else if let url = item as? URL {
+                    MediaConversionQueue.shared.enqueue(urls: [url])
+                }
+            }
+        }
+        return accepted
+    }
+
+    // MARK: - Archive Section
 
     private var archiveSection: some View {
         VStack(alignment: .leading, spacing: 12) {
             FlagshipSectionCard(
-                title: isKo ? "클린 아카이브 생성 (Keka / BetterZip 대체)" : "Clean Archive Creator",
+                title: t("mediaconv.archive.create_title"),
                 icon: "archivebox.fill",
                 tint: FlagshipPalette.cyan
             ) {
@@ -213,7 +533,7 @@ struct MediaArchiveStudioView: View {
                         ForEach(CleanArchiveFormat.allCases) { fmt in
                             let active = archiveFormat == fmt
                             Button { archiveFormat = fmt } label: {
-                                Text(fmt.titleKo)
+                                Text(t(fmt.localizationKey))
                                     .font(M.Fonts.label)
                                     .fontWeight(.semibold)
                                     .foregroundStyle(active ? .white : M.ink)
@@ -224,15 +544,22 @@ struct MediaArchiveStudioView: View {
                             .buttonStyle(.plain)
                         }
                     }
-                    Action("doc.zipper", isKo ? "폴더 선택 -> 클린 압축 생성" : "Choose Folder & Archive", kind: .primary, expand: true) {
+                    Action("doc.zipper", t("mediaconv.archive.choose_folder"), kind: .primary, expand: true) {
                         let panel = NSOpenPanel()
                         panel.canChooseFiles = false
                         panel.canChooseDirectories = true
                         if panel.runModal() == .OK, let dir = panel.url {
                             let out = dir.deletingLastPathComponent().appendingPathComponent("\(dir.lastPathComponent).\(archiveFormat.fileExtension)")
-                            if MediaArchiveBroker.shared.createCleanArchive(sourceDir: dir, outputURL: out, format: archiveFormat) {
-                                statusMessage = isKo ? "클린 압축 완료: \(out.lastPathComponent)" : "Created \(out.lastPathComponent)"
-                                appState.showToast(statusMessage)
+                            switch MediaArchiveBroker.shared.createCleanArchiveDetailed(sourceDir: dir, outputURL: out, format: archiveFormat) {
+                            case .success(let res):
+                                let base = tf("mediaconv.status.archive_done", res.outputURL.lastPathComponent)
+                                if let warn = warningSummary(res.warnings) {
+                                    setStatus("\(base) · \(warn)", tone: .warn)
+                                } else {
+                                    setStatus(base, tone: .ok)
+                                }
+                            case .failure(let err):
+                                setStatus(t(err.localizationKey), tone: .danger)
                             }
                         }
                     }
@@ -240,43 +567,61 @@ struct MediaArchiveStudioView: View {
             }
 
             FlagshipSectionCard(
-                title: isKo ? "ZIP 내부 미리보기 · Zip-Slip 안전 해제" : "ZIP Inspector & Safe Extract",
+                title: t("mediaconv.archive.inspect_title"),
                 icon: "shield.lefthalf.filled",
                 tint: M.ok
             ) {
                 VStack(alignment: .leading, spacing: 10) {
                     HStack(spacing: 8) {
-                        Action("doc.text.magnifyingglass", isKo ? "ZIP 파일 내용 미리보기..." : "Inspect ZIP...", kind: .soft) {
+                        Action("doc.text.magnifyingglass", t("mediaconv.archive.inspect_btn"), kind: .soft) {
                             let panel = NSOpenPanel()
                             panel.allowedContentTypes = [.zip]
                             if panel.runModal() == .OK, let url = panel.url {
-                                inspectedZipURL = url
-                                inspectedEntries = MediaArchiveBroker.shared.listZipEntries(archiveURL: url)
+                                let report = MediaArchiveBroker.shared.inspectZipArchive(archiveURL: url)
+                                inspectedReport = report
+                                if let err = report.blockingError {
+                                    setStatus(t(err.localizationKey), tone: report.status == .empty ? .warn : .danger, toast: false)
+                                }
                             }
                         }
-                        if let zipURL = inspectedZipURL {
-                            let unsafe = MediaArchiveBroker.containsUnsafeArchivePath(inspectedEntries)
-                            StatusPill(
-                                label: unsafe ? (isKo ? "경로 탈출 위험 차단됨" : "Unsafe Path Blocked") : (isKo ? "Zip-Slip 안전 (\(inspectedEntries.count)건)" : "Safe (\(inspectedEntries.count))"),
-                                tone: unsafe ? .danger : .ok
-                            )
+
+                        if let report = inspectedReport {
+                            zipStatusPill(report)
                             Spacer()
-                            Action("arrow.down.doc.fill", isKo ? "안전 압축 해제" : "Safe Extract", kind: .primary) {
-                                let dest = zipURL.deletingPathExtension()
-                                let ok = MediaArchiveBroker.shared.safeExtractZip(archiveURL: zipURL, destinationDir: dest)
-                                statusMessage = ok ? (isKo ? "안전 해제 완료: \(dest.lastPathComponent)" : "Extracted safely") : (isKo ? "위험 경로 감지되어 해제 차단" : "Blocked unsafe archive")
-                                appState.showToast(statusMessage)
+                            if report.isSafeToExtract {
+                                Action("arrow.down.doc.fill", t("mediaconv.archive.safe_extract"), kind: .primary) {
+                                    let dest = report.archiveURL.deletingPathExtension()
+                                    switch MediaArchiveBroker.shared.safeExtractZipDetailed(archiveURL: report.archiveURL, destinationDir: dest) {
+                                    case .success(let res):
+                                        let base = tf("mediaconv.status.extract_done", res.destinationURL.lastPathComponent)
+                                        if let warn = warningSummary(res.warnings) {
+                                            setStatus("\(base) · \(warn)", tone: .warn)
+                                        } else {
+                                            setStatus(base, tone: .ok)
+                                        }
+                                    case .failure(let err):
+                                        setStatus(t(err.localizationKey), tone: .danger)
+                                    }
+                                }
                             }
                         }
                     }
 
-                    if !inspectedEntries.isEmpty {
+                    if let report = inspectedReport, !report.entries.isEmpty {
                         VStack(alignment: .leading, spacing: 4) {
-                            ForEach(inspectedEntries.prefix(12), id: \.self) { entry in
-                                Text(entry)
-                                    .font(M.Fonts.mono(10.5))
-                                    .foregroundStyle(M.ink)
-                                    .lineLimit(1)
+                            ForEach(report.entries.prefix(12), id: \.name) { entry in
+                                HStack {
+                                    Text(entry.name)
+                                        .font(M.Fonts.mono(10.5))
+                                        .foregroundStyle(entry.isSymlink || ZipCentralDirectoryInspector.isUnsafeEntryPath(entry.name) ? M.danger : M.ink)
+                                        .lineLimit(1)
+                                    Spacer()
+                                    if !entry.isDirectory {
+                                        Text(M.formatBytes(entry.uncompressedSize))
+                                            .font(M.Fonts.mono(10))
+                                            .foregroundStyle(M.sub)
+                                    }
+                                }
                             }
                         }
                         .padding(10)
@@ -288,15 +633,36 @@ struct MediaArchiveStudioView: View {
         }
     }
 
+    private func zipStatusPill(_ report: ZipInspectionReport) -> some View {
+        switch report.status {
+        case .safe:
+            return StatusPill(label: tf("mediaconv.zip.status.safe", report.entries.count), tone: .ok)
+        case .empty:
+            return StatusPill(label: t("mediaconv.zip.status.empty"), tone: .warn)
+        case .unreadable:
+            return StatusPill(label: t("mediaconv.zip.status.unreadable"), tone: .danger)
+        case .encrypted:
+            return StatusPill(label: t("mediaconv.zip.status.encrypted"), tone: .danger)
+        case .unsafePath:
+            return StatusPill(label: t("mediaconv.zip.status.unsafe_path"), tone: .danger)
+        case .containsSymlinks:
+            return StatusPill(label: t("mediaconv.zip.status.symlinks"), tone: .danger)
+        case .bombDetected:
+            return StatusPill(label: t("mediaconv.zip.status.bomb"), tone: .danger)
+        }
+    }
+
+    // MARK: - Tweaks Section (Behavior Preserved, Localized to 10 Languages)
+
     private var tweaksSection: some View {
         FlagshipSectionCard(
-            title: isKo ? "Mac 슈퍼차지 고급 트윅 (Supercharge / OnyX 대체)" : "Mac Supercharge Tweaks",
+            title: t("mediaconv.tweaks.title"),
             icon: "slider.horizontal.3",
             tint: FlagshipPalette.indigo
         ) {
             VStack(alignment: .leading, spacing: 8) {
                 HStack {
-                    Text(isKo ? "기본 스크린샷 포맷" : "Screenshot Format").font(M.Fonts.label).foregroundStyle(M.ink)
+                    Text(t("mediaconv.tweaks.screenshot_format")).font(M.Fonts.label).foregroundStyle(M.ink)
                     Spacer()
                     ForEach(["png", "jpg", "pdf", "webp"], id: \.self) { fmt in
                         let active = tweaks.screenshotFormat.lowercased() == fmt
@@ -318,7 +684,7 @@ struct MediaArchiveStudioView: View {
 
                 FlagshipToggleRow(
                     icon: "macwindow",
-                    title: isKo ? "스크린샷 창 그림자 제거" : "Disable Screenshot Shadow",
+                    title: t("mediaconv.tweaks.disable_shadow"),
                     subtitle: "com.apple.screencapture disable-shadow",
                     isOn: Binding(get: { tweaks.disableScreenshotShadow }, set: { v in
                         tweaks.disableScreenshotShadow = v
@@ -327,7 +693,7 @@ struct MediaArchiveStudioView: View {
                 )
                 FlagshipToggleRow(
                     icon: "doc.badge.gearshape",
-                    title: isKo ? "모든 파일 확장자 항상 표시" : "Show All File Extensions",
+                    title: t("mediaconv.tweaks.show_extensions"),
                     subtitle: "AppleShowAllExtensions",
                     isOn: Binding(get: { tweaks.showAllFileExtensions }, set: { v in
                         tweaks.showAllFileExtensions = v
@@ -336,7 +702,7 @@ struct MediaArchiveStudioView: View {
                 )
                 FlagshipToggleRow(
                     icon: "folder",
-                    title: isKo ? "Finder 경로 막대 항상 표시" : "Always Show Finder Path Bar",
+                    title: t("mediaconv.tweaks.finder_pathbar"),
                     subtitle: "com.apple.finder ShowPathbar",
                     isOn: Binding(get: { tweaks.showFinderPathBar }, set: { v in
                         tweaks.showFinderPathBar = v
@@ -345,7 +711,7 @@ struct MediaArchiveStudioView: View {
                 )
                 FlagshipToggleRow(
                     icon: "menubar.dock.rectangle",
-                    title: isKo ? "Finder 하단 상태 막대 표시" : "Show Finder Status Bar",
+                    title: t("mediaconv.tweaks.finder_statusbar"),
                     subtitle: "com.apple.finder ShowStatusBar",
                     isOn: Binding(get: { tweaks.showFinderStatusBar }, set: { v in
                         tweaks.showFinderStatusBar = v
@@ -354,7 +720,7 @@ struct MediaArchiveStudioView: View {
                 )
                 FlagshipToggleRow(
                     icon: "dock.rectangle",
-                    title: isKo ? "Dock 자동 숨김 지연 0초 가속" : "Instant Dock Auto-Hide",
+                    title: t("mediaconv.tweaks.dock_autohide"),
                     subtitle: "com.apple.dock autohide-delay = 0",
                     isOn: Binding(get: { tweaks.fastDockAutoHide }, set: { v in
                         tweaks.fastDockAutoHide = v
@@ -363,7 +729,7 @@ struct MediaArchiveStudioView: View {
                 )
                 FlagshipToggleRow(
                     icon: "keyboard",
-                    title: isKo ? "키 길게 누르기 연속 입력 활성화" : "Enable Key Repeat on Hold",
+                    title: t("mediaconv.tweaks.key_repeat"),
                     subtitle: "ApplePressAndHoldEnabled = false",
                     isOn: Binding(get: { tweaks.enableKeyRepeat }, set: { v in
                         tweaks.enableKeyRepeat = v
@@ -373,11 +739,10 @@ struct MediaArchiveStudioView: View {
 
                 HStack {
                     Spacer()
-                    Action("arrow.counterclockwise", isKo ? "Apple 기본값 전체 원복" : "Reset All to Apple Defaults", kind: .soft) {
+                    Action("arrow.counterclockwise", t("mediaconv.tweaks.reset_all"), kind: .soft) {
                         _ = MediaArchiveBroker.shared.resetAllTweaksToAppleDefaults()
                         tweaks = MediaArchiveBroker.shared.readCurrentTweaks()
-                        statusMessage = isKo ? "화이트리스트 Mac 트윅을 Apple 기본값으로 복원했습니다" : "Reset tweaks to Apple defaults"
-                        appState.showToast(statusMessage)
+                        setStatus(t("mediaconv.tweaks.reset_done"), tone: .ok)
                     }
                 }
             }
@@ -389,16 +754,16 @@ struct MediaArchivePopoverCompactView: View {
     @ObservedObject var host: PluginHost
     @ObservedObject var appState: ModivAppState
 
-    private var isKo: Bool { appState.lang == .ko }
+    private var lang: ResolvedLanguage { appState.lang }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             HStack {
                 Glyph("arrow.2.squarepath", 15).foregroundStyle(M.accent)
-                Text(isKo ? "미디어 · 아카이브 · 트윅" : "Media & Archive").font(M.Fonts.title).foregroundStyle(M.ink)
+                Text(L10n.t("mediaconv.popover.title", lang: lang)).font(M.Fonts.title).foregroundStyle(M.ink)
                 Spacer()
             }
-            Text(isKo ? "이미지·MP4/M4A 변환, ZIP 미리보기·안전 해제, Mac 트윅 원복을 지원합니다." : "Image/MP4/M4A conversion, ZIP inspection & Mac tweaks.")
+            Text(L10n.t("mediaconv.popover.subtitle", lang: lang))
                 .font(M.Fonts.caption)
                 .foregroundStyle(M.sub)
         }

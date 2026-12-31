@@ -620,8 +620,7 @@ public enum SmartMathSheetEvaluator {
         }
 
         var results: [CalcLineResult] = []
-        var grandTotalDecimal = CalcNumber.zero
-        var numericCount = 0
+        var nonSummaryItems: [CalcQuantity] = []
 
         for idx in parsed.indices {
             let pl = parsed[idx]
@@ -672,10 +671,7 @@ public enum SmartMathSheetEvaluator {
                     error: nil
                 ))
                 if !kind.isSummary {
-                    if case .success(let sum) = CalcNumber.add(grandTotalDecimal, num) {
-                        grandTotalDecimal = sum
-                    }
-                    numericCount += 1
+                    nonSummaryItems.append(CalcQuantity(number: num, unit: unit))
                 }
             case .error(let err):
                 results.append(CalcLineResult(
@@ -691,18 +687,55 @@ public enum SmartMathSheetEvaluator {
             }
         }
 
-        let avgNum: CalcNumber
-        if numericCount > 0, case .success(let q) = CalcNumber.divide(grandTotalDecimal, .decimal(Decimal(numericCount))) {
-            avgNum = q
-        } else {
-            avgNum = .zero
+        let numericCount = nonSummaryItems.count
+        if numericCount == 0 {
+            return CalcSheetEvaluation(
+                lines: results,
+                grandTotal: 0,
+                average: 0,
+                numericCount: 0,
+                grandTotalValue: 0,
+                averageValue: 0,
+                grandTotalFormatted: "0",
+                averageFormatted: "0",
+                summaryUnitLabel: nil,
+                summaryError: nil
+            )
         }
-        return CalcSheetEvaluation(
-            lines: results,
-            grandTotal: grandTotalDecimal.doubleValue,
-            average: avgNum.doubleValue,
-            numericCount: numericCount
-        )
+
+        switch (
+            SmartMathUnitAlgebra.aggregate(nonSummaryItems, op: .sum, rates: rates),
+            SmartMathUnitAlgebra.aggregate(nonSummaryItems, op: .avg, rates: rates)
+        ) {
+        case (.success(let sumQty), .success(let avgQty)):
+            let sumFmt = SmartMathUnitAlgebra.format(sumQty, rates: rates, maxFractionDigits: 2)
+            let avgFmt = SmartMathUnitAlgebra.format(avgQty, rates: rates, maxFractionDigits: 2)
+            return CalcSheetEvaluation(
+                lines: results,
+                grandTotal: sumFmt.number.doubleValue,
+                average: avgFmt.number.doubleValue,
+                numericCount: numericCount,
+                grandTotalValue: sumFmt.number.doubleValue,
+                averageValue: avgFmt.number.doubleValue,
+                grandTotalFormatted: sumFmt.formatted,
+                averageFormatted: avgFmt.formatted,
+                summaryUnitLabel: sumFmt.unit,
+                summaryError: nil
+            )
+        case (.failure(let err), _), (_, .failure(let err)):
+            return CalcSheetEvaluation(
+                lines: results,
+                grandTotal: 0,
+                average: 0,
+                numericCount: numericCount,
+                grandTotalValue: nil,
+                averageValue: nil,
+                grandTotalFormatted: nil,
+                averageFormatted: nil,
+                summaryUnitLabel: nil,
+                summaryError: err
+            )
+        }
     }
 
     private static func isValidVariableName(_ s: String) -> Bool {
@@ -723,13 +756,13 @@ public enum SmartMathSheetEvaluator {
 
         // 1) Standalone summary keywords
         if lowerExpr == "subtotal" || expr == "소계" {
-            return computeSubtotal(before: pl.index, allLines: allLines, resolveLine: resolveLine)
+            return computeSubtotal(before: pl.index, allLines: allLines, rates: rates, resolveLine: resolveLine)
         }
         if lowerExpr == "total" || lowerExpr == "sum" || expr == "합계" {
-            return computeTotal(before: pl.index, allLines: allLines, resolveLine: resolveLine)
+            return computeTotal(before: pl.index, allLines: allLines, rates: rates, resolveLine: resolveLine)
         }
         if lowerExpr == "avg" || lowerExpr == "average" || expr == "평균" {
-            return computeAverage(before: pl.index, allLines: allLines, resolveLine: resolveLine)
+            return computeAverage(before: pl.index, allLines: allLines, rates: rates, resolveLine: resolveLine)
         }
 
         // 2) Date expressions
@@ -741,6 +774,7 @@ public enum SmartMathSheetEvaluator {
         let resolver = makeSymbolResolver(
             currentIndex: pl.index,
             allLines: allLines,
+            rates: rates,
             resolveLine: resolveLine
         )
 
@@ -757,10 +791,12 @@ public enum SmartMathSheetEvaluator {
         // 5) Arithmetic + Natural Percent + Variables + Line References + Range Functions
         switch evaluateExpression(expr, resolver: resolver) {
         case .success(let evaluated):
-            let formatted = evaluated.isPercentResult
-                ? "\(evaluated.number.formatted(maxFractionDigits: 2))%"
-                : evaluated.number.formatted(maxFractionDigits: 6)
-            return .value(evaluated.number, formatted: formatted, unit: evaluated.isPercentResult ? "%" : nil, kind: .expression)
+            if evaluated.isPercentResult {
+                let formatted = "\(evaluated.quantity.number.formatted(maxFractionDigits: 2))%"
+                return .value(evaluated.quantity.number, formatted: formatted, unit: "%", kind: .expression)
+            }
+            let fmt = SmartMathUnitAlgebra.format(evaluated.quantity, rates: rates)
+            return .value(fmt.number, formatted: fmt.formatted, unit: fmt.unit, kind: fmt.kind)
         case .failure(let err):
             if err == .undefinedIdentifier || err == .syntaxError {
                 // Distinguish plain memo/prose text from broken math expressions
@@ -790,6 +826,7 @@ public enum SmartMathSheetEvaluator {
     private static func computeSubtotal(
         before index: Int,
         allLines: [ParsedLine],
+        rates: [String: Double],
         resolveLine: (Int) -> LineOutcome
     ) -> LineOutcome {
         var sectionStart = 0
@@ -805,84 +842,87 @@ public enum SmartMathSheetEvaluator {
                 break
             }
         }
-        var sum = CalcNumber.zero
+        var items: [CalcQuantity] = []
         for j in sectionStart..<index {
             let outcome = resolveLine(j)
-            if case .value(let num, _, _, let kind) = outcome, !kind.isSummary {
-                switch CalcNumber.add(sum, num) {
-                case .success(let s): sum = s
-                case .failure(let err): return .error(err)
-                }
+            if case .value(let num, _, let unit, let kind) = outcome, !kind.isSummary {
+                items.append(CalcQuantity(number: num, unit: unit))
             }
         }
-        return .value(sum, formatted: sum.formatted(maxFractionDigits: 6), unit: nil, kind: .subtotal)
+        switch SmartMathUnitAlgebra.aggregate(items, op: .sum, rates: rates) {
+        case .failure(let err): return .error(err)
+        case .success(let qty):
+            let fmt = SmartMathUnitAlgebra.format(qty, rates: rates)
+            return .value(fmt.number, formatted: fmt.formatted, unit: fmt.unit, kind: .subtotal)
+        }
     }
 
     private static func computeTotal(
         before index: Int,
         allLines: [ParsedLine],
+        rates: [String: Double],
         resolveLine: (Int) -> LineOutcome
     ) -> LineOutcome {
-        var sum = CalcNumber.zero
+        var items: [CalcQuantity] = []
         for j in 0..<index {
             let outcome = resolveLine(j)
-            if case .value(let num, _, _, let kind) = outcome, !kind.isSummary {
-                switch CalcNumber.add(sum, num) {
-                case .success(let s): sum = s
-                case .failure(let err): return .error(err)
-                }
+            if case .value(let num, _, let unit, let kind) = outcome, !kind.isSummary {
+                items.append(CalcQuantity(number: num, unit: unit))
             }
         }
-        return .value(sum, formatted: sum.formatted(maxFractionDigits: 6), unit: nil, kind: .total)
+        switch SmartMathUnitAlgebra.aggregate(items, op: .sum, rates: rates) {
+        case .failure(let err): return .error(err)
+        case .success(let qty):
+            let fmt = SmartMathUnitAlgebra.format(qty, rates: rates)
+            return .value(fmt.number, formatted: fmt.formatted, unit: fmt.unit, kind: .total)
+        }
     }
 
     private static func computeAverage(
         before index: Int,
         allLines: [ParsedLine],
+        rates: [String: Double],
         resolveLine: (Int) -> LineOutcome
     ) -> LineOutcome {
-        var sum = CalcNumber.zero
-        var count = 0
+        var items: [CalcQuantity] = []
         for j in 0..<index {
             let outcome = resolveLine(j)
-            if case .value(let num, _, _, let kind) = outcome, !kind.isSummary {
-                switch CalcNumber.add(sum, num) {
-                case .success(let s): sum = s
-                case .failure(let err): return .error(err)
-                }
-                count += 1
+            if case .value(let num, _, let unit, let kind) = outcome, !kind.isSummary {
+                items.append(CalcQuantity(number: num, unit: unit))
             }
         }
-        guard count > 0 else {
+        guard !items.isEmpty else {
             return .value(.zero, formatted: "0", unit: nil, kind: .average)
         }
-        switch CalcNumber.divide(sum, .decimal(Decimal(count))) {
-        case .success(let avg):
-            return .value(avg, formatted: avg.formatted(maxFractionDigits: 6), unit: nil, kind: .average)
-        case .failure(let err):
-            return .error(err)
+        switch SmartMathUnitAlgebra.aggregate(items, op: .avg, rates: rates) {
+        case .failure(let err): return .error(err)
+        case .success(let qty):
+            let fmt = SmartMathUnitAlgebra.format(qty, rates: rates)
+            return .value(fmt.number, formatted: fmt.formatted, unit: fmt.unit, kind: .average)
         }
     }
 
     // MARK: - Symbol & Line Reference Resolver
 
     private struct SymbolResolver {
-        let resolveIdentifier: (String) -> Result<CalcNumber, CalcLineError>
-        let resolveLineRef: (Int) -> Result<CalcNumber, CalcLineError>
-        let resolveRange: (Int, Int) -> Result<[CalcNumber], CalcLineError>
+        let rates: [String: Double]
+        let resolveIdentifier: (String) -> Result<CalcQuantity, CalcLineError>
+        let resolveLineRef: (Int) -> Result<CalcQuantity, CalcLineError>
+        let resolveRange: (Int, Int) -> Result<[CalcQuantity], CalcLineError>
     }
 
     private static func makeSymbolResolver(
         currentIndex: Int,
         allLines: [ParsedLine],
+        rates: [String: Double],
         resolveLine: @escaping (Int) -> LineOutcome
     ) -> SymbolResolver {
-        func extractNumber(_ outcome: LineOutcome) -> Result<CalcNumber, CalcLineError> {
+        func extractQuantity(_ outcome: LineOutcome) -> Result<CalcQuantity, CalcLineError> {
             switch outcome {
-            case .value(let n, _, _, _):
-                return .success(n)
-            case .date(_, let days, _):
-                if let d = days { return .success(d) }
+            case .value(let n, _, let unit, _):
+                return .success(CalcQuantity(number: n, unit: unit))
+            case .date(_, let days, let unit):
+                if let d = days { return .success(CalcQuantity(number: d, unit: unit)) }
                 return .failure(.danglingLineReference)
             case .error(let err):
                 return .failure(err)
@@ -891,7 +931,7 @@ public enum SmartMathSheetEvaluator {
             }
         }
 
-        let resolveLineRef: (Int) -> Result<CalcNumber, CalcLineError> = { oneBased in
+        let resolveLineRef: (Int) -> Result<CalcQuantity, CalcLineError> = { oneBased in
             let target = oneBased - 1
             guard target >= 0 && target < allLines.count else {
                 return .failure(.danglingLineReference)
@@ -899,22 +939,22 @@ public enum SmartMathSheetEvaluator {
             if target == currentIndex {
                 return .failure(.circularReference)
             }
-            return extractNumber(resolveLine(target))
+            return extractQuantity(resolveLine(target))
         }
 
-        let resolveRange: (Int, Int) -> Result<[CalcNumber], CalcLineError> = { start1, end1 in
+        let resolveRange: (Int, Int) -> Result<[CalcQuantity], CalcLineError> = { start1, end1 in
             let lo = min(start1, end1)
             let hi = max(start1, end1)
             guard lo >= 1 && hi <= allLines.count else {
                 return .failure(.danglingLineReference)
             }
-            var vals: [CalcNumber] = []
+            var vals: [CalcQuantity] = []
             for lineNum in lo...hi {
                 let target = lineNum - 1
                 if target == currentIndex { return .failure(.circularReference) }
                 let out = resolveLine(target)
                 switch out {
-                case .value(let n, _, _, _): vals.append(n)
+                case .value(let n, _, let unit, _): vals.append(CalcQuantity(number: n, unit: unit))
                 case .error(let e): return .failure(e)
                 default: continue
                 }
@@ -922,29 +962,29 @@ public enum SmartMathSheetEvaluator {
             return .success(vals)
         }
 
-        let resolveIdentifier: (String) -> Result<CalcNumber, CalcLineError> = { name in
+        let resolveIdentifier: (String) -> Result<CalcQuantity, CalcLineError> = { name in
             let lower = name.lowercased()
-            if lower == "pi" { return .success(.double(Double.pi)) }
-            if lower == "e" { return .success(.double(M_E)) }
+            if lower == "pi" { return .success(CalcQuantity(number: .double(Double.pi))) }
+            if lower == "e" { return .success(CalcQuantity(number: .double(M_E))) }
 
             if lower == "prev" || lower == "last" || name == "앞줄" || name == "이전" {
                 for j in stride(from: currentIndex - 1, through: 0, by: -1) {
                     if allLines[j].isBlankOrComment { continue }
                     let out = resolveLine(j)
                     if case .noteText = out { continue }
-                    return extractNumber(out)
+                    return extractQuantity(out)
                 }
                 return .failure(.danglingLineReference)
             }
 
             if lower == "subtotal" || name == "소계" {
-                return extractNumber(computeSubtotal(before: currentIndex, allLines: allLines, resolveLine: resolveLine))
+                return extractQuantity(computeSubtotal(before: currentIndex, allLines: allLines, rates: rates, resolveLine: resolveLine))
             }
             if lower == "total" || lower == "sum" || name == "합계" {
-                return extractNumber(computeTotal(before: currentIndex, allLines: allLines, resolveLine: resolveLine))
+                return extractQuantity(computeTotal(before: currentIndex, allLines: allLines, rates: rates, resolveLine: resolveLine))
             }
             if lower == "avg" || lower == "average" || name == "평균" {
-                return extractNumber(computeAverage(before: currentIndex, allLines: allLines, resolveLine: resolveLine))
+                return extractQuantity(computeAverage(before: currentIndex, allLines: allLines, rates: rates, resolveLine: resolveLine))
             }
 
             // Explicit lineN / 줄N
@@ -958,7 +998,7 @@ public enum SmartMathSheetEvaluator {
             // 1) Nearest prior variable definition (< currentIndex)
             for j in stride(from: currentIndex - 1, through: 0, by: -1) {
                 if let v = allLines[j].assignedVariable, v == name || v.lowercased() == lower {
-                    return extractNumber(resolveLine(j))
+                    return extractQuantity(resolveLine(j))
                 }
             }
 
@@ -971,7 +1011,7 @@ public enum SmartMathSheetEvaluator {
             // 3) Forward variable definition (> currentIndex) with cycle detection
             for j in (currentIndex + 1)..<allLines.count {
                 if let v = allLines[j].assignedVariable, v == name || v.lowercased() == lower {
-                    return extractNumber(resolveLine(j))
+                    return extractQuantity(resolveLine(j))
                 }
             }
 
@@ -979,6 +1019,7 @@ public enum SmartMathSheetEvaluator {
         }
 
         return SymbolResolver(
+            rates: rates,
             resolveIdentifier: resolveIdentifier,
             resolveLineRef: resolveLineRef,
             resolveRange: resolveRange
@@ -1006,7 +1047,7 @@ public enum SmartMathSheetEvaluator {
         let amountExpr = String(text[rVal]).trimmingCharacters(in: .whitespaces)
         let amount: CalcNumber
         switch evaluateExpression(amountExpr, resolver: resolver) {
-        case .success(let evaluated): amount = evaluated.number
+        case .success(let evaluated): amount = evaluated.quantity.number
         case .failure(let err): return .error(err)
         }
 
@@ -1035,126 +1076,21 @@ public enum SmartMathSheetEvaluator {
     }
 
     public static func canonicalCurrency(_ raw: String) -> String {
-        switch raw.uppercased() {
-        case "원": return "KRW"
-        case "달러": return "USD"
-        case "엔": return "JPY"
-        case "유로": return "EUR"
-        case "파운드": return "GBP"
-        case "위안": return "CNY"
-        default: return raw.uppercased()
-        }
+        SmartMathUnitAlgebra.canonicalCurrency(raw)
     }
 
     // MARK: - Unit Conversion
 
-    private static let unitGroups: [[String: Decimal]] = [
-        // Length (meter)
-        [
-            "mm": Decimal(string: "0.001")!,
-            "cm": Decimal(string: "0.01")!,
-            "m": Decimal(1),
-            "km": Decimal(1000),
-            "in": Decimal(string: "0.0254")!,
-            "inch": Decimal(string: "0.0254")!,
-            "inches": Decimal(string: "0.0254")!,
-            "ft": Decimal(string: "0.3048")!,
-            "feet": Decimal(string: "0.3048")!,
-            "yd": Decimal(string: "0.9144")!,
-            "mi": Decimal(string: "1609.344")!,
-            "mile": Decimal(string: "1609.344")!,
-            "miles": Decimal(string: "1609.344")!
-        ],
-        // Weight (gram)
-        [
-            "mg": Decimal(string: "0.001")!,
-            "g": Decimal(1),
-            "kg": Decimal(1000),
-            "t": Decimal(1_000_000),
-            "ton": Decimal(1_000_000),
-            "oz": Decimal(string: "28.349523125")!,
-            "lb": Decimal(string: "453.59237")!,
-            "lbs": Decimal(string: "453.59237")!,
-            "근": Decimal(600)
-        ],
-        // Data (byte, binary 1024)
-        [
-            "b": Decimal(1),
-            "byte": Decimal(1),
-            "bytes": Decimal(1),
-            "kb": Decimal(1024),
-            "kib": Decimal(1024),
-            "mb": Decimal(1_048_576),
-            "mib": Decimal(1_048_576),
-            "gb": Decimal(1_073_741_824),
-            "gib": Decimal(1_073_741_824),
-            "tb": Decimal(1_099_511_627_776),
-            "tib": Decimal(1_099_511_627_776),
-            "pb": Decimal(1_125_899_906_842_624)
-        ],
-        // Area (square meter, including Korean pyeong)
-        [
-            "m2": Decimal(1),
-            "sqm": Decimal(1),
-            "km2": Decimal(1_000_000),
-            "ft2": Decimal(string: "0.09290304")!,
-            "sqft": Decimal(string: "0.09290304")!,
-            "ha": Decimal(10_000),
-            "acre": Decimal(string: "4046.8564224")!,
-            "평": Decimal(string: "3.305785124")!,
-            "pyeong": Decimal(string: "3.305785124")!
-        ],
-        // Time (second)
-        [
-            "ms": Decimal(string: "0.001")!,
-            "s": Decimal(1),
-            "sec": Decimal(1),
-            "min": Decimal(60),
-            "h": Decimal(3600),
-            "hr": Decimal(3600),
-            "hour": Decimal(3600),
-            "hours": Decimal(3600),
-            "day": Decimal(86400),
-            "days": Decimal(86400),
-            "wk": Decimal(604800),
-            "week": Decimal(604800),
-            "weeks": Decimal(604800)
-        ],
-        // Volume (milliliter)
-        [
-            "ml": Decimal(1),
-            "l": Decimal(1000),
-            "liter": Decimal(1000),
-            "liters": Decimal(1000),
-            "cup": Decimal(string: "236.5882365")!,
-            "floz": Decimal(string: "29.5735295625")!,
-            "gal": Decimal(string: "3785.411784")!,
-            "gallon": Decimal(string: "3785.411784")!
-        ],
-        // Speed (m/s)
-        [
-            "m/s": Decimal(1),
-            "km/h": Decimal(string: "0.2777777778")!,
-            "kph": Decimal(string: "0.2777777778")!,
-            "mph": Decimal(string: "0.44704")!
-        ]
-    ]
+    private static var unitGroups: [[String: Decimal]] {
+        SmartMathUnitAlgebra.unitGroups
+    }
 
-    private static let allKnownUnits: Set<String> = {
-        var s: Set<String> = ["c", "f", "k", "°c", "°f", "℃", "℉"]
-        for g in unitGroups {
-            s.formUnion(g.keys)
-        }
-        return s
-    }()
+    private static var allKnownUnits: Set<String> {
+        SmartMathUnitAlgebra.allKnownUnits
+    }
 
     private static func normalizeTempUnit(_ raw: String) -> String? {
-        switch raw.lowercased() {
-        case "c", "°c", "℃": return "c"
-        case "f", "°f", "℉": return "f"
-        case "k": return "k"
-        default: return nil
-        }
+        SmartMathUnitAlgebra.normalizeTempUnit(raw)
     }
 
     private static func evaluateUnitConversion(
@@ -1195,7 +1131,7 @@ public enum SmartMathSheetEvaluator {
         let amountExpr = String(text[rVal]).trimmingCharacters(in: .whitespaces)
         let amount: CalcNumber
         switch evaluateExpression(amountExpr, resolver: resolver) {
-        case .success(let evaluated): amount = evaluated.number
+        case .success(let evaluated): amount = evaluated.quantity.number
         case .failure(let err): return .error(err)
         }
 
@@ -1296,7 +1232,7 @@ public enum SmartMathSheetEvaluator {
     // MARK: - Expression Evaluation (Natural Percent + Recursive-Descent Parser)
 
     private struct EvaluatedExpr {
-        let number: CalcNumber
+        let quantity: CalcQuantity
         let isPercentResult: Bool
     }
 
@@ -1316,12 +1252,13 @@ public enum SmartMathSheetEvaluator {
             let whole = evaluateExpression(String(trimmed[r2]), resolver: resolver)
             switch (part, whole) {
             case (.success(let p), .success(let w)):
-                switch CalcNumber.divide(p.number, w.number) {
+                switch SmartMathUnitAlgebra.combineMulDiv(p.quantity, w.quantity, isMul: false, rates: resolver.rates) {
                 case .failure(let err): return .failure(err)
                 case .success(let ratio):
-                    switch CalcNumber.multiply(ratio, .hundred) {
+                    switch CalcNumber.multiply(ratio.number, .hundred) {
                     case .failure(let err): return .failure(err)
-                    case .success(let pct): return .success(EvaluatedExpr(number: pct, isPercentResult: true))
+                    case .success(let pct):
+                        return .success(EvaluatedExpr(quantity: CalcQuantity(number: pct, unit: nil), isPercentResult: true))
                     }
                 }
             case (.failure(let err), _): return .failure(err)
@@ -1342,8 +1279,8 @@ public enum SmartMathSheetEvaluator {
         case .failure(let err): return .failure(err)
         case .success(let val):
             guard pos == tokens.count else { return .failure(.syntaxError) }
-            guard val.isFinite else { return .failure(.overflow) }
-            return .success(EvaluatedExpr(number: val, isPercentResult: false))
+            guard val.number.isFinite else { return .failure(.overflow) }
+            return .success(EvaluatedExpr(quantity: val, isPercentResult: false))
         }
     }
 
@@ -1508,8 +1445,8 @@ public enum SmartMathSheetEvaluator {
         tokens: [Token],
         pos: inout Int,
         resolver: SymbolResolver
-    ) -> Result<CalcNumber, CalcLineError> {
-        var left: CalcNumber
+    ) -> Result<CalcQuantity, CalcLineError> {
+        var left: CalcQuantity
         switch parseMulDiv(tokens: tokens, pos: &pos, resolver: resolver) {
         case .success(let v): left = v
         case .failure(let err): return .failure(err)
@@ -1524,7 +1461,7 @@ public enum SmartMathSheetEvaluator {
                     switch pctVal {
                     case .failure(let err): return .failure(err)
                     case .success(let p):
-                        switch CalcNumber.divide(p, .hundred) {
+                        switch CalcNumber.divide(p.number, .hundred) {
                         case .failure(let err): return .failure(err)
                         case .success(let frac):
                             let factorRes = (c == "+")
@@ -1533,9 +1470,10 @@ public enum SmartMathSheetEvaluator {
                             switch factorRes {
                             case .failure(let err): return .failure(err)
                             case .success(let factor):
-                                switch CalcNumber.multiply(left, factor) {
+                                switch CalcNumber.multiply(left.number, factor) {
                                 case .failure(let err): return .failure(err)
-                                case .success(let next): left = next
+                                case .success(let next):
+                                    left = CalcQuantity(number: next, unit: left.unit)
                                 }
                             }
                         }
@@ -1544,12 +1482,12 @@ public enum SmartMathSheetEvaluator {
                 }
                 pos = savedPos
 
-                let right: CalcNumber
+                let right: CalcQuantity
                 switch parseMulDiv(tokens: tokens, pos: &pos, resolver: resolver) {
                 case .success(let v): right = v
                 case .failure(let err): return .failure(err)
                 }
-                let combined = (c == "+") ? CalcNumber.add(left, right) : CalcNumber.subtract(left, right)
+                let combined = SmartMathUnitAlgebra.combineAddSub(left, right, isAdd: c == "+", rates: resolver.rates)
                 switch combined {
                 case .success(let v): left = v
                 case .failure(let err): return .failure(err)
@@ -1567,7 +1505,7 @@ public enum SmartMathSheetEvaluator {
         tokens: [Token],
         pos: inout Int,
         resolver: SymbolResolver
-    ) -> Result<CalcNumber, CalcLineError>? {
+    ) -> Result<CalcQuantity, CalcLineError>? {
         let start = pos
         let baseRes = parsePrimary(tokens: tokens, pos: &pos, resolver: resolver)
         if pos < tokens.count && tokens[pos] == .percent {
@@ -1588,8 +1526,8 @@ public enum SmartMathSheetEvaluator {
         tokens: [Token],
         pos: inout Int,
         resolver: SymbolResolver
-    ) -> Result<CalcNumber, CalcLineError> {
-        var left: CalcNumber
+    ) -> Result<CalcQuantity, CalcLineError> {
+        var left: CalcQuantity
         switch parseUnary(tokens: tokens, pos: &pos, resolver: resolver) {
         case .success(let v): left = v
         case .failure(let err): return .failure(err)
@@ -1598,12 +1536,12 @@ public enum SmartMathSheetEvaluator {
         while pos < tokens.count {
             if case .op(let c) = tokens[pos], c == "*" || c == "/" {
                 pos += 1
-                let right: CalcNumber
+                let right: CalcQuantity
                 switch parseUnary(tokens: tokens, pos: &pos, resolver: resolver) {
                 case .success(let v): right = v
                 case .failure(let err): return .failure(err)
                 }
-                let combined = (c == "*") ? CalcNumber.multiply(left, right) : CalcNumber.divide(left, right)
+                let combined = SmartMathUnitAlgebra.combineMulDiv(left, right, isMul: c == "*", rates: resolver.rates)
                 switch combined {
                 case .success(let v): left = v
                 case .failure(let err): return .failure(err)
@@ -1621,11 +1559,12 @@ public enum SmartMathSheetEvaluator {
         tokens: [Token],
         pos: inout Int,
         resolver: SymbolResolver
-    ) -> Result<CalcNumber, CalcLineError> {
+    ) -> Result<CalcQuantity, CalcLineError> {
         guard pos < tokens.count else { return .failure(.syntaxError) }
         if case .op("-") = tokens[pos] {
             pos += 1
-            return parseUnary(tokens: tokens, pos: &pos, resolver: resolver).map { $0.negated() }
+            return parseUnary(tokens: tokens, pos: &pos, resolver: resolver)
+                .map { CalcQuantity(number: $0.number.negated(), unit: $0.unit) }
         }
         if case .op("+") = tokens[pos] {
             pos += 1
@@ -1638,8 +1577,8 @@ public enum SmartMathSheetEvaluator {
         tokens: [Token],
         pos: inout Int,
         resolver: SymbolResolver
-    ) -> Result<CalcNumber, CalcLineError> {
-        var base: CalcNumber
+    ) -> Result<CalcQuantity, CalcLineError> {
+        var base: CalcQuantity
         switch parsePostfix(tokens: tokens, pos: &pos, resolver: resolver) {
         case .success(let v): base = v
         case .failure(let err): return .failure(err)
@@ -1649,7 +1588,9 @@ public enum SmartMathSheetEvaluator {
             switch parseUnary(tokens: tokens, pos: &pos, resolver: resolver) {
             case .failure(let err): return .failure(err)
             case .success(let exp):
-                return CalcNumber.power(base, exp)
+                return CalcNumber.power(base.number, exp.number).map {
+                    CalcQuantity(number: $0, unit: base.unit)
+                }
             }
         }
         return .success(base)
@@ -1659,16 +1600,16 @@ public enum SmartMathSheetEvaluator {
         tokens: [Token],
         pos: inout Int,
         resolver: SymbolResolver
-    ) -> Result<CalcNumber, CalcLineError> {
-        var val: CalcNumber
+    ) -> Result<CalcQuantity, CalcLineError> {
+        var val: CalcQuantity
         switch parsePrimary(tokens: tokens, pos: &pos, resolver: resolver) {
         case .success(let v): val = v
         case .failure(let err): return .failure(err)
         }
         while pos < tokens.count && tokens[pos] == .percent {
             pos += 1
-            switch CalcNumber.divide(val, .hundred) {
-            case .success(let d): val = d
+            switch CalcNumber.divide(val.number, .hundred) {
+            case .success(let d): val = CalcQuantity(number: d, unit: val.unit)
             case .failure(let err): return .failure(err)
             }
         }
@@ -1679,12 +1620,20 @@ public enum SmartMathSheetEvaluator {
         tokens: [Token],
         pos: inout Int,
         resolver: SymbolResolver
-    ) -> Result<CalcNumber, CalcLineError> {
+    ) -> Result<CalcQuantity, CalcLineError> {
         guard pos < tokens.count else { return .failure(.syntaxError) }
         switch tokens[pos] {
         case .number(let n):
             pos += 1
-            return .success(n)
+            if pos < tokens.count, case .ident(let rawUnit) = tokens[pos] {
+                let nextIsCall = (pos + 1 < tokens.count && tokens[pos + 1] == .lparen)
+                if !nextIsCall,
+                   let unit = SmartMathUnitAlgebra.standaloneUnitDisplay(rawUnit, rates: resolver.rates) {
+                    pos += 1
+                    return .success(CalcQuantity(number: n, unit: unit))
+                }
+            }
+            return .success(CalcQuantity(number: n, unit: nil))
         case .lineRef(let n):
             pos += 1
             return resolver.resolveLineRef(n)
@@ -1715,7 +1664,7 @@ public enum SmartMathSheetEvaluator {
         tokens: [Token],
         pos: inout Int,
         resolver: SymbolResolver
-    ) -> Result<CalcNumber, CalcLineError> {
+    ) -> Result<CalcQuantity, CalcLineError> {
         let lower = name.lowercased()
 
         // Range aggregate functions: sum(line1:line3), avg(@1:@4)
@@ -1724,12 +1673,12 @@ public enum SmartMathSheetEvaluator {
             switch rangeRes {
             case .failure(let err): return .failure(err)
             case .success(let values):
-                return evaluateAggregate(lower, values: values)
+                return evaluateAggregate(lower, values: values, rates: resolver.rates)
             }
         }
 
         // Standard 1-or-more argument list
-        var args: [CalcNumber] = []
+        var args: [CalcQuantity] = []
         while pos < tokens.count && tokens[pos] != .rparen {
             switch parseAddSub(tokens: tokens, pos: &pos, resolver: resolver) {
             case .failure(let err): return .failure(err)
@@ -1747,42 +1696,44 @@ public enum SmartMathSheetEvaluator {
         pos += 1
 
         if lower == "sum" || lower == "avg" || lower == "average" || lower == "min" || lower == "max" {
-            return evaluateAggregate(lower, values: args)
+            return evaluateAggregate(lower, values: args, rates: resolver.rates)
         }
 
         guard let arg = args.first else { return .failure(.syntaxError) }
-        let dv = arg.doubleValue
+        let dv = arg.number.doubleValue
 
         switch lower {
         case "sqrt":
             guard dv >= 0 else { return .failure(.domainError) }
             let r = sqrt(dv)
-            return r.isFinite ? .success(CalcNumber.fromDouble(r) ?? .double(r)) : .failure(.overflow)
+            return r.isFinite
+                ? .success(CalcQuantity(number: CalcNumber.fromDouble(r) ?? .double(r), unit: nil))
+                : .failure(.overflow)
         case "abs":
-            if case .decimal(let d) = arg {
-                return .success(.decimal(d < 0 ? -d : d))
+            if case .decimal(let d) = arg.number {
+                return .success(CalcQuantity(number: .decimal(d < 0 ? -d : d), unit: arg.unit))
             }
-            return .success(.double(abs(dv)))
+            return .success(CalcQuantity(number: .double(abs(dv)), unit: arg.unit))
         case "round":
-            let scale = args.count >= 2 ? Int(args[1].doubleValue.rounded()) : 0
-            return .success(arg.rounded(scale: max(0, min(scale, 10)), mode: .plain))
+            let scale = args.count >= 2 ? Int(args[1].number.doubleValue.rounded()) : 0
+            return .success(CalcQuantity(number: arg.number.rounded(scale: max(0, min(scale, 10)), mode: .plain), unit: arg.unit))
         case "floor":
-            return .success(arg.rounded(scale: 0, mode: .down))
+            return .success(CalcQuantity(number: arg.number.rounded(scale: 0, mode: .down), unit: arg.unit))
         case "ceil":
-            return .success(arg.rounded(scale: 0, mode: .up))
+            return .success(CalcQuantity(number: arg.number.rounded(scale: 0, mode: .up), unit: arg.unit))
         case "sin":
-            return .success(.double(sin(dv)))
+            return .success(CalcQuantity(number: .double(sin(dv)), unit: nil))
         case "cos":
-            return .success(.double(cos(dv)))
+            return .success(CalcQuantity(number: .double(cos(dv)), unit: nil))
         case "tan":
             let r = tan(dv)
-            return r.isFinite ? .success(.double(r)) : .failure(.overflow)
+            return r.isFinite ? .success(CalcQuantity(number: .double(r), unit: nil)) : .failure(.overflow)
         case "ln":
             guard dv > 0 else { return .failure(.domainError) }
-            return .success(.double(log(dv)))
+            return .success(CalcQuantity(number: .double(log(dv)), unit: nil))
         case "log":
             guard dv > 0 else { return .failure(.domainError) }
-            return .success(.double(log10(dv)))
+            return .success(CalcQuantity(number: .double(log10(dv)), unit: nil))
         default:
             return .failure(.undefinedIdentifier)
         }
@@ -1792,7 +1743,7 @@ public enum SmartMathSheetEvaluator {
         tokens: [Token],
         pos: inout Int,
         resolver: SymbolResolver
-    ) -> Result<[CalcNumber], CalcLineError>? {
+    ) -> Result<[CalcQuantity], CalcLineError>? {
         let saved = pos
         guard let startLine = extractLineRefToken(tokens: tokens, pos: &pos),
               pos < tokens.count && tokens[pos] == .colon else {
@@ -1831,35 +1782,19 @@ public enum SmartMathSheetEvaluator {
         }
     }
 
-    private static func evaluateAggregate(_ fn: String, values: [CalcNumber]) -> Result<CalcNumber, CalcLineError> {
-        guard !values.isEmpty else { return .success(.zero) }
+    private static func evaluateAggregate(
+        _ fn: String,
+        values: [CalcQuantity],
+        rates: [String: Double]
+    ) -> Result<CalcQuantity, CalcLineError> {
+        let op: CalcAggregateOp
         switch fn {
-        case "sum":
-            var total = CalcNumber.zero
-            for v in values {
-                switch CalcNumber.add(total, v) {
-                case .success(let s): total = s
-                case .failure(let e): return .failure(e)
-                }
-            }
-            return .success(total)
-        case "avg", "average":
-            var total = CalcNumber.zero
-            for v in values {
-                switch CalcNumber.add(total, v) {
-                case .success(let s): total = s
-                case .failure(let e): return .failure(e)
-                }
-            }
-            return CalcNumber.divide(total, .decimal(Decimal(values.count)))
-        case "min":
-            let m = values.min(by: { $0.doubleValue < $1.doubleValue }) ?? .zero
-            return .success(m)
-        case "max":
-            let m = values.max(by: { $0.doubleValue < $1.doubleValue }) ?? .zero
-            return .success(m)
-        default:
-            return .failure(.undefinedIdentifier)
+        case "sum": op = .sum
+        case "avg", "average": op = .avg
+        case "min": op = .min
+        case "max": op = .max
+        default: return .failure(.undefinedIdentifier)
         }
+        return SmartMathUnitAlgebra.aggregate(values, op: op, rates: rates)
     }
 }

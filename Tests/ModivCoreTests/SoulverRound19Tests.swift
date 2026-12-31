@@ -345,4 +345,171 @@ final class SoulverRound19Tests: XCTestCase {
             }
         }
     }
+
+    // MARK: - 5. Unified Unit-Aware Aggregation (Same, Compatible, Incompatible & Unitless)
+
+    func testUnitAwareAggregationSameAndCompatibleUnits() {
+        let engine = SmartMathEngine()
+
+        // 1) Same-unit aggregation (KRW)
+        let sameUnitSheet = """
+        100 KRW
+        200 KRW
+        subtotal
+        total
+        avg
+        sum(line1:line2)
+        avg(line1:line2)
+        min(line1:line2)
+        max(line1:line2)
+        """
+        let sameEv = engine.evaluateSheet(content: sameUnitSheet)
+        XCTAssertNil(sameEv.summaryError)
+        XCTAssertEqual(sameEv.lines[2].formatted, "300 KRW")
+        XCTAssertEqual(sameEv.lines[2].unitLabel, "KRW")
+        XCTAssertEqual(sameEv.lines[3].formatted, "300 KRW")
+        XCTAssertEqual(sameEv.lines[4].formatted, "150 KRW")
+        XCTAssertEqual(sameEv.lines[5].formatted, "300 KRW")
+        XCTAssertEqual(sameEv.lines[6].formatted, "150 KRW")
+        XCTAssertEqual(sameEv.lines[7].formatted, "100 KRW")
+        XCTAssertEqual(sameEv.lines[8].formatted, "200 KRW")
+        XCTAssertEqual(sameEv.grandTotalFormatted, "1,050 KRW")
+        XCTAssertEqual(sameEv.summaryUnitLabel, "KRW")
+
+        // 2) Compatible length units: km + m -> converts to km and attaches unit
+        let lengthSheet = """
+        1 km
+        500 m
+        1 km + 500 m
+        subtotal
+        total
+        avg
+        sum(line1:line2)
+        avg(line1:line2)
+        min(line1:line2)
+        max(line1:line2)
+        """
+        let lenEv = engine.evaluateSheet(content: lengthSheet)
+        XCTAssertNil(lenEv.summaryError)
+        XCTAssertEqual(lenEv.lines[2].formatted, "1.5 km")
+        XCTAssertEqual(lenEv.lines[2].numericValue ?? 0, 1.5, accuracy: 1e-6)
+        XCTAssertEqual(lenEv.lines[3].formatted, "3 km") // 1 + 0.5 + 1.5
+        XCTAssertEqual(lenEv.lines[6].formatted, "1.5 km")
+        XCTAssertEqual(lenEv.lines[7].formatted, "0.75 km")
+        XCTAssertEqual(lenEv.lines[8].formatted, "0.5 km")
+        XCTAssertEqual(lenEv.lines[9].formatted, "1 km")
+        XCTAssertEqual(lenEv.summaryUnitLabel, "km")
+
+        // 3) Compatible currencies: USD + KRW (default 1400 KRW/USD -> 14,000 KRW = 10 USD)
+        let fxSheet = """
+        10 USD
+        14,000 KRW
+        10 USD + 14,000 KRW
+        sum(line1:line2)
+        avg(line1:line2)
+        min(line1:line2)
+        max(line1:line2)
+        """
+        let fxEv = engine.evaluateSheet(content: fxSheet)
+        XCTAssertNil(fxEv.summaryError)
+        XCTAssertEqual(fxEv.lines[2].formatted, "20.00 USD")
+        XCTAssertEqual(fxEv.lines[3].formatted, "20.00 USD")
+        XCTAssertEqual(fxEv.lines[4].formatted, "10.00 USD")
+        XCTAssertEqual(fxEv.lines[5].formatted, "10.00 USD")
+        XCTAssertEqual(fxEv.lines[6].formatted, "10.00 USD")
+        XCTAssertEqual(fxEv.summaryUnitLabel, "USD")
+
+        // 4) Compatible data units: 1 TB + 512 GB = 1.5 TB
+        let dataSheet = """
+        1 TB
+        512 GB
+        subtotal
+        """
+        let dataEv = engine.evaluateSheet(content: dataSheet)
+        XCTAssertNil(dataEv.summaryError)
+        XCTAssertEqual(dataEv.lines[2].formatted, "1.5 TB")
+        XCTAssertEqual(dataEv.grandTotalFormatted, "1.5 TB")
+    }
+
+    func testIncompatibleUnitsRejectAggregationAndStudioSample() {
+        let engine = SmartMathEngine()
+
+        // Repro of the studio sheet that previously summed unitless + KRW + m2 into 2,860,706.085124
+        let studioSample = """
+        # 고정 지출 (Fixed)
+        월세 = 850,000
+        관리비 = 180,000
+        식비 = 420,000
+        소계
+        # 할인 · 환율 · 단위
+        120,000에서 15% 할인
+        0.1 + 0.2
+        199 USD to KRW
+        32평 to m2
+        @2 + @3
+        합계
+        평균
+        sum(line7:line10)
+        avg(line7:line10)
+        min(line7:line10)
+        max(line7:line10)
+        """
+        let ev = engine.evaluateSheet(content: studioSample)
+        // First section subtotal (unitless only) still succeeds: 850,000 + 180,000 + 420,000 = 1,450,000
+        XCTAssertEqual(ev.lines[4].numericValue ?? 0, 1_450_000, accuracy: 1e-6)
+        XCTAssertNil(ev.lines[4].error)
+        // Total / avg / range functions across KRW + m2 must fail with .incompatibleUnits (no number)
+        XCTAssertEqual(ev.lines[11].error, .incompatibleUnits)
+        XCTAssertNil(ev.lines[11].numericValue)
+        XCTAssertEqual(ev.lines[12].error, .incompatibleUnits)
+        XCTAssertNil(ev.lines[12].numericValue)
+        XCTAssertEqual(ev.lines[13].error, .incompatibleUnits)
+        XCTAssertNil(ev.lines[13].numericValue)
+        XCTAssertEqual(ev.lines[14].error, .incompatibleUnits)
+        XCTAssertNil(ev.lines[14].numericValue)
+        XCTAssertEqual(ev.lines[15].error, .incompatibleUnits)
+        XCTAssertNil(ev.lines[15].numericValue)
+        XCTAssertEqual(ev.lines[16].error, .incompatibleUnits)
+        XCTAssertNil(ev.lines[16].numericValue)
+
+        // Sheet-level grandTotal & average must also report .incompatibleUnits (no bogus number)
+        XCTAssertEqual(ev.summaryError, .incompatibleUnits)
+        XCTAssertNil(ev.grandTotalValue)
+        XCTAssertNil(ev.averageValue)
+        XCTAssertNil(ev.grandTotalFormatted)
+        XCTAssertNil(ev.averageFormatted)
+
+        // Markdown export must not emit a bogus numeric grand total
+        let md = engine.exportMarkdown(sheet: CalcSheet(title: "Budget", content: studioSample))
+        XCTAssertFalse(md.contains("2,860,706"))
+        XCTAssertTrue(md.contains("incompatible"))
+
+        // Direct binary +/- with incompatible units must also fail
+        let directEv = engine.evaluateSheet(content: "100 KRW + 32평\n1 km + 5 kg\n10 m2 - 3 s")
+        XCTAssertEqual(directEv.lines[0].error, .incompatibleUnits)
+        XCTAssertEqual(directEv.lines[1].error, .incompatibleUnits)
+        XCTAssertEqual(directEv.lines[2].error, .incompatibleUnits)
+    }
+
+    func testUnitlessPlusUnitMatchesAcrossOperatorAndAggregations() {
+        let engine = SmartMathEngine()
+        // Same rule as `+`: unitless + unit adopts the unit
+        let sheet = """
+        380,000
+        45000 JPY to KRW
+        @1 + @2
+        합계
+        sum(line1:line2)
+        """
+        let ev = engine.evaluateSheet(content: sheet)
+        XCTAssertNil(ev.summaryError)
+        let addVal = try? XCTUnwrap(ev.lines[2].numericValue)
+        let expectedKRW = 380_000.0 + (45_000.0 / 152.0 * 1400.0).rounded()
+        XCTAssertEqual(addVal ?? 0, expectedKRW, accuracy: 1.0)
+        XCTAssertEqual(ev.lines[2].unitLabel, "KRW")
+        XCTAssertEqual(ev.lines[4].formatted, ev.lines[2].formatted)
+        XCTAssertEqual(ev.lines[4].unitLabel, "KRW")
+        XCTAssertEqual(ev.summaryUnitLabel, "KRW")
+        XCTAssertTrue((ev.grandTotalFormatted ?? "").hasSuffix(" KRW"))
+    }
 }
