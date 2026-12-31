@@ -307,8 +307,6 @@ struct ModivSupportSheet: View {
     @State private var referenceAppURL: String = ""
     @State private var draftBody: String = ""
 
-    private var isKo: Bool { appState.lang == .ko }
-
     private var modulePickerOptions: [(id: String, name: String)] {
         let hostLabel = appState.t("store.support.host_label")
         var list: [(id: String, name: String)] = [("_host", hostLabel)]
@@ -393,7 +391,7 @@ struct ModivSupportSheet: View {
                     title: appState.t("community.email_support"),
                     subtitle: appState.t("support.email_sub")
                 ) {
-                    NSWorkspace.shared.open(ModivFeedbackRouter.supportMailURL(subject: "Modiv Feedback", isKorean: isKo))
+                    NSWorkspace.shared.open(ModivFeedbackRouter.supportMailURL(subject: "Modiv Feedback", lang: appState.lang))
                 }
             }
 
@@ -544,7 +542,7 @@ struct ModivSupportSheet: View {
                             .foregroundStyle(M.sub)
                         Spacer()
                         Button(appState.t("store.support.reset_template")) {
-                            draftBody = ModivFeedbackRouter.defaultTemplate(kind: kind, isKorean: isKo)
+                            draftBody = ModivFeedbackRouter.defaultTemplate(kind: kind, lang: appState.lang)
                         }
                         .buttonStyle(.plain)
                         .font(M.Fonts.caption)
@@ -594,7 +592,7 @@ struct ModivSupportSheet: View {
         draftTitle = ""
         referenceAppName = ""
         referenceAppURL = ""
-        draftBody = ModivFeedbackRouter.defaultTemplate(kind: kind, isKorean: isKo)
+        draftBody = ModivFeedbackRouter.defaultTemplate(kind: kind, lang: appState.lang)
         activeComposerKind = kind
     }
 

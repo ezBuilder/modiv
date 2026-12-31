@@ -337,7 +337,7 @@ public enum ToolbarTier: Equatable {
             referenceApp: referenceApp,
             referenceURL: referenceURL,
             bodyText: bodyText,
-            isKorean: lang == .ko
+            lang: lang
         )
         NSWorkspace.shared.open(url)
         showToast(t("store.feedback.opened_github"))

@@ -1048,11 +1048,11 @@ struct DisplayStudioView: View {
             ) {
                 FlowChipLayout(spacing: 8, rowSpacing: 8) {
                     ForEach(VirtualDisplayPreset.allCases) { preset in
-                        Action("plus.rectangle.on.rectangle", preset.labelEn, kind: .soft) {
+                        Action("plus.rectangle.on.rectangle", preset.label.text(lang: lang), kind: .soft) {
                             let res = DisplayBroker.shared.createVirtualDisplay(preset: preset)
                             virtualDisplays = DisplayBroker.shared.activeVirtualDisplays()
                             refreshDisplays()
-                            appState.showToast(res.message)
+                            appState.showToast(res.message.text(lang: lang))
                         }
                     }
                 }

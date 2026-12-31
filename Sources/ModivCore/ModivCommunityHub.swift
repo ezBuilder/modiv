@@ -288,83 +288,19 @@ public enum ModivFeedbackKind: String, CaseIterable, Identifiable, Sendable {
 
 public enum ModivFeedbackRouter {
     /// 각 피드백 유형(신규 모듈 신청·기능 요청·버그 신고)에 맞춘 구조화 기본 템플릿을 반환한다.
-    public static func defaultTemplate(kind: ModivFeedbackKind, isKorean: Bool = true) -> String {
-        switch (kind, isKorean) {
-        case (.newModuleRequest, true):
-            return """
-            [필수 핵심 기능]
-            1. 
-            2. 
-            3. 
-
-            [기준 앱에서 꼭 유지할 UX 디테일]
-            - 
-
-            [기준 앱의 불편한 점 (메모리·유료 구독·잔여물 등)]
-            - 
-            """
-        case (.newModuleRequest, false):
-            return """
-            [Essential Core Features]
-            1. 
-            2. 
-            3. 
-
-            [Best UX Details to Preserve from Reference App]
-            - 
-
-            [Pain Points to Eliminate (RAM, Subscription, Residue)]
-            - 
-            """
-        case (.featureRequest, true):
-            return """
-            [현재 불편한 점 / 필요한 상황]
-            - 
-
-            [원하는 동작 방식 · 옵션 · 단축키]
-            - 
-
-            [기대 결과]
-            - 
-            """
-        case (.featureRequest, false):
-            return """
-            [Current Pain Point / Use Case]
-            - 
-
-            [Desired Behavior / Settings / Shortcut]
-            - 
-
-            [Expected Outcome]
-            - 
-            """
-        case (.bugReport, true):
-            return """
-            [기대한 동작]
-            - 
-
-            [실제 발생한 문제]
-            - 
-
-            [재현 순서]
-            1. 
-            2. 
-            3. 
-            """
-        case (.bugReport, false):
-            return """
-            [Expected Behavior]
-            - 
-
-            [Actual Behavior]
-            - 
-
-            [Steps to Reproduce]
-            1. 
-            2. 
-            3. 
-            """
+    public static func defaultTemplate(kind: ModivFeedbackKind, lang: ResolvedLanguage = .ko) -> String {
+        let bullet = "- "
+        let numbered = "1. \n2. \n3. "
+        let sections: [(key: String, blank: String)]
+        switch kind {
+        case .newModuleRequest:
+            sections = [("feedback.module.features", numbered), ("feedback.module.keep", bullet), ("feedback.module.pain", bullet)]
+        case .featureRequest:
+            sections = [("feedback.feature.pain", bullet), ("feedback.feature.want", bullet), ("feedback.feature.result", bullet)]
+        case .bugReport:
+            sections = [("feedback.bug.expected", bullet), ("feedback.bug.actual", bullet), ("feedback.bug.steps", numbered)]
         }
+        return sections.map { "[\(L10n.t($0.key, lang: lang))]\n\($0.blank)" }.joined(separator: "\n\n")
     }
 
     /// 앱/모듈 메타데이터·기준 앱·구조화 템플릿이 자동 입력된 GitHub Issue Form URL을 생성한다.
@@ -378,7 +314,7 @@ public enum ModivFeedbackRouter {
         referenceApp: String? = nil,
         referenceURL: String? = nil,
         bodyText: String? = nil,
-        isKorean: Bool = true
+        lang: ResolvedLanguage = .ko
     ) -> URL {
         var components = URLComponents(string: "https://github.com/\(ModivCommunityConfig.githubOwner)/\(ModivCommunityConfig.githubRepo)/issues/new")!
         var items: [URLQueryItem] = [
@@ -414,7 +350,7 @@ public enum ModivFeedbackRouter {
         let cleanRefURL = referenceURL?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         let resolvedBody = (bodyText?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false)
             ? bodyText!.trimmingCharacters(in: .whitespacesAndNewlines)
-            : defaultTemplate(kind: kind, isKorean: isKorean)
+            : defaultTemplate(kind: kind, lang: lang)
 
         switch kind {
         case .newModuleRequest:
@@ -455,35 +391,15 @@ public enum ModivFeedbackRouter {
         return components.url ?? ModivCommunityConfig.repoWebURL
     }
 
-    public static func supportMailURL(subject: String, isKorean: Bool = true) -> URL {
+    public static func supportMailURL(subject: String, lang: ResolvedLanguage = .ko) -> URL {
         let env = "Modiv v\(ModivCommunityConfig.currentAppVersion) · \(ModivCommunityConfig.macOSVersionString) · \(ModivCommunityConfig.hardwareArchString)"
-        let body = isKorean
-            ? """
-              [실행 환경]
-              \(env)
-
-              [문의 유형] (버그 / 기능 요청 / 신규 모듈 / 기타)
-              - 
-
-              [기준이 되는 실제 앱 (해당 시)]
-              - 앱 이름 / 링크: 
-
-              [상세 내용]
-              - 
-              """
-            : """
-              [Environment]
-              \(env)
-
-              [Topic] (Bug / Feature Request / New Module / Other)
-              - 
-
-              [Reference App (if applicable)]
-              - App Name / URL: 
-
-              [Details]
-              - 
-              """
+        func heading(_ key: String) -> String { "[\(L10n.t(key, lang: lang))]" }
+        let body = [
+            "\(heading("feedback.mail.env"))\n\(env)",
+            "\(heading("feedback.mail.topic")) (\(L10n.t("feedback.mail.topic_options", lang: lang)))\n- ",
+            "\(heading("feedback.mail.reference"))\n- \(L10n.t("feedback.mail.app_link", lang: lang)): ",
+            "\(heading("feedback.mail.details"))\n- "
+        ].joined(separator: "\n\n")
         var c = URLComponents()
         c.scheme = "mailto"
         c.path = ModivCommunityConfig.supportEmail

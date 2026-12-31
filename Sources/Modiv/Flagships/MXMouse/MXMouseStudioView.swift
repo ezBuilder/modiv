@@ -162,7 +162,7 @@ struct MXMouseStudioView: View {
     @State private var logiConflict: LogiConflictReport = LogitechHIDPPBroker.shared.detectLogiOptionsProcesses()
     @State private var diagnostics: [HIDPPDiagnosticEntry] = LogitechHIDPPBroker.shared.recentDiagnostics()
     @State private var hidConnected: Bool = LogitechHIDPPBroker.shared.isChannelOpen
-    @State private var hidError: String? = LogitechHIDPPBroker.shared.lastErrorDescription
+    @State private var hidError: BrokerMessage? = LogitechHIDPPBroker.shared.lastErrorMessage
     @State private var inputTrusted: Bool = PermissionCenter.shared.isGranted(.inputMonitoring)
     @State private var axTrusted: Bool = PermissionCenter.shared.isGranted(.accessibility)
     @State private var selectedNewAppBundle: String = ""
@@ -1237,7 +1237,7 @@ struct MXMouseStudioView: View {
             ) {
                 VStack(alignment: .leading, spacing: 6) {
                     if let hidError {
-                        Text(hidError)
+                        Text(hidError.text(lang: lang))
                             .font(M.Fonts.caption)
                             .foregroundStyle(M.warn)
                             .padding(9)
@@ -1259,7 +1259,7 @@ struct MXMouseStudioView: View {
                                 .fontWeight(.bold)
                                 .foregroundStyle(entry.direction == "ERR" ? M.danger : M.accent)
                                 .frame(width: 38, alignment: .leading)
-                            Text(entry.summary).font(M.Fonts.caption).foregroundStyle(M.ink).lineLimit(1)
+                            Text(entry.summary.text(lang: lang)).font(M.Fonts.caption).foregroundStyle(M.ink).lineLimit(1)
                             Spacer()
                             Text(entry.hex).font(M.Fonts.mono(10)).foregroundStyle(M.sub).lineLimit(1)
                         }
@@ -1572,7 +1572,7 @@ struct MXMouseStudioView: View {
         MXPointerScrollEngine.shared.updateSettings(mutate, syncHardware: syncHW, applySystemPointer: applySystemPointer)
         liveMonitor.refreshFromEngine()
         diagnostics = LogitechHIDPPBroker.shared.recentDiagnostics()
-        hidError = LogitechHIDPPBroker.shared.lastErrorDescription
+        hidError = LogitechHIDPPBroker.shared.lastErrorMessage
     }
 
     private func cloneFromLogiOptionsPlus() {
@@ -1615,7 +1615,7 @@ struct MXMouseStudioView: View {
         logiConflict = LogitechHIDPPBroker.shared.detectLogiOptionsProcesses()
         hidConnected = LogitechHIDPPBroker.shared.isChannelOpen
         battery = LogitechHIDPPBroker.shared.batterySnapshot
-        hidError = LogitechHIDPPBroker.shared.lastErrorDescription
+        hidError = LogitechHIDPPBroker.shared.lastErrorMessage
         diagnostics = LogitechHIDPPBroker.shared.recentDiagnostics()
         inputTrusted = PermissionCenter.shared.isGranted(.inputMonitoring)
         axTrusted = PermissionCenter.shared.isGranted(.accessibility)

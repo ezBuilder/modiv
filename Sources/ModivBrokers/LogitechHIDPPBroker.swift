@@ -306,10 +306,10 @@ public struct HIDPPDiagnosticEntry: Identifiable, Sendable, Equatable {
     public let id: UUID
     public let timestamp: Date
     public let direction: String
-    public let summary: String
+    public let summary: BrokerMessage
     public let hex: String
 
-    public init(id: UUID = UUID(), timestamp: Date = Date(), direction: String, summary: String, hex: String) {
+    public init(id: UUID = UUID(), timestamp: Date = Date(), direction: String, summary: BrokerMessage, hex: String) {
         self.id = id
         self.timestamp = timestamp
         self.direction = direction
@@ -843,7 +843,7 @@ public final class LogitechHIDPPBroker: @unchecked Sendable {
     private var deviceIndex: UInt8 = HIDPP20Codec.directDeviceIndex
     private var lastBattery: MXBatterySnapshot?
     private var lastHardwareDPI: Int?
-    private var lastWriteError: String?
+    private var lastWriteError: BrokerMessage?
     private var diagnostics: [HIDPPDiagnosticEntry] = []
     private var pendingResponse: (featureIdx: UInt8, funcID: UInt8, sem: DispatchSemaphore, result: [UInt8]?)?
     private var lastLocalSmartShiftWriteTime: TimeInterval = 0
@@ -995,7 +995,7 @@ public final class LogitechHIDPPBroker: @unchecked Sendable {
         return lastHardwareDPI
     }
 
-    public var lastErrorDescription: String? {
+    public var lastErrorMessage: BrokerMessage? {
         lock.lock()
         defer { lock.unlock() }
         return lastWriteError
@@ -1027,7 +1027,7 @@ public final class LogitechHIDPPBroker: @unchecked Sendable {
         IOHIDManagerSetDeviceMatching(manager, matching as CFDictionary)
         let openStatus = IOHIDManagerOpen(manager, IOOptionBits(kIOHIDOptionsTypeNone))
         guard openStatus == kIOReturnSuccess else {
-            recordDiagnostic(direction: "ERR", summary: "IOHIDManagerOpen 실패 (\(openStatus))", hex: "")
+            recordDiagnostic(direction: "ERR", summary: .key("mxmouse.diag.manager_failed", [.verbatim("\(openStatus)")]), hex: "")
             return false
         }
 
@@ -1064,7 +1064,7 @@ public final class LogitechHIDPPBroker: @unchecked Sendable {
 
         guard let targetDev = chosen else {
             IOHIDManagerClose(manager, IOOptionBits(kIOHIDOptionsTypeNone))
-            recordDiagnostic(direction: "INFO", summary: "HID++ 2.0 장치 미감지 (소프트웨어 모드 대기)", hex: "")
+            recordDiagnostic(direction: "INFO", summary: .key("mxmouse.diag.no_device"), hex: "")
             return false
         }
 
@@ -1073,10 +1073,10 @@ public final class LogitechHIDPPBroker: @unchecked Sendable {
             IOHIDManagerClose(manager, IOOptionBits(kIOHIDOptionsTypeNone))
             lock.lock()
             lastWriteError = devOpen == kIOReturnNotPermitted
-                ? "입력 모니터링 권한 또는 Secure Input 해제 필요 (0xE00002E2)"
-                : "IOHIDDeviceOpen 오류 (\(devOpen))"
+                ? .key("mxmouse.diag.open_permission")
+                : .key("mxmouse.diag.open_error", [.verbatim("\(devOpen)")])
             lock.unlock()
-            recordDiagnostic(direction: "ERR", summary: "IOHIDDeviceOpen 거부 (\(devOpen))", hex: "")
+            recordDiagnostic(direction: "ERR", summary: .key("mxmouse.diag.open_denied", [.verbatim("\(devOpen)")]), hex: "")
             return false
         }
 
@@ -1124,7 +1124,7 @@ public final class LogitechHIDPPBroker: @unchecked Sendable {
         thread.start()
         _ = ready.wait(timeout: .now() + 0.3)
 
-        recordDiagnostic(direction: "OPEN", summary: "HID++ 2.0 채널 연결됨 (idx=0x\(String(format: "%02X", chosenDeviceIndex)))", hex: "")
+        recordDiagnostic(direction: "OPEN", summary: .key("mxmouse.diag.connected", [.verbatim(String(format: "%02X", chosenDeviceIndex))]), hex: "")
         probeStandardFeatures()
         return true
     }
@@ -1211,7 +1211,7 @@ public final class LogitechHIDPPBroker: @unchecked Sendable {
                 lock.unlock()
                 recordDiagnostic(
                     direction: "FEAT",
-                    summary: "\(fid.displayName) (0x\(String(format: "%04X", fid.rawValue))) -> idx 0x\(String(format: "%02X", idx))",
+                    summary: .verbatim("\(fid.displayName) (0x\(String(format: "%04X", fid.rawValue))) -> idx 0x\(String(format: "%02X", idx))"),
                     hex: HIDPP20Codec.hexString(Array(resp.prefix(8)))
                 )
             }
@@ -1595,16 +1595,16 @@ public final class LogitechHIDPPBroker: @unchecked Sendable {
             lock.lock()
             lastWriteError = nil
             lock.unlock()
-            recordDiagnostic(direction: "TX", summary: summary, hex: HIDPP20Codec.hexString(Array(bytes.prefix(10))))
+            recordDiagnostic(direction: "TX", summary: .verbatim(summary), hex: HIDPP20Codec.hexString(Array(bytes.prefix(10))))
             return true
         }
-        let errText = status == kIOReturnNotPermitted
-            ? "macOS Secure Event Input 활성 또는 입력 모니터링 권한 필요"
-            : "HID++ 전송 오류 (\(status))"
+        let failure: BrokerMessage = status == kIOReturnNotPermitted
+            ? .key("mxmouse.diag.send_permission")
+            : .key("mxmouse.diag.send_error", [.verbatim("\(status)")])
         lock.lock()
-        lastWriteError = errText
+        lastWriteError = failure
         lock.unlock()
-        recordDiagnostic(direction: "ERR", summary: "\(summary) -> \(errText)", hex: HIDPP20Codec.hexString(Array(bytes.prefix(8))))
+        recordDiagnostic(direction: "ERR", summary: .prefixed("\(summary) -> ", failure), hex: HIDPP20Codec.hexString(Array(bytes.prefix(8))))
         return false
     }
 
@@ -1634,7 +1634,7 @@ public final class LogitechHIDPPBroker: @unchecked Sendable {
         return out
     }
 
-    private func recordDiagnostic(direction: String, summary: String, hex: String) {
+    private func recordDiagnostic(direction: String, summary: BrokerMessage, hex: String) {
         lock.lock()
         diagnostics.append(HIDPPDiagnosticEntry(direction: direction, summary: summary, hex: hex))
         if diagnostics.count > 60 {
@@ -1713,7 +1713,7 @@ public final class LogitechHIDPPBroker: @unchecked Sendable {
             if let st = HIDPP20Codec.decodeSmartShiftState(report: bytes, isLegacy2110: isLegacy) {
                 recordDiagnostic(
                     direction: "SYNC",
-                    summary: "하드웨어 휠 모드 동기화: \(st.wheelMode.titleKo)",
+                    summary: .key("mxmouse.diag.wheel_synced", [.key(st.wheelMode == .ratchet ? "mxmouse.wheel_mode.ratchet" : "mxmouse.wheel_mode.freeSpin")]),
                     hex: HIDPP20Codec.hexString(Array(bytes.prefix(8)))
                 )
                 ssCB?(st)

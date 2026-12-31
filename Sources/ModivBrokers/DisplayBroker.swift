@@ -379,19 +379,11 @@ public enum VirtualDisplayPreset: String, Codable, Sendable, CaseIterable, Ident
         self != .share16x9
     }
 
-    public var labelKo: String {
+    public var label: BrokerMessage {
         switch self {
-        case .share16x9: return "16:9 화면공유 (1600×900)"
-        case .hd1080p: return "Full HD HiDPI (1920×1080)"
-        case .qhd1440p: return "QHD HiDPI (2560×1440)"
-        }
-    }
-
-    public var labelEn: String {
-        switch self {
-        case .share16x9: return "16:9 Screen Share (1600×900)"
-        case .hd1080p: return "Full HD HiDPI (1920×1080)"
-        case .qhd1440p: return "QHD HiDPI (2560×1440)"
+        case .share16x9: return .key("display.virt.preset_share")
+        case .hd1080p: return .verbatim("Full HD HiDPI (1920×1080)")
+        case .qhd1440p: return .verbatim("QHD HiDPI (2560×1440)")
         }
     }
 }
@@ -1143,13 +1135,13 @@ public final class DisplayBroker: @unchecked Sendable {
     public func createVirtualDisplay(
         preset: VirtualDisplayPreset,
         name: String? = nil
-    ) -> (record: VirtualDisplayRecord?, nativeCreated: Bool, message: String) {
+    ) -> (record: VirtualDisplayRecord?, nativeCreated: Bool, message: BrokerMessage) {
         let displayName = name ?? "Modiv Virtual \(preset.width)×\(preset.height)"
         guard isVirtualDisplaySupported(),
               let dispClass = NSClassFromString("CGVirtualDisplay") as? NSObject.Type,
               let descClass = NSClassFromString("CGVirtualDisplayDescriptor") as? NSObject.Type,
               let settingsClass = NSClassFromString("CGVirtualDisplaySettings") as? NSObject.Type else {
-            return (nil, false, "CGVirtualDisplay runtime unavailable; virtual display creation skipped safely.")
+            return (nil, false, .key("display.virt.not_supported"))
         }
 
         let descriptor = descClass.init()
@@ -1165,12 +1157,12 @@ public final class DisplayBroker: @unchecked Sendable {
 
         let initSel = NSSelectorFromString("initWithDescriptor:")
         guard dispClass.instancesRespond(to: initSel) else {
-            return (nil, false, "CGVirtualDisplay initWithDescriptor unavailable on this macOS build.")
+            return (nil, false, .key("display.virt.not_supported"))
         }
 
         let allocObj = dispClass.perform(NSSelectorFromString("alloc"))?.takeUnretainedValue()
         guard let vDisplay = allocObj?.perform(initSel, with: descriptor)?.takeUnretainedValue() as? NSObject else {
-            return (nil, false, "CGVirtualDisplay returned nil (sandbox or entitlements restriction).")
+            return (nil, false, .key("display.virt.create_failed"))
         }
 
         let settings = settingsClass.init()
@@ -1182,7 +1174,7 @@ public final class DisplayBroker: @unchecked Sendable {
 
         let rawID = (vDisplay.value(forKey: "displayID") as? NSNumber)?.uint32Value ?? 0
         guard rawID != 0 else {
-            return (nil, false, "CGVirtualDisplay initialized without an active displayID.")
+            return (nil, false, .key("display.virt.create_failed"))
         }
 
         let rec = VirtualDisplayRecord(
@@ -1197,7 +1189,7 @@ public final class DisplayBroker: @unchecked Sendable {
         lock.lock()
         virtualDisplays[rec.id] = (rec, vDisplay)
         lock.unlock()
-        return (rec, true, "Virtual display created (#\(rawID)).")
+        return (rec, true, .key("display.virt.created", [.verbatim("\(rawID)")]))
     }
 
     @discardableResult

@@ -87,7 +87,7 @@ final class CommunityHubTests: XCTestCase {
         XCTAssertTrue((featParams["reference_app"] ?? "").contains("Rectangle Pro"))
         XCTAssertTrue((featParams["proposal"] ?? "").contains("[원하는 동작 방식"))
 
-        let mailURL = ModivFeedbackRouter.supportMailURL(subject: "Feedback", isKorean: true)
+        let mailURL = ModivFeedbackRouter.supportMailURL(subject: "Feedback", lang: .ko)
         let mailComps = URLComponents(url: mailURL, resolvingAgainstBaseURL: false)
         let mailParams = Dictionary(uniqueKeysWithValues: (mailComps?.queryItems ?? []).map { ($0.name, $0.value ?? "") })
         XCTAssertTrue((mailParams["body"] ?? "").contains("[실행 환경]"))
