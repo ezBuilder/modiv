@@ -110,21 +110,35 @@ final class MediaConvRound22Tests: XCTestCase {
         XCTAssertEqual(process.terminationStatus, 0, "\(executable) \(args.joined(separator: " ")) failed")
     }
 
-    private func createSyntheticVideo(at url: URL, durationSeconds: Double = 2.0) throws {
-        let width = 160
-        let height = 120
-        let fps: Int32 = 15
+    private func createSyntheticVideo(
+        at url: URL,
+        durationSeconds: Double = 2.0,
+        width: Int = 160,
+        height: Int = 120,
+        fps: Int32 = 15,
+        videoBitrate: Int? = nil,
+        noisy: Bool = false,
+        includeAudio: Bool = true,
+        preferredTransform: CGAffineTransform = .identity
+    ) throws {
         let totalFrames = Int(durationSeconds * Double(fps))
 
         let writer = try AVAssetWriter(outputURL: url, fileType: .mov)
 
-        let videoSettings: [String: Any] = [
+        var videoSettings: [String: Any] = [
             AVVideoCodecKey: AVVideoCodecType.h264,
             AVVideoWidthKey: width,
             AVVideoHeightKey: height
         ]
+        if let videoBitrate {
+            videoSettings[AVVideoCompressionPropertiesKey] = [
+                AVVideoAverageBitRateKey: videoBitrate,
+                AVVideoMaxKeyFrameIntervalKey: Int(fps)
+            ]
+        }
         let videoInput = AVAssetWriterInput(mediaType: .video, outputSettings: videoSettings)
         videoInput.expectsMediaDataInRealTime = false
+        videoInput.transform = preferredTransform
         let adaptor = AVAssetWriterInputPixelBufferAdaptor(
             assetWriterInput: videoInput,
             sourcePixelBufferAttributes: [
@@ -136,15 +150,19 @@ final class MediaConvRound22Tests: XCTestCase {
         writer.add(videoInput)
 
         let sampleRate = 44100.0
-        let audioSettings: [String: Any] = [
-            AVFormatIDKey: kAudioFormatMPEG4AAC,
-            AVSampleRateKey: sampleRate,
-            AVNumberOfChannelsKey: 1,
-            AVEncoderBitRateKey: 64_000
-        ]
-        let audioInput = AVAssetWriterInput(mediaType: .audio, outputSettings: audioSettings)
-        audioInput.expectsMediaDataInRealTime = false
-        writer.add(audioInput)
+        var audioInput: AVAssetWriterInput?
+        if includeAudio {
+            let audioSettings: [String: Any] = [
+                AVFormatIDKey: kAudioFormatMPEG4AAC,
+                AVSampleRateKey: sampleRate,
+                AVNumberOfChannelsKey: 1,
+                AVEncoderBitRateKey: 64_000
+            ]
+            let aInput = AVAssetWriterInput(mediaType: .audio, outputSettings: audioSettings)
+            aInput.expectsMediaDataInRealTime = false
+            writer.add(aInput)
+            audioInput = aInput
+        }
 
         XCTAssertTrue(writer.startWriting())
         writer.startSession(atSourceTime: .zero)
@@ -155,6 +173,7 @@ final class MediaConvRound22Tests: XCTestCase {
         let videoQueue = DispatchQueue(label: "test.video.writer")
         var frameIdx = 0
         var videoDone = false
+        var prngState: UInt64 = 0x9E37_79B9_7F4A_7C15
         videoInput.requestMediaDataWhenReady(on: videoQueue) {
             guard !videoDone else { return }
             while videoInput.isReadyForMoreMediaData && frameIdx < totalFrames {
@@ -171,8 +190,13 @@ final class MediaConvRound22Tests: XCTestCase {
                     CVPixelBufferLockBaseAddress(pb, [])
                     if let base = CVPixelBufferGetBaseAddress(pb) {
                         let rowBytes = CVPixelBufferGetBytesPerRow(pb)
-                        let colorByte = UInt8((frameIdx * 12) % 255)
-                        memset(base, Int32(colorByte), rowBytes * height)
+                        if noisy {
+                            // Fast native random bytes so H.264 encoder faces realistic high-entropy noise
+                            arc4random_buf(base, rowBytes * height)
+                        } else {
+                            let colorByte = UInt8((frameIdx * 12) % 255)
+                            memset(base, Int32(colorByte), rowBytes * height)
+                        }
                     }
                     CVPixelBufferUnlockBaseAddress(pb, [])
                     let pts = CMTime(value: CMTimeValue(frameIdx), timescale: fps)
@@ -187,47 +211,48 @@ final class MediaConvRound22Tests: XCTestCase {
             }
         }
 
-        // Append PCM audio buffers covering durationSeconds
-        let totalSamples = Int(sampleRate * durationSeconds)
-        let chunkSamples = 1024
-        var asbd = AudioStreamBasicDescription(
-            mSampleRate: sampleRate,
-            mFormatID: kAudioFormatLinearPCM,
-            mFormatFlags: kAudioFormatFlagIsSignedInteger | kAudioFormatFlagIsPacked,
-            mBytesPerPacket: 2,
-            mFramesPerPacket: 1,
-            mBytesPerFrame: 2,
-            mChannelsPerFrame: 1,
-            mBitsPerChannel: 16,
-            mReserved: 0
-        )
-        var formatDesc: CMAudioFormatDescription?
-        CMAudioFormatDescriptionCreate(
-            allocator: kCFAllocatorDefault,
-            asbd: &asbd,
-            layoutSize: 0,
-            layout: nil,
-            magicCookieSize: 0,
-            magicCookie: nil,
-            extensions: nil,
-            formatDescriptionOut: &formatDesc
-        )
+        // Append PCM audio buffers covering durationSeconds when includeAudio == true
+        if let audioInput {
+            let totalSamples = Int(sampleRate * durationSeconds)
+            let chunkSamples = 1024
+            var asbd = AudioStreamBasicDescription(
+                mSampleRate: sampleRate,
+                mFormatID: kAudioFormatLinearPCM,
+                mFormatFlags: kAudioFormatFlagIsSignedInteger | kAudioFormatFlagIsPacked,
+                mBytesPerPacket: 2,
+                mFramesPerPacket: 1,
+                mBytesPerFrame: 2,
+                mChannelsPerFrame: 1,
+                mBitsPerChannel: 16,
+                mReserved: 0
+            )
+            var formatDesc: CMAudioFormatDescription?
+            CMAudioFormatDescriptionCreate(
+                allocator: kCFAllocatorDefault,
+                asbd: &asbd,
+                layoutSize: 0,
+                layout: nil,
+                magicCookieSize: 0,
+                magicCookie: nil,
+                extensions: nil,
+                formatDescriptionOut: &formatDesc
+            )
 
-        group.enter()
-        let audioQueue = DispatchQueue(label: "test.audio.writer")
-        var writtenSamples = 0
-        var audioDone = false
-        audioInput.requestMediaDataWhenReady(on: audioQueue) {
-            guard !audioDone else { return }
-            guard let formatDesc else {
-                audioDone = true
-                audioInput.markAsFinished()
-                group.leave()
-                return
-            }
-            while audioInput.isReadyForMoreMediaData && writtenSamples < totalSamples {
-                let count = min(chunkSamples, totalSamples - writtenSamples)
-                let byteCount = count * 2
+            group.enter()
+            let audioQueue = DispatchQueue(label: "test.audio.writer")
+            var writtenSamples = 0
+            var audioDone = false
+            audioInput.requestMediaDataWhenReady(on: audioQueue) {
+                guard !audioDone else { return }
+                guard let formatDesc else {
+                    audioDone = true
+                    audioInput.markAsFinished()
+                    group.leave()
+                    return
+                }
+                while audioInput.isReadyForMoreMediaData && writtenSamples < totalSamples {
+                    let count = min(chunkSamples, totalSamples - writtenSamples)
+                    let byteCount = count * 2
                 var samples = [Int16](repeating: 0, count: count)
                 for i in 0..<count {
                     let t = Double(writtenSamples + i) / sampleRate
@@ -289,8 +314,9 @@ final class MediaConvRound22Tests: XCTestCase {
                 group.leave()
             }
         }
+        }
 
-        XCTAssertEqual(group.wait(timeout: .now() + 15.0), .success, "Synthetic video writer timed out")
+        XCTAssertEqual(group.wait(timeout: .now() + 25.0), .success, "Synthetic video writer timed out")
 
         let sem = DispatchSemaphore(value: 0)
         writer.finishWriting {
@@ -954,7 +980,7 @@ final class MediaConvRound22Tests: XCTestCase {
 
         // Verify all mediaconv.* keys exist and are non-empty across all 10 languages
         let enKeys = L10nMediaConvTables.table(for: .en).keys
-        XCTAssertGreaterThanOrEqual(enKeys.count, 70)
+        XCTAssertGreaterThanOrEqual(enKeys.count, 74)
         for lang in ResolvedLanguage.allCases {
             let table = L10nMediaConvTables.table(for: lang)
             for key in enKeys {
@@ -964,5 +990,229 @@ final class MediaConvRound22Tests: XCTestCase {
                 XCTAssertNotNil(table[key], "Missing table entry for \(key) in \(lang)")
             }
         }
+    }
+
+    // MARK: - 7. Round 22 Follow-up: Bitrate-Controlled Target Size (Noisy, Trim, Portrait, Silent)
+
+    func testBitratePlanDownscalesResolutionForLowTargetBitrate() {
+        let highPlan = MediaArchiveBroker.computeVideoBitratePlan(
+            targetBytes: 20 * 1024 * 1024,
+            durationSeconds: 30,
+            naturalSize: CGSize(width: 1280, height: 720),
+            preset: .hd720,
+            hasAudio: true
+        )
+        XCTAssertEqual(highPlan.width, 1280)
+        XCTAssertEqual(highPlan.height, 720)
+        XCTAssertEqual(highPlan.audioBitrate, 128_000)
+
+        let lowPlan = MediaArchiveBroker.computeVideoBitratePlan(
+            targetBytes: 1 * 1024 * 1024,
+            durationSeconds: 30,
+            naturalSize: CGSize(width: 1280, height: 720),
+            preset: .hd720,
+            hasAudio: true
+        )
+        XCTAssertLessThan(lowPlan.width, 1280, "Very low bitrate must downscale resolution")
+        XCTAssertEqual(lowPlan.width % 2, 0)
+        XCTAssertEqual(lowPlan.height % 2, 0)
+        XCTAssertLessThan(lowPlan.videoBitrate, highPlan.videoBitrate)
+
+        let silentPlan = MediaArchiveBroker.computeVideoBitratePlan(
+            targetBytes: 2 * 1024 * 1024,
+            durationSeconds: 30,
+            naturalSize: CGSize(width: 1280, height: 720),
+            preset: .hd720,
+            hasAudio: false
+        )
+        XCTAssertEqual(silentPlan.audioBitrate, 0)
+    }
+
+    func testNoisyVideoTargetSizeAchievedWithFullDurationAndProgress() throws {
+        // High-entropy noisy 640x360 24fps 5s video (~3.5MB at 6Mbps) -> target 0.9MB
+        let srcURL = tempRoot.appendingPathComponent("noisy_5s.mov")
+        try createSyntheticVideo(
+            at: srcURL,
+            durationSeconds: 5.0,
+            width: 640,
+            height: 360,
+            fps: 24,
+            videoBitrate: 6_000_000,
+            noisy: true,
+            includeAudio: true
+        )
+        let srcBytes = Int64((try srcURL.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0)
+        XCTAssertGreaterThan(srcBytes, 1_500_000, "Noisy source video should be large enough to require compression")
+
+        let outURL = tempRoot.appendingPathComponent("noisy_5s_target.mp4")
+        let targetMB = 0.9
+        let targetBytes = Int64(targetMB * 1024.0 * 1024.0)
+        let options = VideoExportOptions(preset: .hd720, targetSizeMB: targetMB)
+
+        let progressLock = NSLock()
+        var progressValues: [Double] = []
+        let exp = expectation(description: "noisy target export")
+        var result: Result<MediaExportResult, MediaArchiveError>?
+        broker.transcodeVideoMP4Detailed(
+            inputURL: srcURL,
+            outputURL: outURL,
+            options: options,
+            progress: { value in
+                progressLock.lock()
+                progressValues.append(value)
+                progressLock.unlock()
+            },
+            completion: { res in
+                result = res
+                exp.fulfill()
+            }
+        )
+        wait(for: [exp], timeout: 45.0)
+
+        guard case .success(let info) = result else {
+            return XCTFail("Noisy target export failed: \(String(describing: result))")
+        }
+        XCTAssertLessThanOrEqual(info.outputBytes, targetBytes, "Output (\(info.outputBytes)) must be <= target (\(targetBytes))")
+        XCTAssertLessThan(info.outputBytes, srcBytes)
+        XCTAssertEqual(info.durationSeconds, 5.0, accuracy: 0.35, "Duration must match source")
+        XCTAssertFalse(info.warnings.contains {
+            if case .targetSizeMissed = $0 { return true }
+            return false
+        })
+
+        let outAsset = AVURLAsset(url: info.outputURL)
+        XCTAssertFalse(outAsset.tracks(withMediaType: .video).isEmpty)
+        XCTAssertFalse(outAsset.tracks(withMediaType: .audio).isEmpty, "Audio track must be preserved")
+
+        progressLock.lock()
+        let count = progressValues.count
+        let last = progressValues.last ?? 0
+        progressLock.unlock()
+        XCTAssertGreaterThanOrEqual(count, 2, "Progress callback should fire during encoding")
+        XCTAssertEqual(last, 1.0, accuracy: 0.001)
+
+        // Verify no staging files leaked
+        let entries = try FileManager.default.contentsOfDirectory(atPath: tempRoot.path)
+        let leaked = entries.filter { $0.hasPrefix(".modiv-tmp-") }
+        XCTAssertTrue(leaked.isEmpty, "Unexpected staging temp files leaked: \(leaked)")
+    }
+
+    func testNoisyVideoTrimmedWithTargetSizePreservesTrimmedDuration() throws {
+        let srcURL = tempRoot.appendingPathComponent("noisy_trim_src.mov")
+        try createSyntheticVideo(
+            at: srcURL,
+            durationSeconds: 5.0,
+            width: 640,
+            height: 360,
+            fps: 24,
+            videoBitrate: 5_000_000,
+            noisy: true,
+            includeAudio: true
+        )
+
+        let outURL = tempRoot.appendingPathComponent("noisy_trimmed_target.mp4")
+        let targetMB = 0.5
+        let targetBytes = Int64(targetMB * 1024.0 * 1024.0)
+        let options = VideoExportOptions(
+            preset: .highest,
+            trimStartSeconds: 1.0,
+            trimEndSeconds: 3.5,
+            targetSizeMB: targetMB
+        )
+
+        let exp = expectation(description: "noisy trim target export")
+        var result: Result<MediaExportResult, MediaArchiveError>?
+        broker.transcodeVideoMP4Detailed(inputURL: srcURL, outputURL: outURL, options: options) { res in
+            result = res
+            exp.fulfill()
+        }
+        wait(for: [exp], timeout: 45.0)
+
+        guard case .success(let info) = result else {
+            return XCTFail("Noisy trimmed target export failed: \(String(describing: result))")
+        }
+        XCTAssertLessThanOrEqual(info.outputBytes, targetBytes, "Output (\(info.outputBytes)) must be <= target (\(targetBytes))")
+        XCTAssertEqual(info.durationSeconds, 2.5, accuracy: 0.35, "Duration must match trimmed range 2.5s")
+    }
+
+    func testPortraitVideoTargetSizePreservesPreferredTransformAndOrientation() throws {
+        // 640x360 encoded frame rotated 90 degrees -> portrait display (360x640)
+        let srcURL = tempRoot.appendingPathComponent("portrait_noisy.mov")
+        let portraitTransform = CGAffineTransform(rotationAngle: .pi / 2)
+        try createSyntheticVideo(
+            at: srcURL,
+            durationSeconds: 4.0,
+            width: 640,
+            height: 360,
+            fps: 24,
+            videoBitrate: 5_000_000,
+            noisy: true,
+            includeAudio: true,
+            preferredTransform: portraitTransform
+        )
+
+        let outURL = tempRoot.appendingPathComponent("portrait_target.mp4")
+        let targetMB = 0.75
+        let targetBytes = Int64(targetMB * 1024.0 * 1024.0)
+        let options = VideoExportOptions(preset: .hd720, targetSizeMB: targetMB)
+
+        let exp = expectation(description: "portrait target export")
+        var result: Result<MediaExportResult, MediaArchiveError>?
+        broker.transcodeVideoMP4Detailed(inputURL: srcURL, outputURL: outURL, options: options) { res in
+            result = res
+            exp.fulfill()
+        }
+        wait(for: [exp], timeout: 45.0)
+
+        guard case .success(let info) = result else {
+            return XCTFail("Portrait target export failed: \(String(describing: result))")
+        }
+        XCTAssertLessThanOrEqual(info.outputBytes, targetBytes)
+        XCTAssertEqual(info.durationSeconds, 4.0, accuracy: 0.35)
+
+        let outAsset = AVURLAsset(url: info.outputURL)
+        guard let vTrack = outAsset.tracks(withMediaType: .video).first else {
+            return XCTFail("Missing video track in portrait output")
+        }
+        let displaySize = vTrack.naturalSize.applying(vTrack.preferredTransform)
+        XCTAssertGreaterThan(abs(displaySize.height), abs(displaySize.width),
+                             "Portrait orientation must be preserved after target-size encoding (displaySize=\(displaySize))")
+    }
+
+    func testSilentVideoTargetSizeSucceedsWithoutAudioTrack() throws {
+        let srcURL = tempRoot.appendingPathComponent("silent_noisy.mov")
+        try createSyntheticVideo(
+            at: srcURL,
+            durationSeconds: 4.0,
+            width: 640,
+            height: 360,
+            fps: 24,
+            videoBitrate: 5_000_000,
+            noisy: true,
+            includeAudio: false
+        )
+
+        let outURL = tempRoot.appendingPathComponent("silent_target.mp4")
+        let targetMB = 0.7
+        let targetBytes = Int64(targetMB * 1024.0 * 1024.0)
+        let options = VideoExportOptions(preset: .hd720, targetSizeMB: targetMB)
+
+        let exp = expectation(description: "silent target export")
+        var result: Result<MediaExportResult, MediaArchiveError>?
+        broker.transcodeVideoMP4Detailed(inputURL: srcURL, outputURL: outURL, options: options) { res in
+            result = res
+            exp.fulfill()
+        }
+        wait(for: [exp], timeout: 45.0)
+
+        guard case .success(let info) = result else {
+            return XCTFail("Silent target export failed: \(String(describing: result))")
+        }
+        XCTAssertLessThanOrEqual(info.outputBytes, targetBytes)
+        XCTAssertEqual(info.durationSeconds, 4.0, accuracy: 0.35)
+
+        let outAsset = AVURLAsset(url: info.outputURL)
+        XCTAssertFalse(outAsset.tracks(withMediaType: .video).isEmpty)
+        XCTAssertTrue(outAsset.tracks(withMediaType: .audio).isEmpty, "Silent video should remain audio-less")
     }
 }

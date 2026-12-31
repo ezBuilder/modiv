@@ -1,8 +1,11 @@
 import AVFoundation
 import CoreGraphics
+import CoreMedia
+import CoreVideo
 import Foundation
 import ImageIO
 import UniformTypeIdentifiers
+import VideoToolbox
 
 public enum VideoTranscodePreset: String, Codable, CaseIterable, Sendable, Identifiable {
     case hd720
@@ -1063,6 +1066,22 @@ public final class MediaArchiveBroker: @unchecked Sendable {
             return token
         }
 
+        // 목표 용량이 지정된 비디오 MP4 변환은 AVAssetExportSession.fileLengthLimit만으로는
+        // hd720/highest에서 비트레이트가 거의 줄지 않으므로 AVAssetReader/Writer 비트레이트 제어 경로를 사용한다.
+        if requireVideo, fileType == .mp4, let targetBytes = options.targetBytes, targetBytes > 0 {
+            return exportVideoWithBitrateControl(
+                inputURL: stdInput,
+                requestedOutputURL: outputURL,
+                safeOutputURL: safeOutputURL,
+                totalDuration: totalDuration,
+                targetBytes: targetBytes,
+                options: options,
+                token: token,
+                progress: progress,
+                completion: completion
+            )
+        }
+
         let asset = AVURLAsset(url: stdInput)
         let compatiblePresets = AVAssetExportSession.exportPresets(compatibleWith: asset)
         let chosenPreset: String
@@ -1205,6 +1224,531 @@ public final class MediaArchiveBroker: @unchecked Sendable {
         }
 
         return token
+    }
+
+    // MARK: - Bitrate-Controlled MP4 Export (AVAssetReader / AVAssetWriter)
+
+    public struct VideoBitratePlan: Sendable, Equatable {
+        public let width: Int
+        public let height: Int
+        public let videoBitrate: Int
+        public let audioBitrate: Int
+    }
+
+    public static func computeVideoBitratePlan(
+        targetBytes: Int64,
+        durationSeconds: Double,
+        naturalSize: CGSize,
+        preset: VideoTranscodePreset,
+        hasAudio: Bool,
+        safetyFactor: Double = 0.88,
+        maxDimensionOverride: Double? = nil
+    ) -> VideoBitratePlan {
+        let safeDuration = max(0.1, durationSeconds)
+        let totalBps = (Double(max(1, targetBytes)) * 8.0 * safetyFactor) / safeDuration
+
+        let audioBitrate: Int
+        if hasAudio {
+            if totalBps >= 1_200_000 {
+                audioBitrate = 128_000
+            } else if totalBps >= 500_000 {
+                audioBitrate = 96_000
+            } else if totalBps >= 240_000 {
+                audioBitrate = 64_000
+            } else {
+                audioBitrate = max(32_000, min(48_000, Int((totalBps * 0.28).rounded())))
+            }
+        } else {
+            audioBitrate = 0
+        }
+
+        let rawVideoBps = totalBps - Double(audioBitrate)
+        let videoBitrate = max(60_000, Int(rawVideoBps.rounded()))
+
+        let srcW = max(16.0, Double(abs(naturalSize.width)))
+        let srcH = max(16.0, Double(abs(naturalSize.height)))
+        let srcMaxDim = max(srcW, srcH)
+
+        let presetMaxDim: Double
+        switch preset {
+        case .hd720:
+            presetMaxDim = 1280
+        case .medium:
+            presetMaxDim = 640
+        case .highest:
+            presetMaxDim = srcMaxDim
+        }
+
+        let bitrateMaxDim: Double
+        if videoBitrate < 220_000 {
+            bitrateMaxDim = 360
+        } else if videoBitrate < 450_000 {
+            bitrateMaxDim = 480
+        } else if videoBitrate < 900_000 {
+            bitrateMaxDim = 640
+        } else if videoBitrate < 1_800_000 {
+            bitrateMaxDim = 960
+        } else {
+            bitrateMaxDim = srcMaxDim
+        }
+
+        var capDim = min(srcMaxDim, min(presetMaxDim, bitrateMaxDim))
+        if let overrideDim = maxDimensionOverride {
+            capDim = min(capDim, max(160.0, overrideDim))
+        }
+        let scale = capDim < srcMaxDim ? (capDim / srcMaxDim) : 1.0
+
+        func evenDim(_ value: Double) -> Int {
+            let floored = Int(floor(value / 2.0)) * 2
+            return max(64, floored)
+        }
+
+        let outW = evenDim(srcW * scale)
+        let outH = evenDim(srcH * scale)
+
+        return VideoBitratePlan(
+            width: outW,
+            height: outH,
+            videoBitrate: videoBitrate,
+            audioBitrate: audioBitrate
+        )
+    }
+
+    private func exportVideoWithBitrateControl(
+        inputURL: URL,
+        requestedOutputURL: URL,
+        safeOutputURL: URL,
+        totalDuration: Double,
+        targetBytes: Int64,
+        options: VideoExportOptions,
+        token: MediaExportCancellationToken,
+        progress: (@Sendable (Double) -> Void)?,
+        completion: @escaping @Sendable (Result<MediaExportResult, MediaArchiveError>) -> Void
+    ) -> MediaExportCancellationToken {
+        let startSec = max(0, options.trimStartSeconds ?? 0)
+        let endSec: Double
+        if let requestedEnd = options.trimEndSeconds {
+            endSec = totalDuration > 0 ? min(requestedEnd, totalDuration) : requestedEnd
+        } else {
+            endSec = totalDuration
+        }
+        if endSec <= startSec {
+            completion(.failure(.invalidTrimRange))
+            return token
+        }
+
+        let effectiveDuration = max(0.1, endSec - startSec)
+        let timeRange = CMTimeRange(
+            start: CMTime(seconds: startSec, preferredTimescale: 600),
+            duration: CMTime(seconds: endSec - startSec, preferredTimescale: 600)
+        )
+
+        let outputDir = safeOutputURL.deletingLastPathComponent()
+        do {
+            try FileManager.default.createDirectory(at: outputDir, withIntermediateDirectories: true)
+        } catch {
+            completion(.failure(.fileOperationFailed(error.localizedDescription)))
+            return token
+        }
+
+        DispatchQueue.global(qos: .userInitiated).async {
+            let fm = FileManager.default
+            let asset = AVURLAsset(url: inputURL)
+            guard let videoTrack = asset.tracks(withMediaType: .video).first else {
+                completion(.failure(.noVideoTrack))
+                return
+            }
+            let audioTrack = asset.tracks(withMediaType: .audio).first
+
+            let plan1 = Self.computeVideoBitratePlan(
+                targetBytes: targetBytes,
+                durationSeconds: effectiveDuration,
+                naturalSize: videoTrack.naturalSize,
+                preset: options.preset,
+                hasAudio: audioTrack != nil,
+                safetyFactor: 0.88
+            )
+
+            let staging1 = MediaArchiveFileSafety.makeStagingFileURL(in: outputDir, fileExtension: "mp4")
+            var chosenStaging: URL? = nil
+            defer {
+                if fm.fileExists(atPath: staging1.path), chosenStaging != staging1 {
+                    try? fm.removeItem(at: staging1)
+                }
+            }
+
+            let pass1Result = self.runReaderWriterPass(
+                asset: asset,
+                videoTrack: videoTrack,
+                audioTrack: audioTrack,
+                timeRange: timeRange,
+                plan: plan1,
+                outputURL: staging1,
+                token: token,
+                progressRange: (0.0, 0.90),
+                progress: progress
+            )
+
+            let pass1Bytes: Int64
+            switch pass1Result {
+            case .success(let bytes):
+                pass1Bytes = bytes
+                chosenStaging = staging1
+            case .failure(let err):
+                try? fm.removeItem(at: staging1)
+                completion(.failure(err))
+                return
+            }
+
+            var finalBytes = pass1Bytes
+            var staging2: URL? = nil
+            defer {
+                if let s2 = staging2, fm.fileExists(atPath: s2.path), chosenStaging != s2 {
+                    try? fm.removeItem(at: s2)
+                }
+            }
+
+            // 1차 결과가 목표 용량을 초과했고 비트레이트/해상도를 더 낮출 여지가 있으면 1회 보정 인코딩 수행
+            if pass1Bytes > targetBytes, !token.isCancelled {
+                let ratio = Double(targetBytes) / Double(max(1, pass1Bytes))
+                let adjustedSafety = max(0.18, min(0.78, 0.88 * ratio * 0.82))
+                let currentMaxDim = Double(max(plan1.width, plan1.height))
+                let reducedMaxDim = max(160.0, currentMaxDim * min(0.85, sqrt(max(0.15, ratio)) * 0.90))
+                let plan2 = Self.computeVideoBitratePlan(
+                    targetBytes: targetBytes,
+                    durationSeconds: effectiveDuration,
+                    naturalSize: videoTrack.naturalSize,
+                    preset: options.preset,
+                    hasAudio: audioTrack != nil,
+                    safetyFactor: adjustedSafety,
+                    maxDimensionOverride: reducedMaxDim
+                )
+                if plan2.videoBitrate < plan1.videoBitrate || plan2.width < plan1.width || plan2.height < plan1.height {
+                    let s2 = MediaArchiveFileSafety.makeStagingFileURL(in: outputDir, fileExtension: "mp4")
+                    staging2 = s2
+                    let pass2Result = self.runReaderWriterPass(
+                        asset: asset,
+                        videoTrack: videoTrack,
+                        audioTrack: audioTrack,
+                        timeRange: timeRange,
+                        plan: plan2,
+                        outputURL: s2,
+                        token: token,
+                        progressRange: (0.90, 0.99),
+                        progress: progress
+                    )
+                    switch pass2Result {
+                    case .success(let bytes2):
+                        if bytes2 > 0 && bytes2 < pass1Bytes {
+                            chosenStaging = s2
+                            finalBytes = bytes2
+                            try? fm.removeItem(at: staging1)
+                        } else {
+                            try? fm.removeItem(at: s2)
+                        }
+                    case .failure(let err):
+                        try? fm.removeItem(at: s2)
+                        if err == .cancelled {
+                            try? fm.removeItem(at: staging1)
+                            completion(.failure(.cancelled))
+                            return
+                        }
+                    }
+                }
+            }
+
+            if token.isCancelled {
+                if let chosen = chosenStaging { try? fm.removeItem(at: chosen) }
+                if fm.fileExists(atPath: staging1.path) { try? fm.removeItem(at: staging1) }
+                if let s2 = staging2, fm.fileExists(atPath: s2.path) { try? fm.removeItem(at: s2) }
+                completion(.failure(.cancelled))
+                return
+            }
+
+            guard let validStaging = chosenStaging else {
+                completion(.failure(.outputVerificationFailed))
+                return
+            }
+
+            let outAsset = AVURLAsset(url: validStaging)
+            let outDuration = CMTimeGetSeconds(outAsset.duration)
+            let hasVideo = !outAsset.tracks(withMediaType: .video).isEmpty
+            guard finalBytes > 0, hasVideo else {
+                try? fm.removeItem(at: validStaging)
+                completion(.failure(.outputVerificationFailed))
+                return
+            }
+
+            let finalURL = MediaArchiveFileSafety.uniqueOutputURL(for: safeOutputURL)
+            do {
+                try fm.moveItem(at: validStaging, to: finalURL)
+            } catch {
+                try? fm.removeItem(at: validStaging)
+                completion(.failure(.fileOperationFailed(error.localizedDescription)))
+                return
+            }
+
+            // completion 호출 전 남은 임시 스테이징 파일을 모두 즉시 정리
+            if fm.fileExists(atPath: staging1.path) { try? fm.removeItem(at: staging1) }
+            if let s2 = staging2, fm.fileExists(atPath: s2.path) { try? fm.removeItem(at: s2) }
+
+            var warnings: [MediaArchiveWarning] = []
+            if finalBytes > targetBytes {
+                warnings.append(.targetSizeMissed(targetBytes: targetBytes, actualBytes: finalBytes))
+            }
+            if finalURL.lastPathComponent != requestedOutputURL.standardizedFileURL.lastPathComponent {
+                warnings.append(.renamedToAvoidOverwrite(
+                    originalName: requestedOutputURL.lastPathComponent,
+                    actualName: finalURL.lastPathComponent
+                ))
+            }
+
+            progress?(1.0)
+            completion(.success(MediaExportResult(
+                outputURL: finalURL,
+                outputBytes: finalBytes,
+                durationSeconds: outDuration.isFinite ? max(0, outDuration) : 0,
+                warnings: warnings
+            )))
+        }
+
+        return token
+    }
+
+    private func runReaderWriterPass(
+        asset: AVURLAsset,
+        videoTrack: AVAssetTrack,
+        audioTrack: AVAssetTrack?,
+        timeRange: CMTimeRange,
+        plan: VideoBitratePlan,
+        outputURL: URL,
+        token: MediaExportCancellationToken,
+        progressRange: (Double, Double),
+        progress: (@Sendable (Double) -> Void)?
+    ) -> Result<Int64, MediaArchiveError> {
+        if token.isCancelled {
+            return .failure(.cancelled)
+        }
+
+        let reader: AVAssetReader
+        let writer: AVAssetWriter
+        do {
+            reader = try AVAssetReader(asset: asset)
+            writer = try AVAssetWriter(outputURL: outputURL, fileType: .mp4)
+        } catch {
+            return .failure(.exportFailed(error.localizedDescription))
+        }
+
+        let fm = FileManager.default
+        let writerTempDir = fm.temporaryDirectory.appendingPathComponent("modiv-avwriter-\(UUID().uuidString)", isDirectory: true)
+        try? fm.createDirectory(at: writerTempDir, withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: writerTempDir) }
+
+        reader.timeRange = timeRange
+        writer.shouldOptimizeForNetworkUse = true
+        writer.directoryForTemporaryFiles = writerTempDir
+
+        // Video reader/writer setup
+        let readerVideoSettings: [String: Any] = [
+            kCVPixelBufferPixelFormatTypeKey as String: Int(kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange)
+        ]
+        let readerVideoOutput = AVAssetReaderTrackOutput(track: videoTrack, outputSettings: readerVideoSettings)
+        readerVideoOutput.alwaysCopiesSampleData = false
+        guard reader.canAdd(readerVideoOutput) else {
+            return .failure(.exportFailed("Cannot add video reader output"))
+        }
+        reader.add(readerVideoOutput)
+
+        let nominalFPS = videoTrack.nominalFrameRate > 0 ? Int(videoTrack.nominalFrameRate.rounded()) : 30
+        let maxBytesPerSec = max(10_000, Int((Double(plan.videoBitrate) / 8.0) * 1.12))
+        let writerVideoSettings: [String: Any] = [
+            AVVideoCodecKey: AVVideoCodecType.h264,
+            AVVideoWidthKey: plan.width,
+            AVVideoHeightKey: plan.height,
+            AVVideoScalingModeKey: AVVideoScalingModeResizeAspect,
+            AVVideoCompressionPropertiesKey: [
+                AVVideoAverageBitRateKey: plan.videoBitrate,
+                kVTCompressionPropertyKey_DataRateLimits as String: [maxBytesPerSec, 1.0],
+                AVVideoExpectedSourceFrameRateKey: max(1, nominalFPS),
+                AVVideoMaxKeyFrameIntervalKey: max(30, nominalFPS * 2),
+                AVVideoProfileLevelKey: AVVideoProfileLevelH264MainAutoLevel
+            ]
+        ]
+        let writerVideoInput = AVAssetWriterInput(mediaType: .video, outputSettings: writerVideoSettings)
+        writerVideoInput.expectsMediaDataInRealTime = false
+        writerVideoInput.transform = videoTrack.preferredTransform
+        guard writer.canAdd(writerVideoInput) else {
+            return .failure(.exportFailed("Cannot add video writer input"))
+        }
+        writer.add(writerVideoInput)
+
+        // Optional Audio reader/writer setup
+        var readerAudioOutput: AVAssetReaderTrackOutput?
+        var writerAudioInput: AVAssetWriterInput?
+        if let audioTrack, plan.audioBitrate > 0 {
+            let readerAudioSettings: [String: Any] = [
+                AVFormatIDKey: kAudioFormatLinearPCM,
+                AVLinearPCMBitDepthKey: 16,
+                AVLinearPCMIsBigEndianKey: false,
+                AVLinearPCMIsFloatKey: false,
+                AVLinearPCMIsNonInterleaved: false
+            ]
+            let rAudio = AVAssetReaderTrackOutput(track: audioTrack, outputSettings: readerAudioSettings)
+            rAudio.alwaysCopiesSampleData = false
+
+            var sampleRate: Double = 44_100
+            var channels: Int = 2
+            if let descAny = audioTrack.formatDescriptions.first {
+                let desc = descAny as! CMAudioFormatDescription
+                if let asbd = CMAudioFormatDescriptionGetStreamBasicDescription(desc)?.pointee {
+                    if asbd.mSampleRate > 0 { sampleRate = asbd.mSampleRate }
+                    if asbd.mChannelsPerFrame > 0 { channels = Int(min(2, asbd.mChannelsPerFrame)) }
+                }
+            }
+
+            let writerAudioSettings: [String: Any] = [
+                AVFormatIDKey: kAudioFormatMPEG4AAC,
+                AVSampleRateKey: sampleRate,
+                AVNumberOfChannelsKey: channels,
+                AVEncoderBitRateKey: plan.audioBitrate
+            ]
+            let wAudio = AVAssetWriterInput(mediaType: .audio, outputSettings: writerAudioSettings)
+            wAudio.expectsMediaDataInRealTime = false
+
+            if reader.canAdd(rAudio) && writer.canAdd(wAudio) {
+                reader.add(rAudio)
+                writer.add(wAudio)
+                readerAudioOutput = rAudio
+                writerAudioInput = wAudio
+            }
+        }
+
+        token.setCancelHandler {
+            reader.cancelReading()
+            writer.cancelWriting()
+        }
+
+        guard reader.startReading() else {
+            return .failure(.exportFailed(reader.error?.localizedDescription ?? "AVAssetReader failed to start"))
+        }
+        guard writer.startWriting() else {
+            reader.cancelReading()
+            return .failure(.exportFailed(writer.error?.localizedDescription ?? "AVAssetWriter failed to start"))
+        }
+
+        writer.startSession(atSourceTime: timeRange.start)
+
+        let group = DispatchGroup()
+        let startSec = CMTimeGetSeconds(timeRange.start)
+        let durSec = max(0.1, CMTimeGetSeconds(timeRange.duration))
+        let pMin = progressRange.0
+        let pSpan = max(0, progressRange.1 - progressRange.0)
+
+        // Video pumping
+        group.enter()
+        let videoQueue = DispatchQueue(label: "modiv.mediaconv.video.pump")
+        var videoDone = false
+        var lastReportedFraction: Double = -1
+        writerVideoInput.requestMediaDataWhenReady(on: videoQueue) {
+            while writerVideoInput.isReadyForMoreMediaData && !videoDone {
+                if token.isCancelled {
+                    videoDone = true
+                    writerVideoInput.markAsFinished()
+                    reader.cancelReading()
+                    group.leave()
+                    return
+                }
+                if let sample = readerVideoOutput.copyNextSampleBuffer() {
+                    if let progress {
+                        let pts = CMTimeGetSeconds(CMSampleBufferGetPresentationTimeStamp(sample))
+                        if pts.isFinite {
+                            let localFrac = max(0, min(1, (pts - startSec) / durSec))
+                            if localFrac - lastReportedFraction >= 0.02 {
+                                lastReportedFraction = localFrac
+                                progress(pMin + pSpan * localFrac)
+                            }
+                        }
+                    }
+                    if !writerVideoInput.append(sample) {
+                        videoDone = true
+                        writerVideoInput.markAsFinished()
+                        reader.cancelReading()
+                        group.leave()
+                        return
+                    }
+                } else {
+                    videoDone = true
+                    writerVideoInput.markAsFinished()
+                    group.leave()
+                    return
+                }
+            }
+        }
+
+        // Audio pumping
+        if let rAudio = readerAudioOutput, let wAudio = writerAudioInput {
+            group.enter()
+            let audioQueue = DispatchQueue(label: "modiv.mediaconv.audio.pump")
+            var audioDone = false
+            wAudio.requestMediaDataWhenReady(on: audioQueue) {
+                while wAudio.isReadyForMoreMediaData && !audioDone {
+                    if token.isCancelled {
+                        audioDone = true
+                        wAudio.markAsFinished()
+                        reader.cancelReading()
+                        group.leave()
+                        return
+                    }
+                    if let sample = rAudio.copyNextSampleBuffer() {
+                        if !wAudio.append(sample) {
+                            audioDone = true
+                            wAudio.markAsFinished()
+                            reader.cancelReading()
+                            group.leave()
+                            return
+                        }
+                    } else {
+                        audioDone = true
+                        wAudio.markAsFinished()
+                        group.leave()
+                        return
+                    }
+                }
+            }
+        }
+
+        group.wait()
+
+        if token.isCancelled {
+            reader.cancelReading()
+            writer.cancelWriting()
+            return .failure(.cancelled)
+        }
+
+        if reader.status == .failed {
+            writer.cancelWriting()
+            return .failure(.exportFailed(reader.error?.localizedDescription ?? "AVAssetReader failed"))
+        }
+
+        let finishSema = DispatchSemaphore(value: 0)
+        writer.finishWriting {
+            finishSema.signal()
+        }
+        finishSema.wait()
+
+        if token.isCancelled {
+            return .failure(.cancelled)
+        }
+
+        guard writer.status == .completed else {
+            return .failure(.exportFailed(writer.error?.localizedDescription ?? "AVAssetWriter status \(writer.status.rawValue)"))
+        }
+
+        let outBytes = Int64((try? outputURL.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0)
+        guard outBytes > 0 else {
+            return .failure(.outputVerificationFailed)
+        }
+        return .success(outBytes)
     }
 
     /// 화이트리스트 Mac 트윅 키만 Apple 기본값으로 안전 복원한다.
