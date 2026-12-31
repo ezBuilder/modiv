@@ -168,16 +168,68 @@ final class ClipboardStudioStore: ObservableObject {
         reload()
     }
 
+    func selectedEntry() -> ClipboardEntry? {
+        entries.first { $0.id == selectedEntryID } ?? entries.first
+    }
+
+    func moveSelection(delta: Int) {
+        selectedEntryID = ClipboardKeyboardNavigator.nextSelectedID(
+            currentID: selectedEntryID,
+            entryIDs: entries.map(\.id),
+            delta: delta
+        )
+    }
+
+    func handleKeyboardAction(_ action: ClipboardKeyboardAction, appState: ModivAppState) {
+        switch action {
+        case .moveUp:
+            moveSelection(delta: -1)
+        case .moveDown:
+            moveSelection(delta: 1)
+        case .pasteSelected:
+            if let entry = selectedEntry() {
+                paste(entry: entry, plain: purePaste, appState: appState)
+            }
+        case .togglePinSelected:
+            if let entry = selectedEntry() {
+                ClipboardProBroker.shared.togglePin(entryID: entry.id)
+                reload()
+            }
+        case .deleteSelected:
+            if let entry = selectedEntry() {
+                let nextID = ClipboardKeyboardNavigator.nextSelectedIDAfterDelete(
+                    deletedID: entry.id,
+                    entryIDs: entries.map(\.id)
+                )
+                ClipboardProBroker.shared.deleteEntry(id: entry.id)
+                selectedEntryID = nextID
+                reload()
+            }
+        case .passthrough:
+            break
+        }
+    }
+
     func paste(entry: ClipboardEntry, plain: Bool, appState: ModivAppState) {
-        let outcome = ClipboardProBroker.shared.pasteEntry(entry, asPlainText: plain)
-        let isKo = appState.lang == .ko
+        Task { @MainActor in
+            let outcome = await ClipboardProBroker.shared.pasteEntry(entry, asPlainText: plain)
+            showPasteResult(outcome, plain: plain, appState: appState)
+        }
+    }
+
+    private func showPasteResult(_ outcome: ClipboardPasteOutcome, plain: Bool, appState: ModivAppState) {
+        let lang = appState.lang
         switch outcome {
         case .pastedViaCGEvent:
-            appState.showToast(plain ? (isKo ? "순수 텍스트 붙여넣기 완료" : "Pure Paste sent") : (isKo ? "즉시 붙여넣기 완료" : "Pasted immediately"))
+            appState.showToast(L10n.t(plain ? "clipboard.pure_paste_sent" : "clipboard.pasted_immediately", lang: lang))
         case .copiedFallbackNoAccessibility:
-            appState.showToast(plain ? (isKo ? "순수 텍스트로 복사됨" : "Copied as plain text") : (isKo ? "클립보드에 복사됨" : "Copied to clipboard"))
+            appState.showToast(L10n.t(plain ? "clipboard.copied_plain" : "clipboard.copied_clipboard", lang: lang))
+        case .copiedSelfWindowBlocked:
+            appState.showToast(L10n.t("clipboard.copied_self_blocked", lang: lang))
+        case .copiedTargetNotActivated:
+            appState.showToast(L10n.t("clipboard.copied_target_timeout", lang: lang))
         case .failed:
-            appState.showToast(isKo ? "복사 실패" : "Copy failed")
+            appState.showToast(L10n.t("clipboard.copy_failed", lang: lang))
         }
     }
 
@@ -189,11 +241,11 @@ final class ClipboardStudioStore: ObservableObject {
             guard let self else { return }
             self.isRunningOCR = false
             self.reload()
-            let isKo = appState.lang == .ko
+            let lang = appState.lang
             if let text, !text.isEmpty {
-                appState.showToast(isKo ? "OCR 추출 완료 (\(text.count)자)" : "OCR extracted (\(text.count) chars)")
+                appState.showToast(L10n.tf("clipboard.ocr_extracted", lang: lang, text.count))
             } else {
-                appState.showToast(isKo ? "인식된 텍스트가 없습니다" : "No text recognized")
+                appState.showToast(L10n.t("clipboard.ocr_none", lang: lang))
             }
         }
     }
@@ -241,7 +293,7 @@ struct ClipboardHubStudioView: View {
     @State private var newPinboardName: String = ""
     @State private var isCreatingPinboard: Bool = false
 
-    private var isKo: Bool { appState.lang == .ko }
+    private var lang: ResolvedLanguage { appState.lang }
     private var showSideInspector: Bool { availableWidth >= 940 }
     private var showPinboardRail: Bool { availableWidth >= 700 }
 
@@ -267,12 +319,15 @@ struct ClipboardHubStudioView: View {
         .onChange(of: store.query) { _, _ in store.reload() }
         .onChange(of: store.selectedKind) { _, _ in store.reload() }
         .onChange(of: store.selectedPinboardID) { _, _ in store.reload() }
+        .modifier(ClipboardKeyboardMonitorModifier { action in
+            store.handleKeyboardAction(action, appState: appState)
+        })
     }
 
     private var topToolbar: some View {
         HStack(spacing: 8) {
             Field(
-                hint: isKo ? "즉시 검색 (텍스트 · 코드 · 색상 · OCR · 앱)" : "Instant search (text, code, color, OCR, app)",
+                hint: L10n.t("clipboard.search_placeholder", lang: lang),
                 value: $store.query
             )
             .frame(minWidth: 150, maxWidth: .infinity)
@@ -288,13 +343,11 @@ struct ClipboardHubStudioView: View {
             Button {
                 store.toggleStripUTM()
                 appState.showToast(
-                    store.stripUTM
-                        ? (isKo ? "URL 추적 파라미터 자동 제거 켜짐" : "Auto UTM strip enabled")
-                        : (isKo ? "URL 추적 파라미터 자동 제거 꺼짐" : "Auto UTM strip disabled")
+                    L10n.t(store.stripUTM ? "clipboard.utm_enabled" : "clipboard.utm_disabled", lang: lang)
                 )
             } label: {
                 StatusPill(
-                    label: isKo ? "UTM 제거" : "Strip UTM",
+                    label: L10n.t("clipboard.strip_utm", lang: lang),
                     icon: "link",
                     tone: store.stripUTM ? .accent : .neutral
                 )
@@ -303,9 +356,7 @@ struct ClipboardHubStudioView: View {
 
             if availableWidth >= 860 {
                 StatusPill(
-                    label: availableWidth >= 1040
-                        ? (isKo ? "비밀번호 앱 11종 차단" : "11 Vaults Blocked")
-                        : (isKo ? "보안 차단" : "Vault Safe"),
+                    label: L10n.t(availableWidth >= 1040 ? "clipboard.vaults_blocked" : "clipboard.vault_safe", lang: lang),
                     icon: "lock.shield.fill",
                     tone: .neutral
                 )
@@ -313,7 +364,7 @@ struct ClipboardHubStudioView: View {
 
             Tool(
                 store.isGridMode ? "list.bullet" : "square.grid.2x2",
-                store.isGridMode ? (isKo ? "리스트 보기" : "List View") : (isKo ? "그리드 보기" : "Grid View"),
+                L10n.t(store.isGridMode ? "clipboard.list_view" : "clipboard.grid_view", lang: lang),
                 side: 30
             ) {
                 withAnimation(.easeOut(duration: 0.16)) {
@@ -321,14 +372,14 @@ struct ClipboardHubStudioView: View {
                 }
             }
 
-            Tool("arrow.clockwise", isKo ? "현재 클립보드 캡처" : "Capture Now", side: 30) {
+            Tool("arrow.clockwise", L10n.t("clipboard.capture_now", lang: lang), side: 30) {
                 store.captureNow()
             }
 
-            Action("trash", isKo ? "비고정 비우기" : "Clear", kind: .soft) {
+            Action("trash", L10n.t("clipboard.clear_unpinned", lang: lang), kind: .soft) {
                 let removed = ClipboardProBroker.shared.clearUnpinnedHistory()
                 store.reload()
-                appState.showToast(isKo ? "\(removed)건 정리 완료" : "Cleared \(removed) items")
+                appState.showToast(L10n.tf("clipboard.cleared_items", lang: lang, removed))
             }
         }
         .padding(12)
@@ -337,11 +388,11 @@ struct ClipboardHubStudioView: View {
 
     private var typeFilterBar: some View {
         FlowChipLayout(spacing: 6, rowSpacing: 6) {
-            filterChip(label: isKo ? "전체 (\(store.cachedTotalCount))" : "All (\(store.cachedTotalCount))", icon: "tray.full", selected: store.selectedKind == nil) {
+            filterChip(label: L10n.tf("clipboard.all_count", lang: lang, store.cachedTotalCount), icon: "tray.full", selected: store.selectedKind == nil) {
                 store.selectedKind = nil
             }
             ForEach(ClipboardItemKind.allCases) { kind in
-                filterChip(label: kind.label(isKo: isKo), icon: kind.iconSymbol, selected: store.selectedKind == kind) {
+                filterChip(label: L10n.t(kind.localizationKey, lang: lang), icon: kind.iconSymbol, selected: store.selectedKind == kind) {
                     store.selectedKind = (store.selectedKind == kind) ? nil : kind
                 }
             }
@@ -379,17 +430,17 @@ struct ClipboardHubStudioView: View {
                     entry: entry,
                     pinboards: store.pinboards,
                     isRunningOCR: store.isRunningOCR,
-                    isKo: isKo,
+                    lang: lang,
                     onPaste: { plain in store.paste(entry: entry, plain: plain, appState: appState) },
                     onRunOCR: { store.runOCR(for: entry, appState: appState) },
                     onCopyText: { text in
                         ClipboardProBroker.shared.copyPlainString(text)
-                        appState.showToast(isKo ? "복사 완료" : "Copied")
+                        appState.showToast(L10n.t("clipboard.copied", lang: lang))
                     },
                     onCleanURL: {
                         let cleaned = ClipboardProBroker.cleanTrackingParameters(from: entry.rawText).cleaned
                         ClipboardProBroker.shared.copyPlainString(cleaned)
-                        appState.showToast(isKo ? "클린 URL 복사 완료" : "Clean URL copied")
+                        appState.showToast(L10n.t("clipboard.clean_url_copied", lang: lang))
                     },
                     onTogglePin: {
                         ClipboardProBroker.shared.togglePin(entryID: entry.id)
@@ -413,12 +464,12 @@ struct ClipboardHubStudioView: View {
     private var pinboardSideRail: some View {
         VStack(alignment: .leading, spacing: 6) {
             HStack {
-                Text(isKo ? "핀보드" : "Pinboards")
+                Text(L10n.t("clipboard.pinboards", lang: lang))
                     .font(M.Fonts.caption)
                     .fontWeight(.semibold)
                     .foregroundStyle(M.sub)
                 Spacer()
-                Tool("plus", isKo ? "새 핀보드" : "New Pinboard", side: 22) {
+                Tool("plus", L10n.t("clipboard.new_pinboard", lang: lang), side: 22) {
                     isCreatingPinboard.toggle()
                 }
             }
@@ -426,21 +477,21 @@ struct ClipboardHubStudioView: View {
 
             if isCreatingPinboard {
                 HStack(spacing: 4) {
-                    TextField(isKo ? "보드 이름" : "Board name", text: $newPinboardName)
+                    TextField(L10n.t("clipboard.board_name", lang: lang), text: $newPinboardName)
                         .textFieldStyle(.plain)
                         .font(M.Fonts.label)
                         .padding(.horizontal, 8)
                         .frame(height: 26)
                         .background(M.over, in: M.shape(8))
                         .onSubmit { commitNewPinboard() }
-                    Tool("checkmark", isKo ? "추가" : "Add", selected: true, side: 24) {
+                    Tool("checkmark", L10n.t("clipboard.add", lang: lang), selected: true, side: 24) {
                         commitNewPinboard()
                     }
                 }
             }
 
-            pinboardRow(id: ClipboardPinboard.allBoardID, title: isKo ? "전체 히스토리" : "All History", icon: "clock.arrow.circlepath", tint: M.accent, removable: false)
-            pinboardRow(id: ClipboardPinboard.pinnedBoardID, title: isKo ? "고정 항목" : "Pinned", icon: "pin.fill", tint: FlagshipPalette.amber, removable: false)
+            pinboardRow(id: ClipboardPinboard.allBoardID, title: L10n.t("clipboard.all_history", lang: lang), icon: "clock.arrow.circlepath", tint: M.accent, removable: false)
+            pinboardRow(id: ClipboardPinboard.pinnedBoardID, title: L10n.t("clipboard.pinned", lang: lang), icon: "pin.fill", tint: FlagshipPalette.amber, removable: false)
 
             ScrollView(.vertical, showsIndicators: false) {
                 VStack(spacing: 4) {
@@ -459,10 +510,10 @@ struct ClipboardHubStudioView: View {
             Spacer(minLength: 8)
 
             VStack(alignment: .leading, spacing: 4) {
-                Text(isKo ? "프라이버시 가드" : "Privacy Guard")
+                Text(L10n.t("clipboard.privacy_guard", lang: lang))
                     .font(M.Fonts.caption)
                     .foregroundStyle(M.sub)
-                Text(isKo ? "차단됨: \(store.blockedCount)건" : "Blocked: \(store.blockedCount)")
+                Text(L10n.tf("clipboard.blocked_count", lang: lang, store.blockedCount))
                     .font(M.Fonts.metric)
                     .foregroundStyle(M.ink)
             }
@@ -498,7 +549,7 @@ struct ClipboardHubStudioView: View {
             .buttonStyle(.plain)
 
             if removable {
-                Tool("xmark", isKo ? "삭제" : "Delete", side: 20) {
+                Tool("xmark", L10n.t("clipboard.delete", lang: lang), side: 20) {
                     store.deletePinboard(id: id)
                 }
                 .padding(.trailing, 4)
@@ -512,11 +563,9 @@ struct ClipboardHubStudioView: View {
         if store.entries.isEmpty {
             FlagshipEmptyState(
                 icon: "doc.on.clipboard",
-                title: isKo ? "저장된 클립보드 항목이 없습니다" : "No clipboard items yet",
-                subtitle: isKo
-                    ? "텍스트, 코드, 색상(#HEX), 이미지, 링크, 파일을 복사하면 자동으로 분류되어 볼트에 격리 저장됩니다."
-                    : "Copy text, code, colors (#HEX), images, links, or files to capture them into your isolated vault.",
-                actionTitle: isKo ? "현재 클립보드 가져오기" : "Capture Current Pasteboard",
+                title: L10n.t("clipboard.empty_title", lang: lang),
+                subtitle: L10n.t("clipboard.empty_subtitle", lang: lang),
+                actionTitle: L10n.t("clipboard.capture_current", lang: lang),
                 actionIcon: "arrow.down.doc"
             ) {
                 store.captureNow()
@@ -549,7 +598,7 @@ struct ClipboardHubStudioView: View {
             isSelected: store.selectedEntryID == entry.id,
             isGrid: store.isGridMode,
             shortcutIndex: index < 9 ? index + 1 : nil,
-            isKo: isKo,
+            lang: lang,
             onSelect: { store.selectedEntryID = entry.id },
             onPrimaryPaste: { store.paste(entry: entry, plain: store.purePaste, appState: appState) },
             onPurePaste: { store.paste(entry: entry, plain: true, appState: appState) },
@@ -580,12 +629,12 @@ struct ClipboardPopoverCompactView: View {
     @ObservedObject var host: PluginHost
     @ObservedObject var appState: ModivAppState
 
-    private var isKo: Bool { appState.lang == .ko }
+    private var lang: ResolvedLanguage { appState.lang }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 6) {
-                Field(hint: isKo ? "클립보드 즉시 검색..." : "Instant search...", value: $store.query)
+                Field(hint: L10n.t("clipboard.search_compact", lang: lang), value: $store.query)
                 Tool("doc.plaintext", "Pure Paste", selected: store.purePaste, side: 30) {
                     store.togglePurePaste()
                 }
@@ -594,11 +643,11 @@ struct ClipboardPopoverCompactView: View {
             // Compact type pills
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: 5) {
-                    compactChip(label: isKo ? "전체" : "All", selected: store.selectedKind == nil) {
+                    compactChip(label: L10n.t("clipboard.all", lang: lang), selected: store.selectedKind == nil) {
                         store.selectedKind = nil
                     }
                     ForEach(ClipboardItemKind.allCases) { kind in
-                        compactChip(label: kind.label(isKo: isKo), selected: store.selectedKind == kind) {
+                        compactChip(label: L10n.t(kind.localizationKey, lang: lang), selected: store.selectedKind == kind) {
                             store.selectedKind = (store.selectedKind == kind) ? nil : kind
                         }
                     }
@@ -610,7 +659,7 @@ struct ClipboardPopoverCompactView: View {
                 Spacer()
                 VStack(spacing: 6) {
                     Glyph("doc.on.clipboard", 22).foregroundStyle(M.quiet)
-                    Text(isKo ? "복사한 항목이 여기에 표시됩니다" : "Copied items appear here")
+                    Text(L10n.t("clipboard.compact_empty", lang: lang))
                         .font(M.Fonts.label)
                         .foregroundStyle(M.sub)
                 }
@@ -633,7 +682,7 @@ struct ClipboardPopoverCompactView: View {
                     tone: .ok
                 )
                 Spacer()
-                Text(isKo ? "⌘1~9 즉시 붙여넣기" : "⌘1-9 Quick Paste")
+                Text(L10n.t("clipboard.quick_paste_hint", lang: lang))
                     .font(M.Fonts.caption)
                     .foregroundStyle(M.quiet)
             }
@@ -644,6 +693,9 @@ struct ClipboardPopoverCompactView: View {
         .onAppear { store.ensureActivated(host: host) }
         .onChange(of: store.query) { _, _ in store.reload() }
         .onChange(of: store.selectedKind) { _, _ in store.reload() }
+        .modifier(ClipboardKeyboardMonitorModifier { action in
+            store.handleKeyboardAction(action, appState: appState)
+        })
     }
 
     private func compactChip(label: String, selected: Bool, action: @escaping () -> Void) -> some View {
@@ -680,7 +732,7 @@ struct ClipboardPopoverCompactView: View {
                         .font(M.Fonts.label)
                         .foregroundStyle(M.ink)
                         .lineLimit(1)
-                    Text("\(entry.sourceAppName ?? "macOS") · \(ClipboardEntryCard.relativeTimestamp(entry.updatedAt, isKo: isKo))")
+                    Text("\(entry.sourceAppName ?? "macOS") · \(ClipboardEntryCard.relativeTimestamp(entry.updatedAt, lang: lang))")
                         .font(M.Fonts.caption.monospacedDigit())
                         .foregroundStyle(M.quiet)
                         .lineLimit(1)
@@ -695,7 +747,7 @@ struct ClipboardPopoverCompactView: View {
             }
             .padding(.horizontal, 9)
             .padding(.vertical, 6)
-            .background(M.over, in: M.shape(9))
+            .background(store.selectedEntryID == entry.id ? M.selectedRow : M.over, in: M.shape(9))
         }
         .buttonStyle(.plain)
 
@@ -706,5 +758,85 @@ struct ClipboardPopoverCompactView: View {
                 button
             }
         }
+    }
+}
+
+// MARK: - Local Keyboard Monitor (Hub & Popover)
+
+private struct ClipboardKeyboardMonitorModifier: ViewModifier {
+    let onAction: (ClipboardKeyboardAction) -> Void
+    @State private var monitor: Any?
+    @State private var host = ClipboardHostWindowBox()
+
+    func body(content: Content) -> some View {
+        content
+            .background(ClipboardHostWindowReader(box: host))
+            .onAppear {
+                guard monitor == nil else { return }
+                monitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
+                    // The hub and popover can be open together; each handles only its own window.
+                    guard let window = host.view?.window, event.window === window else { return event }
+                    let firstResponder = window.firstResponder
+                    let textView = firstResponder as? NSTextView
+                    let isSearchFocused = (textView != nil)
+                    let isIMEComposing = (textView?.hasMarkedText() == true)
+
+                    let flags = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
+                    var modifiers: ClipboardKeyModifiers = []
+                    if flags.contains(.command) { modifiers.insert(.command) }
+                    if flags.contains(.option) { modifiers.insert(.option) }
+                    if flags.contains(.control) { modifiers.insert(.control) }
+                    if flags.contains(.shift) { modifiers.insert(.shift) }
+
+                    let key: ClipboardKeyInput.Key
+                    switch event.keyCode {
+                    case 126: key = .upArrow
+                    case 125: key = .downArrow
+                    case 36, 76: key = .returnKey
+                    case 51, 117: key = .delete
+                    // Korean, Japanese and similar layouts report a non-Latin character for the P key.
+                    case 35 where event.charactersIgnoringModifiers?.allSatisfy(\.isASCII) != true: key = .character("p")
+                    default:
+                        if let chars = event.charactersIgnoringModifiers, !chars.isEmpty {
+                            key = .character(chars)
+                        } else {
+                            key = .other
+                        }
+                    }
+
+                    let action = ClipboardKeyboardNavigator.resolveAction(
+                        input: ClipboardKeyInput(key: key, modifiers: modifiers),
+                        isSearchFieldFocused: isSearchFocused,
+                        isIMEComposing: isIMEComposing
+                    )
+                    guard action != .passthrough else { return event }
+                    onAction(action)
+                    return nil
+                }
+            }
+            .onDisappear {
+                if let existing = monitor {
+                    NSEvent.removeMonitor(existing)
+                    monitor = nil
+                }
+            }
+    }
+}
+
+private final class ClipboardHostWindowBox {
+    weak var view: NSView?
+}
+
+private struct ClipboardHostWindowReader: NSViewRepresentable {
+    let box: ClipboardHostWindowBox
+
+    func makeNSView(context: Context) -> NSView {
+        let view = NSView()
+        box.view = view
+        return view
+    }
+
+    func updateNSView(_ nsView: NSView, context: Context) {
+        box.view = nsView
     }
 }

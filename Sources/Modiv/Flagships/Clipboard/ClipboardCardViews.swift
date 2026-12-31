@@ -9,7 +9,7 @@ struct ClipboardEntryCard: View {
     let isSelected: Bool
     let isGrid: Bool
     let shortcutIndex: Int?
-    let isKo: Bool
+    let lang: ResolvedLanguage
     let onSelect: () -> Void
     let onPrimaryPaste: () -> Void
     let onPurePaste: () -> Void
@@ -45,10 +45,10 @@ struct ClipboardEntryCard: View {
         .buttonStyle(.plain)
         .onHover { isHovered = $0 }
         .contextMenu {
-            Button(isKo ? "즉시 붙여넣기" : "Paste Immediately", action: onPrimaryPaste)
-            Button(isKo ? "서식 제거 붙여넣기 (Pure Paste)" : "Paste Plain Text (Pure Paste)", action: onPurePaste)
-            Button(entry.isPinned ? (isKo ? "고정 해제" : "Unpin") : (isKo ? "상단 고정" : "Pin"), action: onTogglePin)
-            Button(isKo ? "삭제" : "Delete", role: .destructive, action: onDelete)
+            Button(L10n.t("clipboard.paste_immediately", lang: lang), action: onPrimaryPaste)
+            Button(L10n.t("clipboard.paste_plain", lang: lang), action: onPurePaste)
+            Button(L10n.t(entry.isPinned ? "clipboard.unpin" : "clipboard.pin", lang: lang), action: onTogglePin)
+            Button(L10n.t("clipboard.delete", lang: lang), role: .destructive, action: onDelete)
         }
     }
 
@@ -65,7 +65,7 @@ struct ClipboardEntryCard: View {
                 .frame(width: 22, height: 22)
                 .background(kindTint.opacity(0.14), in: M.shape(6))
 
-            Text(entry.kind.label(isKo: isKo))
+            Text(L10n.t(entry.kind.localizationKey, lang: lang))
                 .font(M.Fonts.caption)
                 .fontWeight(.semibold)
                 .foregroundStyle(kindTint)
@@ -243,12 +243,12 @@ struct ClipboardEntryCard: View {
     private var footerRow: some View {
         HStack(spacing: 6) {
             AppGlyph(bundle: entry.sourceAppBundleID, size: 14)
-            Text(entry.sourceAppName ?? (isKo ? "클립보드" : "Clipboard"))
+            Text(entry.sourceAppName ?? L10n.t("clipboard.clipboard_fallback", lang: lang))
                 .font(M.Fonts.caption)
                 .foregroundStyle(M.sub)
                 .lineLimit(1)
             Spacer(minLength: 4)
-            Text(Self.relativeTimestamp(entry.updatedAt, isKo: isKo))
+            Text(Self.relativeTimestamp(entry.updatedAt, lang: lang))
                 .font(M.Fonts.caption.monospacedDigit())
                 .foregroundStyle(M.quiet)
 
@@ -261,7 +261,7 @@ struct ClipboardEntryCard: View {
             .buttonStyle(.plain)
             .opacity((isHovered || isSelected) ? 1 : 0)
             .allowsHitTesting(isHovered || isSelected)
-            .help(isKo ? "복사 및 붙여넣기" : "Copy & Paste")
+            .help(L10n.t("clipboard.copy_and_paste", lang: lang))
         }
         .frame(height: 22)
     }
@@ -271,15 +271,15 @@ struct ClipboardEntryCard: View {
         return lum > 0.62 ? Color(red: 0.06, green: 0.09, blue: 0.14) : .white
     }
 
-    static func relativeTimestamp(_ date: Date, isKo: Bool) -> String {
+    static func relativeTimestamp(_ date: Date, lang: ResolvedLanguage) -> String {
         let sec = max(0, Int(Date().timeIntervalSince(date)))
-        if sec < 60 { return isKo ? "방금" : "Now" }
+        if sec < 60 { return L10n.t("clipboard.time_now", lang: lang) }
         let mins = sec / 60
-        if mins < 60 { return isKo ? "\(mins)분 전" : "\(mins)m" }
+        if mins < 60 { return L10n.tf("clipboard.time_min", lang: lang, mins) }
         let hrs = mins / 60
-        if hrs < 24 { return isKo ? "\(hrs)시간 전" : "\(hrs)h" }
+        if hrs < 24 { return L10n.tf("clipboard.time_hr", lang: lang, hrs) }
         let days = hrs / 24
-        return isKo ? "\(days)일 전" : "\(days)d"
+        return L10n.tf("clipboard.time_day", lang: lang, days)
     }
 }
 
@@ -288,7 +288,7 @@ struct ClipboardDetailInspectorView: View {
     let entry: ClipboardEntry
     let pinboards: [ClipboardPinboard]
     let isRunningOCR: Bool
-    let isKo: Bool
+    let lang: ResolvedLanguage
     let onPaste: (_ plain: Bool) -> Void
     let onRunOCR: () -> Void
     let onCopyText: (String) -> Void
@@ -304,7 +304,7 @@ struct ClipboardDetailInspectorView: View {
                 HStack(spacing: 10) {
                     AppGlyph(bundle: entry.sourceAppBundleID, size: 22)
                     VStack(alignment: .leading, spacing: 2) {
-                        Text(entry.previewTitle.isEmpty ? entry.kind.label(isKo: isKo) : entry.previewTitle)
+                        Text(entry.previewTitle.isEmpty ? L10n.t(entry.kind.localizationKey, lang: lang) : entry.previewTitle)
                             .font(M.Fonts.title)
                             .foregroundStyle(M.ink)
                             .lineLimit(1)
@@ -313,18 +313,18 @@ struct ClipboardDetailInspectorView: View {
                             .foregroundStyle(M.sub)
                     }
                     Spacer()
-                    Tool(entry.isPinned ? "pin.fill" : "pin", isKo ? "고정" : "Pin", selected: entry.isPinned, side: 28, action: onTogglePin)
-                    Tool("trash", isKo ? "삭제" : "Delete", side: 28, action: onDelete)
+                    Tool(entry.isPinned ? "pin.fill" : "pin", L10n.t(entry.isPinned ? "clipboard.unpin" : "clipboard.pin", lang: lang), selected: entry.isPinned, side: 28, action: onTogglePin)
+                    Tool("trash", L10n.t("clipboard.delete", lang: lang), side: 28, action: onDelete)
                 }
 
                 // Primary Actions
                 HStack(spacing: 8) {
                     Primary(
-                        title: isKo ? "즉시 붙여넣기" : "Paste",
+                        title: L10n.t("clipboard.paste", lang: lang),
                         icon: "arrow.turn.down.left"
                     ) { onPaste(false) }
 
-                    Action("doc.plaintext", isKo ? "순수 텍스트" : "Pure Paste", kind: .soft) {
+                    Action("doc.plaintext", L10n.t("clipboard.pure_paste", lang: lang), kind: .soft) {
                         onPaste(true)
                     }
                 }
@@ -337,14 +337,14 @@ struct ClipboardDetailInspectorView: View {
                     VStack(alignment: .leading, spacing: 8) {
                         HStack {
                             Glyph("text.viewfinder", 13).foregroundStyle(M.accent)
-                            Text(isKo ? "온디바이스 Vision OCR (한/영)" : "On-Device Vision OCR (KO/EN)")
+                            Text(L10n.t("clipboard.ocr_title", lang: lang))
                                 .font(M.Fonts.label)
                                 .fontWeight(.semibold)
                                 .foregroundStyle(M.ink)
                             Spacer()
                             Action(
                                 isRunningOCR ? "hourglass" : "sparkles",
-                                isRunningOCR ? (isKo ? "인식 중..." : "Scanning...") : (isKo ? "텍스트 추출" : "Extract Text"),
+                                L10n.t(isRunningOCR ? "clipboard.ocr_scanning" : "clipboard.ocr_extract", lang: lang),
                                 kind: .selected,
                                 action: onRunOCR
                             )
@@ -361,7 +361,7 @@ struct ClipboardDetailInspectorView: View {
                                 .background(M.over, in: M.shape(10))
 
                             HStack {
-                                Action("doc.on.doc", isKo ? "추출 텍스트 복사" : "Copy OCR Text", kind: .soft) {
+                                Action("doc.on.doc", L10n.t("clipboard.ocr_copy", lang: lang), kind: .soft) {
                                     onCopyText(ocr)
                                 }
                                 Spacer()
@@ -378,24 +378,24 @@ struct ClipboardDetailInspectorView: View {
                     VStack(alignment: .leading, spacing: 8) {
                         HStack {
                             Glyph("link.badge.plus", 13).foregroundStyle(M.ok)
-                            Text(isKo ? "URL 클린 파이프라인" : "URL Clean Pipeline")
+                            Text(L10n.t("clipboard.url_pipeline", lang: lang))
                                 .font(M.Fonts.label)
                                 .fontWeight(.semibold)
                             Spacer()
                             if entry.strippedTrackingParamsCount > 0 || cleaned.removedCount > 0 {
                                 StatusPill(
-                                    label: isKo ? "추적 파라미터 제거됨" : "Tracking Stripped",
+                                    label: L10n.t("clipboard.tracking_stripped", lang: lang),
                                     tone: .ok
                                 )
                             }
                         }
                         HStack(spacing: 8) {
-                            Action("safari", isKo ? "브라우저로 열기" : "Open Link", kind: .soft) {
+                            Action("safari", L10n.t("clipboard.open_link", lang: lang), kind: .soft) {
                                 if let url = URL(string: entry.text) {
                                     NSWorkspace.shared.open(url)
                                 }
                             }
-                            Action("wand.and.stars", isKo ? "클린 URL 복사" : "Copy Clean URL", kind: .selected, action: onCleanURL)
+                            Action("wand.and.stars", L10n.t("clipboard.copy_clean_url", lang: lang), kind: .selected, action: onCleanURL)
                         }
                     }
                     .padding(12)
@@ -405,10 +405,10 @@ struct ClipboardDetailInspectorView: View {
                 // File Reveal Action
                 if entry.kind == .file, let path = entry.filePath {
                     HStack(spacing: 8) {
-                        Action("folder", isKo ? "Finder에서 보기" : "Reveal in Finder", kind: .soft) {
+                        Action("folder", L10n.t("clipboard.reveal_finder", lang: lang), kind: .soft) {
                             NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: path)])
                         }
-                        Action("doc.on.doc", isKo ? "경로 복사" : "Copy Path", kind: .soft) {
+                        Action("doc.on.doc", L10n.t("clipboard.copy_path", lang: lang), kind: .soft) {
                             onCopyText(path)
                         }
                     }
@@ -417,7 +417,7 @@ struct ClipboardDetailInspectorView: View {
                 // Pinboards Assignment
                 if !pinboards.isEmpty {
                     VStack(alignment: .leading, spacing: 8) {
-                        Text(isKo ? "핀보드 분류" : "Pinboards")
+                        Text(L10n.t("clipboard.pinboards", lang: lang))
                             .font(M.Fonts.caption)
                             .foregroundStyle(M.sub)
                         FlowChipLayout(spacing: 6, rowSpacing: 6) {
@@ -447,13 +447,13 @@ struct ClipboardDetailInspectorView: View {
                 // Metadata rows
                 VStack(spacing: 6) {
                     FlagshipMetricRow(
-                        label: isKo ? "타입" : "Type",
-                        value: entry.kind.label(isKo: isKo),
+                        label: L10n.t("clipboard.type", lang: lang),
+                        value: L10n.t(entry.kind.localizationKey, lang: lang),
                         icon: entry.kind.iconSymbol,
                         monospaced: false
                     )
                     FlagshipMetricRow(
-                        label: isKo ? "문자 / 줄" : "Chars / Lines",
+                        label: L10n.t("clipboard.chars_lines", lang: lang),
                         value: "\(entry.text.count) · \(entry.text.components(separatedBy: .newlines).count)L",
                         icon: "textformat.123"
                     )

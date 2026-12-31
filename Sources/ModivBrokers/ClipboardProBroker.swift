@@ -31,14 +31,14 @@ public enum ClipboardItemKind: String, Codable, Sendable, CaseIterable, Identifi
         }
     }
 
-    public func label(isKo: Bool) -> String {
+    public var localizationKey: String {
         switch self {
-        case .text: return isKo ? "텍스트" : "Text"
-        case .code: return isKo ? "코드" : "Code"
-        case .image: return isKo ? "이미지" : "Image"
-        case .color: return isKo ? "색상" : "Color"
-        case .file: return isKo ? "파일" : "File"
-        case .link: return isKo ? "링크" : "Link"
+        case .text: return "clipboard.kind.text"
+        case .code: return "clipboard.kind.code"
+        case .image: return "clipboard.kind.image"
+        case .color: return "clipboard.kind.color"
+        case .file: return "clipboard.kind.file"
+        case .link: return "clipboard.kind.link"
         }
     }
 }
@@ -97,6 +97,8 @@ public struct ClipboardEntry: Codable, Sendable, Equatable, Identifiable {
     public var isPinned: Bool
     public let contentHash: String
     public var byteSize: Int
+    public var rtfData: Data?
+    public var htmlData: Data?
     public let createdAt: Date
     public var updatedAt: Date
 
@@ -108,6 +110,7 @@ public struct ClipboardEntry: Codable, Sendable, Equatable, Identifiable {
         filePath: String? = nil, fileSizeBytes: UInt64? = nil, urlHost: String? = nil,
         strippedTrackingParamsCount: Int = 0, sourceAppBundleID: String? = nil, sourceAppName: String? = nil,
         pinboardIDs: [String] = [], isPinned: Bool = false, contentHash: String, byteSize: Int,
+        rtfData: Data? = nil, htmlData: Data? = nil,
         createdAt: Date = Date(), updatedAt: Date = Date()
     ) {
         self.id = id; self.kind = kind; self.text = text; self.rawText = rawText ?? text
@@ -118,7 +121,8 @@ public struct ClipboardEntry: Codable, Sendable, Equatable, Identifiable {
         self.strippedTrackingParamsCount = strippedTrackingParamsCount
         self.sourceAppBundleID = sourceAppBundleID; self.sourceAppName = sourceAppName
         self.pinboardIDs = pinboardIDs; self.isPinned = isPinned; self.contentHash = contentHash
-        self.byteSize = byteSize; self.createdAt = createdAt; self.updatedAt = updatedAt
+        self.byteSize = byteSize; self.rtfData = rtfData; self.htmlData = htmlData
+        self.createdAt = createdAt; self.updatedAt = updatedAt
     }
 }
 
@@ -126,12 +130,6 @@ public struct ClipboardSearchResult: Sendable {
     public let entries: [ClipboardEntry]
     public let elapsedMs: Double
     public let totalCount: Int
-}
-
-public enum ClipboardPasteOutcome: String, Sendable, Equatable {
-    case pastedViaCGEvent
-    case copiedFallbackNoAccessibility
-    case failed
 }
 
 public struct ClipboardPrivacyEvaluation: Sendable, Equatable {
@@ -217,7 +215,9 @@ public final class ClipboardProBroker: @unchecked Sendable {
     private let thumbCache = NSCache<NSString, NSImage>()
 
     private var monitorTimer: DispatchSourceTimer?
-    private var lastChangeCount: Int = -1
+    private var selfWriteTracker = ClipboardSelfWriteTracker()
+    private var workspaceObserver: NSObjectProtocol?
+    private var lastExternalApp: ClipboardPasteTargetApp?
     private var isMonitoring: Bool = false
     private var onDidChange: (() -> Void)?
 
@@ -287,7 +287,20 @@ public final class ClipboardProBroker: @unchecked Sendable {
             return
         }
         isMonitoring = true
-        lastChangeCount = NSPasteboard.general.changeCount
+        selfWriteTracker.recordObservedChange(changeCount: NSPasteboard.general.changeCount)
+        if let front = NSWorkspace.shared.frontmostApplication {
+            recordFrontmostApplicationLocked(front)
+        }
+        if workspaceObserver == nil {
+            workspaceObserver = NSWorkspace.shared.notificationCenter.addObserver(
+                forName: NSWorkspace.didActivateApplicationNotification,
+                object: nil,
+                queue: nil
+            ) { [weak self] note in
+                guard let app = note.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication else { return }
+                self?.recordFrontmostApplication(app)
+            }
+        }
         lock.unlock()
 
         if captureInitial {
@@ -311,7 +324,40 @@ public final class ClipboardProBroker: @unchecked Sendable {
         monitorTimer?.setEventHandler {}
         monitorTimer?.cancel()
         monitorTimer = nil
+        if let obs = workspaceObserver {
+            NSWorkspace.shared.notificationCenter.removeObserver(obs)
+            workspaceObserver = nil
+        }
         lock.unlock()
+    }
+
+    private func trackedExternalApp() -> ClipboardPasteTargetApp? {
+        lock.lock()
+        defer { lock.unlock() }
+        return lastExternalApp
+    }
+
+    public func recordFrontmostApplication(_ app: NSRunningApplication) {
+        lock.lock()
+        recordFrontmostApplicationLocked(app)
+        lock.unlock()
+    }
+
+    private func recordFrontmostApplicationLocked(_ app: NSRunningApplication) {
+        let ownPID = ProcessInfo.processInfo.processIdentifier
+        let ownBundle = Bundle.main.bundleIdentifier
+        if !ClipboardPasteFlowPlanner.isSelfApp(
+            targetPID: app.processIdentifier,
+            ownPID: ownPID,
+            targetBundleID: app.bundleIdentifier,
+            ownBundleID: ownBundle
+        ) {
+            lastExternalApp = ClipboardPasteTargetApp(
+                pid: app.processIdentifier,
+                bundleID: app.bundleIdentifier,
+                localizedName: app.localizedName
+            )
+        }
     }
 
     /// Fully releases timers, caches, and SQLite handles for 0-Byte purge compliance.
@@ -554,9 +600,9 @@ public final class ClipboardProBroker: @unchecked Sendable {
     private func pollPasteboardIfChanged() {
         let current = NSPasteboard.general.changeCount
         lock.lock()
-        let prev = lastChangeCount
+        let shouldIgnore = selfWriteTracker.shouldIgnoreChange(currentChangeCount: current)
         lock.unlock()
-        guard current != prev else { return }
+        guard !shouldIgnore else { return }
         _ = captureCurrentPasteboard()
     }
 
@@ -565,7 +611,11 @@ public final class ClipboardProBroker: @unchecked Sendable {
         let pb = NSPasteboard.general
         let currentCount = pb.changeCount
         lock.lock()
-        lastChangeCount = currentCount
+        if selfWriteTracker.inFlightWriteDepth > 0 {
+            lock.unlock()
+            return nil
+        }
+        selfWriteTracker.recordObservedChange(changeCount: currentCount)
         lock.unlock()
 
         let rawTypes = (pb.types ?? []).map(\.rawValue)
@@ -586,13 +636,22 @@ public final class ClipboardProBroker: @unchecked Sendable {
         }
         let hasPlainText = (pb.string(forType: .string)?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false)
         if !hasPlainText, let imageData = pb.data(forType: .png) ?? pb.data(forType: .tiff) {
-            return ingestImage(data: imageData, sourceAppBundleID: bundleID, sourceAppName: appName)
+            return ingestImage(data: imageData, sourceAppBundleID: bundleID, sourceAppName: appName, pasteboardTypes: rawTypes)
         }
         if let text = pb.string(forType: .string), !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-            return ingestText(text, sourceAppBundleID: bundleID, sourceAppName: appName, pasteboardTypes: rawTypes)
+            let rtfData = ClipboardRichDataPolicy.sanitized(pb.data(forType: .rtf))
+            let htmlData = ClipboardRichDataPolicy.sanitized(pb.data(forType: .html))
+            return ingestText(
+                text,
+                sourceAppBundleID: bundleID,
+                sourceAppName: appName,
+                pasteboardTypes: rawTypes,
+                rtfData: rtfData,
+                htmlData: htmlData
+            )
         }
         if let imageData = pb.data(forType: .png) ?? pb.data(forType: .tiff) {
-            return ingestImage(data: imageData, sourceAppBundleID: bundleID, sourceAppName: appName)
+            return ingestImage(data: imageData, sourceAppBundleID: bundleID, sourceAppName: appName, pasteboardTypes: rawTypes)
         }
         return nil
     }
@@ -603,7 +662,9 @@ public final class ClipboardProBroker: @unchecked Sendable {
         _ rawText: String,
         sourceAppBundleID: String? = nil,
         sourceAppName: String? = nil,
-        pasteboardTypes: [String] = []
+        pasteboardTypes: [String] = [],
+        rtfData: Data? = nil,
+        htmlData: Data? = nil
     ) -> ClipboardEntry? {
         let privacy = Self.evaluatePrivacy(pasteboardTypeRawValues: pasteboardTypes, sourceAppBundleID: sourceAppBundleID)
         if privacy.shouldBlock {
@@ -650,6 +711,8 @@ public final class ClipboardProBroker: @unchecked Sendable {
             previewTitle = "\(lang) · \(trimmed.components(separatedBy: .newlines).count)L"
         }
 
+        let safeRTF = (kind == .text) ? ClipboardRichDataPolicy.sanitized(rtfData) : nil
+        let safeHTML = (kind == .text) ? ClipboardRichDataPolicy.sanitized(htmlData) : nil
         let hash = sha256Hex(Data(finalText.utf8))
         let now = Date()
         let entry = ClipboardEntry(
@@ -665,6 +728,8 @@ public final class ClipboardProBroker: @unchecked Sendable {
             sourceAppName: sourceAppName,
             contentHash: hash,
             byteSize: finalText.utf8.count,
+            rtfData: safeRTF,
+            htmlData: safeHTML,
             createdAt: now,
             updatedAt: now
         )
@@ -676,8 +741,16 @@ public final class ClipboardProBroker: @unchecked Sendable {
     public func ingestImage(
         data: Data,
         sourceAppBundleID: String? = nil,
-        sourceAppName: String? = nil
+        sourceAppName: String? = nil,
+        pasteboardTypes: [String] = []
     ) -> ClipboardEntry? {
+        let privacy = Self.evaluatePrivacy(pasteboardTypeRawValues: pasteboardTypes, sourceAppBundleID: sourceAppBundleID)
+        if privacy.shouldBlock {
+            lock.lock()
+            blockedCaptureCount += 1
+            lock.unlock()
+            return nil
+        }
         guard !data.isEmpty else { return nil }
         guard let source = CGImageSourceCreateWithData(data as CFData, nil),
               let cgImage = CGImageSourceCreateImageAtIndex(source, 0, nil) else {
@@ -845,64 +918,135 @@ public final class ClipboardProBroker: @unchecked Sendable {
         let plain = asPlainText ?? purePasteDefault
         let strip = stripTracking ?? autoStripTrackingParams
         let pb = NSPasteboard.general
+
+        lock.lock()
+        selfWriteTracker.beginOwnWrite()
+        lock.unlock()
+        defer {
+            lock.lock()
+            selfWriteTracker.endOwnWrite(newChangeCount: pb.changeCount)
+            lock.unlock()
+        }
+
         pb.clearContents()
+        var wrote = false
 
         switch entry.kind {
         case .image:
             if plain, let ocr = entry.ocrText, !ocr.isEmpty {
-                pb.setString(ocr, forType: .string)
+                wrote = pb.setString(ocr, forType: .string)
             } else if let data = fullImageData(for: entry) {
-                pb.setData(data, forType: .png)
+                wrote = pb.setData(data, forType: .png)
             } else {
-                pb.setString(entry.text, forType: .string)
+                wrote = pb.setString(entry.text, forType: .string)
             }
         case .file:
             if plain {
-                pb.setString(entry.filePath ?? entry.text, forType: .string)
+                wrote = pb.setString(entry.filePath ?? entry.text, forType: .string)
             } else if let path = entry.filePath {
-                pb.writeObjects([URL(fileURLWithPath: path) as NSURL])
+                wrote = pb.writeObjects([URL(fileURLWithPath: path) as NSURL])
             } else {
-                pb.setString(entry.text, forType: .string)
+                wrote = pb.setString(entry.text, forType: .string)
             }
         case .link:
             let payload = strip ? Self.cleanTrackingParameters(from: entry.text).cleaned : entry.rawText
-            pb.setString(payload, forType: .string)
+            wrote = pb.setString(payload, forType: .string)
         case .text, .code, .color:
             let payload = plain ? entry.text : entry.rawText
-            pb.setString(payload, forType: .string)
+            wrote = pb.setString(payload, forType: .string)
+            if !plain {
+                let rich = (entry.rtfData == nil && entry.htmlData == nil) ? (self.entry(byID: entry.id) ?? entry) : entry
+                if let rtf = ClipboardRichDataPolicy.sanitized(rich.rtfData) {
+                    wrote = pb.setData(rtf, forType: .rtf) || wrote
+                }
+                if let html = ClipboardRichDataPolicy.sanitized(rich.htmlData) {
+                    wrote = pb.setData(html, forType: .html) || wrote
+                }
+            }
         }
 
-        lock.lock()
-        lastChangeCount = pb.changeCount
-        lock.unlock()
-        return true
+        return wrote
     }
 
-    public func copyPlainString(_ text: String) {
+    @discardableResult
+    public func copyPlainString(_ text: String) -> Bool {
         let pb = NSPasteboard.general
-        pb.clearContents()
-        pb.setString(text, forType: .string)
         lock.lock()
-        lastChangeCount = pb.changeCount
+        selfWriteTracker.beginOwnWrite()
         lock.unlock()
+        defer {
+            lock.lock()
+            selfWriteTracker.endOwnWrite(newChangeCount: pb.changeCount)
+            lock.unlock()
+        }
+        pb.clearContents()
+        return pb.setString(text, forType: .string)
     }
 
-    /// Copies entry and sends Cmd+V via CGEvent if Accessibility is granted, otherwise returns safe fallback.
+    /// Copies entry and sends Cmd+V via CGEvent only after confirming the previous external app is frontmost.
+    @MainActor
     @discardableResult
     public func pasteEntry(
         _ entry: ClipboardEntry,
         asPlainText: Bool? = nil,
-        simulateKeystroke: Bool = true
-    ) -> ClipboardPasteOutcome {
+        simulateKeystroke: Bool = true,
+        targetAppPID: Int32? = nil,
+        activationTimeout: TimeInterval = ClipboardPasteFlowPlanner.defaultActivationTimeoutSeconds
+    ) async -> ClipboardPasteOutcome {
         guard copyToPasteboard(entry, asPlainText: asPlainText) else {
             return .failed
         }
-        guard simulateKeystroke else {
+        guard simulateKeystroke, AXIsProcessTrusted() else {
             return .copiedFallbackNoAccessibility
         }
-        guard AXIsProcessTrusted() else {
-            return .copiedFallbackNoAccessibility
+
+        let ownPID = ProcessInfo.processInfo.processIdentifier
+        let ownBundle = Bundle.main.bundleIdentifier
+        let currentFrontApp = NSWorkspace.shared.frontmostApplication.map {
+            ClipboardPasteTargetApp(
+                pid: $0.processIdentifier,
+                bundleID: $0.bundleIdentifier,
+                localizedName: $0.localizedName
+            )
         }
+
+        let trackedExternal = trackedExternalApp()
+
+        let explicitTarget = targetAppPID.map { ClipboardPasteTargetApp(pid: $0) }
+        guard let target = ClipboardPasteFlowPlanner.resolveTargetApp(
+            currentFrontmost: explicitTarget ?? currentFrontApp,
+            lastExternal: trackedExternal,
+            ownPID: ownPID,
+            ownBundleID: ownBundle
+        ) else {
+            return .copiedSelfWindowBlocked
+        }
+
+        let targetRunningApp = NSRunningApplication(processIdentifier: target.pid)
+        guard let targetRunningApp, !targetRunningApp.isTerminated else {
+            return .copiedTargetNotActivated
+        }
+
+        let becameFrontmost = await ClipboardPasteFlowPlanner.waitForTargetActivation(
+            targetPID: target.pid,
+            ownPID: ownPID,
+            timeoutSeconds: activationTimeout,
+            currentFrontmostPID: { NSWorkspace.shared.frontmostApplication?.processIdentifier },
+            requestActivate: { targetRunningApp.activate(options: []) }
+        )
+
+        let outcome = ClipboardPasteFlowPlanner.decideOutcome(
+            copySucceeded: true,
+            simulateKeystroke: simulateKeystroke,
+            accessibilityGranted: true,
+            targetPID: target.pid,
+            ownPID: ownPID,
+            targetBecameFrontmost: becameFrontmost
+        )
+        guard outcome == .pastedViaCGEvent else {
+            return outcome
+        }
+
         guard let src = CGEventSource(stateID: .hidSystemState),
               let vDown = CGEvent(keyboardEventSource: src, virtualKey: 0x09, keyDown: true),
               let vUp = CGEvent(keyboardEventSource: src, virtualKey: 0x09, keyDown: false) else {
@@ -910,10 +1054,8 @@ public final class ClipboardProBroker: @unchecked Sendable {
         }
         vDown.flags = .maskCommand
         vUp.flags = .maskCommand
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.06) {
-            vDown.post(tap: .cghidEventTap)
-            vUp.post(tap: .cghidEventTap)
-        }
+        vDown.post(tap: .cghidEventTap)
+        vUp.post(tap: .cghidEventTap)
         return .pastedViaCGEvent
     }
 
@@ -1139,7 +1281,7 @@ public final class ClipboardProBroker: @unchecked Sendable {
         id, kind, text, raw_text, preview_title, code_lang, color_json,
         image_rel, thumb_rel, image_w, image_h, ocr_text, file_path, file_size,
         url_host, stripped_params, source_bundle, source_app, is_pinned,
-        content_hash, byte_size, created_at, updated_at
+        content_hash, byte_size, created_at, updated_at, rtf_data, html_data
         """
 
     private func prepareStorageLocked() throws {
@@ -1157,7 +1299,8 @@ public final class ClipboardProBroker: @unchecked Sendable {
                 image_w INTEGER, image_h INTEGER, ocr_text TEXT, file_path TEXT, file_size INTEGER,
                 url_host TEXT, stripped_params INTEGER NOT NULL DEFAULT 0, source_bundle TEXT, source_app TEXT,
                 is_pinned INTEGER NOT NULL DEFAULT 0, content_hash TEXT NOT NULL UNIQUE,
-                byte_size INTEGER NOT NULL DEFAULT 0, created_at REAL NOT NULL, updated_at REAL NOT NULL
+                byte_size INTEGER NOT NULL DEFAULT 0, created_at REAL NOT NULL, updated_at REAL NOT NULL,
+                rtf_data BLOB, html_data BLOB
             );
             CREATE INDEX IF NOT EXISTS idx_clip_updated ON clip_items(updated_at DESC);
             CREATE INDEX IF NOT EXISTS idx_clip_kind ON clip_items(kind, updated_at DESC);
@@ -1165,6 +1308,25 @@ public final class ClipboardProBroker: @unchecked Sendable {
             CREATE TABLE IF NOT EXISTS pinboards (id TEXT PRIMARY KEY, name TEXT NOT NULL, tint_index INTEGER NOT NULL DEFAULT 0, created_at REAL NOT NULL);
             CREATE TABLE IF NOT EXISTS pinboard_items (pinboard_id TEXT NOT NULL, entry_id TEXT NOT NULL, added_at REAL NOT NULL, PRIMARY KEY (pinboard_id, entry_id));
             """)
+        migrateRichDataColumnsLocked()
+    }
+
+    private func migrateRichDataColumnsLocked() {
+        guard let db else { return }
+        var existingCols: Set<String> = []
+        var stmt: OpaquePointer?
+        if sqlite3_prepare_v2(db, "PRAGMA table_info(clip_items);", -1, &stmt, nil) == SQLITE_OK {
+            defer { sqlite3_finalize(stmt) }
+            while sqlite3_step(stmt) == SQLITE_ROW {
+                existingCols.insert(columnText(stmt, 1).lowercased())
+            }
+        }
+        if !existingCols.contains("rtf_data") {
+            _ = try? execUnlocked("ALTER TABLE clip_items ADD COLUMN rtf_data BLOB;")
+        }
+        if !existingCols.contains("html_data") {
+            _ = try? execUnlocked("ALTER TABLE clip_items ADD COLUMN html_data BLOB;")
+        }
     }
 
     private func closeDatabase() {
@@ -1216,14 +1378,16 @@ public final class ClipboardProBroker: @unchecked Sendable {
         let targetID: String
         if let existingID {
             targetID = existingID
-            let updSQL = "UPDATE clip_items SET updated_at = ?1, source_bundle = COALESCE(?2, source_bundle), source_app = COALESCE(?3, source_app) WHERE id = ?4;"
+            let updSQL = "UPDATE clip_items SET updated_at = ?1, source_bundle = COALESCE(?2, source_bundle), source_app = COALESCE(?3, source_app), rtf_data = COALESCE(?4, rtf_data), html_data = COALESCE(?5, html_data) WHERE id = ?6;"
             var uStmt: OpaquePointer?
             if sqlite3_prepare_v2(db, updSQL, -1, &uStmt, nil) == SQLITE_OK {
                 defer { sqlite3_finalize(uStmt) }
                 sqlite3_bind_double(uStmt, 1, entry.updatedAt.timeIntervalSince1970)
                 bindOptionalText(uStmt, 2, entry.sourceAppBundleID)
                 bindOptionalText(uStmt, 3, entry.sourceAppName)
-                sqlite3_bind_text(uStmt, 4, existingID, -1, transient)
+                bindOptionalBlob(uStmt, 4, ClipboardRichDataPolicy.sanitized(entry.rtfData))
+                bindOptionalBlob(uStmt, 5, ClipboardRichDataPolicy.sanitized(entry.htmlData))
+                sqlite3_bind_text(uStmt, 6, existingID, -1, transient)
                 _ = sqlite3_step(uStmt)
             }
             // Keep FTS5 source_app column in sync when a duplicate entry is re-copied from another app.
@@ -1235,8 +1399,8 @@ public final class ClipboardProBroker: @unchecked Sendable {
                     id, kind, text, raw_text, preview_title, code_lang, color_json,
                     image_rel, thumb_rel, image_w, image_h, ocr_text, file_path, file_size,
                     url_host, stripped_params, source_bundle, source_app, is_pinned,
-                    content_hash, byte_size, created_at, updated_at
-                ) VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,?17,?18,?19,?20,?21,?22,?23);
+                    content_hash, byte_size, created_at, updated_at, rtf_data, html_data
+                ) VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,?17,?18,?19,?20,?21,?22,?23,?24,?25);
                 """
             var iStmt: OpaquePointer?
             if sqlite3_prepare_v2(db, insSQL, -1, &iStmt, nil) == SQLITE_OK {
@@ -1267,6 +1431,8 @@ public final class ClipboardProBroker: @unchecked Sendable {
                 sqlite3_bind_int(iStmt, 21, Int32(entry.byteSize))
                 sqlite3_bind_double(iStmt, 22, entry.createdAt.timeIntervalSince1970)
                 sqlite3_bind_double(iStmt, 23, entry.updatedAt.timeIntervalSince1970)
+                bindOptionalBlob(iStmt, 24, ClipboardRichDataPolicy.sanitized(entry.rtfData))
+                bindOptionalBlob(iStmt, 25, ClipboardRichDataPolicy.sanitized(entry.htmlData))
                 _ = sqlite3_step(iStmt)
             }
             rebuildFTSRowLocked(entryID: targetID)
@@ -1429,6 +1595,8 @@ public final class ClipboardProBroker: @unchecked Sendable {
             isPinned: sqlite3_column_int(stmt, 18) != 0,
             contentHash: columnText(stmt, 19),
             byteSize: Int(sqlite3_column_int(stmt, 20)),
+            rtfData: optionalColumnBlob(stmt, 23),
+            htmlData: optionalColumnBlob(stmt, 24),
             createdAt: Date(timeIntervalSince1970: sqlite3_column_double(stmt, 21)),
             updatedAt: Date(timeIntervalSince1970: sqlite3_column_double(stmt, 22))
         )
@@ -1488,7 +1656,9 @@ public final class ClipboardProBroker: @unchecked Sendable {
     private func prefixedColumns(_ alias: String) -> String {
         Self.itemColumns
             .split(separator: ",")
-            .map { "\(alias).\($0.trimmingCharacters(in: .whitespacesAndNewlines))" }
+            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+            // Lists skip rich payloads (up to 4 MB per entry); copyToPasteboard loads them on demand.
+            .map { $0 == "rtf_data" || $0 == "html_data" ? "NULL" : "\(alias).\($0)" }
             .joined(separator: ", ")
     }
 
@@ -1543,6 +1713,22 @@ public final class ClipboardProBroker: @unchecked Sendable {
     }
     private func bindOptionalInt(_ stmt: OpaquePointer?, _ idx: Int32, _ value: Int?) {
         if let value { sqlite3_bind_int(stmt, idx, Int32(value)) } else { sqlite3_bind_null(stmt, idx) }
+    }
+    private func optionalColumnBlob(_ stmt: OpaquePointer?, _ idx: Int32) -> Data? {
+        guard sqlite3_column_type(stmt, idx) != SQLITE_NULL else { return nil }
+        let bytes = sqlite3_column_bytes(stmt, idx)
+        guard bytes > 0, let ptr = sqlite3_column_blob(stmt, idx) else { return nil }
+        return Data(bytes: ptr, count: Int(bytes))
+    }
+    private func bindOptionalBlob(_ stmt: OpaquePointer?, _ idx: Int32, _ value: Data?) {
+        if let value, !value.isEmpty {
+            let transient = unsafeBitCast(-1, to: sqlite3_destructor_type.self)
+            _ = value.withUnsafeBytes { raw in
+                sqlite3_bind_blob(stmt, idx, raw.baseAddress, Int32(value.count), transient)
+            }
+        } else {
+            sqlite3_bind_null(stmt, idx)
+        }
     }
     private func bindOptionalInt64(_ stmt: OpaquePointer?, _ idx: Int32, _ value: Int64?) {
         if let value { sqlite3_bind_int64(stmt, idx, value) } else { sqlite3_bind_null(stmt, idx) }
