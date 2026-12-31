@@ -396,7 +396,8 @@ struct SettingsView: View {
                     // Modiv 정보 · 오픈소스 카드 (단순·정돈)
                     VStack(alignment: .leading, spacing: 10) {
                         HStack {
-                            iconBadge("sparkles", tint: M.accent)
+                            ModivMark(size: 26)
+                                .frame(width: 30, height: 30)
                             Text("Modiv · Open Source")
                                 .font(M.Fonts.title)
                                 .foregroundStyle(M.ink)

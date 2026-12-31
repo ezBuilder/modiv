@@ -318,9 +318,7 @@ private struct ModivSocialPreviewCard: View {
             // 좌측 브랜드 & 핵심 가치
             VStack(alignment: .leading, spacing: 0) {
                 HStack(spacing: 14) {
-                    ModivAppIcon()
-                        .frame(width: 56, height: 56)
-                        .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+                    ModivAppIcon(size: 56)
                         .shadow(color: Color(red: 0.145, green: 0.388, blue: 0.922).opacity(0.45), radius: 14, y: 6)
                     VStack(alignment: .leading, spacing: 2) {
                         Text("ezBuilder / modiv")

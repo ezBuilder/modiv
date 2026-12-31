@@ -1,4 +1,5 @@
 import AppKit
+import ModivBrokers
 import ModivCore
 import SwiftUI
 
@@ -14,8 +15,7 @@ import SwiftUI
         item.isVisible = true
         if let button = item.button {
             let label = "Modiv 모듈 호스트"
-            button.image = NSImage(systemSymbolName: "square.grid.2x2.fill", accessibilityDescription: label)
-                ?? NSImage(systemSymbolName: "square.grid.2x2", accessibilityDescription: label)
+            button.image = ModivMarkRenderer.menuBarTemplateImage(size: 18, accessibilityDescription: label)
             button.image?.isTemplate = true
             button.imagePosition = .imageOnly
             button.setAccessibilityIdentifier("modiv.menuBar")
