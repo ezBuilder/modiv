@@ -399,7 +399,8 @@ public final class PDFStudioBroker: @unchecked Sendable {
             return PDFDetailedOutcome(status: .failed, originalBytes: origBytes, expectedPageCount: indices.count, failures: failures, error: .noPagesProduced)
         }
 
-        switch atomicWritePDF(outDoc, to: outputURL, expectedPageCount: outDoc.pageCount) {
+        let encOpts = preservedEncryptionOptions(for: src, password: password)
+        switch atomicWritePDF(outDoc, to: outputURL, expectedPageCount: outDoc.pageCount, options: encOpts, unlockPassword: password) {
         case .failure(let err):
             return PDFDetailedOutcome(status: .failed, originalBytes: origBytes, expectedPageCount: indices.count, failures: failures, error: err)
         case .success(let outBytes):
@@ -464,7 +465,8 @@ public final class PDFStudioBroker: @unchecked Sendable {
             return PDFDetailedOutcome(status: .failed, originalBytes: origBytes, expectedPageCount: plan.count, failures: failures, error: .noPagesProduced)
         }
 
-        switch atomicWritePDF(outDoc, to: outputURL, expectedPageCount: outDoc.pageCount) {
+        let encOpts = preservedEncryptionOptions(for: src, password: password)
+        switch atomicWritePDF(outDoc, to: outputURL, expectedPageCount: outDoc.pageCount, options: encOpts, unlockPassword: password) {
         case .failure(let err):
             return PDFDetailedOutcome(status: .failed, originalBytes: origBytes, expectedPageCount: plan.count, failures: failures, error: err)
         case .success(let outBytes):
@@ -522,6 +524,7 @@ public final class PDFStudioBroker: @unchecked Sendable {
         let origBytes = fileByteSize(inputURL)
         let totalPages = src.pageCount
 
+        let encOpts = preservedEncryptionOptions(for: src, password: password)
         switch mode {
         case .preserveText:
             return compressPreservingText(
@@ -530,6 +533,8 @@ public final class PDFStudioBroker: @unchecked Sendable {
                 outputURL: outputURL,
                 origBytes: origBytes,
                 preset: preset,
+                encryptionOptions: encOpts,
+                unlockPassword: password,
                 cancellation: cancellation,
                 progress: progress
             )
@@ -541,6 +546,8 @@ public final class PDFStudioBroker: @unchecked Sendable {
                 origBytes: origBytes,
                 totalPages: totalPages,
                 preset: preset,
+                encryptionOptions: encOpts,
+                unlockPassword: password,
                 cancellation: cancellation,
                 progress: progress
             )
@@ -553,6 +560,8 @@ public final class PDFStudioBroker: @unchecked Sendable {
         outputURL: URL,
         origBytes: Int64,
         preset: PDFCompressionPreset,
+        encryptionOptions: [PDFDocumentWriteOption: Any],
+        unlockPassword: String?,
         cancellation: PDFCancellationToken?,
         progress: (@Sendable (PDFOperationProgress) -> Void)?
     ) -> PDFDetailedOutcome {
@@ -589,7 +598,7 @@ public final class PDFStudioBroker: @unchecked Sendable {
             "Name": "ModivPreserveTextCompress"
         ]
 
-        var writeOptions: [PDFDocumentWriteOption: Any] = [:]
+        var writeOptions: [PDFDocumentWriteOption: Any] = encryptionOptions
         if let quartzFilter = QuartzFilter(properties: filterProps) {
             writeOptions[PDFDocumentWriteOption(rawValue: "QuartzFilter")] = quartzFilter
         }
@@ -606,11 +615,13 @@ public final class PDFStudioBroker: @unchecked Sendable {
             return PDFDetailedOutcome(status: .cancelled, error: .cancelled)
         }
 
-        guard let verifiedDoc = PDFDocument(url: tempURL) else {
-            return PDFDetailedOutcome(status: .failed, originalBytes: origBytes, expectedPageCount: totalPages, error: .verificationFailed(expectedPages: totalPages, actualPages: 0))
-        }
-        guard verifiedDoc.pageCount == totalPages else {
-            return PDFDetailedOutcome(status: .failed, originalBytes: origBytes, expectedPageCount: totalPages, error: .verificationFailed(expectedPages: totalPages, actualPages: verifiedDoc.pageCount))
+        guard verifyWrittenPDF(
+            at: tempURL,
+            expectedPageCount: totalPages,
+            expectsLocked: !encryptionOptions.isEmpty,
+            unlockPassword: unlockPassword
+        ) else {
+            return PDFDetailedOutcome(status: .failed, originalBytes: origBytes, expectedPageCount: totalPages, error: .verificationFailed(expectedPages: totalPages, actualPages: PDFDocument(url: tempURL)?.pageCount ?? 0))
         }
 
         let candidateBytes = fileByteSize(tempURL)
@@ -654,6 +665,8 @@ public final class PDFStudioBroker: @unchecked Sendable {
         origBytes: Int64,
         totalPages: Int,
         preset: PDFCompressionPreset,
+        encryptionOptions: [PDFDocumentWriteOption: Any],
+        unlockPassword: String?,
         cancellation: PDFCancellationToken?,
         progress: (@Sendable (PDFOperationProgress) -> Void)?
     ) -> PDFDetailedOutcome {
@@ -705,10 +718,15 @@ public final class PDFStudioBroker: @unchecked Sendable {
         let tempURL = makeTempURL(near: outputURL)
         defer { try? FileManager.default.removeItem(at: tempURL) }
 
-        guard outDoc.write(to: tempURL) else {
+        guard outDoc.write(to: tempURL, withOptions: encryptionOptions) else {
             return PDFDetailedOutcome(status: .failed, originalBytes: origBytes, expectedPageCount: totalPages, failures: failures, error: .writeFailed(outputURL.lastPathComponent))
         }
-        guard let verifiedDoc = PDFDocument(url: tempURL), verifiedDoc.pageCount == outDoc.pageCount else {
+        guard verifyWrittenPDF(
+            at: tempURL,
+            expectedPageCount: outDoc.pageCount,
+            expectsLocked: !encryptionOptions.isEmpty,
+            unlockPassword: unlockPassword
+        ) else {
             return PDFDetailedOutcome(status: .failed, originalBytes: origBytes, expectedPageCount: totalPages, failures: failures, error: .verificationFailed(expectedPages: outDoc.pageCount, actualPages: PDFDocument(url: tempURL)?.pageCount ?? 0))
         }
 
@@ -891,7 +909,8 @@ public final class PDFStudioBroker: @unchecked Sendable {
             }
         }
 
-        switch atomicWritePDF(outDoc, to: outputURL, expectedPageCount: outDoc.pageCount) {
+        let encOpts = preservedEncryptionOptions(for: src, password: password)
+        switch atomicWritePDF(outDoc, to: outputURL, expectedPageCount: outDoc.pageCount, options: encOpts, unlockPassword: password) {
         case .failure(let err):
             return PDFDetailedOutcome(status: .failed, originalBytes: origBytes, expectedPageCount: totalPages, failures: failures, error: err)
         case .success(let outBytes):
@@ -1276,7 +1295,46 @@ public final class PDFStudioBroker: @unchecked Sendable {
         }
     }
 
+    public func containsEncryptedDocument(urls: [URL]) -> Bool {
+        urls.contains { url in
+            guard let doc = PDFDocument(url: url) else { return false }
+            return doc.isEncrypted || doc.isLocked
+        }
+    }
+
     // MARK: - Private Helpers
+
+    private func preservedEncryptionOptions(for src: PDFDocument, password: String?) -> [PDFDocumentWriteOption: Any] {
+        guard src.isEncrypted, let pw = password, !pw.isEmpty else { return [:] }
+        return [
+            .ownerPasswordOption: pw,
+            .userPasswordOption: pw
+        ]
+    }
+
+    private func verifyWrittenPDF(
+        at url: URL,
+        expectedPageCount: Int,
+        expectsLocked: Bool,
+        unlockPassword: String?
+    ) -> Bool {
+        guard expectedPageCount > 0, let reopened = PDFDocument(url: url) else {
+            return false
+        }
+        if expectsLocked {
+            guard reopened.isLocked, let pw = unlockPassword, !pw.isEmpty else {
+                return false
+            }
+            guard reopened.unlock(withPassword: pw) else {
+                return false
+            }
+        } else if reopened.isLocked, let pw = unlockPassword, !pw.isEmpty {
+            guard reopened.unlock(withPassword: pw) else {
+                return false
+            }
+        }
+        return reopened.pageCount == expectedPageCount
+    }
 
     private func openDocument(url: URL, password: String?) -> Result<PDFDocument, PDFStudioError> {
         guard FileManager.default.fileExists(atPath: url.path) else {
@@ -1365,14 +1423,14 @@ public final class PDFStudioBroker: @unchecked Sendable {
             return .failure(.writeFailed(outputURL.lastPathComponent))
         }
 
-        guard let reopened = PDFDocument(url: tempURL) else {
-            return .failure(.verificationFailed(expectedPages: expectedPageCount, actualPages: 0))
-        }
-        if reopened.isLocked, let pw = unlockPassword, !pw.isEmpty {
-            _ = reopened.unlock(withPassword: pw)
-        }
-        guard reopened.pageCount == expectedPageCount && expectedPageCount > 0 else {
-            return .failure(.verificationFailed(expectedPages: expectedPageCount, actualPages: reopened.pageCount))
+        let expectsLocked = options[.userPasswordOption] != nil
+        guard verifyWrittenPDF(
+            at: tempURL,
+            expectedPageCount: expectedPageCount,
+            expectsLocked: expectsLocked,
+            unlockPassword: unlockPassword
+        ) else {
+            return .failure(.verificationFailed(expectedPages: expectedPageCount, actualPages: PDFDocument(url: tempURL)?.pageCount ?? 0))
         }
 
         return promoteTempFile(tempURL, to: outputURL)
