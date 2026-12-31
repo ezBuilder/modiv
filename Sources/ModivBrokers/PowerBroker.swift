@@ -41,30 +41,41 @@ public struct ChargeGuardConfig: Sendable, Codable, Equatable {
 
 public struct ChargeGuardEvaluation: Sendable, Codable, Equatable {
     public let mode: ChargeGuardMode
+    public let controlStatus: ChargeGuardControlStatus
     public let hardwareWriteSupported: Bool
     public let smcApplied: Bool
     public let shouldInhibitCharging: Bool
     public let shouldAlertLimitReached: Bool
     public let sailingFloorPercent: Int
+    public let temperatureSensorAvailable: Bool
     public let statusMessageKo: String
     public let statusMessageEn: String
 
+    /// 하드웨어 SMC 쓰기가 실제로 성공하여 충전을 억제 중인 경우에만 true.
+    public var isHardwareLimitingActive: Bool {
+        controlStatus == .applied && shouldInhibitCharging
+    }
+
     public init(
         mode: ChargeGuardMode = .normal,
+        controlStatus: ChargeGuardControlStatus = .unsupported,
         hardwareWriteSupported: Bool = false,
         smcApplied: Bool = false,
         shouldInhibitCharging: Bool = false,
         shouldAlertLimitReached: Bool = false,
         sailingFloorPercent: Int = 75,
+        temperatureSensorAvailable: Bool = true,
         statusMessageKo: String = "표준 충전 모드",
         statusMessageEn: String = "Standard Charging"
     ) {
         self.mode = mode
+        self.controlStatus = controlStatus
         self.hardwareWriteSupported = hardwareWriteSupported
         self.smcApplied = smcApplied
         self.shouldInhibitCharging = shouldInhibitCharging
         self.shouldAlertLimitReached = shouldAlertLimitReached
         self.sailingFloorPercent = sailingFloorPercent
+        self.temperatureSensorAvailable = temperatureSensorAvailable
         self.statusMessageKo = statusMessageKo
         self.statusMessageEn = statusMessageEn
     }
@@ -201,6 +212,63 @@ public struct PowerSnapshot: Sendable {
     public let tempHistoryC: [Double]
     public let driveAlive: DriveAliveStatus
 
+    public static func previewFixture(
+        controlStatus: ChargeGuardControlStatus = .privilegeRequired
+    ) -> PowerSnapshot {
+        let canWrite = (controlStatus == .applied || controlStatus == .ready || controlStatus == .failed)
+        let cap = PrivateAPIGuards.SMCCapability(
+            canRead: controlStatus != .unsupported,
+            canWrite: canWrite,
+            requiresPrivilegedHelper: controlStatus == .privilegeRequired,
+            fallbackReason: "fixture"
+        )
+        let eval = ChargeGuardEvaluation(
+            mode: controlStatus == .applied ? .limiting : .normal,
+            controlStatus: controlStatus,
+            smcApplied: controlStatus == .applied,
+            shouldInhibitCharging: controlStatus == .applied,
+            temperatureSensorAvailable: true,
+            statusMessageKo: "",
+            statusMessageEn: ""
+        )
+        let flow = PowerFlowMetrics(
+            adapterInputWatts: 34.2,
+            systemLoadWatts: 18.6,
+            batteryNetWatts: controlStatus == .applied ? 0.0 : 15.6,
+            isAdapterPoweringSystem: true,
+            isBatteryCharging: controlStatus != .applied,
+            isBatteryDischarging: false
+        )
+        return PowerSnapshot(
+            hasBattery: true,
+            percentage: 82,
+            isCharging: controlStatus != .applied,
+            isPluggedIn: true,
+            cycleCount: 142,
+            healthPercent: 94,
+            temperatureC: 33.4,
+            timeRemainingMinutes: 0,
+            keepAwakeActive: false,
+            designCapacityMah: 6075,
+            maxCapacityMah: 5710,
+            currentCapacityMah: 4682,
+            voltageMv: 12_480,
+            amperageMa: controlStatus == .applied ? 0 : 1250,
+            wattageW: 18.6,
+            adapterWatts: 96,
+            awakeRemainingMinutes: 0,
+            allowDisplaySleepOnly: false,
+            isLowPowerModeEnabled: false,
+            powerFlow: flow,
+            chargeGuard: eval,
+            smcCapability: cap,
+            activeTriggerNames: [],
+            powerHistoryWatts: [14.2, 16.8, 22.1, 19.4, 17.9, 18.6],
+            tempHistoryC: [31.0, 31.8, 32.5, 33.1, 33.2, 33.4],
+            driveAlive: DriveAliveStatus(enabled: false, volumePaths: [], lastPingAt: Date(timeIntervalSince1970: 0), totalPings: 0)
+        )
+    }
+
     public func toDictionary() -> [String: Any] {
         [
             "has_battery": hasBattery,
@@ -250,9 +318,11 @@ public final class PowerBroker: @unchecked Sendable {
     private var awakeUntil: Date?
     private var timerWorkItem: DispatchWorkItem?
 
-    // Charge Guard & Sailing hysteresis state
+    // Charge Guard & Sailing / Heat hysteresis state
+    public static let heatHysteresisCelsius: Double = 2.0
     private var chargeConfig = ChargeGuardConfig()
     private var isSailingHold = false
+    private var isHeatPausedHold = false
 
     // Conditional Trigger Rules & Workspace Observer
     private var triggerRules: [KeepAwakeTriggerRule] = []
@@ -320,6 +390,9 @@ public final class PowerBroker: @unchecked Sendable {
         if !chargeConfig.enabled || chargeConfig.topUpActive {
             isSailingHold = false
         }
+        if !chargeConfig.enabled || !chargeConfig.heatProtectionEnabled {
+            isHeatPausedHold = false
+        }
         lock.unlock()
 
         let snap = snapshot()
@@ -343,42 +416,128 @@ public final class PowerBroker: @unchecked Sendable {
         temperatureC: Double,
         config: ChargeGuardConfig,
         smcCapability: PrivateAPIGuards.SMCCapability,
-        applyHardwareSMC: Bool = false
+        applyHardwareSMC: Bool = false,
+        hasBattery: Bool = true,
+        smcWriter: ((String, [UInt8]) -> Bool)? = nil
     ) -> ChargeGuardEvaluation {
         let floorPct = max(45, config.limitPercent - config.sailingDeltaPercent)
+        let tempAvailable = BatteryCalibrationMachine.isValidTemperature(temperatureC)
+        let writeKey: (String, [UInt8]) -> Bool = smcWriter ?? { [privateGuards] key, bytes in
+            privateGuards.writeSMCKey(key, bytes: bytes)
+        }
 
-        guard config.enabled else {
-            if applyHardwareSMC && smcCapability.canWrite {
-                _ = privateGuards.writeSMCKey("CH0B", bytes: [0x00])
-                _ = privateGuards.writeSMCKey("CH0C", bytes: [0x00])
-            }
+        guard hasBattery else {
+            lock.lock()
+            isSailingHold = false
+            isHeatPausedHold = false
+            lock.unlock()
             return ChargeGuardEvaluation(
-                mode: isPluggedIn ? .normal : .discharging,
-                hardwareWriteSupported: smcCapability.canWrite,
+                mode: .normal,
+                controlStatus: .unsupported,
+                hardwareWriteSupported: false,
                 smcApplied: false,
                 shouldInhibitCharging: false,
                 shouldAlertLimitReached: false,
                 sailingFloorPercent: floorPct,
+                temperatureSensorAvailable: tempAvailable,
+                statusMessageKo: "배터리 없음 (하드웨어 제어 지원 안 됨)",
+                statusMessageEn: "No Battery (Hardware Control Unsupported)"
+            )
+        }
+
+        guard config.enabled else {
+            lock.lock()
+            isSailingHold = false
+            isHeatPausedHold = false
+            lock.unlock()
+
+            var writeAttempted = false
+            var writeSucceeded = false
+            if applyHardwareSMC && smcCapability.canWrite {
+                writeAttempted = true
+                let okB = writeKey("CH0B", [0x00])
+                let okC = writeKey("CH0C", [0x00])
+                writeSucceeded = okB || okC
+            }
+            let status = ChargeGuardControlStatus.resolve(
+                hasBattery: hasBattery,
+                smcCapability: smcCapability,
+                writeAttempted: writeAttempted,
+                writeSucceeded: writeSucceeded
+            )
+            return ChargeGuardEvaluation(
+                mode: isPluggedIn ? .normal : .discharging,
+                controlStatus: status,
+                hardwareWriteSupported: smcCapability.canWrite,
+                smcApplied: status == .applied,
+                shouldInhibitCharging: false,
+                shouldAlertLimitReached: false,
+                sailingFloorPercent: floorPct,
+                temperatureSensorAvailable: tempAvailable,
                 statusMessageKo: isPluggedIn ? "표준 충전 모드 (제한 꺼짐)" : "배터리 방전 중",
                 statusMessageEn: isPluggedIn ? "Standard Charging (Guard Off)" : "Running on Battery"
             )
         }
 
-        // 1. 과열 보호가 최우선 (Top Up 중에도 배터리 안전 우선)
-        if config.heatProtectionEnabled && temperatureC >= config.heatLimitCelsius && isPluggedIn {
-            var applied = false
+        // 1. 과열 보호가 최우선 (유효 온도 센서가 있을 때만 평가, 경계값 히스테리시스 적용)
+        let heatNow: Bool
+        if config.heatProtectionEnabled && isPluggedIn && tempAvailable {
+            let resumeThreshold = config.heatLimitCelsius - Self.heatHysteresisCelsius
+            lock.lock()
+            if temperatureC >= config.heatLimitCelsius {
+                isHeatPausedHold = true
+            } else if temperatureC <= resumeThreshold {
+                isHeatPausedHold = false
+            }
+            heatNow = isHeatPausedHold
+            lock.unlock()
+        } else {
+            lock.lock()
+            isHeatPausedHold = false
+            lock.unlock()
+            heatNow = false
+        }
+
+        if heatNow {
+            var writeAttempted = false
+            var writeSucceeded = false
             if applyHardwareSMC && smcCapability.canWrite {
-                applied = privateGuards.writeSMCKey("CH0B", bytes: [0x02])
+                writeAttempted = true
+                writeSucceeded = writeKey("CH0B", [0x02])
+            }
+            let status = ChargeGuardControlStatus.resolve(
+                hasBattery: hasBattery,
+                smcCapability: smcCapability,
+                writeAttempted: writeAttempted,
+                writeSucceeded: writeSucceeded
+            )
+            let koMsg: String
+            let enMsg: String
+            switch status {
+            case .applied:
+                koMsg = String(format: "과열 보호 적용됨 (%.1f°C >= %.1f°C)", temperatureC, config.heatLimitCelsius)
+                enMsg = String(format: "Heat Protection Applied (%.1f°C >= %.1f°C)", temperatureC, config.heatLimitCelsius)
+            case .failed:
+                koMsg = String(format: "과열 감지 (%.1f°C) · SMC 제어 실패", temperatureC)
+                enMsg = String(format: "Overheat Detected (%.1f°C) · SMC Write Failed", temperatureC)
+            case .privilegeRequired:
+                koMsg = String(format: "과열 감지 (%.1f°C) · 권한 필요 (알림 폴백)", temperatureC)
+                enMsg = String(format: "Overheat Detected (%.1f°C) · Privilege Required", temperatureC)
+            case .unsupported, .ready:
+                koMsg = String(format: "과열 감지 (%.1f°C) · 하드웨어 제어 미지원", temperatureC)
+                enMsg = String(format: "Overheat Detected (%.1f°C) · Hardware Control Unsupported", temperatureC)
             }
             return ChargeGuardEvaluation(
                 mode: .heatPaused,
+                controlStatus: status,
                 hardwareWriteSupported: smcCapability.canWrite,
-                smcApplied: applied,
+                smcApplied: status == .applied,
                 shouldInhibitCharging: true,
                 shouldAlertLimitReached: true,
                 sailingFloorPercent: floorPct,
-                statusMessageKo: String(format: "과열 보호 활성 (%.1f°C >= %.1f°C)", temperatureC, config.heatLimitCelsius),
-                statusMessageEn: String(format: "Heat Protection Active (%.1f°C >= %.1f°C)", temperatureC, config.heatLimitCelsius)
+                temperatureSensorAvailable: tempAvailable,
+                statusMessageKo: koMsg,
+                statusMessageEn: enMsg
             )
         }
 
@@ -389,17 +548,27 @@ public final class PowerBroker: @unchecked Sendable {
                 chargeConfig.topUpActive = false
                 lock.unlock()
             }
-            var applied = false
+            var writeAttempted = false
+            var writeSucceeded = false
             if applyHardwareSMC && smcCapability.canWrite {
-                applied = privateGuards.writeSMCKey("CH0B", bytes: [0x00])
+                writeAttempted = true
+                writeSucceeded = writeKey("CH0B", [0x00])
             }
+            let status = ChargeGuardControlStatus.resolve(
+                hasBattery: hasBattery,
+                smcCapability: smcCapability,
+                writeAttempted: writeAttempted,
+                writeSucceeded: writeSucceeded
+            )
             return ChargeGuardEvaluation(
                 mode: .topUp,
+                controlStatus: status,
                 hardwareWriteSupported: smcCapability.canWrite,
-                smcApplied: applied,
+                smcApplied: status == .applied,
                 shouldInhibitCharging: false,
                 shouldAlertLimitReached: false,
                 sailingFloorPercent: floorPct,
+                temperatureSensorAvailable: tempAvailable,
                 statusMessageKo: "원클릭 100% 급속 충전(Top Up) 진행 중",
                 statusMessageEn: "Top Up to 100% Active"
             )
@@ -409,13 +578,21 @@ public final class PowerBroker: @unchecked Sendable {
             lock.lock()
             isSailingHold = false
             lock.unlock()
+            let status = ChargeGuardControlStatus.resolve(
+                hasBattery: hasBattery,
+                smcCapability: smcCapability,
+                writeAttempted: false,
+                writeSucceeded: false
+            )
             return ChargeGuardEvaluation(
                 mode: .discharging,
+                controlStatus: status,
                 hardwareWriteSupported: smcCapability.canWrite,
                 smcApplied: false,
                 shouldInhibitCharging: false,
                 shouldAlertLimitReached: false,
                 sailingFloorPercent: floorPct,
+                temperatureSensorAvailable: tempAvailable,
                 statusMessageKo: "배터리 사용 중 (상한 \(config.limitPercent)% 대기)",
                 statusMessageEn: "On Battery (Limit \(config.limitPercent)% Armed)"
             )
@@ -432,51 +609,109 @@ public final class PowerBroker: @unchecked Sendable {
         lock.unlock()
 
         if sailingNow {
-            var applied = false
+            var writeAttempted = false
+            var writeSucceeded = false
             if applyHardwareSMC && smcCapability.canWrite {
-                applied = privateGuards.writeSMCKey("CH0B", bytes: [0x02])
-                    || privateGuards.writeSMCKey("BCLM", bytes: [UInt8(clamping: config.limitPercent)])
+                writeAttempted = true
+                writeSucceeded = writeKey("CH0B", [0x02])
+                    || writeKey("BCLM", [UInt8(clamping: config.limitPercent)])
             }
+            let status = ChargeGuardControlStatus.resolve(
+                hasBattery: hasBattery,
+                smcCapability: smcCapability,
+                writeAttempted: writeAttempted,
+                writeSucceeded: writeSucceeded
+            )
             let mode: ChargeGuardMode = percentage < config.limitPercent ? .sailing : .limiting
             let koMsg: String
             let enMsg: String
-            if applied {
+            switch status {
+            case .applied:
                 koMsg = mode == .sailing
-                    ? "세일링 대기 (\(floorPct)%까지 자연 유지 · SMC 활성)"
-                    : "충전 상한 \(config.limitPercent)% 도달 · 하드웨어 억제 중"
+                    ? "세일링 대기 (\(floorPct)%까지 자연 유지 · SMC 적용됨)"
+                    : "충전 상한 \(config.limitPercent)% 적용됨 · 하드웨어 억제 중"
                 enMsg = mode == .sailing
-                    ? "Sailing to \(floorPct)% (Hardware SMC Active)"
-                    : "Charge Limit \(config.limitPercent)% Reached (SMC Inhibit)"
-            } else {
-                koMsg = "상한 \(config.limitPercent)% 도달 · 비특권 알림 폴백(세일링 범위 \(floorPct)~%d%%)".replacingOccurrences(of: "%d", with: "\(config.limitPercent)")
-                enMsg = "Limit \(config.limitPercent)% Reached · Unprivileged Alert Fallback (Sail \(floorPct)-\(config.limitPercent)%)"
+                    ? "Sailing to \(floorPct)% (SMC Applied)"
+                    : "Charge Limit \(config.limitPercent)% Applied (SMC Inhibit)"
+            case .failed:
+                koMsg = "상한 \(config.limitPercent)% 도달 · SMC 쓰기 실패 (제한 미적용)"
+                enMsg = "Limit \(config.limitPercent)% Reached · SMC Write Failed (Not Enforced)"
+            case .privilegeRequired:
+                koMsg = "상한 \(config.limitPercent)% 도달 · 권한 필요 (알림 폴백)"
+                enMsg = "Limit \(config.limitPercent)% Reached · Privilege Required (Alert Fallback)"
+            case .unsupported, .ready:
+                koMsg = "상한 \(config.limitPercent)% 도달 · 하드웨어 제어 지원 안 됨"
+                enMsg = "Limit \(config.limitPercent)% Reached · Hardware Control Unsupported"
             }
             return ChargeGuardEvaluation(
                 mode: mode,
+                controlStatus: status,
                 hardwareWriteSupported: smcCapability.canWrite,
-                smcApplied: applied,
+                smcApplied: status == .applied,
                 shouldInhibitCharging: true,
-                shouldAlertLimitReached: !applied,
+                shouldAlertLimitReached: status != .applied,
                 sailingFloorPercent: floorPct,
+                temperatureSensorAvailable: tempAvailable,
                 statusMessageKo: koMsg,
                 statusMessageEn: enMsg
             )
         }
 
-        var applied = false
+        var writeAttempted = false
+        var writeSucceeded = false
         if applyHardwareSMC && smcCapability.canWrite {
-            applied = privateGuards.writeSMCKey("CH0B", bytes: [0x00])
+            writeAttempted = true
+            writeSucceeded = writeKey("CH0B", [0x00])
         }
+        let status = ChargeGuardControlStatus.resolve(
+            hasBattery: hasBattery,
+            smcCapability: smcCapability,
+            writeAttempted: writeAttempted,
+            writeSucceeded: writeSucceeded
+        )
         return ChargeGuardEvaluation(
             mode: .normal,
+            controlStatus: status,
             hardwareWriteSupported: smcCapability.canWrite,
-            smcApplied: applied,
+            smcApplied: status == .applied,
             shouldInhibitCharging: false,
             shouldAlertLimitReached: false,
             sailingFloorPercent: floorPct,
+            temperatureSensorAvailable: tempAvailable,
             statusMessageKo: "목표 상한 \(config.limitPercent)%까지 안전 충전 중",
             statusMessageEn: "Charging Safely Toward \(config.limitPercent)% Limit"
         )
+    }
+
+    /// 캘리브레이션 상태 기계가 요청한 SMC 명령을 실행한다(기존 확인된 CH0B 키만 사용).
+    @discardableResult
+    public func executeCalibrationCommand(
+        _ command: BatteryCalibrationCommand,
+        smcCapability: PrivateAPIGuards.SMCCapability? = nil,
+        smcWriter: ((String, [UInt8]) -> Bool)? = nil
+    ) -> Bool {
+        let cap = smcCapability ?? privateGuards.smcCapability()
+        let writeKey: (String, [UInt8]) -> Bool = smcWriter ?? { [privateGuards] key, bytes in
+            privateGuards.writeSMCKey(key, bytes: bytes)
+        }
+        switch command {
+        case .none:
+            return true
+        case .inhibitCharging:
+            guard cap.canWrite else { return false }
+            return writeKey("CH0B", [0x02])
+        case .allowFullCharge:
+            guard cap.canWrite else { return false }
+            return writeKey("CH0B", [0x00])
+        case let .restoreChargeConfig(original):
+            lock.lock()
+            chargeConfig = original
+            isSailingHold = false
+            isHeatPausedHold = false
+            lock.unlock()
+            guard cap.canWrite else { return false }
+            return writeKey("CH0B", [0x00])
+        }
     }
 
     // MARK: - Conditional Keep Awake Triggers (Amphetamine Engine)
@@ -690,7 +925,8 @@ public final class PowerBroker: @unchecked Sendable {
             temperatureC: smart.temperatureC,
             config: cfg,
             smcCapability: smcCap,
-            applyHardwareSMC: true
+            applyHardwareSMC: true,
+            hasBattery: basic.hasBattery || smart.found
         )
 
         let signedBatteryW: Double
