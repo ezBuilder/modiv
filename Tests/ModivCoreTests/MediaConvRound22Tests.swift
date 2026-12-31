@@ -1417,4 +1417,85 @@ final class MediaConvRound22Tests: XCTestCase {
         let audioTracks = outAsset.tracks(withMediaType: .audio)
         XCTAssertFalse(audioTracks.isEmpty, "8kHz mono audio track must not be silently dropped")
     }
+
+    func testNoisyVideoTargetSizeAchievesLowerBoundWithinMaxPasses() throws {
+        // 6s 1280x720 30fps noisy video (~10MB source) with 1.6MB target
+        // (same bitrate-per-second ratio as 30s 720p -> 8MB target).
+        // Previously double-cutting bitrate + resolution collapsed output to ~31% of target at 640x360.
+        let srcURL = tempRoot.appendingPathComponent("noisy_lower_bound_6s.mov")
+        try createSyntheticVideo(
+            at: srcURL,
+            durationSeconds: 6.0,
+            width: 1280,
+            height: 720,
+            fps: 30,
+            videoBitrate: 14_000_000,
+            noisy: true,
+            includeAudio: true
+        )
+
+        let targetMB = 1.6
+        let targetBytes = Int64(targetMB * 1_048_576.0)
+        let outURL = tempRoot.appendingPathComponent("noisy_lower_bound_out.mp4")
+        let opts = VideoExportOptions(preset: .hd720, targetSizeMB: targetMB)
+
+        let passLock = NSLock()
+        var recordedPasses: [(Int, MediaArchiveBroker.VideoBitratePlan, Int64)] = []
+        broker.bitratePassObserver = { idx, plan, bytes in
+            passLock.lock()
+            recordedPasses.append((idx, plan, bytes))
+            passLock.unlock()
+        }
+        defer { broker.bitratePassObserver = nil }
+
+        let exp = expectation(description: "noisy lower bound export")
+        var result: Result<MediaExportResult, MediaArchiveError>?
+        broker.transcodeVideoMP4Detailed(inputURL: srcURL, outputURL: outURL, options: opts) { res in
+            result = res
+            exp.fulfill()
+        }
+        wait(for: [exp], timeout: 60.0)
+
+        guard case .success(let info) = result else {
+            return XCTFail("Noisy lower-bound export failed: \(String(describing: result))")
+        }
+
+        passLock.lock()
+        let passCount = recordedPasses.count
+        passLock.unlock()
+
+        XCTAssertGreaterThanOrEqual(passCount, 1)
+        XCTAssertLessThanOrEqual(passCount, 3, "Bitrate correction must not exceed 3 encoding passes")
+        XCTAssertLessThanOrEqual(info.outputBytes, targetBytes, "Output must stay within target size")
+        let minExpectedBytes = Int64(Double(targetBytes) * 0.65)
+        XCTAssertGreaterThanOrEqual(
+            info.outputBytes,
+            minExpectedBytes,
+            "Output \(info.outputBytes) bytes fell below 65% of achievable target \(targetBytes) bytes"
+        )
+        XCTAssertFalse(
+            info.warnings.contains {
+                if case .targetSizeMissed = $0 { return true }
+                return false
+            },
+            "Achievable target must not emit targetSizeMissed"
+        )
+        XCTAssertGreaterThan(info.durationSeconds, 5.0)
+
+        let outAsset = AVURLAsset(url: info.outputURL)
+        let videoTracks = outAsset.tracks(withMediaType: .video)
+        let audioTracks = outAsset.tracks(withMediaType: .audio)
+        XCTAssertFalse(videoTracks.isEmpty, "Video track must be preserved")
+        XCTAssertFalse(audioTracks.isEmpty, "Audio track must be preserved")
+        if let vTrack = videoTracks.first {
+            XCTAssertGreaterThan(
+                max(vTrack.naturalSize.width, vTrack.naturalSize.height),
+                720,
+                "Correction pass must not over-shrink resolution to 640x360 for achievable target"
+            )
+        }
+
+        let dirEntries = try FileManager.default.contentsOfDirectory(atPath: tempRoot.path)
+        XCTAssertFalse(dirEntries.contains { $0.hasPrefix(".modiv-tmp-") }, "No temp staging files should leak")
+    }
 }
