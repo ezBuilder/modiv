@@ -231,6 +231,9 @@ public final class CleanerAuditBroker: @unchecked Sendable {
     private let applicationsDir: URL
     private let libraryDir: URL
     private let diskScanner: DiskMapScanner
+    public let safetyGuard: CleanerSafetyGuard
+    public let trashEngine: CleanerSafeTrashEngine
+    public let duplicateScanner: CleanerDuplicateScanner
 
     private let sentinelLock = NSLock()
     private var fsEventStream: FSEventStreamRef?
@@ -255,12 +258,27 @@ public final class CleanerAuditBroker: @unchecked Sendable {
     public init(
         applicationsDir: URL = URL(fileURLWithPath: "/Applications"),
         libraryDir: URL = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library"),
-        diskScanner: DiskMapScanner = .shared
+        diskScanner: DiskMapScanner = .shared,
+        runningAppProvider: CleanerRunningAppProvider = WorkspaceRunningAppProvider(),
+        trashPerformer: CleanerTrashPerformer = SystemTrashPerformer(),
+        undoStore: CleanerUndoStore = CleanerUndoStore()
     ) {
         self.applicationsDir = applicationsDir
         self.libraryDir = libraryDir
         self.diskScanner = diskScanner
-        self.sentinelTrashDir = libraryDir.deletingLastPathComponent().appendingPathComponent(".Trash")
+        let derivedHome = libraryDir.deletingLastPathComponent().standardizedFileURL
+        let guardObj = CleanerSafetyGuard(
+            homeDirectory: derivedHome,
+            runningAppProvider: runningAppProvider
+        )
+        self.safetyGuard = guardObj
+        self.trashEngine = CleanerSafeTrashEngine(
+            safetyGuard: guardObj,
+            trashPerformer: trashPerformer,
+            undoStore: undoStore
+        )
+        self.duplicateScanner = CleanerDuplicateScanner(safetyGuard: guardObj)
+        self.sentinelTrashDir = derivedHome.appendingPathComponent(".Trash")
     }
 
     deinit {
@@ -316,13 +334,12 @@ public final class CleanerAuditBroker: @unchecked Sendable {
     }
 
     /// 번들 ID 기반 앱 본체(.app) + ~/Library 9개 영역 + /Library 시스템 잔여물(LaunchAgents/Daemons/Application Support) 실측.
-    /// 공유 Group Containers 및 개인 문서(Documents/Desktop/Downloads)는 절대 포함하지 않음.
+    /// 공유 Group Containers 및 개인 문서(Documents/Desktop/Downloads), 이름이 비슷한 다른 앱 데이터는 절대 포함하지 않음.
     public func inspectApp(bundleID: String, appName: String? = nil, appPath: String? = nil) -> [AppArtifactEntry] {
         guard !bundleID.isEmpty else { return [] }
         let fm = FileManager.default
         let lowerID = bundleID.lowercased()
-        let lowerName = appName?.lowercased()
-        let compactName = lowerName?.replacingOccurrences(of: " ", with: "").replacingOccurrences(of: "+", with: "plus")
+        let otherInstalledBundleIDs = collectAllInstalledBundleIDs().subtracting([lowerID])
         var found: [AppArtifactEntry] = []
         var seenPaths = Set<String>()
 
@@ -347,14 +364,12 @@ public final class CleanerAuditBroker: @unchecked Sendable {
                 continue
             }
             for item in items {
-                let fileName = item.lastPathComponent.lowercased()
-                let matchesID = fileName == lowerID
-                    || fileName == "\(lowerID).plist"
-                    || fileName == "\(lowerID).savedstate"
-                    || fileName.hasPrefix("\(lowerID).")
-                let matchesName = (lowerName != nil && !lowerName!.isEmpty && fileName == lowerName!)
-                    || (compactName != nil && !compactName!.isEmpty && fileName == compactName!)
-                if matchesID || matchesName {
+                if CleanerAppMatching.artifactBelongsToApp(
+                    fileName: item.lastPathComponent,
+                    targetBundleID: bundleID,
+                    targetAppName: appName,
+                    otherInstalledBundleIDs: otherInstalledBundleIDs
+                ) {
                     appendIfValid(category: subdir, url: item)
                 }
             }
@@ -373,13 +388,12 @@ public final class CleanerAuditBroker: @unchecked Sendable {
                 continue
             }
             for item in items {
-                let fileName = item.lastPathComponent.lowercased()
-                let matchesID = fileName == lowerID
-                    || fileName == "\(lowerID).plist"
-                    || fileName.hasPrefix("\(lowerID).")
-                let matchesName = (lowerName != nil && !lowerName!.isEmpty && fileName == lowerName!)
-                    || (compactName != nil && !compactName!.isEmpty && fileName == compactName!)
-                if matchesID || matchesName {
+                if CleanerAppMatching.artifactBelongsToApp(
+                    fileName: item.lastPathComponent,
+                    targetBundleID: bundleID,
+                    targetAppName: appName,
+                    otherInstalledBundleIDs: otherInstalledBundleIDs
+                ) {
                     appendIfValid(category: target.label, url: item)
                 }
             }
@@ -400,15 +414,19 @@ public final class CleanerAuditBroker: @unchecked Sendable {
             }
         }
 
-        // 3. /Applications/Utilities 동반 헬퍼 앱 탐지
+        // 3. /Applications/Utilities 동반 헬퍼 앱 탐지 (정확한 번들 ID/이름 매칭만 허용)
         let utilsDir = URL(fileURLWithPath: "/Applications/Utilities")
         if let utilItems = try? fm.contentsOfDirectory(at: utilsDir, includingPropertiesForKeys: nil, options: [.skipsHiddenFiles]) {
             for item in utilItems {
-                let fileName = item.lastPathComponent.lowercased()
-                let matchesID = fileName.contains(lowerID)
-                let matchesName = (lowerName != nil && !lowerName!.isEmpty && fileName.contains(lowerName!))
-                    || (compactName != nil && !compactName!.isEmpty && fileName.contains(compactName!))
-                if matchesID || matchesName {
+                let itemBundleID = Bundle(url: item)?.bundleIdentifier?.lowercased()
+                let matchesExactBundle = (itemBundleID == lowerID)
+                let matchesName = CleanerAppMatching.artifactBelongsToApp(
+                    fileName: item.deletingPathExtension().lastPathComponent,
+                    targetBundleID: bundleID,
+                    targetAppName: appName,
+                    otherInstalledBundleIDs: otherInstalledBundleIDs
+                )
+                if matchesExactBundle || matchesName {
                     appendIfValid(category: "동반 유틸리티", url: item)
                 }
             }
@@ -424,64 +442,47 @@ public final class CleanerAuditBroker: @unchecked Sendable {
 
     // MARK: - 2. Protected Path Invariant & Safe Trash
 
-    /// 보호 경로 불변식: Group Containers, Documents, Desktop, Downloads, 시스템 루트, Modiv 볼트 차단.
+    /// 보호 경로 불변식: Group Containers, Documents, Desktop, Downloads, 시스템 루트, Modiv 볼트 및 심볼릭 링크 탈출 차단.
     public func isProtectedPath(_ rawPath: String) -> Bool {
-        let stdPath = URL(fileURLWithPath: rawPath).standardizedFileURL.path
-        if stdPath.contains("/Group Containers/")
-            || stdPath.hasSuffix("/Group Containers")
-            || stdPath.contains("/Documents/")
-            || stdPath.hasSuffix("/Documents")
-            || stdPath.contains("/Desktop/")
-            || stdPath.hasSuffix("/Desktop")
-            || stdPath.contains("/Downloads/")
-            || stdPath.hasSuffix("/Downloads")
-            || stdPath.contains("/app.ezbuilder.modiv") {
-            return true
-        }
-        return DiskMapScanner.isProtectedPath(stdPath)
+        safetyGuard.isProtectedOrSymlinkEscape(rawPath, protectUserDocumentSubtrees: true) != nil
     }
 
-    /// 허용된 ~/Library 8개 하위 경로만 안전하게 휴지통으로 이동 (Group Containers 및 개인 문서 차단).
-    public func trashPaths(_ paths: [String]) -> [String: Any] {
-        let fm = FileManager.default
+    /// 허용된 ~/Library 8개 하위 경로만 안전하게 휴지통으로 이동 (보호 경로·심볼릭 링크 탈출·실행 중 앱·TOCTOU 차단).
+    public func trashPaths(_ paths: [String], targetBundleID: String? = nil) -> [String: Any] {
         let allowedRoots = Self.allowedLibrarySubdirs.map {
-            libraryDir.appendingPathComponent($0).standardizedFileURL.path + "/"
+            libraryDir.appendingPathComponent($0).standardizedFileURL
         }
+        let otherBundleIDs = targetBundleID.map {
+            collectAllInstalledBundleIDs().subtracting([$0.lowercased()])
+        } ?? []
 
-        var trashed: [String] = []
+        let requests = paths.map { rawPath in
+            CleanerPreviewRequestItem(
+                path: rawPath,
+                category: "Library",
+                reason: "App leftover or cache",
+                targetBundleID: targetBundleID
+            )
+        }
+        let plan = trashEngine.buildPreview(
+            requests: requests,
+            allowedRoots: allowedRoots,
+            otherInstalledBundleIDs: otherBundleIDs,
+            protectUserDocumentSubtrees: true
+        )
+        let report = trashEngine.execute(plan: plan)
+
+        let trashed = report.trashed.map(\.originalPath)
         var blocked: [String] = []
-        var failed: [String] = []
-        var freedBytes: UInt64 = 0
-
-        for rawPath in paths {
-            let url = URL(fileURLWithPath: rawPath).standardizedFileURL
-            let stdPath = url.path
-
-            if isProtectedPath(stdPath) {
-                blocked.append(stdPath)
-                continue
-            }
-
-            let isInsideAllowed = allowedRoots.contains { stdPath.hasPrefix($0) }
-            guard isInsideAllowed else {
-                blocked.append(stdPath)
-                continue
-            }
-
-            guard fm.fileExists(atPath: stdPath) else {
-                failed.append(stdPath)
-                continue
-            }
-
-            let size = directorySize(at: url)
-            do {
-                try fm.trashItem(at: url, resultingItemURL: nil)
-                trashed.append(stdPath)
-                freedBytes &+= size
-            } catch {
-                failed.append(stdPath)
+        var failed = report.failed.map(\.path)
+        for skipped in report.skipped {
+            if case .missingAtExecution = skipped.reason {
+                failed.append(skipped.path)
+            } else {
+                blocked.append(skipped.path)
             }
         }
+        let freedBytes = report.reclaimedBytes
 
         return [
             "ok": failed.isEmpty && blocked.isEmpty,
@@ -491,6 +492,66 @@ public final class CleanerAuditBroker: @unchecked Sendable {
             "freed_bytes": freedBytes,
             "freed_mb": ((Double(freedBytes) / 1_048_576.0) * 100).rounded() / 100
         ]
+    }
+
+    // MARK: - 2B. Preview, Safe Execute, Undo Restore & Duplicate Scanner API
+
+    public func buildDeletionPreview(
+        requests: [CleanerPreviewRequestItem],
+        allowedRoots: [URL]? = nil,
+        protectUserDocumentSubtrees: Bool = false,
+        duplicateGroupTotalCounts: [String: Int] = [:]
+    ) -> CleanerDeletionPlan {
+        let installed = collectAllInstalledBundleIDs()
+        return trashEngine.buildPreview(
+            requests: requests,
+            allowedRoots: allowedRoots,
+            otherInstalledBundleIDs: installed,
+            protectUserDocumentSubtrees: protectUserDocumentSubtrees,
+            duplicateGroupTotalCounts: duplicateGroupTotalCounts
+        )
+    }
+
+    public func executeDeletionPlan(_ plan: CleanerDeletionPlan) -> CleanerExecutionReport {
+        trashEngine.execute(plan: plan)
+    }
+
+    public func restoreTrashRecord(id: String) -> CleanerRestoreOutcome {
+        trashEngine.restore(recordID: id)
+    }
+
+    public func restoreTrashBatch(batchID: String) -> CleanerRestoreReport {
+        trashEngine.restoreBatch(batchID: batchID)
+    }
+
+    public func allTrashRecords() -> [CleanerTrashRecord] {
+        trashEngine.undoStore.allRecords()
+    }
+
+    public func exportUndoHistoryJSON() -> Data? {
+        try? trashEngine.undoStore.exportJSONData()
+    }
+
+    public func importUndoHistoryJSON(_ data: Data) {
+        try? trashEngine.undoStore.importJSONData(data)
+    }
+
+    public func scanDuplicatesAndLargeFiles(
+        rootURL: URL,
+        minDuplicateBytes: UInt64 = 1_024,
+        minLargeFileBytes: UInt64 = 50 * 1_024 * 1_024,
+        maxLargeFiles: Int = 100,
+        cancellation: CleanerScanCancellation = CleanerScanCancellation(),
+        onProgress: ((DuplicateScanProgress) -> Void)? = nil
+    ) -> DuplicateScanResult {
+        duplicateScanner.scan(
+            rootURL: rootURL,
+            minDuplicateBytes: minDuplicateBytes,
+            minLargeFileBytes: minLargeFileBytes,
+            maxLargeFiles: maxLargeFiles,
+            cancellation: cancellation,
+            onProgress: onProgress
+        )
     }
 
     /// 앱 본체(.app) + 사용자/시스템 잔여물을 완전 삭제(휴지통 이동)한다.
@@ -1031,10 +1092,10 @@ public final class CleanerAuditBroker: @unchecked Sendable {
     public func trashDeveloperCaches(_ entries: [DeveloperCacheEntry]) -> CollectorTrashReport {
         let validPaths = Set(scanDeveloperCaches().map { URL(fileURLWithPath: $0.path).standardizedFileURL.path })
         let fm = FileManager.default
-        var trashed: [String] = []
         var blocked: [String] = []
         var failed: [String] = []
-        var freedBytes: UInt64 = 0
+        var requests: [CleanerPreviewRequestItem] = []
+        var allowedRoots: [URL] = []
 
         for entry in entries {
             let stdPath = URL(fileURLWithPath: entry.path).standardizedFileURL.path
@@ -1043,22 +1104,38 @@ public final class CleanerAuditBroker: @unchecked Sendable {
                 continue
             }
             let dirURL = URL(fileURLWithPath: stdPath)
+            allowedRoots.append(dirURL)
             guard let children = try? fm.contentsOfDirectory(at: dirURL, includingPropertiesForKeys: nil, options: []) else {
                 failed.append(stdPath)
                 continue
             }
             for child in children {
-                let sz = diskScanner.fastDirectorySize(at: child, maxEntries: 20_000)
-                do {
-                    try fm.trashItem(at: child, resultingItemURL: nil)
-                    trashed.append(child.path)
-                    freedBytes &+= sz
-                } catch {
-                    failed.append(child.path)
-                }
+                requests.append(CleanerPreviewRequestItem(
+                    path: child.path,
+                    category: entry.titleEn,
+                    reason: entry.ssdRebuildWarningEn
+                ))
             }
         }
-        return CollectorTrashReport(trashed: trashed, blocked: blocked, failed: failed, freedBytes: freedBytes)
+
+        guard !requests.isEmpty else {
+            return CollectorTrashReport(trashed: [], blocked: blocked, failed: failed, freedBytes: 0)
+        }
+
+        let plan = trashEngine.buildPreview(
+            requests: requests,
+            allowedRoots: allowedRoots,
+            protectUserDocumentSubtrees: true
+        )
+        let report = trashEngine.execute(plan: plan)
+        blocked.append(contentsOf: report.skipped.map(\.path))
+        failed.append(contentsOf: report.failed.map(\.path))
+        return CollectorTrashReport(
+            trashed: report.trashed.map(\.originalPath),
+            blocked: blocked,
+            failed: failed,
+            freedBytes: report.reclaimedBytes
+        )
     }
 
     // MARK: - 6. LaunchAgents & Login Items

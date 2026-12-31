@@ -7,6 +7,8 @@ enum CleanerStudioTab: String, CaseIterable, Hashable {
     case diskMap
     case appsUninstaller
     case devSystemCaches
+    case duplicates
+    case undoHistory
     case updatesLogin
 
     func label(lang: ResolvedLanguage) -> String {
@@ -15,6 +17,8 @@ enum CleanerStudioTab: String, CaseIterable, Hashable {
         case .diskMap: return isKo ? "디스크 맵" : "Disk Map"
         case .appsUninstaller: return isKo ? "앱 완전 삭제" : "App Uninstaller"
         case .devSystemCaches: return isKo ? "개발자 · 캐시" : "Dev & Caches"
+        case .duplicates: return L10n.t("cleaner.tab.duplicates", lang: lang)
+        case .undoHistory: return L10n.t("cleaner.tab.undo", lang: lang)
         case .updatesLogin: return isKo ? "업데이트 · 로그인" : "Updates & Login"
         }
     }
@@ -60,6 +64,22 @@ final class CleanerViewModel: ObservableObject {
     @Published var isCheckingUpdates: Bool = false
     @Published var launchAgents: [LaunchAgentEntry] = []
 
+    // Deletion Preview, Execution Report & Undo History
+    @Published var pendingDeletionPlan: CleanerDeletionPlan?
+    @Published var lastExecutionReport: CleanerExecutionReport?
+    @Published var trashRecords: [CleanerTrashRecord] = []
+
+    // Duplicates & Large File Finder
+    @Published var duplicateScanRootURL: URL = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Downloads")
+    @Published var minLargeFileBytes: UInt64 = 50 * 1_024 * 1_024
+    @Published var isScanningDuplicates: Bool = false
+    @Published var duplicateProgress: DuplicateScanProgress?
+    @Published var duplicateResult: DuplicateScanResult?
+    @Published var selectedDuplicatePaths: Set<String> = []
+    @Published var selectedLargeFilePaths: Set<String> = []
+    private var duplicateCancellation: CleanerScanCancellation?
+    private var pendingPlanCompletion: (() -> Void)?
+
     private weak var boundHost: PluginHost?
     private let cleaner: CleanerAuditBroker
     private let scanner: DiskMapScanner
@@ -87,6 +107,11 @@ final class CleanerViewModel: ObservableObject {
         if let raw = try? host.vault.getKV(pluginID: Self.pluginID, key: "sentinel_enabled") {
             sentinelEnabled = (raw != "false")
         }
+        if let rawUndo = try? host.vault.getKV(pluginID: Self.pluginID, key: "undo_history_v1"),
+           let data = rawUndo.data(using: .utf8) {
+            cleaner.importUndoHistoryJSON(data)
+            trashRecords = cleaner.allTrashRecords()
+        }
         guard !isActivated else { return }
         isActivated = true
 
@@ -109,6 +134,8 @@ final class CleanerViewModel: ObservableObject {
     func suspend() {
         isActivated = false
         scanner.cancelCurrentScan()
+        duplicateCancellation?.cancel()
+        isScanningDuplicates = false
         cleaner.stopTrashSentinel()
         scheduler.unregister(owner: Self.pluginID)
     }
@@ -388,6 +415,176 @@ final class CleanerViewModel: ObservableObject {
         let freeGB = Int((Double(cap.availableBytes) / 1_073_741_824.0).rounded())
         cachedMenuBarSummary = "Free \(freeGB)G"
     }
+
+    // MARK: - Deletion Preview, Safe Execute & Undo History
+
+    private func persistUndoHistory() {
+        trashRecords = cleaner.allTrashRecords()
+        if let host = boundHost,
+           let data = cleaner.exportUndoHistoryJSON(),
+           let text = String(data: data, encoding: .utf8) {
+            try? host.vault.setKV(pluginID: Self.pluginID, key: "undo_history_v1", value: text)
+        }
+    }
+
+    func presentCollectorDeletionPreview() {
+        let requests = collectedNodes.map { node in
+            CleanerPreviewRequestItem(
+                path: node.path,
+                displayName: node.name,
+                category: "Disk Map",
+                reason: "Selected in Disk Map Collector"
+            )
+        }
+        let plan = cleaner.buildDeletionPreview(requests: requests, protectUserDocumentSubtrees: false)
+        pendingPlanCompletion = { [weak self] in
+            guard let self else { return }
+            let trashedSet = Set((self.lastExecutionReport?.trashed ?? []).map(\.originalPath))
+            self.collectedNodes.removeAll { trashedSet.contains($0.path) }
+            if !trashedSet.isEmpty {
+                self.startDiskScan(root: self.scanRootURL)
+            }
+        }
+        pendingDeletionPlan = plan
+    }
+
+    func presentDuplicateDeletionPreview() {
+        guard let result = duplicateResult else { return }
+        let sanitized = CleanerDuplicateSelectionGuard.sanitizeSelection(
+            selectedPaths: selectedDuplicatePaths,
+            groups: result.duplicateGroups
+        )
+        selectedDuplicatePaths = sanitized.allowed
+        let groupCounts = CleanerDuplicateSelectionGuard.groupTotalCounts(groups: result.duplicateGroups)
+
+        var requests: [CleanerPreviewRequestItem] = []
+        for group in result.duplicateGroups {
+            for item in group.items where sanitized.allowed.contains(item.path) {
+                requests.append(CleanerPreviewRequestItem(
+                    path: item.path,
+                    displayName: item.fileName,
+                    category: "Duplicate",
+                    reason: "Duplicate copy (SHA-256 \(String(group.sha256.prefix(8))))",
+                    duplicateGroupID: group.id
+                ))
+            }
+        }
+        let plan = cleaner.buildDeletionPreview(
+            requests: requests,
+            protectUserDocumentSubtrees: false,
+            duplicateGroupTotalCounts: groupCounts
+        )
+        pendingPlanCompletion = { [weak self] in
+            guard let self else { return }
+            self.selectedDuplicatePaths.removeAll()
+            self.startDuplicateScan(root: self.duplicateScanRootURL)
+        }
+        pendingDeletionPlan = plan
+    }
+
+    func presentLargeFileDeletionPreview() {
+        guard let result = duplicateResult else { return }
+        let requests = result.largeFiles
+            .filter { selectedLargeFilePaths.contains($0.path) }
+            .map { item in
+                CleanerPreviewRequestItem(
+                    path: item.path,
+                    displayName: item.fileName,
+                    category: "Large File",
+                    reason: "Selected large file (\(CleanerSunburstView.formatBytes(item.allocatedSize)))"
+                )
+            }
+        let plan = cleaner.buildDeletionPreview(requests: requests, protectUserDocumentSubtrees: false)
+        pendingPlanCompletion = { [weak self] in
+            guard let self else { return }
+            self.selectedLargeFilePaths.removeAll()
+            self.startDuplicateScan(root: self.duplicateScanRootURL)
+        }
+        pendingDeletionPlan = plan
+    }
+
+    @discardableResult
+    func confirmPendingDeletionPlan() -> CleanerExecutionReport? {
+        guard let plan = pendingDeletionPlan else { return nil }
+        pendingDeletionPlan = nil
+        let report = cleaner.executeDeletionPlan(plan)
+        lastExecutionReport = report
+        persistUndoHistory()
+        refreshFreeSpaceSummary()
+        pendingPlanCompletion?()
+        pendingPlanCompletion = nil
+        return report
+    }
+
+    func cancelPendingDeletionPlan() {
+        pendingDeletionPlan = nil
+        pendingPlanCompletion = nil
+    }
+
+    func restoreTrashRecord(_ record: CleanerTrashRecord) -> CleanerRestoreOutcome {
+        let outcome = cleaner.restoreTrashRecord(id: record.id)
+        persistUndoHistory()
+        refreshFreeSpaceSummary()
+        return outcome
+    }
+
+    // MARK: - Duplicate & Large File Scanner
+
+    func startDuplicateScan(root: URL) {
+        duplicateCancellation?.cancel()
+        let token = CleanerScanCancellation()
+        duplicateCancellation = token
+        duplicateScanRootURL = root
+        isScanningDuplicates = true
+        selectedDuplicatePaths.removeAll()
+        selectedLargeFilePaths.removeAll()
+        duplicateProgress = DuplicateScanProgress(phase: .enumerating, scannedFiles: 0, candidateFiles: 0, hashedFiles: 0)
+
+        let broker = cleaner
+        let minLarge = minLargeFileBytes
+        Task { @MainActor [weak self] in
+            let res = await Task.detached(priority: .userInitiated) {
+                broker.scanDuplicatesAndLargeFiles(
+                    rootURL: root,
+                    minDuplicateBytes: 1_024,
+                    minLargeFileBytes: minLarge,
+                    maxLargeFiles: 100,
+                    cancellation: token
+                ) { prog in
+                    Task { @MainActor [weak self] in
+                        self?.duplicateProgress = prog
+                    }
+                }
+            }.value
+            guard let self else { return }
+            self.isScanningDuplicates = false
+            self.duplicateResult = res
+        }
+    }
+
+    func cancelDuplicateScan() {
+        duplicateCancellation?.cancel()
+        isScanningDuplicates = false
+    }
+
+    func toggleDuplicateSelection(path: String, group: DuplicateFileGroup) {
+        if selectedDuplicatePaths.contains(path) {
+            selectedDuplicatePaths.remove(path)
+        } else {
+            var next = selectedDuplicatePaths
+            next.insert(path)
+            let sanitized = CleanerDuplicateSelectionGuard.sanitizeSelection(
+                selectedPaths: next,
+                groups: [group]
+            )
+            selectedDuplicatePaths = sanitized.allowed
+        }
+    }
+
+    func autoSelectRedundantDuplicates() {
+        guard let groups = duplicateResult?.duplicateGroups else { return }
+        selectedDuplicatePaths = CleanerDuplicateSelectionGuard.autoSelectRedundantCopies(groups: groups)
+    }
 }
 
 // MARK: - FlagshipStudioModule Conformance
@@ -487,6 +684,12 @@ struct CleanerStudioView: View {
                     )
                 }
 
+                if let report = viewModel.lastExecutionReport {
+                    CleanerExecutionReportBanner(report: report, lang: appState.lang) {
+                        viewModel.lastExecutionReport = nil
+                    }
+                }
+
                 switch viewModel.selectedTab {
                 case .diskMap:
                     diskMapTab
@@ -494,6 +697,10 @@ struct CleanerStudioView: View {
                     appUninstallerTab
                 case .devSystemCaches:
                     devAndSystemCachesTab
+                case .duplicates:
+                    CleanerDuplicatesTabView(viewModel: viewModel, appState: appState)
+                case .undoHistory:
+                    CleanerUndoHistoryTabView(viewModel: viewModel, appState: appState)
                 case .updatesLogin:
                     updatesAndLoginTab
                 }
@@ -501,6 +708,21 @@ struct CleanerStudioView: View {
             .padding(.bottom, 16)
         }
         .onAppear { viewModel.onStudioAppear(host: host) }
+        .sheet(item: $viewModel.pendingDeletionPlan) { plan in
+            CleanerDeletionPreviewSheet(
+                plan: plan,
+                lang: appState.lang,
+                onCancel: { viewModel.cancelPendingDeletionPlan() },
+                onConfirm: {
+                    if let report = viewModel.confirmPendingDeletionPlan() {
+                        appState.showToast(
+                            isKo ? "\(report.trashed.count)건 휴지통 이동 · \(CleanerSunburstView.formatBytes(report.reclaimedBytes)) 회수"
+                                 : "Trashed \(report.trashed.count) items · Reclaimed \(CleanerSunburstView.formatBytes(report.reclaimedBytes))"
+                        )
+                    }
+                }
+            )
+        }
     }
 
     private func trashSentinelBanner(_ event: TrashSentinelEvent) -> some View {
@@ -656,15 +878,10 @@ struct CleanerStudioView: View {
                     }
                     Spacer()
                     Primary(
-                        title: isKo ? "휴지통으로 이동 (\(CleanerSunburstView.formatBytes(viewModel.totalCollectedBytes)))"
-                            : "Move to Trash (\(CleanerSunburstView.formatBytes(viewModel.totalCollectedBytes)))",
-                        icon: "trash"
+                        title: "\(L10n.t("cleaner.preview.button", lang: appState.lang)) (\(CleanerSunburstView.formatBytes(viewModel.totalCollectedBytes)))",
+                        icon: "eye"
                     ) {
-                        let report = viewModel.trashCollectorItems()
-                        appState.showToast(
-                            isKo ? "\(report.trashed.count)건 휴지통 이동 · \(CleanerSunburstView.formatBytes(report.freedBytes)) 회수"
-                                 : "Trashed \(report.trashed.count) items · Reclaimed \(CleanerSunburstView.formatBytes(report.freedBytes))"
-                        )
+                        viewModel.presentCollectorDeletionPreview()
                     }
                 }
             }

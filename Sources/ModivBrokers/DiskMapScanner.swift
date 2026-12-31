@@ -111,6 +111,7 @@ public final class DiskMapScanner: @unchecked Sendable {
         let maxDepth: Int
         let maxChildrenPerNode: Int
         let onProgress: (@Sendable (DiskScanProgress) -> Void)?
+        var seenFileIDs = Set<UInt64>()
 
         init(
             rootDev: dev_t,
@@ -123,6 +124,14 @@ public final class DiskMapScanner: @unchecked Sendable {
             self.maxDepth = maxDepth
             self.maxChildrenPerNode = maxChildrenPerNode
             self.onProgress = onProgress
+        }
+
+        func markFileIDIfNew(_ fileID: UInt64) -> Bool {
+            guard fileID != 0 else { return true }
+            lock.lock()
+            let inserted = seenFileIDs.insert(fileID).inserted
+            lock.unlock()
+            return inserted
         }
 
         func isCancelled() -> Bool {
@@ -251,7 +260,7 @@ public final class DiskMapScanner: @unchecked Sendable {
         )
     }
 
-    /// 단일 디렉터리의 실제 APFS 할당 용량(바이트)을 `getattrlistbulk`로 고속 계산한다.
+    /// 단일 디렉터리의 실제 APFS 할당 용량(바이트)을 `getattrlistbulk`로 고속 계산한다(하드링크 중복 제거).
     public func fastDirectorySize(at url: URL, maxEntries: Int = 200_000) -> UInt64 {
         let std = url.standardizedFileURL
         var st = Darwin.stat()
@@ -263,43 +272,22 @@ public final class DiskMapScanner: @unchecked Sendable {
         guard mode == S_IFDIR else { return 0 }
 
         var remaining = maxEntries
-        return fastSizeRecursive(path: std.path, rootDev: st.st_dev, remaining: &remaining)
+        var seenFileIDs = Set<UInt64>()
+        return fastSizeRecursive(path: std.path, rootDev: st.st_dev, remaining: &remaining, seenFileIDs: &seenFileIDs)
     }
 
-    /// 보호 경로 불변식: `Group Containers`, `Documents`, `Desktop`, `Downloads`, 시스템 루트, 홈 루트, Modiv 볼트 차단.
+    /// 보호 경로 불변식: `Group Containers`, `Documents`, `Desktop`, `Downloads`, 시스템 루트, 홈 루트, Modiv 볼트 및 심볼릭 링크 탈출 차단.
     public static func isProtectedPath(_ rawPath: String) -> Bool {
-        let std = URL(fileURLWithPath: rawPath).standardizedFileURL.path
-        let home = FileManager.default.homeDirectoryForCurrentUser.standardizedFileURL.path
-
-        if std == "/" || std == home { return true }
-
-        let blockedExact: Set<String> = [
-            "/System", "/usr", "/bin", "/sbin", "/private", "/Library", "/Applications", "/Users",
-            "\(home)/Library", "\(home)/Documents", "\(home)/Desktop", "\(home)/Downloads"
-        ]
-        if blockedExact.contains(std) { return true }
-
-        let blockedPrefixes = [
-            "/System/", "/usr/", "/bin/", "/sbin/", "/Library/Apple/"
-        ]
-        if blockedPrefixes.contains(where: { std.hasPrefix($0) }) { return true }
-
-        let blockedSegments = [
-            "/Group Containers/",
-            "/Group Containers",
-            "/Documents/",
-            "/Desktop/",
-            "/Downloads/",
-            "/app.ezbuilder.modiv"
-        ]
-        if blockedSegments.contains(where: { std.contains($0) }) { return true }
-
-        return false
+        let guardChecker = CleanerSafetyGuard()
+        return guardChecker.isProtectedOrSymlinkEscape(rawPath, protectUserDocumentSubtrees: true) != nil
     }
 
-    /// 수집함(Collector)에 담긴 경로들을 보호 불변식 검증 후 복구 가능한 휴지통(`FileManager.trashItem`)으로 이동한다.
-    public func trashCollectedPaths(_ paths: [String]) -> CollectorTrashReport {
-        let fm = FileManager.default
+    /// 수집함(Collector)에 담긴 경로들을 보호 불변식(심볼릭 링크 탈출·실행 중 앱 포함) 검증 후 복구 가능한 휴지통으로 이동한다.
+    public func trashCollectedPaths(
+        _ paths: [String],
+        safetyGuard: CleanerSafetyGuard = CleanerSafetyGuard(),
+        trashPerformer: CleanerTrashPerformer = SystemTrashPerformer()
+    ) -> CollectorTrashReport {
         var trashed: [String] = []
         var blocked: [String] = []
         var failed: [String] = []
@@ -309,18 +297,18 @@ public final class DiskMapScanner: @unchecked Sendable {
             let url = URL(fileURLWithPath: raw).standardizedFileURL
             let stdPath = url.path
 
-            if Self.isProtectedPath(stdPath) {
+            if safetyGuard.validateForTrash(rawPath: stdPath, protectUserDocumentSubtrees: true) != nil {
                 blocked.append(stdPath)
                 continue
             }
-            guard fm.fileExists(atPath: stdPath) else {
+            guard trashPerformer.fileExists(atPath: stdPath) else {
                 failed.append(stdPath)
                 continue
             }
 
             let size = fastDirectorySize(at: url, maxEntries: 50_000)
             do {
-                try fm.trashItem(at: url, resultingItemURL: nil)
+                _ = try trashPerformer.moveToTrash(itemURL: url)
                 trashed.append(stdPath)
                 freedBytes &+= size
             } catch {
@@ -342,6 +330,7 @@ public final class DiskMapScanner: @unchecked Sendable {
         let name: String
         let isDirectory: Bool
         let allocSize: UInt64
+        let fileID: UInt64
     }
 
     private func readDirectoryBulk(path: String) -> [BulkEntry] {
@@ -351,7 +340,10 @@ public final class DiskMapScanner: @unchecked Sendable {
 
         var attrList = attrlist()
         attrList.bitmapcount = UInt16(ATTR_BIT_MAP_COUNT)
-        attrList.commonattr = attrgroup_t(ATTR_CMN_RETURNED_ATTRS) | attrgroup_t(ATTR_CMN_NAME) | attrgroup_t(ATTR_CMN_OBJTYPE)
+        attrList.commonattr = attrgroup_t(ATTR_CMN_RETURNED_ATTRS)
+            | attrgroup_t(ATTR_CMN_NAME)
+            | attrgroup_t(ATTR_CMN_OBJTYPE)
+            | attrgroup_t(ATTR_CMN_FILEID)
         attrList.fileattr = attrgroup_t(ATTR_FILE_TOTALSIZE) | attrgroup_t(ATTR_FILE_ALLOCSIZE)
 
         let bufferSize = 64 * 1024
@@ -389,6 +381,12 @@ public final class DiskMapScanner: @unchecked Sendable {
                     cursor = cursor.advanced(by: MemoryLayout<fsobj_type_t>.size)
                 }
 
+                var fileID: UInt64 = 0
+                if (returned.commonattr & attrgroup_t(ATTR_CMN_FILEID)) != 0 {
+                    fileID = cursor.loadUnaligned(as: UInt64.self)
+                    cursor = cursor.advanced(by: MemoryLayout<UInt64>.size)
+                }
+
                 var totalSize: off_t = 0
                 if (returned.fileattr & attrgroup_t(ATTR_FILE_TOTALSIZE)) != 0 {
                     totalSize = cursor.loadUnaligned(as: off_t.self)
@@ -414,7 +412,7 @@ public final class DiskMapScanner: @unchecked Sendable {
                     let chosen = allocSize > 0 ? allocSize : totalSize
                     effectiveSize = UInt64(max(0, chosen))
                 }
-                results.append(BulkEntry(name: name, isDirectory: isDir, allocSize: effectiveSize))
+                results.append(BulkEntry(name: name, isDirectory: isDir, allocSize: effectiveSize, fileID: fileID))
             }
         }
         return results
@@ -435,13 +433,14 @@ public final class DiskMapScanner: @unchecked Sendable {
                 if Darwin.lstat(childPath, &st) == 0 && st.st_dev != control.rootDev { continue }
                 dirs.append(entry)
             } else {
-                directFileBytes &+= entry.allocSize
+                let effectiveBytes = control.markFileIDIfNew(entry.fileID) ? entry.allocSize : 0
+                directFileBytes &+= effectiveBytes
                 directFileCount += 1
-                if entry.allocSize >= 1_048_576 {
+                if effectiveBytes >= 1_048_576 {
                     fileNodes.append(DiskNode(
                         name: entry.name,
                         path: childPath,
-                        sizeBytes: entry.allocSize,
+                        sizeBytes: effectiveBytes,
                         isDirectory: false,
                         fileCount: 1,
                         depth: 1
@@ -525,15 +524,16 @@ public final class DiskMapScanner: @unchecked Sendable {
                     totalFiles += subCount
                 }
             } else {
-                totalBytes &+= entry.allocSize
+                let effectiveBytes = control.markFileIDIfNew(entry.fileID) ? entry.allocSize : 0
+                totalBytes &+= effectiveBytes
                 totalFiles += 1
                 batchFiles += 1
-                batchBytes &+= entry.allocSize
-                if buildChildren && entry.allocSize >= 512_000 {
+                batchBytes &+= effectiveBytes
+                if buildChildren && effectiveBytes >= 512_000 {
                     children.append(DiskNode(
                         name: entry.name,
                         path: childPath,
-                        sizeBytes: entry.allocSize,
+                        sizeBytes: effectiveBytes,
                         isDirectory: false,
                         fileCount: 1,
                         depth: depth + 1
@@ -574,10 +574,11 @@ public final class DiskMapScanner: @unchecked Sendable {
                 if Self.skippedSystemPaths.contains(childPath) { continue }
                 total &+= accumulateSubtreeSize(path: childPath, control: control, fileCount: &fileCount)
             } else {
-                total &+= entry.allocSize
+                let effectiveBytes = control.markFileIDIfNew(entry.fileID) ? entry.allocSize : 0
+                total &+= effectiveBytes
                 fileCount += 1
                 localFiles += 1
-                localBytes &+= entry.allocSize
+                localBytes &+= effectiveBytes
             }
         }
         if localFiles > 0 {
@@ -586,7 +587,12 @@ public final class DiskMapScanner: @unchecked Sendable {
         return total
     }
 
-    private func fastSizeRecursive(path: String, rootDev: dev_t, remaining: inout Int) -> UInt64 {
+    private func fastSizeRecursive(
+        path: String,
+        rootDev: dev_t,
+        remaining: inout Int,
+        seenFileIDs: inout Set<UInt64>
+    ) -> UInt64 {
         guard remaining > 0 else { return 0 }
         let entries = readDirectoryBulk(path: path)
         var total: UInt64 = 0
@@ -596,9 +602,11 @@ public final class DiskMapScanner: @unchecked Sendable {
             if entry.isDirectory {
                 let childPath = "\(path)/\(entry.name)"
                 if Self.skippedSystemPaths.contains(childPath) { continue }
-                total &+= fastSizeRecursive(path: childPath, rootDev: rootDev, remaining: &remaining)
+                total &+= fastSizeRecursive(path: childPath, rootDev: rootDev, remaining: &remaining, seenFileIDs: &seenFileIDs)
             } else {
-                total &+= entry.allocSize
+                if entry.fileID == 0 || seenFileIDs.insert(entry.fileID).inserted {
+                    total &+= entry.allocSize
+                }
             }
         }
         return total
