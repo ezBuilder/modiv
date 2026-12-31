@@ -35,8 +35,11 @@ public struct LinkRouteRule: Identifiable, Codable, Sendable, Equatable {
     public var id: UUID
     public var name: String
     public var pattern: String
+    public var pathPrefix: String?
     public var matchKind: LinkMatchKind
     public var targetBundleID: String
+    public var profileDirectory: String?
+    public var action: LinkRouteAction
     public var stripTrackers: Bool
     public var enabled: Bool
 
@@ -44,18 +47,42 @@ public struct LinkRouteRule: Identifiable, Codable, Sendable, Equatable {
         id: UUID = UUID(),
         name: String,
         pattern: String,
+        pathPrefix: String? = nil,
         matchKind: LinkMatchKind = .domainSuffix,
         targetBundleID: String,
+        profileDirectory: String? = nil,
+        action: LinkRouteAction = .openBrowser,
         stripTrackers: Bool = true,
         enabled: Bool = true
     ) {
         self.id = id
         self.name = name
         self.pattern = pattern
+        self.pathPrefix = pathPrefix
         self.matchKind = matchKind
         self.targetBundleID = targetBundleID
+        self.profileDirectory = profileDirectory
+        self.action = action
         self.stripTrackers = stripTrackers
         self.enabled = enabled
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case id, name, pattern, pathPrefix, matchKind, targetBundleID, profileDirectory, action, stripTrackers, enabled
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.id = try c.decodeIfPresent(UUID.self, forKey: .id) ?? UUID()
+        self.name = try c.decode(String.self, forKey: .name)
+        self.pattern = try c.decode(String.self, forKey: .pattern)
+        self.pathPrefix = try c.decodeIfPresent(String.self, forKey: .pathPrefix)
+        self.matchKind = try c.decodeIfPresent(LinkMatchKind.self, forKey: .matchKind) ?? .domainSuffix
+        self.targetBundleID = try c.decodeIfPresent(String.self, forKey: .targetBundleID) ?? "com.apple.Safari"
+        self.profileDirectory = try c.decodeIfPresent(String.self, forKey: .profileDirectory)
+        self.action = try c.decodeIfPresent(LinkRouteAction.self, forKey: .action) ?? .openBrowser
+        self.stripTrackers = try c.decodeIfPresent(Bool.self, forKey: .stripTrackers) ?? true
+        self.enabled = try c.decodeIfPresent(Bool.self, forKey: .enabled) ?? true
     }
 
     public static let builtInDefaults: [LinkRouteRule] = [
@@ -73,6 +100,11 @@ public struct LinkRouteResult: Identifiable, Sendable, Equatable {
     public let strippedParams: [String]
     public let matchedRuleName: String
     public let targetBundleID: String
+    public let profileDirectory: String?
+    public let action: LinkRouteAction
+    public let fallbackReason: LinkRouteFallbackReason
+    public let preservedForAuthOrSignature: Bool
+    public let launchPlan: LinkLaunchPlan?
     public let timestamp: Date
 
     public init(
@@ -82,6 +114,11 @@ public struct LinkRouteResult: Identifiable, Sendable, Equatable {
         strippedParams: [String],
         matchedRuleName: String,
         targetBundleID: String,
+        profileDirectory: String? = nil,
+        action: LinkRouteAction = .openBrowser,
+        fallbackReason: LinkRouteFallbackReason = .none,
+        preservedForAuthOrSignature: Bool = false,
+        launchPlan: LinkLaunchPlan? = nil,
         timestamp: Date = Date()
     ) {
         self.id = id
@@ -90,6 +127,11 @@ public struct LinkRouteResult: Identifiable, Sendable, Equatable {
         self.strippedParams = strippedParams
         self.matchedRuleName = matchedRuleName
         self.targetBundleID = targetBundleID
+        self.profileDirectory = profileDirectory
+        self.action = action
+        self.fallbackReason = fallbackReason
+        self.preservedForAuthOrSignature = preservedForAuthOrSignature
+        self.launchPlan = launchPlan
         self.timestamp = timestamp
     }
 }
@@ -112,8 +154,17 @@ public final class LinkRouterBroker: @unchecked Sendable {
     private var rules: [LinkRouteRule] = LinkRouteRule.builtInDefaults
     private var defaultBrowserBundleID: String = "com.apple.Safari"
     private var history: [LinkRouteResult] = []
+    private var pickerQueue = LinkPickerQueue()
 
     public var onPersistRules: (@Sendable (String) -> Void)?
+    public var onRulesChanged: (@Sendable ([LinkRouteRule]) -> Void)?
+    public var onPresentPicker: (@Sendable (LinkPickerRequest, Int) -> Void)?
+
+    /// Test & runtime injection hooks (never touch real browsers or user folders in tests).
+    public var selfBundleIDProvider: @Sendable () -> String? = { Bundle.main.bundleIdentifier }
+    public var installedBrowsersProvider: (@Sendable () -> [InstalledBrowser])?
+    public var applicationSupportURLProvider: (@Sendable () -> URL?)?
+    public var launchExecutor: (@Sendable (LinkLaunchPlan, URL) -> Bool)?
 
     public init() {}
 
@@ -126,11 +177,62 @@ public final class LinkRouterBroker: @unchecked Sendable {
     public func setRules(_ newRules: [LinkRouteRule]) {
         lock.lock()
         rules = newRules
-        let cb = onPersistRules
+        let persistCB = onPersistRules
+        let changedCB = onRulesChanged
         lock.unlock()
         if let data = try? JSONEncoder().encode(newRules), let json = String(data: data, encoding: .utf8) {
-            cb?(json)
+            persistCB?(json)
         }
+        changedCB?(newRules)
+    }
+
+    public func moveRule(from sourceIndex: Int, to destinationIndex: Int) {
+        var copy = currentRules()
+        guard sourceIndex >= 0, sourceIndex < copy.count,
+              destinationIndex >= 0, destinationIndex < copy.count,
+              sourceIndex != destinationIndex else { return }
+        let item = copy.remove(at: sourceIndex)
+        copy.insert(item, at: destinationIndex)
+        setRules(copy)
+    }
+
+    @discardableResult
+    public func addAlwaysRule(
+        host: String,
+        bundleID: String,
+        profileDirectory: String? = nil,
+        ruleName: String? = nil
+    ) -> LinkRouteRule? {
+        let (domain, _) = LinkRouterEngine.normalizeDomainPattern(host)
+        guard !domain.isEmpty else { return nil }
+        let rule = LinkRouteRule(
+            name: (ruleName?.isEmpty == false ? ruleName! : domain),
+            pattern: domain,
+            matchKind: .domainSuffix,
+            targetBundleID: bundleID,
+            profileDirectory: profileDirectory,
+            action: .openBrowser,
+            stripTrackers: true,
+            enabled: true
+        )
+        var updated = currentRules()
+        updated.insert(rule, at: 0)
+        setRules(updated)
+        return rule
+    }
+
+    public func currentDefaultBrowserBundleID() -> String {
+        lock.lock()
+        defer { lock.unlock() }
+        return defaultBrowserBundleID
+    }
+
+    public func setDefaultBrowserBundleID(_ bundleID: String) {
+        let trimmed = bundleID.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return }
+        lock.lock()
+        defaultBrowserBundleID = trimmed
+        lock.unlock()
     }
 
     public func importRulesJSON(_ json: String) {
@@ -138,7 +240,9 @@ public final class LinkRouterBroker: @unchecked Sendable {
               let decoded = try? JSONDecoder().decode([LinkRouteRule].self, from: data) else { return }
         lock.lock()
         rules = decoded
+        let changedCB = onRulesChanged
         lock.unlock()
+        changedCB?(decoded)
     }
 
     public func exportRulesJSON() -> String {
@@ -153,13 +257,20 @@ public final class LinkRouterBroker: @unchecked Sendable {
     }
 
     public func discoverInstalledBrowsers() -> [InstalledBrowser] {
+        if let provider = installedBrowsersProvider {
+            let selfID = selfBundleIDProvider()
+            return provider().filter { !LinkRouterEngine.isSelfBundleID($0.bundleID, selfBundleID: selfID) }
+        }
         guard let probeURL = URL(string: "https://example.com") else { return [] }
+        let selfID = selfBundleIDProvider()
         let appURLs = NSWorkspace.shared.urlsForApplications(toOpen: probeURL)
         var seen = Set<String>()
         var result: [InstalledBrowser] = []
         for appURL in appURLs {
             guard let bundle = Bundle(url: appURL),
-                  let bid = bundle.bundleIdentifier, !seen.contains(bid) else { continue }
+                  let bid = bundle.bundleIdentifier,
+                  !seen.contains(bid),
+                  !LinkRouterEngine.isSelfBundleID(bid, selfBundleID: selfID) else { continue }
             seen.insert(bid)
             let name = (bundle.object(forInfoDictionaryKey: "CFBundleDisplayName") as? String)
                 ?? (bundle.object(forInfoDictionaryKey: "CFBundleName") as? String)
@@ -169,91 +280,326 @@ public final class LinkRouterBroker: @unchecked Sendable {
         return result.sorted { $0.name < $1.name }
     }
 
+    public func supportsProfiles(bundleID: String) -> Bool {
+        LinkRouterProfileDiscovery.supportsProfiles(bundleID: bundleID)
+    }
+
+    public func discoverProfiles(for bundleID: String) -> [BrowserProfile] {
+        let appSupport = applicationSupportURLProvider?()
+        return LinkRouterProfileDiscovery.discoverProfiles(for: bundleID, applicationSupportURL: appSupport)
+    }
+
+    public func discoverAllProfiles(for browsers: [InstalledBrowser]) -> [String: [BrowserProfile]] {
+        let appSupport = applicationSupportURLProvider?()
+        return LinkRouterProfileDiscovery.discoverAllProfiles(for: browsers, applicationSupportURL: appSupport)
+    }
+
     /// URL에서 30종+ 추적 파라미터를 제거하고 정화된 URL과 제거된 파라미터 목록을 반환한다.
+    /// 로그인·OAuth·서명(S3/GCS/SAS/HMAC) 링크는 파라미터를 손상시키지 않고 원문을 보존한다.
     public static func cleanTrackingParameters(urlString: String) -> (cleaned: String, stripped: [String]) {
-        guard var comps = URLComponents(string: urlString),
-              let items = comps.queryItems, !items.isEmpty else {
-            return (urlString, [])
-        }
-        var kept: [URLQueryItem] = []
-        var stripped: [String] = []
-        for item in items {
-            let lower = item.name.lowercased()
-            if trackingParamNames.contains(lower) || lower.hasPrefix("utm_") {
-                stripped.append(item.name)
-            } else {
-                kept.append(item)
-            }
-        }
-        comps.queryItems = kept.isEmpty ? nil : kept
-        return (comps.string ?? urlString, stripped)
+        let res = LinkRouterEngine.cleanTrackingParameters(
+            urlString: urlString,
+            trackingParamNames: trackingParamNames
+        )
+        return (res.cleaned, res.stripped)
     }
 
     /// 규칙 우선순위에 따라 대상 브라우저를 결정하고 URL 트래커를 세탁한다.
     public func resolveRoute(
         urlString: String,
         rules customRules: [LinkRouteRule]? = nil,
-        defaultBundleID: String? = nil
+        defaultBundleID: String? = nil,
+        installedBrowsers: [InstalledBrowser]? = nil
     ) -> LinkRouteResult {
         let activeRules = (customRules ?? currentRules()).filter(\.enabled)
-        let host = URL(string: urlString)?.host?.lowercased() ?? ""
-        let lowerURL = urlString.lowercased()
+        let parsedURL = URL(string: urlString)
 
         var matchedRule: LinkRouteRule?
         for r in activeRules {
-            let pat = r.pattern.trimmingCharacters(in: .whitespacesAndNewlines)
-            guard !pat.isEmpty else { continue }
-            switch r.matchKind {
-            case .domainSuffix:
-                let lp = pat.lowercased()
-                if host == lp || host.hasSuffix("." + lp) {
-                    matchedRule = r
-                }
-            case .contains:
-                if lowerURL.contains(pat.lowercased()) {
-                    matchedRule = r
-                }
-            case .regex:
-                if let rx = try? NSRegularExpression(pattern: pat),
-                   rx.firstMatch(in: urlString, range: NSRange(urlString.startIndex..., in: urlString)) != nil {
-                    matchedRule = r
-                }
+            if LinkRouterEngine.ruleMatches(r, url: parsedURL, rawURLString: urlString) {
+                matchedRule = r
+                break
             }
-            if matchedRule != nil { break }
         }
 
         let shouldStrip = matchedRule?.stripTrackers ?? true
-        let cleanRes = shouldStrip ? Self.cleanTrackingParameters(urlString: urlString) : (urlString, [])
-        let target = matchedRule?.targetBundleID ?? defaultBundleID ?? defaultBrowserBundleID
+        let cleanRes: (cleaned: String, stripped: [String], preservedForAuthOrSignature: Bool)
+        if shouldStrip {
+            cleanRes = LinkRouterEngine.cleanTrackingParameters(
+                urlString: urlString,
+                trackingParamNames: Self.trackingParamNames
+            )
+        } else {
+            cleanRes = (urlString, [], false)
+        }
+
+        let action = matchedRule?.action ?? .openBrowser
+        let fallbackDefault = defaultBundleID ?? currentDefaultBrowserBundleID()
+        let requestedTarget = matchedRule?.targetBundleID ?? fallbackDefault
+        let requestedProfile = matchedRule?.profileDirectory
+        let selfID = selfBundleIDProvider()
+
+        let availableBrowsers = installedBrowsers ?? installedBrowsersProvider?()
+
+        var resolvedBundleID = requestedTarget
+        var resolvedProfile = requestedProfile
+        var fallbackReason: LinkRouteFallbackReason = .none
+        var launchPlan: LinkLaunchPlan?
+
+        if action == .openBrowser {
+            if let availableBrowsers {
+                let targetRes = LinkRouterEngine.resolveTargetBrowser(
+                    requestedBundleID: requestedTarget,
+                    defaultBundleID: fallbackDefault,
+                    installedBrowsers: availableBrowsers,
+                    selfBundleID: selfID
+                )
+                fallbackReason = targetRes.fallbackReason
+                if let browser = targetRes.browser {
+                    resolvedBundleID = browser.bundleID
+                    launchPlan = LinkRouterEngine.buildLaunchPlan(
+                        cleanedURL: cleanRes.cleaned,
+                        targetBrowser: browser,
+                        profileDirectory: requestedProfile,
+                        fallbackReason: fallbackReason
+                    )
+                    resolvedProfile = launchPlan?.profileDirectory
+                } else {
+                    resolvedBundleID = ""
+                    resolvedProfile = nil
+                    launchPlan = nil
+                }
+            } else if LinkRouterEngine.isSelfBundleID(requestedTarget, selfBundleID: selfID) {
+                // Even without an explicit browser list, never allow routing back into Modiv itself.
+                let discovered = discoverInstalledBrowsers()
+                let targetRes = LinkRouterEngine.resolveTargetBrowser(
+                    requestedBundleID: requestedTarget,
+                    defaultBundleID: fallbackDefault,
+                    installedBrowsers: discovered,
+                    selfBundleID: selfID
+                )
+                fallbackReason = targetRes.fallbackReason
+                if let browser = targetRes.browser {
+                    resolvedBundleID = browser.bundleID
+                    launchPlan = LinkRouterEngine.buildLaunchPlan(
+                        cleanedURL: cleanRes.cleaned,
+                        targetBrowser: browser,
+                        profileDirectory: requestedProfile,
+                        fallbackReason: fallbackReason
+                    )
+                    resolvedProfile = launchPlan?.profileDirectory
+                } else {
+                    resolvedBundleID = ""
+                    resolvedProfile = nil
+                    launchPlan = nil
+                }
+            }
+        } else {
+            resolvedProfile = nil
+            launchPlan = nil
+        }
+
         let res = LinkRouteResult(
             originalURL: urlString,
-            cleanedURL: cleanRes.0,
-            strippedParams: cleanRes.1,
-            matchedRuleName: matchedRule?.name ?? "기본 브라우저",
-            targetBundleID: target
+            cleanedURL: cleanRes.cleaned,
+            strippedParams: cleanRes.stripped,
+            matchedRuleName: matchedRule?.name ?? "",
+            targetBundleID: resolvedBundleID,
+            profileDirectory: resolvedProfile,
+            action: action,
+            fallbackReason: fallbackReason,
+            preservedForAuthOrSignature: cleanRes.preservedForAuthOrSignature,
+            launchPlan: launchPlan
         )
-        lock.lock()
-        history.append(res)
-        if history.count > 100 { history.removeFirst(history.count - 100) }
-        lock.unlock()
+        recordHistory(res)
         return res
     }
 
     @discardableResult
     public func openRoutedURL(_ urlString: String) -> LinkRouteResult {
-        let res = resolveRoute(urlString: urlString)
-        guard let url = URL(string: res.cleanedURL) else { return res }
-        if let appURL = NSWorkspace.shared.urlForApplication(withBundleIdentifier: res.targetBundleID) {
-            NSWorkspace.shared.open([url], withApplicationAt: appURL, configuration: NSWorkspace.OpenConfiguration())
-        } else {
-            NSWorkspace.shared.open(url)
+        let browsers = discoverInstalledBrowsers()
+        let res = resolveRoute(urlString: urlString, installedBrowsers: browsers)
+
+        if res.action == .askEveryTime {
+            enqueuePickerRequest(for: res, browsers: browsers)
+            return res
+        }
+
+        if let plan = res.launchPlan, let url = URL(string: res.cleanedURL) {
+            _ = executeLaunchPlan(plan, url: url)
         }
         return res
+    }
+
+    // MARK: - Picker Queue Integration
+
+    public func buildPickerOptions(browsers: [InstalledBrowser]? = nil) -> [LinkPickerOption] {
+        let list = browsers ?? discoverInstalledBrowsers()
+        let profilesByBrowser = discoverAllProfiles(for: list)
+        var options: [LinkPickerOption] = []
+        for browser in list {
+            if let profiles = profilesByBrowser[browser.bundleID], !profiles.isEmpty {
+                for profile in profiles {
+                    options.append(LinkPickerOption(
+                        bundleID: browser.bundleID,
+                        browserName: browser.name,
+                        profileDirectory: profile.directoryName,
+                        profileName: profile.displayName,
+                        appPath: browser.appPath
+                    ))
+                }
+            } else {
+                options.append(LinkPickerOption(
+                    bundleID: browser.bundleID,
+                    browserName: browser.name,
+                    appPath: browser.appPath
+                ))
+            }
+        }
+        return options
+    }
+
+    public func enqueuePickerRequest(for result: LinkRouteResult, browsers: [InstalledBrowser]? = nil) {
+        let options = buildPickerOptions(browsers: browsers)
+        let host = URL(string: result.cleanedURL)?.host?.lowercased() ?? ""
+        let request = LinkPickerRequest(
+            originalURL: result.originalURL,
+            cleanedURL: result.cleanedURL,
+            host: host,
+            strippedParams: result.strippedParams,
+            matchedRuleName: result.matchedRuleName,
+            options: options
+        )
+        lock.lock()
+        _ = pickerQueue.enqueue(request)
+        let active = pickerQueue.activeRequest
+        let pending = pickerQueue.pendingCount
+        let presenter = onPresentPicker
+        lock.unlock()
+
+        if let active {
+            presenter?(active, pending)
+        }
+    }
+
+    public func activePickerRequest() -> LinkPickerRequest? {
+        lock.lock()
+        defer { lock.unlock() }
+        return pickerQueue.activeRequest
+    }
+
+    public func pendingPickerCount() -> Int {
+        lock.lock()
+        defer { lock.unlock() }
+        return pickerQueue.pendingCount
+    }
+
+    @discardableResult
+    public func completeActivePicker(option: LinkPickerOption, alwaysForHost: Bool) -> LinkRouteResult? {
+        lock.lock()
+        let transition = pickerQueue.completeCurrent(option: option, alwaysForHost: alwaysForHost)
+        let pendingAfter = pickerQueue.pendingCount
+        let presenter = onPresentPicker
+        lock.unlock()
+
+        guard let (completed, next) = transition else { return nil }
+
+        if alwaysForHost, !completed.host.isEmpty {
+            addAlwaysRule(
+                host: completed.host,
+                bundleID: option.bundleID,
+                profileDirectory: option.profileDirectory,
+                ruleName: completed.host
+            )
+        }
+
+        let targetBrowser = InstalledBrowser(
+            bundleID: option.bundleID,
+            name: option.browserName,
+            appPath: option.appPath
+        )
+        let plan = LinkRouterEngine.buildLaunchPlan(
+            cleanedURL: completed.cleanedURL,
+            targetBrowser: targetBrowser,
+            profileDirectory: option.profileDirectory,
+            fallbackReason: .none
+        )
+        if let plan, let url = URL(string: completed.cleanedURL) {
+            _ = executeLaunchPlan(plan, url: url)
+        }
+
+        let result = LinkRouteResult(
+            originalURL: completed.originalURL,
+            cleanedURL: completed.cleanedURL,
+            strippedParams: completed.strippedParams,
+            matchedRuleName: completed.matchedRuleName,
+            targetBundleID: option.bundleID,
+            profileDirectory: option.profileDirectory,
+            action: .openBrowser,
+            fallbackReason: .none,
+            preservedForAuthOrSignature: false,
+            launchPlan: plan
+        )
+        recordHistory(result)
+
+        if let next {
+            presenter?(next, pendingAfter)
+        }
+        return result
+    }
+
+    public func cancelActivePicker() {
+        lock.lock()
+        let transition = pickerQueue.cancelCurrent()
+        let pendingAfter = pickerQueue.pendingCount
+        let presenter = onPresentPicker
+        lock.unlock()
+
+        if let next = transition?.next {
+            presenter?(next, pendingAfter)
+        }
+    }
+
+    // MARK: - Shell-Free Launch Execution
+
+    @discardableResult
+    public func executeLaunchPlan(_ plan: LinkLaunchPlan, url: URL) -> Bool {
+        if let customExecutor = launchExecutor {
+            return customExecutor(plan, url)
+        }
+        if !plan.usesWorkspaceOpen {
+            let process = Process()
+            process.executableURL = URL(fileURLWithPath: plan.executablePath)
+            process.arguments = plan.arguments
+            process.standardOutput = Pipe()
+            process.standardError = Pipe()
+            do {
+                try process.run()
+                return true
+            } catch {
+                return false
+            }
+        }
+        let appURL = URL(fileURLWithPath: plan.appPath)
+        guard FileManager.default.fileExists(atPath: appURL.path) else {
+            return false
+        }
+        NSWorkspace.shared.open([url], withApplicationAt: appURL, configuration: NSWorkspace.OpenConfiguration())
+        return true
+    }
+
+    private func recordHistory(_ res: LinkRouteResult) {
+        lock.lock()
+        history.append(res)
+        if history.count > 100 { history.removeFirst(history.count - 100) }
+        lock.unlock()
     }
 
     public func teardown() {
         lock.lock()
         history.removeAll()
+        pickerQueue.clear()
+        onPresentPicker = nil
         lock.unlock()
     }
 
