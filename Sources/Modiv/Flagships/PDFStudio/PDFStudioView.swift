@@ -20,230 +20,786 @@ public struct PDFStudioFlagshipModule: FlagshipStudioModule {
         AnyView(PDFStudioPopoverCompactView(host: host, appState: appState))
     }
 
-    public func liveMenuBarSummary() -> String { "PDF 프로" }
-    public func estimatedMemoryBytes() -> UInt64 { PDFStudioBroker.shared.estimatedMemoryBytes() }
-    public func activate(host: PluginHost) {}
-    public func suspend() {}
-    public func teardown() {}
+    public func liveMenuBarSummary() -> String {
+        L10n.t("pdfstudio.menubar.summary", lang: AppLanguage.system.resolved())
+    }
+
+    public func estimatedMemoryBytes() -> UInt64 {
+        PDFStudioBroker.shared.estimatedMemoryBytes()
+    }
+
+    public func activate(host: PluginHost) {
+        PDFStudioBroker.shared.activate()
+    }
+
+    public func suspend() {
+        PDFStudioBroker.shared.suspend()
+    }
+
+    public func teardown() {
+        PDFStudioBroker.shared.teardown()
+    }
 }
 
 struct PDFStudioView: View {
     @ObservedObject var host: PluginHost
     @ObservedObject var appState: ModivAppState
     let availableWidth: CGFloat
+    var initialURLs: [URL] = []
 
     @State private var selectedURLs: [URL] = []
     @State private var summary: PDFDocumentSummary?
+    @State private var unlockPasswordInput: String = ""
+    /// Ephemeral in-memory password for the currently unlocked document; never persisted or logged.
+    @State private var activeDocumentPassword: String?
+
     @State private var preset: PDFCompressionPreset = .ebook150
+    @State private var compressionMode: PDFCompressionMode = .preserveText
+    @State private var rasterLossConfirmed: Bool = false
+
     @State private var rangeExpr: String = "1-3"
     @State private var rotateDeg: Int = 0
     @State private var watermarkText: String = "CONFIDENTIAL"
-    @State private var password: String = ""
-    @State private var extractedText: String = ""
-    @State private var lastOutcomeText: String = ""
+    @State private var protectPassword: String = ""
 
-    private var isKo: Bool { appState.lang == .ko }
+    @State private var extractedText: String = ""
+    @State private var ocrTruncationNotice: String = ""
+    @State private var lastOutcomeText: String = ""
+    @State private var lastOutcomeTone: StatusPill.Tone = .ok
+
+    @State private var organizer: PDFPageOrganizerState = PDFPageOrganizerState(pageCount: 0)
+
+    @State private var isBusy: Bool = false
+    @State private var progressFraction: Double = 0
+    @State private var progressLabel: String = ""
+    @State private var activeCancelToken: PDFCancellationToken?
+
+    private var lang: ResolvedLanguage { appState.lang }
 
     var body: some View {
         ScrollView(.vertical, showsIndicators: false) {
             VStack(alignment: .leading, spacing: 14) {
-                HStack(spacing: 12) {
-                    FlagshipKPITile(
-                        icon: "doc.richtext.fill",
-                        tint: M.accent,
-                        title: isKo ? "선택된 PDF" : "Selected PDFs",
-                        value: "\(selectedURLs.count)개",
-                        subtitle: summary.map { "\($0.pageCount)페이지 · \(M.formatBytes($0.byteSize))" } ?? (isKo ? "PDF 파일을 선택하세요" : "Select PDF files")
+                kpiHeader
+                if let summary, summary.isLocked {
+                    passwordUnlockCard
+                }
+                if isBusy {
+                    progressBanner
+                }
+                workspaceCard
+                if let firstURL = selectedURLs.first, summary?.isLocked == false, !organizer.pages.isEmpty {
+                    PDFPageOrganizerView(
+                        documentURL: firstURL,
+                        password: activeDocumentPassword,
+                        lang: lang,
+                        organizer: $organizer,
+                        isBusy: isBusy,
+                        onSaveOrder: { plan in
+                            runSavePageOrder(inputURL: firstURL, plan: plan)
+                        }
                     )
-                    FlagshipKPITile(
-                        icon: "lock.shield.fill",
-                        tint: M.ok,
-                        title: isKo ? "100% 온디바이스" : "100% On-Device",
-                        value: "PDFKit · Vision",
-                        subtitle: isKo ? "외부 서버 업로드 0 B" : "Zero cloud upload"
+                }
+                compressionCard
+                toolsCard
+            }
+            .padding(.bottom, 16)
+        }
+        .onAppear {
+            if selectedURLs.isEmpty && !initialURLs.isEmpty {
+                selectedURLs = initialURLs
+                reloadSelectionMetadata()
+            }
+        }
+        .onDisappear {
+            activeCancelToken?.cancel()
+        }
+    }
+
+    // MARK: - KPI Header
+
+    private var kpiHeader: some View {
+        HStack(spacing: 12) {
+            FlagshipKPITile(
+                icon: "doc.richtext.fill",
+                tint: M.accent,
+                title: L10n.t("pdfstudio.kpi.selected_title", lang: lang),
+                value: L10n.tf("pdfstudio.kpi.selected_count", lang: lang, selectedURLs.count),
+                subtitle: kpiSubtitle
+            )
+            FlagshipKPITile(
+                icon: "lock.shield.fill",
+                tint: M.ok,
+                title: L10n.t("pdfstudio.kpi.ondevice_title", lang: lang),
+                value: L10n.t("pdfstudio.kpi.ondevice_value", lang: lang),
+                subtitle: L10n.t("pdfstudio.kpi.ondevice_sub", lang: lang)
+            )
+        }
+    }
+
+    private var kpiSubtitle: String {
+        guard let summary else {
+            return L10n.t("pdfstudio.kpi.selected_empty", lang: lang)
+        }
+        let base = L10n.tf("pdfstudio.kpi.summary_meta", lang: lang, summary.pageCount, M.formatBytes(summary.byteSize))
+        if summary.isLocked {
+            return "\(base) · \(L10n.t("pdfstudio.kpi.locked_badge", lang: lang))"
+        }
+        if summary.isEncrypted {
+            return "\(base) · \(L10n.t("pdfstudio.kpi.encrypted_badge", lang: lang))"
+        }
+        return base
+    }
+
+    // MARK: - Password Unlock Banner
+
+    private var passwordUnlockCard: some View {
+        FlagshipSectionCard(
+            title: L10n.t("pdfstudio.password.prompt_title", lang: lang),
+            icon: "key.fill",
+            tint: M.warn
+        ) {
+            VStack(alignment: .leading, spacing: 8) {
+                Text(L10n.t("pdfstudio.password.prompt_sub", lang: lang))
+                    .font(M.Fonts.caption)
+                    .foregroundStyle(M.sub)
+                HStack(spacing: 8) {
+                    SecureField(L10n.t("pdfstudio.password.placeholder", lang: lang), text: $unlockPasswordInput)
+                        .textFieldStyle(.roundedBorder)
+                    Action("lock.open.fill", L10n.t("pdfstudio.action.unlock", lang: lang), kind: .primary) {
+                        unlockSelectedPDF()
+                    }
+                    .disabled(unlockPasswordInput.isEmpty || isBusy)
+                }
+            }
+        }
+    }
+
+    // MARK: - Async Progress & Cancellation Banner
+
+    private var progressBanner: some View {
+        HStack(spacing: 10) {
+            ProgressView(value: progressFraction)
+                .progressViewStyle(.linear)
+                .frame(maxWidth: .infinity)
+            Text(progressLabel.isEmpty ? L10n.t("pdfstudio.progress.working", lang: lang) : progressLabel)
+                .font(M.Fonts.small.monospacedDigit())
+                .foregroundStyle(M.sub)
+                .lineLimit(1)
+            Action("xmark.circle.fill", L10n.t("pdfstudio.action.cancel", lang: lang), kind: .soft) {
+                activeCancelToken?.cancel()
+            }
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 10)
+        .background(M.over, in: M.shape(10))
+    }
+
+    // MARK: - Workspace Card
+
+    private var workspaceCard: some View {
+        FlagshipSectionCard(
+            title: L10n.t("pdfstudio.workspace.title", lang: lang),
+            icon: "folder.badge.plus",
+            tint: M.accent
+        ) {
+            VStack(alignment: .leading, spacing: 10) {
+                FlowChipLayout(spacing: 8, rowSpacing: 8) {
+                    Action("doc.badge.plus", L10n.t("pdfstudio.action.choose", lang: lang), kind: .primary) {
+                        choosePDFs()
+                    }
+                    .disabled(isBusy)
+
+                    if selectedURLs.count >= 2 {
+                        Action("doc.on.doc.fill", L10n.tf("pdfstudio.action.merge_count", lang: lang, selectedURLs.count), kind: .soft) {
+                            runMerge()
+                        }
+                        .disabled(isBusy)
+                    }
+
+                    Action("photo.on.rectangle.angled", L10n.t("pdfstudio.action.export_png", lang: lang), kind: .soft) {
+                        runExportPNGs()
+                    }
+                    .disabled(isBusy)
+
+                    Action("text.viewfinder", L10n.t("pdfstudio.action.extract_ocr", lang: lang), kind: .soft) {
+                        runExtractOCR()
+                    }
+                    .disabled(isBusy)
+                }
+
+                if !lastOutcomeText.isEmpty {
+                    StatusPill(
+                        label: lastOutcomeText,
+                        icon: statusIcon(for: lastOutcomeTone),
+                        tone: lastOutcomeTone
                     )
                 }
 
-                FlagshipSectionCard(
-                    title: isKo ? "PDF 워크스페이스 (병합 · PNG 내보내기 · Vision OCR)" : "PDF Workspace",
-                    icon: "folder.badge.plus",
-                    tint: M.accent
-                ) {
-                    VStack(alignment: .leading, spacing: 10) {
-                        HStack(spacing: 8) {
-                            Action("doc.badge.plus", isKo ? "PDF 선택..." : "Choose PDFs...", kind: .primary) {
-                                let panel = NSOpenPanel()
-                                panel.allowedContentTypes = [.pdf]
-                                panel.allowsMultipleSelection = true
-                                if panel.runModal() == .OK {
-                                    selectedURLs = panel.urls
-                                    summary = panel.urls.first.flatMap { PDFStudioBroker.shared.inspect(url: $0) }
-                                }
-                            }
-                            if selectedURLs.count >= 2 {
-                                Action("doc.on.doc.fill", isKo ? "\(selectedURLs.count)개 병합" : "Merge PDFs", kind: .soft) {
-                                    guard let first = selectedURLs.first else { return }
-                                    let out = first.deletingLastPathComponent().appendingPathComponent("merged_\(Int(Date().timeIntervalSince1970)).pdf")
-                                    if let res = PDFStudioBroker.shared.mergePDFs(urls: selectedURLs, outputURL: out) {
-                                        lastOutcomeText = isKo ? "병합 완료: \(res.pageCount)페이지 (\(M.formatBytes(res.outputBytes)))" : "Merged \(res.pageCount) pages"
-                                        appState.showToast(lastOutcomeText)
-                                    }
-                                }
-                            }
-                            Action("photo.on.rectangle.angled", isKo ? "PNG 일괄 내보내기" : "Export PNGs", kind: .soft) {
-                                guard let first = selectedURLs.first else {
-                                    appState.showToast(isKo ? "먼저 PDF 파일을 선택해 주세요" : "Select a PDF first")
-                                    return
-                                }
-                                let dir = first.deletingLastPathComponent().appendingPathComponent("\(first.deletingPathExtension().lastPathComponent)_pages", isDirectory: true)
-                                let urls = PDFStudioBroker.shared.exportPagesToPNG(inputURL: first, outputDirectory: dir)
-                                lastOutcomeText = isKo ? "PNG \(urls.count)장 내보내기 완료" : "Exported \(urls.count) PNGs"
-                                appState.showToast(lastOutcomeText)
-                            }
-                            Action("text.viewfinder", isKo ? "텍스트 · OCR 추출" : "Extract / OCR", kind: .soft) {
-                                guard let first = selectedURLs.first else {
-                                    appState.showToast(isKo ? "먼저 PDF 파일을 선택해 주세요" : "Select a PDF first")
-                                    return
-                                }
-                                let res = PDFStudioBroker.shared.extractTextWithVisionOCR(inputURL: first)
-                                extractedText = res.text
-                                lastOutcomeText = res.usedOCR
-                                    ? (isKo ? "스캔 PDF Vision OCR 추출 완료 (\(res.text.count)자)" : "Vision OCR complete")
-                                    : (isKo ? "PDF 텍스트 추출 완료 (\(res.text.count)자)" : "Text extracted")
-                                appState.showToast(lastOutcomeText)
-                            }
+                if !ocrTruncationNotice.isEmpty {
+                    StatusPill(
+                        label: ocrTruncationNotice,
+                        icon: "exclamationmark.triangle.fill",
+                        tone: .warn
+                    )
+                }
+
+                if !extractedText.isEmpty {
+                    VStack(alignment: .leading, spacing: 6) {
+                        HStack {
+                            Text(L10n.t("pdfstudio.ocr.preview_title", lang: lang))
+                                .font(M.Fonts.caption)
+                                .foregroundStyle(M.sub)
                             Spacer()
-                        }
-
-                        if !lastOutcomeText.isEmpty {
-                            StatusPill(label: lastOutcomeText, icon: "checkmark.circle.fill", tone: .ok)
-                        }
-
-                        if !extractedText.isEmpty {
-                            VStack(alignment: .leading, spacing: 6) {
-                                HStack {
-                                    Text(isKo ? "추출된 텍스트 미리보기" : "Extracted Text Preview")
-                                        .font(M.Fonts.caption)
-                                        .foregroundStyle(M.sub)
-                                    Spacer()
-                                    Action("doc.on.clipboard", isKo ? "전체 복사" : "Copy All", kind: .soft) {
-                                        ClipboardProBroker.shared.copyPlainString(extractedText)
-                                        appState.showToast(isKo ? "추출 텍스트를 복사했습니다" : "Copied extracted text")
-                                    }
-                                }
-                                ScrollView(.vertical) {
-                                    Text(extractedText)
-                                        .font(M.Fonts.mono(11))
-                                        .foregroundStyle(M.ink)
-                                        .frame(maxWidth: .infinity, alignment: .leading)
-                                        .textSelection(.enabled)
-                                }
-                                .frame(height: 84)
-                                .padding(8)
-                                .background(M.over, in: M.shape(9))
+                            Action("doc.on.clipboard", L10n.t("pdfstudio.action.copy_all", lang: lang), kind: .soft) {
+                                ClipboardProBroker.shared.copyPlainString(extractedText)
+                                appState.showToast(L10n.t("pdfstudio.toast.copied_text", lang: lang))
                             }
                         }
-                    }
-                }
-
-                // 초경량 압축
-                FlagshipSectionCard(
-                    title: isKo ? "초경량 PDF 압축 (PDF Squeezer 대체)" : "PDF Compression",
-                    icon: "arrow.down.right.and.arrow.up.left",
-                    tint: FlagshipPalette.cyan
-                ) {
-                    VStack(alignment: .leading, spacing: 10) {
-                        HStack(spacing: 6) {
-                            ForEach(PDFCompressionPreset.allCases) { item in
-                                let active = preset == item
-                                Button { preset = item } label: {
-                                    Text(item.titleKo)
-                                        .font(M.Fonts.label)
-                                        .fontWeight(.semibold)
-                                        .foregroundStyle(active ? .white : M.ink)
-                                        .frame(maxWidth: .infinity)
-                                        .frame(height: 30)
-                                        .background(active ? M.primaryFill : M.over, in: M.shape(9))
-                                }
-                                .buttonStyle(.plain)
-                            }
+                        ScrollView(.vertical) {
+                            Text(extractedText)
+                                .font(M.Fonts.mono(11))
+                                .foregroundStyle(M.ink)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .textSelection(.enabled)
                         }
-                        Action("bolt.fill", isKo ? "선택 PDF 즉시 압축" : "Compress Selected PDF", kind: .primary, expand: true) {
-                            guard let first = selectedURLs.first else {
-                                appState.showToast(isKo ? "먼저 PDF 파일을 선택해 주세요" : "Select a PDF first")
-                                return
-                            }
-                            let out = first.deletingLastPathComponent().appendingPathComponent("\(first.deletingPathExtension().lastPathComponent)_compressed.pdf")
-                            if let res = PDFStudioBroker.shared.compressPDF(inputURL: first, outputURL: out, preset: preset) {
-                                lastOutcomeText = isKo
-                                    ? "압축 완료: \(M.formatBytes(res.originalBytes)) -> \(M.formatBytes(res.outputBytes)) (-\(String(format: "%.0f", res.savedPercent))%)"
-                                    : "Compressed -\(String(format: "%.0f", res.savedPercent))%"
-                                appState.showToast(lastOutcomeText)
-                            }
-                        }
-                    }
-                }
-
-                // 분할·회전·워터마크·암호화
-                FlagshipSectionCard(
-                    title: isKo ? "페이지 추출 · 회전 · 대각선 워터마크 · AES 암호화" : "Extract, Rotate, Watermark & Protect",
-                    icon: "scissors",
-                    tint: FlagshipPalette.indigo
-                ) {
-                    VStack(alignment: .leading, spacing: 8) {
-                        HStack(spacing: 8) {
-                            TextField(isKo ? "페이지 범위 (예: 1-3, 5)" : "Range e.g. 1-3, 5", text: $rangeExpr)
-                                .textFieldStyle(.roundedBorder)
-                            ForEach([0, 90, 180, 270], id: \.self) { deg in
-                                let active = rotateDeg == deg
-                                Button { rotateDeg = deg } label: {
-                                    Text("\(deg)°")
-                                        .font(M.Fonts.mono(11))
-                                        .fontWeight(.semibold)
-                                        .foregroundStyle(active ? .white : M.ink)
-                                        .padding(.horizontal, 8)
-                                        .frame(height: 26)
-                                        .background(active ? M.primaryFill : M.over, in: M.shape(7))
-                                }
-                                .buttonStyle(.plain)
-                            }
-                            Action("scissors", isKo ? "추출" : "Extract", kind: .soft) {
-                                guard let first = selectedURLs.first else { return }
-                                let out = first.deletingLastPathComponent().appendingPathComponent("\(first.deletingPathExtension().lastPathComponent)_extract.pdf")
-                                if let res = PDFStudioBroker.shared.extractPages(from: first, rangeExpression: rangeExpr, rotateDegrees: rotateDeg, outputURL: out) {
-                                    lastOutcomeText = isKo ? "\(res.pageCount)페이지 추출 완료 (\(rotateDeg)°)" : "Extracted \(res.pageCount) pages"
-                                    appState.showToast(lastOutcomeText)
-                                }
-                            }
-                        }
-                        HStack(spacing: 8) {
-                            TextField(isKo ? "대각선 워터마크 문구..." : "Diagonal watermark text...", text: $watermarkText)
-                                .textFieldStyle(.roundedBorder)
-                            Action("drop.halffull", isKo ? "워터마크 저장" : "Add Watermark", kind: .soft) {
-                                guard let first = selectedURLs.first, !watermarkText.isEmpty else { return }
-                                let out = first.deletingLastPathComponent().appendingPathComponent("\(first.deletingPathExtension().lastPathComponent)_watermark.pdf")
-                                if let res = PDFStudioBroker.shared.addWatermark(inputURL: first, outputURL: out, text: watermarkText) {
-                                    lastOutcomeText = isKo ? "워터마크 PDF 저장 완료 (\(res.pageCount)페이지)" : "Saved watermarked PDF"
-                                    appState.showToast(lastOutcomeText)
-                                }
-                            }
-                        }
-                        HStack(spacing: 8) {
-                            SecureField(isKo ? "PDF 암호 설정..." : "Password...", text: $password)
-                                .textFieldStyle(.roundedBorder)
-                            Action("lock.fill", isKo ? "AES 암호화" : "Protect", kind: .soft) {
-                                guard let first = selectedURLs.first, !password.isEmpty else { return }
-                                let out = first.deletingLastPathComponent().appendingPathComponent("\(first.deletingPathExtension().lastPathComponent)_locked.pdf")
-                                if PDFStudioBroker.shared.protectPDF(inputURL: first, outputURL: out, password: password) {
-                                    lastOutcomeText = isKo ? "AES 암호화 PDF 저장 완료" : "Saved protected PDF"
-                                    appState.showToast(lastOutcomeText)
-                                }
-                            }
-                        }
+                        .frame(height: 84)
+                        .padding(8)
+                        .background(M.over, in: M.shape(9))
                     }
                 }
             }
-            .padding(.bottom, 16)
+        }
+    }
+
+    // MARK: - Compression Card (Text-Preserving Default + Raster Warning)
+
+    private var compressionCard: some View {
+        FlagshipSectionCard(
+            title: L10n.t("pdfstudio.compress.title", lang: lang),
+            icon: "arrow.down.right.and.arrow.up.left",
+            tint: FlagshipPalette.cyan
+        ) {
+            VStack(alignment: .leading, spacing: 10) {
+                HStack(spacing: 6) {
+                    ForEach(PDFCompressionMode.allCases) { mode in
+                        let active = compressionMode == mode
+                        Button {
+                            compressionMode = mode
+                            if mode == .preserveText {
+                                rasterLossConfirmed = false
+                            }
+                        } label: {
+                            Text(modeLabel(mode))
+                                .font(M.Fonts.label)
+                                .fontWeight(.semibold)
+                                .foregroundStyle(active ? .white : M.ink)
+                                .lineLimit(1)
+                                .frame(maxWidth: .infinity)
+                                .frame(height: 28)
+                                .padding(.horizontal, 8)
+                                .background(active ? M.primaryFill : M.over, in: M.shape(9))
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+
+                if compressionMode == .rasterizeImages {
+                    VStack(alignment: .leading, spacing: 6) {
+                        HStack(alignment: .top, spacing: 6) {
+                            Glyph("exclamationmark.triangle.fill", 12)
+                                .foregroundStyle(M.warn)
+                            Text(L10n.t("pdfstudio.compress.raster_warning", lang: lang))
+                                .font(M.Fonts.small)
+                                .foregroundStyle(M.warn)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+                        Toggle(isOn: $rasterLossConfirmed) {
+                            Text(L10n.t("pdfstudio.compress.raster_confirm", lang: lang))
+                                .font(M.Fonts.small)
+                                .foregroundStyle(M.ink)
+                        }
+                        .toggleStyle(.checkbox)
+                    }
+                    .padding(10)
+                    .background(M.warn.opacity(0.11), in: M.shape(9))
+                }
+
+                HStack(spacing: 6) {
+                    ForEach(PDFCompressionPreset.allCases) { item in
+                        let active = preset == item
+                        Button { preset = item } label: {
+                            Text(presetLabel(item))
+                                .font(M.Fonts.label)
+                                .fontWeight(.semibold)
+                                .foregroundStyle(active ? .white : M.ink)
+                                .lineLimit(1)
+                                .frame(maxWidth: .infinity)
+                                .frame(height: 30)
+                                .padding(.horizontal, 6)
+                                .background(active ? M.primaryFill : M.over, in: M.shape(9))
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+
+                Action("bolt.fill", L10n.t("pdfstudio.compress.action", lang: lang), kind: .primary, expand: true) {
+                    runCompress()
+                }
+                .disabled(isBusy || (compressionMode == .rasterizeImages && !rasterLossConfirmed))
+            }
+        }
+    }
+
+    // MARK: - Extract, Rotate, Watermark, Protect Card
+
+    private var toolsCard: some View {
+        FlagshipSectionCard(
+            title: L10n.t("pdfstudio.tools.title", lang: lang),
+            icon: "scissors",
+            tint: FlagshipPalette.indigo
+        ) {
+            VStack(alignment: .leading, spacing: 8) {
+                HStack(spacing: 8) {
+                    TextField(L10n.t("pdfstudio.tools.range_placeholder", lang: lang), text: $rangeExpr)
+                        .textFieldStyle(.roundedBorder)
+                    ForEach([-90, 0, 90, 180, 270], id: \.self) { deg in
+                        let active = rotateDeg == deg
+                        Button { rotateDeg = deg } label: {
+                            Text("\(deg)°")
+                                .font(M.Fonts.mono(11))
+                                .fontWeight(.semibold)
+                                .foregroundStyle(active ? .white : M.ink)
+                                .padding(.horizontal, 7)
+                                .frame(height: 26)
+                                .background(active ? M.primaryFill : M.over, in: M.shape(7))
+                        }
+                        .buttonStyle(.plain)
+                    }
+                    Action("scissors", L10n.t("pdfstudio.tools.extract", lang: lang), kind: .soft) {
+                        runExtractPages()
+                    }
+                    .disabled(isBusy)
+                }
+
+                HStack(spacing: 8) {
+                    TextField(L10n.t("pdfstudio.tools.watermark_placeholder", lang: lang), text: $watermarkText)
+                        .textFieldStyle(.roundedBorder)
+                    Action("drop.halffull", L10n.t("pdfstudio.tools.watermark_action", lang: lang), kind: .soft) {
+                        runWatermark()
+                    }
+                    .disabled(isBusy || watermarkText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                }
+
+                HStack(spacing: 8) {
+                    SecureField(L10n.t("pdfstudio.tools.protect_placeholder", lang: lang), text: $protectPassword)
+                        .textFieldStyle(.roundedBorder)
+                    Action("lock.fill", L10n.t("pdfstudio.tools.protect_action", lang: lang), kind: .soft) {
+                        runProtect()
+                    }
+                    .disabled(isBusy || protectPassword.isEmpty)
+                }
+            }
+        }
+    }
+
+    // MARK: - Selection & Unlock
+
+    private func choosePDFs() {
+        let panel = NSOpenPanel()
+        panel.allowedContentTypes = [.pdf]
+        panel.allowsMultipleSelection = true
+        if panel.runModal() == .OK {
+            selectedURLs = panel.urls
+            activeDocumentPassword = nil
+            unlockPasswordInput = ""
+            ocrTruncationNotice = ""
+            reloadSelectionMetadata()
+        }
+    }
+
+    private func reloadSelectionMetadata() {
+        guard let first = selectedURLs.first else {
+            summary = nil
+            organizer = PDFPageOrganizerState(pageCount: 0)
+            return
+        }
+        let info = PDFStudioBroker.shared.inspect(url: first, password: activeDocumentPassword)
+        summary = info
+        if let info, !info.isLocked {
+            let rotations = (try? PDFStudioBroker.shared.pageRotations(url: first, password: activeDocumentPassword).get()) ?? []
+            organizer = PDFPageOrganizerState(pageCount: info.pageCount, rotations: rotations)
+        } else {
+            organizer = PDFPageOrganizerState(pageCount: 0)
+        }
+    }
+
+    private func unlockSelectedPDF() {
+        guard let first = selectedURLs.first else { return }
+        let candidate = unlockPasswordInput
+        guard !candidate.isEmpty else { return }
+        let inspected = PDFStudioBroker.shared.inspect(url: first, password: candidate)
+        if let inspected, !inspected.isLocked {
+            activeDocumentPassword = candidate
+            unlockPasswordInput = ""
+            summary = inspected
+            let rotations = (try? PDFStudioBroker.shared.pageRotations(url: first, password: candidate).get()) ?? []
+            organizer = PDFPageOrganizerState(pageCount: inspected.pageCount, rotations: rotations)
+            reportStatus(L10n.t("pdfstudio.toast.unlocked", lang: lang), tone: .ok)
+        } else {
+            reportStatus(L10n.t("pdfstudio.toast.wrong_password", lang: lang), tone: .danger)
+        }
+    }
+
+    // MARK: - Background Operations
+
+    private func startAsyncTask<T: Sendable>(
+        work: @escaping @Sendable (PDFCancellationToken, @escaping @Sendable (PDFOperationProgress) -> Void) -> T,
+        onComplete: @escaping @MainActor (T) -> Void
+    ) {
+        let token = PDFCancellationToken()
+        activeCancelToken = token
+        isBusy = true
+        progressFraction = 0
+        progressLabel = L10n.t("pdfstudio.progress.working", lang: lang)
+
+        Task.detached(priority: .userInitiated) {
+            let result = work(token) { progress in
+                Task { @MainActor in
+                    self.progressFraction = progress.fraction
+                    if let page = progress.currentPage, progress.totalUnits > 0 {
+                        self.progressLabel = L10n.tf("pdfstudio.progress.page", lang: self.lang, page, progress.totalUnits)
+                    } else if let file = progress.currentFile, progress.totalUnits > 0 {
+                        self.progressLabel = L10n.tf("pdfstudio.progress.file", lang: self.lang, file, min(progress.completedUnits + 1, progress.totalUnits), progress.totalUnits)
+                    }
+                }
+            }
+            await MainActor.run {
+                self.isBusy = false
+                self.activeCancelToken = nil
+                self.progressFraction = 0
+                self.progressLabel = ""
+                onComplete(result)
+            }
+        }
+    }
+
+    private func runMerge() {
+        guard let first = selectedURLs.first else { return }
+        let urls = selectedURLs
+        let out = first.deletingLastPathComponent().appendingPathComponent("merged_\(Int(Date().timeIntervalSince1970)).pdf")
+        var pwMap: [URL: String] = [:]
+        if let pw = activeDocumentPassword { pwMap[first] = pw }
+        let passwords = pwMap
+
+        startAsyncTask { token, progress in
+            PDFStudioBroker.shared.mergePDFsDetailed(
+                urls: urls,
+                outputURL: out,
+                passwords: passwords,
+                cancellation: token,
+                progress: progress
+            )
+        } onComplete: { res in
+            switch res.status {
+            case .completed:
+                reportStatus(L10n.tf("pdfstudio.merge.done", lang: lang, res.pageCount, M.formatBytes(res.outputBytes)), tone: .ok)
+            case .partial:
+                let failedNames = res.failures.compactMap(\.fileName).joined(separator: ", ")
+                reportStatus(L10n.tf("pdfstudio.merge.partial", lang: lang, res.pageCount, res.failures.count, failedNames), tone: .warn)
+            case .cancelled:
+                reportStatus(L10n.t("pdfstudio.toast.cancelled", lang: lang), tone: .neutral)
+            case .failed:
+                reportError(res.error)
+            }
+        }
+    }
+
+    private func runExportPNGs() {
+        guard let first = selectedURLs.first else {
+            reportStatus(L10n.t("pdfstudio.toast.select_first", lang: lang), tone: .warn)
+            return
+        }
+        let dir = first.deletingLastPathComponent().appendingPathComponent("\(first.deletingPathExtension().lastPathComponent)_pages", isDirectory: true)
+        let pw = activeDocumentPassword
+
+        startAsyncTask { token, progress in
+            PDFStudioBroker.shared.exportPagesToPNGDetailed(
+                inputURL: first,
+                outputDirectory: dir,
+                password: pw,
+                cancellation: token,
+                progress: progress
+            )
+        } onComplete: { res in
+            switch res.status {
+            case .completed:
+                reportStatus(L10n.tf("pdfstudio.png.done", lang: lang, res.outputURLs.count), tone: .ok)
+            case .partial:
+                reportStatus(L10n.tf("pdfstudio.png.partial", lang: lang, res.outputURLs.count, res.expectedPageCount, res.failures.count), tone: .warn)
+            case .cancelled:
+                reportStatus(L10n.t("pdfstudio.toast.cancelled", lang: lang), tone: .neutral)
+            case .failed:
+                reportError(res.error)
+            }
+        }
+    }
+
+    private func runExtractOCR() {
+        guard let first = selectedURLs.first else {
+            reportStatus(L10n.t("pdfstudio.toast.select_first", lang: lang), tone: .warn)
+            return
+        }
+        let pw = activeDocumentPassword
+        ocrTruncationNotice = ""
+
+        startAsyncTask { token, progress in
+            PDFStudioBroker.shared.extractTextWithVisionOCRDetailed(
+                inputURL: first,
+                maxPages: 20,
+                password: pw,
+                cancellation: token,
+                progress: progress
+            )
+        } onComplete: { res in
+            switch res.status {
+            case .completed, .partial:
+                extractedText = res.text
+                if res.truncatedByLimit {
+                    ocrTruncationNotice = L10n.tf("pdfstudio.ocr.truncated_notice", lang: lang, res.processedPages, res.totalPages)
+                }
+                let msg = res.usedOCR
+                    ? L10n.tf("pdfstudio.ocr.done_vision", lang: lang, res.text.count, res.processedPages, res.totalPages)
+                    : L10n.tf("pdfstudio.ocr.done_direct", lang: lang, res.text.count)
+                reportStatus(msg, tone: res.truncatedByLimit || res.status == .partial ? .warn : .ok)
+            case .cancelled:
+                reportStatus(L10n.t("pdfstudio.toast.cancelled", lang: lang), tone: .neutral)
+            case .failed:
+                reportError(res.error)
+            }
+        }
+    }
+
+    private func runCompress() {
+        guard let first = selectedURLs.first else {
+            reportStatus(L10n.t("pdfstudio.toast.select_first", lang: lang), tone: .warn)
+            return
+        }
+        let out = first.deletingLastPathComponent().appendingPathComponent("\(first.deletingPathExtension().lastPathComponent)_compressed.pdf")
+        let chosenPreset = preset
+        let chosenMode = compressionMode
+        let pw = activeDocumentPassword
+
+        startAsyncTask { token, progress in
+            PDFStudioBroker.shared.compressPDFDetailed(
+                inputURL: first,
+                outputURL: out,
+                preset: chosenPreset,
+                mode: chosenMode,
+                password: pw,
+                cancellation: token,
+                progress: progress
+            )
+        } onComplete: { res in
+            switch res.status {
+            case .completed, .partial:
+                if res.keptOriginal {
+                    let msg = L10n.tf(
+                        "pdfstudio.compress.kept_original",
+                        lang: lang,
+                        M.formatBytes(res.attemptedOutputBytes),
+                        M.formatBytes(res.originalBytes),
+                        max(0, res.sizeDeltaPercent)
+                    )
+                    reportStatus(msg, tone: .warn)
+                } else {
+                    let msg = L10n.tf(
+                        "pdfstudio.compress.done",
+                        lang: lang,
+                        M.formatBytes(res.originalBytes),
+                        M.formatBytes(res.outputBytes),
+                        max(0, res.honestSavedPercent)
+                    )
+                    reportStatus(msg, tone: res.status == .partial ? .warn : .ok)
+                }
+            case .cancelled:
+                reportStatus(L10n.t("pdfstudio.toast.cancelled", lang: lang), tone: .neutral)
+            case .failed:
+                reportError(res.error)
+            }
+        }
+    }
+
+    private func runExtractPages() {
+        guard let first = selectedURLs.first else {
+            reportStatus(L10n.t("pdfstudio.toast.select_first", lang: lang), tone: .warn)
+            return
+        }
+        let out = first.deletingLastPathComponent().appendingPathComponent("\(first.deletingPathExtension().lastPathComponent)_extract.pdf")
+        let expr = rangeExpr
+        let deg = rotateDeg
+        let pw = activeDocumentPassword
+
+        startAsyncTask { token, progress in
+            PDFStudioBroker.shared.extractPagesDetailed(
+                from: first,
+                rangeExpression: expr,
+                rotateDegrees: deg,
+                outputURL: out,
+                password: pw,
+                cancellation: token,
+                progress: progress
+            )
+        } onComplete: { res in
+            switch res.status {
+            case .completed, .partial:
+                let normalizedDeg = PDFRotationMath.normalizeQuarterTurn(deg)
+                reportStatus(L10n.tf("pdfstudio.tools.extracted_done", lang: lang, res.pageCount, normalizedDeg), tone: res.status == .partial ? .warn : .ok)
+            case .cancelled:
+                reportStatus(L10n.t("pdfstudio.toast.cancelled", lang: lang), tone: .neutral)
+            case .failed:
+                reportError(res.error)
+            }
+        }
+    }
+
+    private func runWatermark() {
+        guard let first = selectedURLs.first else {
+            reportStatus(L10n.t("pdfstudio.toast.select_first", lang: lang), tone: .warn)
+            return
+        }
+        let out = first.deletingLastPathComponent().appendingPathComponent("\(first.deletingPathExtension().lastPathComponent)_watermark.pdf")
+        let text = watermarkText
+        let pw = activeDocumentPassword
+
+        startAsyncTask { token, progress in
+            PDFStudioBroker.shared.addWatermarkDetailed(
+                inputURL: first,
+                outputURL: out,
+                text: text,
+                password: pw,
+                cancellation: token,
+                progress: progress
+            )
+        } onComplete: { res in
+            switch res.status {
+            case .completed, .partial:
+                reportStatus(L10n.tf("pdfstudio.tools.watermark_done", lang: lang, res.pageCount), tone: res.status == .partial ? .warn : .ok)
+            case .cancelled:
+                reportStatus(L10n.t("pdfstudio.toast.cancelled", lang: lang), tone: .neutral)
+            case .failed:
+                reportError(res.error)
+            }
+        }
+    }
+
+    private func runProtect() {
+        guard let first = selectedURLs.first, !protectPassword.isEmpty else { return }
+        let out = first.deletingLastPathComponent().appendingPathComponent("\(first.deletingPathExtension().lastPathComponent)_locked.pdf")
+        let newPw = protectPassword
+        let existingPw = activeDocumentPassword
+
+        startAsyncTask { _, _ in
+            PDFStudioBroker.shared.protectPDFDetailed(
+                inputURL: first,
+                outputURL: out,
+                newPassword: newPw,
+                existingPassword: existingPw
+            )
+        } onComplete: { res in
+            switch res.status {
+            case .completed:
+                protectPassword = ""
+                reportStatus(L10n.t("pdfstudio.tools.protect_done", lang: lang), tone: .ok)
+            case .cancelled:
+                reportStatus(L10n.t("pdfstudio.toast.cancelled", lang: lang), tone: .neutral)
+            case .failed, .partial:
+                reportError(res.error)
+            }
+        }
+    }
+
+    private func runSavePageOrder(inputURL: URL, plan: [PDFPageDraft]) {
+        let out = inputURL.deletingLastPathComponent().appendingPathComponent("\(inputURL.deletingPathExtension().lastPathComponent)_organized.pdf")
+        let pw = activeDocumentPassword
+
+        startAsyncTask { token, progress in
+            PDFStudioBroker.shared.applyPagePlanDetailed(
+                inputURL: inputURL,
+                outputURL: out,
+                plan: plan,
+                password: pw,
+                cancellation: token,
+                progress: progress
+            )
+        } onComplete: { res in
+            switch res.status {
+            case .completed, .partial:
+                reportStatus(L10n.tf("pdfstudio.organizer.saved_toast", lang: lang, res.pageCount), tone: res.status == .partial ? .warn : .ok)
+            case .cancelled:
+                reportStatus(L10n.t("pdfstudio.toast.cancelled", lang: lang), tone: .neutral)
+            case .failed:
+                reportError(res.error)
+            }
+        }
+    }
+
+    // MARK: - Helpers
+
+    private func reportStatus(_ message: String, tone: StatusPill.Tone) {
+        lastOutcomeText = message
+        lastOutcomeTone = tone
+        appState.showToast(message)
+    }
+
+    private func reportError(_ error: PDFStudioError?) {
+        let msg: String
+        switch error {
+        case .passwordRequired:
+            msg = L10n.t("pdfstudio.error.password_required", lang: lang)
+        case .wrongPassword:
+            msg = L10n.t("pdfstudio.toast.wrong_password", lang: lang)
+        case .invalidPageRange(let rangeErr):
+            switch rangeErr {
+            case .emptyExpression, .emptyDocument:
+                msg = L10n.t("pdfstudio.error.empty_range", lang: lang)
+            case .malformedToken(let tok):
+                msg = L10n.tf("pdfstudio.error.invalid_range", lang: lang, tok)
+            case .outOfBounds(let page, let total):
+                msg = L10n.tf("pdfstudio.error.out_of_bounds", lang: lang, page, total)
+            case .reversedRange(let start, let end):
+                msg = L10n.tf("pdfstudio.error.reversed_range", lang: lang, start, end)
+            }
+        case .fileNotFound(let name), .unreadableDocument(let name), .emptyDocument(let name), .writeFailed(let name):
+            msg = L10n.tf("pdfstudio.error.failed_generic", lang: lang, name)
+        case .verificationFailed(let expected, let actual):
+            msg = L10n.tf("pdfstudio.error.failed_generic", lang: lang, "\(actual)/\(expected)")
+        default:
+            msg = L10n.tf("pdfstudio.error.failed_generic", lang: lang, "-")
+        }
+        reportStatus(msg, tone: .danger)
+    }
+
+    private func presetLabel(_ preset: PDFCompressionPreset) -> String {
+        switch preset {
+        case .screen72: return L10n.t("pdfstudio.compress.preset.screen72", lang: lang)
+        case .ebook150: return L10n.t("pdfstudio.compress.preset.ebook150", lang: lang)
+        case .balanced200: return L10n.t("pdfstudio.compress.preset.balanced200", lang: lang)
+        }
+    }
+
+    private func modeLabel(_ mode: PDFCompressionMode) -> String {
+        switch mode {
+        case .preserveText: return L10n.t("pdfstudio.compress.mode.preserve_text", lang: lang)
+        case .rasterizeImages: return L10n.t("pdfstudio.compress.mode.rasterize", lang: lang)
+        }
+    }
+
+    private func statusIcon(for tone: StatusPill.Tone) -> String {
+        switch tone {
+        case .ok: return "checkmark.circle.fill"
+        case .warn: return "exclamationmark.triangle.fill"
+        case .danger: return "xmark.octagon.fill"
+        case .accent, .neutral: return "info.circle.fill"
         }
     }
 }
@@ -252,17 +808,19 @@ struct PDFStudioPopoverCompactView: View {
     @ObservedObject var host: PluginHost
     @ObservedObject var appState: ModivAppState
 
-    private var isKo: Bool { appState.lang == .ko }
+    private var lang: ResolvedLanguage { appState.lang }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             HStack {
                 Glyph("doc.richtext.fill", 15).foregroundStyle(M.accent)
-                Text(isKo ? "PDF 프로 스튜디오" : "PDF Studio").font(M.Fonts.title).foregroundStyle(M.ink)
+                Text(L10n.t("pdfstudio.popover.title", lang: lang))
+                    .font(M.Fonts.title)
+                    .foregroundStyle(M.ink)
                 Spacer()
-                StatusPill(label: "100% 로컬", tone: .ok)
+                StatusPill(label: L10n.t("pdfstudio.popover.badge", lang: lang), tone: .ok)
             }
-            Text(isKo ? "병합 · 분할 · 회전 · 워터마크 · Vision OCR · 72~200 DPI 압축 · AES 암호화를 지원합니다." : "Merge, split, watermark, OCR, compress & protect PDFs offline.")
+            Text(L10n.t("pdfstudio.popover.desc", lang: lang))
                 .font(M.Fonts.caption)
                 .foregroundStyle(M.sub)
         }
