@@ -57,6 +57,12 @@ public struct DockerComposeGroup: Identifiable, Sendable, Equatable {
     public let isStandalone: Bool
     public let containers: [DockerContainerInfo]
 
+    public init(projectName: String, isStandalone: Bool, containers: [DockerContainerInfo]) {
+        self.projectName = projectName
+        self.isStandalone = isStandalone
+        self.containers = containers
+    }
+
     public var runningCount: Int {
         containers.filter(\.isRunning).count
     }
@@ -69,6 +75,22 @@ public struct DockerSnapshot: Sendable, Equatable {
     public let containers: [DockerContainerInfo]
     public let groups: [DockerComposeGroup]
     public let errorMessage: String?
+
+    public init(
+        runtime: DockerRuntimeKind,
+        socketPath: String?,
+        isReachable: Bool,
+        containers: [DockerContainerInfo],
+        groups: [DockerComposeGroup],
+        errorMessage: String?
+    ) {
+        self.runtime = runtime
+        self.socketPath = socketPath
+        self.isReachable = isReachable
+        self.containers = containers
+        self.groups = groups
+        self.errorMessage = errorMessage
+    }
 
     public var runningCount: Int {
         containers.filter(\.isRunning).count
@@ -90,6 +112,61 @@ public struct DockerActionResult: Sendable, Equatable {
     public let ok: Bool
     public let statusCode: Int
     public let message: String
+}
+
+/// Cancellable handle for a live local Unix-socket Docker container log stream.
+public final class DockerLogStreamSession: @unchecked Sendable {
+    private let lock = NSLock()
+    private var fd: Int32 = -1
+    private var cancelled: Bool = false
+
+    public init() {}
+
+    public var isCancelled: Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        return cancelled
+    }
+
+    internal func attach(fd newFD: Int32) -> Bool {
+        lock.lock()
+        if cancelled {
+            lock.unlock()
+            if newFD >= 0 {
+                _ = Darwin.close(newFD)
+            }
+            return false
+        }
+        fd = newFD
+        lock.unlock()
+        return true
+    }
+
+    public func cancel() {
+        lock.lock()
+        cancelled = true
+        let currentFD = fd
+        fd = -1
+        lock.unlock()
+        if currentFD >= 0 {
+            _ = Darwin.shutdown(currentFD, SHUT_RDWR)
+            _ = Darwin.close(currentFD)
+        }
+    }
+
+    internal func closeSocketIfNeeded() {
+        lock.lock()
+        let currentFD = fd
+        fd = -1
+        lock.unlock()
+        if currentFD >= 0 {
+            _ = Darwin.close(currentFD)
+        }
+    }
+
+    deinit {
+        cancel()
+    }
 }
 
 /// Pure POSIX AF_UNIX HTTP-over-UDS client for Docker Engine & OrbStack sockets.
@@ -215,6 +292,227 @@ public final class DockerSocketClient: @unchecked Sendable {
             return []
         }
         return Self.demultiplexDockerLogs(res.body)
+    }
+
+    /// Streams live stdout/stderr logs over the local AF_UNIX Docker socket (`follow=1`).
+    /// Calling `cancel()` on the returned session shuts down and closes the socket immediately.
+    @discardableResult
+    public func startLogStream(
+        containerID: String,
+        tail: Int = 200,
+        onLines: @escaping @Sendable ([DockerLogLine]) -> Void,
+        onStateChange: @escaping @Sendable (DockerLogStreamState) -> Void
+    ) -> DockerLogStreamSession? {
+        guard Self.isSafeContainerID(containerID) else {
+            onStateChange(.failed("invalid_container_id"))
+            return nil
+        }
+        guard let detected = detectSocket() else {
+            onStateChange(.failed("socket_not_found"))
+            return nil
+        }
+
+        let session = DockerLogStreamSession()
+        let clampedTail = min(1_000, max(10, tail))
+        let socketPath = detected.path
+        let reqPath = "/containers/\(containerID)/logs?stdout=1&stderr=1&follow=1&tail=\(clampedTail)&timestamps=0"
+
+        onStateChange(.connecting)
+
+        DispatchQueue.global(qos: .userInitiated).async {
+            Self.runLogStreamLoop(
+                session: session,
+                socketPath: socketPath,
+                requestPath: reqPath,
+                onLines: onLines,
+                onStateChange: onStateChange
+            )
+        }
+        return session
+    }
+
+    private static func runLogStreamLoop(
+        session: DockerLogStreamSession,
+        socketPath: String,
+        requestPath: String,
+        onLines: @escaping @Sendable ([DockerLogLine]) -> Void,
+        onStateChange: @escaping @Sendable (DockerLogStreamState) -> Void
+    ) {
+        defer { session.closeSocketIfNeeded() }
+
+        let fd = Darwin.socket(AF_UNIX, SOCK_STREAM, 0)
+        guard fd >= 0 else {
+            onStateChange(.failed("socket_create_failed"))
+            return
+        }
+        guard session.attach(fd: fd) else {
+            return
+        }
+
+        var sendTV = timeval(tv_sec: 2, tv_usec: 0)
+        var recvTV = timeval(tv_sec: 0, tv_usec: 500_000)
+        _ = setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &sendTV, socklen_t(MemoryLayout<timeval>.size))
+        _ = setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &recvTV, socklen_t(MemoryLayout<timeval>.size))
+        var noSigPipe: Int32 = 1
+        _ = setsockopt(fd, SOL_SOCKET, SO_NOSIGPIPE, &noSigPipe, socklen_t(MemoryLayout<Int32>.size))
+
+        var addr = sockaddr_un()
+        addr.sun_family = sa_family_t(AF_UNIX)
+        let maxPathLen = MemoryLayout.size(ofValue: addr.sun_path)
+        let pathUTF8 = Array(socketPath.utf8)
+        guard pathUTF8.count < maxPathLen else {
+            onStateChange(.failed("socket_path_too_long"))
+            return
+        }
+        withUnsafeMutablePointer(to: &addr.sun_path) { ptr in
+            ptr.withMemoryRebound(to: UInt8.self, capacity: maxPathLen) { buf in
+                for i in 0..<pathUTF8.count {
+                    buf[i] = pathUTF8[i]
+                }
+                buf[pathUTF8.count] = 0
+            }
+        }
+
+        let addrLen = socklen_t(MemoryLayout<sockaddr_un>.size)
+        let connectResult = withUnsafePointer(to: &addr) { ptr in
+            ptr.withMemoryRebound(to: sockaddr.self, capacity: 1) { sockPtr in
+                Darwin.connect(fd, sockPtr, addrLen)
+            }
+        }
+        guard connectResult == 0 else {
+            if !session.isCancelled {
+                onStateChange(.failed("connect_errno_\(errno)"))
+            }
+            return
+        }
+
+        let reqStr = "GET \(requestPath) HTTP/1.1\r\nHost: localhost\r\nUser-Agent: Modiv/3.0\r\nAccept: */*\r\nConnection: close\r\n\r\n"
+        let reqData = Data(reqStr.utf8)
+        var sent = 0
+        while sent < reqData.count {
+            if session.isCancelled { return }
+            let n = reqData.withUnsafeBytes { rawBuf -> Int in
+                guard let base = rawBuf.baseAddress else { return -1 }
+                return Darwin.send(fd, base.advanced(by: sent), reqData.count - sent, 0)
+            }
+            if n <= 0 {
+                if !session.isCancelled {
+                    onStateChange(.failed("send_failed"))
+                }
+                return
+            }
+            sent += n
+        }
+
+        var headerBuf = Data()
+        let headerSep = Data("\r\n\r\n".utf8)
+        var readBuf = [UInt8](repeating: 0, count: 8_192)
+        var initialBody = Data()
+        var statusCode = 0
+        var isChunked = false
+
+        while !session.isCancelled {
+            let n = Darwin.recv(fd, &readBuf, readBuf.count, 0)
+            if n > 0 {
+                headerBuf.append(readBuf, count: n)
+                if let sepRange = headerBuf.range(of: headerSep) {
+                    let headerData = headerBuf.subdata(in: headerBuf.startIndex..<sepRange.lowerBound)
+                    initialBody = headerBuf.subdata(in: sepRange.upperBound..<headerBuf.endIndex)
+                    let headerText = String(data: headerData, encoding: .utf8) ?? ""
+                    let headerLines = headerText.components(separatedBy: "\r\n")
+                    let statusParts = (headerLines.first ?? "").split(separator: " ")
+                    statusCode = statusParts.count >= 2 ? (Int(statusParts[1]) ?? 0) : 0
+                    isChunked = headerLines.contains { line in
+                        let lower = line.lowercased()
+                        return lower.hasPrefix("transfer-encoding:") && lower.contains("chunked")
+                    }
+                    break
+                }
+                if headerBuf.count > 64 * 1024 {
+                    onStateChange(.failed("malformed_http_header"))
+                    return
+                }
+            } else if n == 0 {
+                if !session.isCancelled {
+                    onStateChange(.ended)
+                }
+                return
+            } else {
+                let err = errno
+                if err == EAGAIN || err == EWOULDBLOCK || err == EINTR {
+                    continue
+                }
+                if !session.isCancelled {
+                    onStateChange(.failed("recv_errno_\(err)"))
+                }
+                return
+            }
+        }
+
+        if session.isCancelled { return }
+        guard (200...299).contains(statusCode) else {
+            onStateChange(.failed("HTTP \(statusCode)"))
+            return
+        }
+
+        onStateChange(.streaming)
+
+        var chunkedDecoder = IncrementalChunkedDecoder()
+        var logDecoder = DockerLogStreamDecoder()
+
+        func processRawBody(_ chunk: Data) -> Bool {
+            guard !chunk.isEmpty else { return true }
+            let payload = isChunked ? chunkedDecoder.feed(chunk) : chunk
+            if !payload.isEmpty {
+                let lines = logDecoder.feed(payload)
+                if !lines.isEmpty && !session.isCancelled {
+                    onLines(lines)
+                }
+            }
+            return !(isChunked && chunkedDecoder.isFinished)
+        }
+
+        if !initialBody.isEmpty {
+            if !processRawBody(initialBody) {
+                let tailLines = logDecoder.finish()
+                if !tailLines.isEmpty && !session.isCancelled {
+                    onLines(tailLines)
+                }
+                if !session.isCancelled {
+                    onStateChange(.ended)
+                }
+                return
+            }
+        }
+
+        while !session.isCancelled {
+            let n = Darwin.recv(fd, &readBuf, readBuf.count, 0)
+            if n > 0 {
+                let chunk = Data(bytes: readBuf, count: n)
+                if !processRawBody(chunk) {
+                    break
+                }
+            } else if n == 0 {
+                break
+            } else {
+                let err = errno
+                if err == EAGAIN || err == EWOULDBLOCK || err == EINTR {
+                    continue
+                }
+                if !session.isCancelled {
+                    onStateChange(.failed("recv_errno_\(err)"))
+                }
+                return
+            }
+        }
+
+        if !session.isCancelled {
+            let tailLines = logDecoder.finish()
+            if !tailLines.isEmpty {
+                onLines(tailLines)
+            }
+            onStateChange(.ended)
+        }
     }
 
     private func performContainerAction(id: String, action: String) -> DockerActionResult {
@@ -469,42 +767,9 @@ public final class DockerSocketClient: @unchecked Sendable {
     /// Strips Docker's 8-byte multiplexed log headers (`[stream,0,0,0,len3,len2,len1,len0]`) or falls back to plain text.
     public static func demultiplexDockerLogs(_ data: Data) -> [String] {
         guard !data.isEmpty else { return [] }
-        let bytes = [UInt8](data)
-        var offset = 0
-        var chunks: [String] = []
-        var usedMultiplex = false
-
-        while offset + 8 <= bytes.count {
-            let streamType = bytes[offset]
-            if (streamType == 1 || streamType == 2 || streamType == 0)
-                && bytes[offset + 1] == 0 && bytes[offset + 2] == 0 && bytes[offset + 3] == 0 {
-                let len = (Int(bytes[offset + 4]) << 24)
-                    | (Int(bytes[offset + 5]) << 16)
-                    | (Int(bytes[offset + 6]) << 8)
-                    | Int(bytes[offset + 7])
-                if len >= 0 && offset + 8 + len <= bytes.count {
-                    usedMultiplex = true
-                    let payload = Data(bytes[(offset + 8)..<(offset + 8 + len)])
-                    if let text = String(data: payload, encoding: .utf8) {
-                        chunks.append(text)
-                    }
-                    offset += 8 + len
-                    continue
-                }
-            }
-            break
-        }
-
-        let combined: String
-        if usedMultiplex {
-            combined = chunks.joined()
-        } else {
-            combined = String(data: data, encoding: .utf8) ?? ""
-        }
-
-        return combined
-            .components(separatedBy: .newlines)
-            .map { $0.trimmingCharacters(in: .controlCharacters.subtracting(.whitespaces)) }
-            .filter { !$0.isEmpty }
+        var decoder = DockerLogStreamDecoder()
+        var lines = decoder.feed(data)
+        lines.append(contentsOf: decoder.finish())
+        return lines.map(\.text)
     }
 }

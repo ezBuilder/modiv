@@ -20,6 +20,20 @@ public struct ListeningPortEntry: Sendable, Codable, Identifiable, Equatable {
     public let gitDirtyCount: Int
     public let memoryBytes: UInt64
 
+    // Round 17 safety & conflict-cause fields (with backward-compatible defaults)
+    public let execPath: String
+    public let startTimeSec: UInt64
+    public let startTimeUsec: UInt64
+    public let parentPID: Int32
+    public let parentProcessName: String
+    public let addresses: [String]
+
+    private enum CodingKeys: String, CodingKey {
+        case port, pid, processName, address, gitRoot, ownedByCurrentUser
+        case protocolType, cwd, runtime, gitBranch, gitDirtyCount, memoryBytes
+        case execPath, startTimeSec, startTimeUsec, parentPID, parentProcessName, addresses
+    }
+
     public init(
         port: Int,
         pid: Int32,
@@ -32,7 +46,13 @@ public struct ListeningPortEntry: Sendable, Codable, Identifiable, Equatable {
         runtime: String = "",
         gitBranch: String = "",
         gitDirtyCount: Int = 0,
-        memoryBytes: UInt64 = 0
+        memoryBytes: UInt64 = 0,
+        execPath: String = "",
+        startTimeSec: UInt64 = 0,
+        startTimeUsec: UInt64 = 0,
+        parentPID: Int32 = 0,
+        parentProcessName: String = "",
+        addresses: [String] = []
     ) {
         self.port = port
         self.pid = pid
@@ -46,6 +66,48 @@ public struct ListeningPortEntry: Sendable, Codable, Identifiable, Equatable {
         self.gitBranch = gitBranch
         self.gitDirtyCount = gitDirtyCount
         self.memoryBytes = memoryBytes
+        self.execPath = execPath
+        self.startTimeSec = startTimeSec
+        self.startTimeUsec = startTimeUsec
+        self.parentPID = parentPID
+        self.parentProcessName = parentProcessName
+        self.addresses = addresses.isEmpty ? (address.isEmpty ? [] : [address]) : addresses
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.port = try c.decode(Int.self, forKey: .port)
+        self.pid = try c.decode(Int32.self, forKey: .pid)
+        self.processName = try c.decode(String.self, forKey: .processName)
+        self.address = try c.decode(String.self, forKey: .address)
+        self.gitRoot = try c.decodeIfPresent(String.self, forKey: .gitRoot) ?? ""
+        self.ownedByCurrentUser = try c.decodeIfPresent(Bool.self, forKey: .ownedByCurrentUser) ?? false
+        self.protocolType = try c.decodeIfPresent(String.self, forKey: .protocolType) ?? "TCP"
+        self.cwd = try c.decodeIfPresent(String.self, forKey: .cwd) ?? ""
+        self.runtime = try c.decodeIfPresent(String.self, forKey: .runtime) ?? ""
+        self.gitBranch = try c.decodeIfPresent(String.self, forKey: .gitBranch) ?? ""
+        self.gitDirtyCount = try c.decodeIfPresent(Int.self, forKey: .gitDirtyCount) ?? 0
+        self.memoryBytes = try c.decodeIfPresent(UInt64.self, forKey: .memoryBytes) ?? 0
+        self.execPath = try c.decodeIfPresent(String.self, forKey: .execPath) ?? ""
+        self.startTimeSec = try c.decodeIfPresent(UInt64.self, forKey: .startTimeSec) ?? 0
+        self.startTimeUsec = try c.decodeIfPresent(UInt64.self, forKey: .startTimeUsec) ?? 0
+        self.parentPID = try c.decodeIfPresent(Int32.self, forKey: .parentPID) ?? 0
+        self.parentProcessName = try c.decodeIfPresent(String.self, forKey: .parentProcessName) ?? ""
+        let decodedAddrs = try c.decodeIfPresent([String].self, forKey: .addresses) ?? []
+        self.addresses = decodedAddrs.isEmpty ? (self.address.isEmpty ? [] : [self.address]) : decodedAddrs
+    }
+
+    public func processIdentity(uid: UInt32) -> ProcessIdentitySnapshot {
+        ProcessIdentitySnapshot(
+            pid: pid,
+            uid: uid,
+            startTimeSec: startTimeSec,
+            startTimeUsec: startTimeUsec,
+            executablePath: execPath,
+            processName: processName,
+            parentPID: parentPID,
+            parentProcessName: parentProcessName
+        )
     }
 
     public func toDictionary() -> [String: Any] {
@@ -54,6 +116,7 @@ public struct ListeningPortEntry: Sendable, Codable, Identifiable, Equatable {
             "pid": Int(pid),
             "process_name": processName,
             "address": address,
+            "addresses": addresses,
             "git_root": gitRoot,
             "owned_by_current_user": ownedByCurrentUser,
             "protocol": protocolType,
@@ -61,7 +124,11 @@ public struct ListeningPortEntry: Sendable, Codable, Identifiable, Equatable {
             "runtime": runtime,
             "git_branch": gitBranch,
             "git_dirty_count": gitDirtyCount,
-            "memory_bytes": memoryBytes
+            "memory_bytes": memoryBytes,
+            "exec_path": execPath,
+            "start_time_sec": startTimeSec,
+            "parent_pid": Int(parentPID),
+            "parent_process_name": parentProcessName
         ]
     }
 }
@@ -206,8 +273,8 @@ public final class DevOpsBroker: @unchecked Sendable {
 
         var listening: [ListeningPortEntry] = []
         var connections: [ProcessSocketConnection] = []
-        var seenListen = Set<String>()
         var seenConn = Set<String>()
+        var parentNameCache: [Int32: String] = [:]
 
         let fdInfoSize = Int32(MemoryLayout<proc_fdinfo>.size)
         let sockInfoSize = Int32(MemoryLayout<socket_fdinfo>.size)
@@ -221,6 +288,9 @@ public final class DevOpsBroker: @unchecked Sendable {
                 ptr.withMemoryRebound(to: CChar.self, capacity: Int(MAXCOMLEN) * 2) { String(cString: $0) }
             }
             let owned = (bsdInfo.pbi_uid == currentUID)
+            let startSec = bsdInfo.pbi_start_tvsec
+            let startUsec = bsdInfo.pbi_start_tvusec
+            let parentPID = Int32(bsdInfo.pbi_ppid)
 
             // Fetch FD list buffer size first
             let bytesNeeded = proc_pidinfo(pid, PROC_PIDLISTFDS, 0, nil, 0)
@@ -239,6 +309,7 @@ public final class DevOpsBroker: @unchecked Sendable {
             var resolvedCWD: String?
             var resolvedExecPath: String?
             var resolvedMem: UInt64?
+            var resolvedParentName: String?
 
             for i in 0..<actualCount {
                 let fdInfo = fdList[i]
@@ -270,42 +341,55 @@ public final class DevOpsBroker: @unchecked Sendable {
                 let isOutbound = remotePort > 0 && !isListen && (stateStr == "ESTABLISHED" || stateStr == "SYN_SENT" || stateStr == "CLOSE_WAIT" || !isTCP)
 
                 if isListen && localPort > 0 {
-                    let listenKey = "\(pid):\(protoName):\(localPort)"
-                    if !seenListen.contains(listenKey) {
-                        seenListen.insert(listenKey)
-                        let cwd = resolvedCWD ?? {
-                            let c = resolveProcessCWD(pid: pid)
-                            resolvedCWD = c
-                            return c
-                        }()
-                        let execPath = resolvedExecPath ?? {
-                            let p = resolveProcessExecPath(pid: pid)
-                            resolvedExecPath = p
-                            return p
-                        }()
-                        let mem = resolvedMem ?? {
-                            let m = resolveProcessMemoryBytes(pid: pid)
-                            resolvedMem = m
-                            return m
-                        }()
-                        let runtime = Self.inferRuntime(processName: procName, execPath: execPath, cwd: cwd, port: localPort)
-                        let gitInfo = resolveGitContext ? resolveGitContextForCWD(cwd) : nil
+                    let cwd = resolvedCWD ?? {
+                        let c = resolveProcessCWD(pid: pid)
+                        resolvedCWD = c
+                        return c
+                    }()
+                    let execPath = resolvedExecPath ?? {
+                        let p = resolveProcessExecPath(pid: pid)
+                        resolvedExecPath = p
+                        return p
+                    }()
+                    let mem = resolvedMem ?? {
+                        let m = resolveProcessMemoryBytes(pid: pid)
+                        resolvedMem = m
+                        return m
+                    }()
+                    let parentName = resolvedParentName ?? {
+                        let pn: String
+                        if let cached = parentNameCache[parentPID] {
+                            pn = cached
+                        } else {
+                            pn = resolveProcessName(pid: parentPID)
+                            parentNameCache[parentPID] = pn
+                        }
+                        resolvedParentName = pn
+                        return pn
+                    }()
+                    let runtime = Self.inferRuntime(processName: procName, execPath: execPath, cwd: cwd, port: localPort)
+                    let gitInfo = resolveGitContext ? resolveGitContextForCWD(cwd) : nil
 
-                        listening.append(ListeningPortEntry(
-                            port: localPort,
-                            pid: pid,
-                            processName: procName,
-                            address: localAddr,
-                            gitRoot: gitInfo?.rootName ?? "",
-                            ownedByCurrentUser: owned,
-                            protocolType: protoName,
-                            cwd: cwd,
-                            runtime: runtime,
-                            gitBranch: gitInfo?.branch ?? "",
-                            gitDirtyCount: gitInfo?.dirtyCount ?? 0,
-                            memoryBytes: mem
-                        ))
-                    }
+                    listening.append(ListeningPortEntry(
+                        port: localPort,
+                        pid: pid,
+                        processName: procName,
+                        address: localAddr,
+                        gitRoot: gitInfo?.rootName ?? "",
+                        ownedByCurrentUser: owned,
+                        protocolType: protoName,
+                        cwd: cwd,
+                        runtime: runtime,
+                        gitBranch: gitInfo?.branch ?? "",
+                        gitDirtyCount: gitInfo?.dirtyCount ?? 0,
+                        memoryBytes: mem,
+                        execPath: execPath,
+                        startTimeSec: startSec,
+                        startTimeUsec: startUsec,
+                        parentPID: parentPID,
+                        parentProcessName: parentName,
+                        addresses: [localAddr]
+                    ))
                 }
 
                 let connKey = "\(pid):\(protoName):\(localAddr):\(localPort)->\(remoteAddr):\(remotePort):\(stateStr)"
@@ -328,16 +412,13 @@ public final class DevOpsBroker: @unchecked Sendable {
             }
         }
 
-        listening.sort { lhs, rhs in
-            if lhs.port != rhs.port { return lhs.port < rhs.port }
-            return lhs.pid < rhs.pid
-        }
+        let deduplicatedListening = PortConflictAnalyzer.deduplicateListeningPorts(listening)
         connections.sort { lhs, rhs in
             if lhs.isOutbound != rhs.isOutbound { return lhs.isOutbound }
             if lhs.processName != rhs.processName { return lhs.processName < rhs.processName }
             return lhs.localPort < rhs.localPort
         }
-        return (listening, connections)
+        return (deduplicatedListening, connections)
     }
 
     private let portCacheLock = NSLock()
@@ -410,14 +491,15 @@ public final class DevOpsBroker: @unchecked Sendable {
             guard let port = Int(portStr) else { continue }
             let address = String(nameField[..<colonIdx])
 
-            let dedupKey = "\(pid):\(port)"
+            let dedupKey = "\(pid):\(port):\(address)"
             guard !seen.contains(dedupKey) else { continue }
             seen.insert(dedupKey)
 
             let owned = isOwnedByCurrentUser(pid: pid)
             let cwd = resolveGitRoot ? resolveProcessCWD(pid: pid) : ""
             let gitInfo = resolveGitRoot ? resolveGitContextForCWD(cwd) : nil
-            let runtime = Self.inferRuntime(processName: procName, execPath: "", cwd: cwd, port: port)
+            let identity = resolveGitRoot ? inspectProcessIdentity(pid: pid) : nil
+            let runtime = Self.inferRuntime(processName: procName, execPath: identity?.executablePath ?? "", cwd: cwd, port: port)
 
             entries.append(ListeningPortEntry(
                 port: port,
@@ -431,74 +513,115 @@ public final class DevOpsBroker: @unchecked Sendable {
                 runtime: runtime,
                 gitBranch: gitInfo?.branch ?? "",
                 gitDirtyCount: gitInfo?.dirtyCount ?? 0,
-                memoryBytes: resolveGitRoot ? resolveProcessMemoryBytes(pid: pid) : 0
+                memoryBytes: resolveGitRoot ? resolveProcessMemoryBytes(pid: pid) : 0,
+                execPath: identity?.executablePath ?? "",
+                startTimeSec: identity?.startTimeSec ?? 0,
+                startTimeUsec: identity?.startTimeUsec ?? 0,
+                parentPID: identity?.parentPID ?? 0,
+                parentProcessName: identity?.parentProcessName ?? "",
+                addresses: [address]
             ))
         }
 
-        entries.sort { $0.port < $1.port }
-        return entries
+        return PortConflictAnalyzer.deduplicateListeningPorts(entries)
     }
 
-    // MARK: - UID Ownership Guard & 2-Stage Termination (SIGTERM -> SIGKILL)
+    // MARK: - UID & Identity Guard & 2-Stage Termination (SIGTERM -> SIGKILL)
 
-    public func isOwnedByCurrentUser(pid: Int32) -> Bool {
-        guard pid > 1 else { return false }
+    /// Inspects live process metadata (UID, start time, executable path, parent PID/name) via libproc.
+    public func inspectProcessIdentity(pid: Int32) -> ProcessIdentitySnapshot? {
+        guard pid > 0 else { return nil }
         var bsdInfo = proc_bsdinfo()
         let size = Int32(MemoryLayout<proc_bsdinfo>.size)
         let ret = proc_pidinfo(pid, PROC_PIDTBSDINFO, 0, &bsdInfo, size)
-        guard ret == size else { return false }
-        return bsdInfo.pbi_uid == getuid()
+        guard ret == size else { return nil }
+
+        let procName = withUnsafePointer(to: &bsdInfo.pbi_name) { ptr in
+            ptr.withMemoryRebound(to: CChar.self, capacity: Int(MAXCOMLEN) * 2) { String(cString: $0) }
+        }
+        let execPath = resolveProcessExecPath(pid: pid)
+        let parentPID = Int32(bsdInfo.pbi_ppid)
+        let parentName = resolveProcessName(pid: parentPID)
+
+        return ProcessIdentitySnapshot(
+            pid: pid,
+            uid: bsdInfo.pbi_uid,
+            startTimeSec: bsdInfo.pbi_start_tvsec,
+            startTimeUsec: bsdInfo.pbi_start_tvusec,
+            executablePath: execPath,
+            processName: procName,
+            parentPID: parentPID,
+            parentProcessName: parentName
+        )
     }
 
-    /// Sends SIGTERM strictly to a process owned by the current UID (blocks PID <= 1, self, other users).
-    public func killOwnProcess(pid: Int32) -> [String: Any] {
-        guard pid > 1 else {
-            return ["ok": false, "error": "system_pid_blocked", "pid": Int(pid)]
-        }
-        guard pid != getpid() else {
-            return ["ok": false, "error": "self_pid_blocked", "pid": Int(pid)]
-        }
-        guard isOwnedByCurrentUser(pid: pid) else {
-            return ["ok": false, "error": "not_owned_by_current_user", "pid": Int(pid)]
-        }
-        let res = Darwin.kill(pid, SIGTERM)
-        return [
-            "ok": res == 0,
-            "pid": Int(pid),
-            "signal": "SIGTERM",
-            "errno": res == 0 ? 0 : Int(errno)
-        ]
+    public func isOwnedByCurrentUser(pid: Int32) -> Bool {
+        guard pid > 1 else { return false }
+        guard let identity = inspectProcessIdentity(pid: pid) else { return false }
+        return identity.uid == getuid()
+    }
+
+    /// Sends SIGTERM strictly to a process owned by the current UID (blocks PID <= 1, self, system processes, other users, PID reuse).
+    public func killOwnProcess(pid: Int32, expectedIdentity: ProcessIdentitySnapshot? = nil) -> [String: Any] {
+        let report = ProcessTerminationGuard.executeSingleSignal(
+            pid: pid,
+            signal: SIGTERM,
+            signalName: "SIGTERM",
+            expectedIdentity: expectedIdentity,
+            currentPID: getpid(),
+            currentUID: getuid(),
+            inspect: { [weak self] targetPID in self?.inspectProcessIdentity(pid: targetPID) },
+            sendSignal: { targetPID, sig in
+                Darwin.kill(targetPID, sig) == 0 ? 0 : errno
+            }
+        )
+        return report.toDictionary()
+    }
+
+    /// 2-stage safe termination with explicit identity re-verification before SIGTERM and before SIGKILL.
+    public func terminateOwnProcess(
+        entry: ListeningPortEntry,
+        escalateToSIGKILL: Bool = true,
+        graceMs: Int = 650
+    ) async -> ProcessTerminationReport {
+        let expected: ProcessIdentitySnapshot? = (entry.startTimeSec > 0 || !entry.execPath.isEmpty)
+            ? entry.processIdentity(uid: getuid())
+            : nil
+        return await ProcessTerminationGuard.executeSafeTermination(
+            pid: entry.pid,
+            expectedIdentity: expected,
+            escalateToSIGKILL: escalateToSIGKILL,
+            graceMs: graceMs,
+            currentPID: getpid(),
+            currentUID: getuid(),
+            inspect: { [weak self] targetPID in self?.inspectProcessIdentity(pid: targetPID) },
+            sendSignal: { targetPID, sig in
+                Darwin.kill(targetPID, sig) == 0 ? 0 : errno
+            },
+            sleep: { ms in
+                try? await Task.sleep(for: .milliseconds(ms))
+            }
+        )
     }
 
     /// 2-stage safe termination: SIGTERM first, optionally escalates to SIGKILL after grace window if still alive.
     public func terminateOwnProcess(pid: Int32, escalateToSIGKILL: Bool = true, graceMs: Int = 650) async -> [String: Any] {
-        let initial = killOwnProcess(pid: pid)
-        guard (initial["ok"] as? Bool) == true else {
-            return initial
-        }
-        guard escalateToSIGKILL else {
-            return initial
-        }
-
-        let checks = max(1, graceMs / 100)
-        for _ in 0..<checks {
-            try? await Task.sleep(for: .milliseconds(100))
-            if Darwin.kill(pid, 0) != 0 && errno == ESRCH {
-                return ["ok": true, "pid": Int(pid), "signal": "SIGTERM", "escalated": false]
+        let report = await ProcessTerminationGuard.executeSafeTermination(
+            pid: pid,
+            expectedIdentity: nil,
+            escalateToSIGKILL: escalateToSIGKILL,
+            graceMs: graceMs,
+            currentPID: getpid(),
+            currentUID: getuid(),
+            inspect: { [weak self] targetPID in self?.inspectProcessIdentity(pid: targetPID) },
+            sendSignal: { targetPID, sig in
+                Darwin.kill(targetPID, sig) == 0 ? 0 : errno
+            },
+            sleep: { ms in
+                try? await Task.sleep(for: .milliseconds(ms))
             }
-        }
-
-        guard isOwnedByCurrentUser(pid: pid) else {
-            return ["ok": false, "error": "not_owned_by_current_user", "pid": Int(pid)]
-        }
-        let killRes = Darwin.kill(pid, SIGKILL)
-        return [
-            "ok": killRes == 0 || errno == ESRCH,
-            "pid": Int(pid),
-            "signal": "SIGKILL",
-            "escalated": true,
-            "errno": killRes == 0 ? 0 : Int(errno)
-        ]
+        )
+        return report.toDictionary()
     }
 
     // MARK: - Homebrew Services
@@ -708,6 +831,16 @@ public final class DevOpsBroker: @unchecked Sendable {
         let len = proc_pidpath(pid, &buf, UInt32(buf.count))
         guard len > 0 else { return "" }
         return String(cString: buf)
+    }
+
+    private func resolveProcessName(pid: Int32) -> String {
+        guard pid > 0 else { return "" }
+        var bsdInfo = proc_bsdinfo()
+        let size = Int32(MemoryLayout<proc_bsdinfo>.size)
+        guard proc_pidinfo(pid, PROC_PIDTBSDINFO, 0, &bsdInfo, size) == size else { return "" }
+        return withUnsafePointer(to: &bsdInfo.pbi_name) { ptr in
+            ptr.withMemoryRebound(to: CChar.self, capacity: Int(MAXCOMLEN) * 2) { String(cString: $0) }
+        }
     }
 
     private func resolveProcessMemoryBytes(pid: Int32) -> UInt64 {

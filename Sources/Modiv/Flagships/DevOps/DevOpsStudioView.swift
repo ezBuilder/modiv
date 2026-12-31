@@ -51,7 +51,8 @@ public struct DevOpsFlagshipModule: FlagshipStudioModule {
         let count = DevOpsStudioStore.shared.listeningPorts.count
             + DevOpsStudioStore.shared.openSockets.count
             + DevOpsStudioStore.shared.dockerSnapshot.containers.count
-        return UInt64(max(96 * 1024, count * 512))
+        let logBytes = DevOpsStudioStore.shared.logBuffer.currentBytes
+        return UInt64(max(96 * 1024, count * 512 + logBytes))
     }
 
     public func activate(host: PluginHost) {
@@ -75,12 +76,12 @@ enum DevOpsStudioTab: String, CaseIterable, Hashable {
     case homebrew
     case sockets
 
-    func label(isKo: Bool) -> String {
+    func label(lang: ResolvedLanguage) -> String {
         switch self {
-        case .ports: return isKo ? "로컬 포트 · Git" : "Local Ports & Git"
-        case .docker: return isKo ? "Docker · OrbStack" : "Docker & OrbStack"
-        case .homebrew: return isKo ? "Homebrew 서비스" : "Homebrew Services"
-        case .sockets: return isKo ? "열린 소켓 · 아웃바운드" : "Sockets & Outbound"
+        case .ports: return L10n.t("devops.tab.ports", lang: lang)
+        case .docker: return L10n.t("devops.tab.docker", lang: lang)
+        case .homebrew: return L10n.t("devops.tab.homebrew", lang: lang)
+        case .sockets: return L10n.t("devops.tab.sockets", lang: lang)
         }
     }
 }
@@ -102,15 +103,47 @@ final class DevOpsStudioStore: ObservableObject {
     @Published var favoriteRepos: [GitRepoStatus] = []
     @Published var watchedRepoPaths: [String] = []
 
-    // Docker live logs viewer
+    // Docker live logs viewer (bounded memory + local UDS stream)
     @Published var activeLogContainer: DockerContainerInfo? = nil
-    @Published var containerLogs: [String] = []
-    @Published var isLoadingLogs: Bool = false
+    @Published var logBuffer: DockerLogBuffer = DockerLogBuffer(maxLines: 1500, maxBytes: 512 * 1024)
+    @Published var logStreamState: DockerLogStreamState = .idle
+    @Published var isLogPaused: Bool = false
+    @Published var logSearchQuery: String = ""
+    @Published var logStreamFilter: DockerLogStreamKind? = nil
+
+    private var logStreamSession: DockerLogStreamSession?
+    private var pausedPendingLines: [DockerLogLine] = []
+    private let maxPausedPendingLines: Int = 1500
 
     private weak var boundHost: PluginHost?
     private var isActive: Bool = false
 
-    private init() {}
+    init() {}
+
+    var hasActiveLogStream: Bool {
+        guard let session = logStreamSession else { return false }
+        return !session.isCancelled
+    }
+
+    var portConflictGroups: [PortConflictGroup] {
+        PortConflictAnalyzer.analyze(ports: listeningPorts, containers: dockerSnapshot.containers)
+    }
+
+    var activeConflictGroups: [PortConflictGroup] {
+        portConflictGroups.filter(\.hasConflict)
+    }
+
+    var conflictingPorts: Set<Int> {
+        Set(activeConflictGroups.map(\.port))
+    }
+
+    var containersByPort: [Int: [PortContainerLink]] {
+        var map: [Int: [PortContainerLink]] = [:]
+        for group in portConflictGroups where !group.linkedContainers.isEmpty {
+            map[group.port] = group.linkedContainers
+        }
+        return map
+    }
 
     func activate(host: PluginHost) {
         boundHost = host
@@ -133,18 +166,25 @@ final class DevOpsStudioStore: ObservableObject {
     func suspend() {
         isActive = false
         DemandDrivenScheduler.shared.unregister(owner: FlagshipCatalog.devportsID)
+        stopLogStream()
     }
 
     func teardown() {
         isActive = false
         DemandDrivenScheduler.shared.unregister(owner: FlagshipCatalog.devportsID)
+        stopLogStream()
         listeningPorts = []
         openSockets = []
         dockerSnapshot = .offline()
         brewSnapshot = HomebrewServicesSnapshot(brewAvailable: false, brewPath: nil, services: [], error: nil)
         favoriteRepos = []
         activeLogContainer = nil
-        containerLogs = []
+        logBuffer.clear()
+        pausedPendingLines.removeAll()
+        logSearchQuery = ""
+        logStreamFilter = nil
+        isLogPaused = false
+        logStreamState = .idle
         boundHost = nil
     }
 
@@ -211,23 +251,33 @@ final class DevOpsStudioStore: ObservableObject {
     }
 
     func terminatePort(_ entry: ListeningPortEntry, escalate: Bool, appState: ModivAppState) {
-        let isKo = appState.lang == .ko
+        let lang = appState.lang
         Task { @MainActor [weak self] in
-            let res = await DevOpsBroker.shared.terminateOwnProcess(pid: entry.pid, escalateToSIGKILL: escalate)
-            let ok = (res["ok"] as? Bool) == true
-            if ok {
-                let sig = res["signal"] as? String ?? "SIGTERM"
-                appState.showToast(isKo ? "PID \(entry.pid) (:\(entry.port)) \(sig) 종료 완료" : "Terminated PID \(entry.pid) (:\(entry.port)) via \(sig)")
+            let report = await DevOpsBroker.shared.terminateOwnProcess(entry: entry, escalateToSIGKILL: escalate)
+            if report.ok {
+                let sig = report.signal ?? "SIGTERM"
+                appState.showToast(L10n.tf("devops.kill.success", lang: lang, Int(entry.pid), entry.port, sig))
             } else {
-                let err = res["error"] as? String ?? "blocked"
-                appState.showToast(isKo ? "종료 차단됨 (\(err))" : "Blocked (\(err))")
+                let reason = Self.localizedTerminationError(report, lang: lang)
+                appState.showToast(L10n.tf("devops.kill.blocked", lang: lang, reason))
             }
             self?.refreshSocketsAndDocker()
         }
     }
 
+    static func localizedTerminationError(_ report: ProcessTerminationReport, lang: ResolvedLanguage) -> String {
+        guard let code = report.errorCode else {
+            return report.detail ?? L10n.t("devops.kill.err.signal_failed", lang: lang)
+        }
+        let base = L10n.t("devops.kill.err.\(code.rawValue)", lang: lang)
+        if report.errnoCode != 0 {
+            return "\(base) (errno \(report.errnoCode))"
+        }
+        return base
+    }
+
     func dockerAction(_ container: DockerContainerInfo, action: String, appState: ModivAppState) {
-        let isKo = appState.lang == .ko
+        let lang = appState.lang
         Task.detached(priority: .userInitiated) {
             let res: DockerActionResult
             switch action {
@@ -240,27 +290,87 @@ final class DevOpsStudioStore: ObservableObject {
                 self?.dockerSnapshot = nextSnap
                 appState.showToast(
                     res.ok
-                        ? (isKo ? "\(container.name) \(action) 완료" : "\(container.name) \(action) complete")
-                        : (isKo ? "Docker 오류: \(res.message)" : "Docker error: \(res.message)")
+                        ? L10n.tf("devops.docker.action_done", lang: lang, container.name, action)
+                        : L10n.tf("devops.docker.error", lang: lang, res.message)
                 )
             }
         }
     }
 
-    func loadLogs(for container: DockerContainerInfo) {
+    func startLiveLogs(for container: DockerContainerInfo) {
+        stopLogStream()
         activeLogContainer = container
-        isLoadingLogs = true
-        Task.detached(priority: .userInitiated) {
-            let lines = DockerSocketClient.shared.fetchLogs(containerID: container.id, tail: 150)
-            await MainActor.run { [weak self] in
-                self?.containerLogs = lines
-                self?.isLoadingLogs = false
+        logBuffer.clear()
+        pausedPendingLines.removeAll()
+        isLogPaused = false
+        logStreamState = .connecting
+
+        let containerID = container.id
+        let session = DockerSocketClient.shared.startLogStream(
+            containerID: containerID,
+            tail: 200,
+            onLines: { [weak self] lines in
+                Task { @MainActor [weak self] in
+                    guard let self, self.activeLogContainer?.id == containerID else { return }
+                    if self.isLogPaused {
+                        self.pausedPendingLines.append(contentsOf: lines)
+                        if self.pausedPendingLines.count > self.maxPausedPendingLines {
+                            self.pausedPendingLines.removeFirst(self.pausedPendingLines.count - self.maxPausedPendingLines)
+                        }
+                    } else {
+                        self.logBuffer.append(lines)
+                    }
+                }
+            },
+            onStateChange: { [weak self] state in
+                Task { @MainActor [weak self] in
+                    guard let self, self.activeLogContainer?.id == containerID else { return }
+                    self.logStreamState = state
+                }
             }
+        )
+
+        if let session {
+            logStreamSession = session
+        } else {
+            logStreamState = .failed("socket_unavailable")
         }
     }
 
+    func toggleLogPause() {
+        isLogPaused.toggle()
+        if !isLogPaused && !pausedPendingLines.isEmpty {
+            logBuffer.append(pausedPendingLines)
+            pausedPendingLines.removeAll()
+        }
+    }
+
+    func clearLogs() {
+        logBuffer.clear()
+        pausedPendingLines.removeAll()
+    }
+
+    func stopLogStream() {
+        logStreamSession?.cancel()
+        logStreamSession = nil
+        if logStreamState == .connecting || logStreamState == .streaming {
+            logStreamState = .ended
+        }
+    }
+
+    func closeLogs() {
+        stopLogStream()
+        activeLogContainer = nil
+        logBuffer.clear()
+        pausedPendingLines.removeAll()
+        logSearchQuery = ""
+        logStreamFilter = nil
+        isLogPaused = false
+        logStreamState = .idle
+    }
+
     func controlBrewService(_ service: HomebrewServiceInfo, action: String, appState: ModivAppState) {
-        let isKo = appState.lang == .ko
+        let lang = appState.lang
         Task.detached(priority: .userInitiated) {
             let res = DevOpsBroker.shared.controlHomebrewService(name: service.name, action: action)
             let nextBrew = DevOpsBroker.shared.listHomebrewServices()
@@ -268,8 +378,8 @@ final class DevOpsStudioStore: ObservableObject {
                 self?.brewSnapshot = nextBrew
                 appState.showToast(
                     res.ok
-                        ? (isKo ? "\(service.name) \(action) 완료" : "\(service.name) \(action) done")
-                        : (isKo ? "실패: \(res.message)" : "Failed: \(res.message)")
+                        ? L10n.tf("devops.brew.action_done", lang: lang, service.name, action)
+                        : L10n.tf("devops.brew.action_failed", lang: lang, res.message)
                 )
             }
         }
@@ -317,7 +427,17 @@ struct DevOpsHubStudioView: View {
 
     @State private var newRepoPath: String = ""
 
-    private var isKo: Bool { appState.lang == .ko }
+    private var lang: ResolvedLanguage { appState.lang }
+
+    private func runtimeDisplayName(_ runtime: DockerRuntimeKind) -> String {
+        switch runtime {
+        case .orbstack: return "OrbStack"
+        case .dockerDesktop: return "Docker Desktop"
+        case .colima: return "Colima"
+        case .custom: return L10n.t("devops.runtime.custom_socket", lang: lang)
+        case .unavailable: return L10n.t("devops.runtime.offline", lang: lang)
+        }
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
@@ -339,6 +459,7 @@ struct DevOpsHubStudioView: View {
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .onAppear { store.ensureActivated(host: host) }
+        .onDisappear { store.stopLogStream() }
     }
 
     // MARK: - KPI Strip
@@ -349,37 +470,42 @@ struct DevOpsHubStudioView: View {
             : Array(repeating: GridItem(.flexible(minimum: 0), spacing: 10), count: 4)
         let outboundCount = store.openSockets.filter(\.isOutbound).count
         let brewRunning = store.brewSnapshot.services.filter(\.isRunning).count
+        let conflictCount = store.activeConflictGroups.count
 
         return LazyVGrid(columns: cols, spacing: 10) {
             FlagshipKPITile(
                 icon: "network",
-                tint: FlagshipPalette.primary,
-                title: isKo ? "리스닝 포트" : "Listening Ports",
+                tint: conflictCount > 0 ? FlagshipPalette.rose : FlagshipPalette.primary,
+                title: L10n.t("devops.kpi.listening_ports", lang: lang),
                 value: "\(store.listeningPorts.count)",
-                subtitle: "libproc native"
+                subtitle: conflictCount > 0
+                    ? L10n.tf("devops.kpi.conflicts_count", lang: lang, conflictCount)
+                    : "libproc native"
             )
             FlagshipKPITile(
                 icon: "shippingbox.fill",
                 tint: FlagshipPalette.cyan,
-                title: store.dockerSnapshot.runtime.displayName(isKo: isKo),
+                title: runtimeDisplayName(store.dockerSnapshot.runtime),
                 value: store.dockerSnapshot.isReachable
                     ? "\(store.dockerSnapshot.runningCount)/\(store.dockerSnapshot.containers.count)"
-                    : (isKo ? "대기" : "Idle"),
-                subtitle: store.dockerSnapshot.isReachable ? "AF_UNIX UDS" : (isKo ? "데몬 미실행" : "No daemon")
+                    : L10n.t("devops.kpi.docker_idle", lang: lang),
+                subtitle: store.dockerSnapshot.isReachable ? "AF_UNIX UDS" : L10n.t("devops.kpi.no_daemon", lang: lang)
             )
             FlagshipKPITile(
                 icon: "cup.and.saucer.fill",
                 tint: FlagshipPalette.amber,
-                title: isKo ? "Homebrew 서비스" : "Brew Services",
+                title: L10n.t("devops.kpi.brew_services", lang: lang),
                 value: "\(brewRunning)/\(store.brewSnapshot.services.count)",
-                subtitle: store.brewSnapshot.brewAvailable ? (isKo ? "실행 중" : "Running") : (isKo ? "미설치" : "Not installed")
+                subtitle: store.brewSnapshot.brewAvailable
+                    ? L10n.t("devops.kpi.running", lang: lang)
+                    : L10n.t("devops.kpi.not_installed", lang: lang)
             )
             FlagshipKPITile(
                 icon: "arrow.up.right.circle.fill",
                 tint: FlagshipPalette.indigo,
-                title: isKo ? "아웃바운드 소켓" : "Outbound Sockets",
+                title: L10n.t("devops.kpi.outbound_sockets", lang: lang),
                 value: "\(outboundCount)",
-                subtitle: isKo ? "전체 \(store.openSockets.count)개" : "\(store.openSockets.count) total"
+                subtitle: L10n.tf("devops.kpi.total_count", lang: lang, store.openSockets.count)
             )
         }
     }
@@ -387,12 +513,12 @@ struct DevOpsHubStudioView: View {
     private var tabAndSearchHeader: some View {
         HStack(spacing: 10) {
             FlagshipTabBar(items: DevOpsStudioTab.allCases, selection: $store.selectedTab) { tab in
-                tab.label(isKo: isKo)
+                tab.label(lang: lang)
             }
             Spacer(minLength: 6)
-            Field(hint: isKo ? "포트 · 프로세스 · 컨테이너 검색" : "Filter ports, process, container...", value: $store.searchQuery)
+            Field(hint: L10n.t("devops.search.placeholder", lang: lang), value: $store.searchQuery)
                 .frame(maxWidth: 260)
-            Tool("arrow.clockwise", isKo ? "새로고침" : "Refresh", side: 30) {
+            Tool("arrow.clockwise", L10n.t("devops.action.refresh", lang: lang), side: 30) {
                 store.refreshAll()
             }
         }
@@ -404,19 +530,33 @@ struct DevOpsHubStudioView: View {
 
     private var portsAndGitSection: some View {
         let q = store.searchQuery.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        let conflicts = store.activeConflictGroups
+        let conflictingPorts = store.conflictingPorts
+        let containersByPort = store.containersByPort
         let filtered = store.listeningPorts.filter { entry in
             if store.ownedPortsOnly && !entry.ownedByCurrentUser { return false }
             guard !q.isEmpty else { return true }
             return "\(entry.port)".contains(q)
                 || entry.processName.lowercased().contains(q)
+                || entry.parentProcessName.lowercased().contains(q)
                 || entry.runtime.lowercased().contains(q)
                 || entry.gitRoot.lowercased().contains(q)
                 || entry.gitBranch.lowercased().contains(q)
         }
 
         return VStack(alignment: .leading, spacing: 14) {
+            if !conflicts.isEmpty {
+                DevOpsPortConflictCard(
+                    conflicts: conflicts,
+                    lang: lang,
+                    onTerminate: { entry in
+                        store.terminatePort(entry, escalate: true, appState: appState)
+                    }
+                )
+            }
+
             FlagshipSectionCard(
-                title: isKo ? "로컬 리스닝 포트 (UID 소유권 가드)" : "Local Listening Ports (UID Guarded)",
+                title: L10n.t("devops.ports.title", lang: lang),
                 icon: "bolt.horizontal.circle.fill",
                 tint: FlagshipPalette.primary,
                 headerTrailing: {
@@ -424,7 +564,7 @@ struct DevOpsHubStudioView: View {
                         store.ownedPortsOnly.toggle()
                     } label: {
                         StatusPill(
-                            label: isKo ? "내 프로세스만" : "My UID Only",
+                            label: L10n.t("devops.ports.my_uid_only", lang: lang),
                             icon: "person.badge.shield.checkmark",
                             tone: store.ownedPortsOnly ? .accent : .neutral
                         )
@@ -435,13 +575,17 @@ struct DevOpsHubStudioView: View {
                 if filtered.isEmpty {
                     FlagshipEmptyState(
                         icon: "network.slash",
-                        title: isKo ? "표시할 리스닝 포트가 없습니다" : "No listening ports found",
-                        subtitle: isKo ? "로컬 개발 서버(Vite, Next, Postgres 등)가 실행되면 자동으로 프로젝트·Git 브랜치와 함께 매핑됩니다." : "Start a local dev server to see ports mapped with runtime and Git branch."
+                        title: L10n.t("devops.ports.empty_title", lang: lang),
+                        subtitle: L10n.t("devops.ports.empty_subtitle", lang: lang)
                     )
                 } else {
                     VStack(spacing: 7) {
                         ForEach(filtered) { entry in
-                            portRow(entry)
+                            portRow(
+                                entry,
+                                isConflicting: conflictingPorts.contains(entry.port),
+                                linkedContainers: containersByPort[entry.port] ?? []
+                            )
                         }
                     }
                 }
@@ -449,18 +593,18 @@ struct DevOpsHubStudioView: View {
 
             // Favorite Git Repositories Mini Dashboard
             FlagshipSectionCard(
-                title: isKo ? "즐겨찾기 · 활성 Git 저장소 대시보드" : "Favorite & Active Git Repositories",
+                title: L10n.t("devops.git.title", lang: lang),
                 icon: "arrow.triangle.branch",
                 tint: FlagshipPalette.indigo,
                 headerTrailing: {
                     HStack(spacing: 6) {
-                        Field(hint: isKo ? "저장소 경로 추가 (/Users/...)" : "Add repo path...", value: $newRepoPath, icon: "folder.badge.plus")
+                        Field(hint: L10n.t("devops.git.add_placeholder", lang: lang), value: $newRepoPath, icon: "folder.badge.plus")
                             .frame(width: 220)
                             .onSubmit {
                                 store.addWatchedRepo(path: newRepoPath)
                                 newRepoPath = ""
                             }
-                        Tool("plus", isKo ? "추가" : "Add", selected: true, side: 28) {
+                        Tool("plus", L10n.t("devops.action.add", lang: lang), selected: true, side: 28) {
                             store.addWatchedRepo(path: newRepoPath)
                             newRepoPath = ""
                         }
@@ -468,7 +612,7 @@ struct DevOpsHubStudioView: View {
                 }
             ) {
                 if store.favoriteRepos.isEmpty {
-                    Text(isKo ? "포트가 열려 있는 프로젝트나 위에서 추가한 로컬 Git 저장소 상태가 표시됩니다." : "Active port projects and watched local Git repositories appear here.")
+                    Text(L10n.t("devops.git.empty", lang: lang))
                         .font(M.Fonts.label)
                         .foregroundStyle(M.sub)
                         .padding(.vertical, 8)
@@ -487,9 +631,9 @@ struct DevOpsHubStudioView: View {
                                             .foregroundStyle(M.ink)
                                         StatusPill(label: repo.branch, icon: "arrow.triangle.branch", tone: .accent)
                                         if repo.dirtyCount > 0 {
-                                            StatusPill(label: isKo ? "변경 \(repo.dirtyCount)" : "\(repo.dirtyCount) dirty", tone: .warn)
+                                            StatusPill(label: L10n.tf("devops.git.dirty_count", lang: lang, repo.dirtyCount), tone: .warn)
                                         } else {
-                                            StatusPill(label: isKo ? "클린" : "Clean", tone: .ok)
+                                            StatusPill(label: L10n.t("devops.git.clean", lang: lang), tone: .ok)
                                         }
                                         if repo.ahead > 0 || repo.behind > 0 {
                                             Text(verbatim: "↑\(repo.ahead) ↓\(repo.behind)")
@@ -505,11 +649,11 @@ struct DevOpsHubStudioView: View {
                                     }
                                 }
                                 Spacer()
-                                Tool("folder", isKo ? "Finder에서 열기" : "Reveal in Finder", side: 26) {
+                                Tool("folder", L10n.t("devops.action.reveal_finder", lang: lang), side: 26) {
                                     NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: repo.path)])
                                 }
                                 if store.watchedRepoPaths.contains(repo.path) {
-                                    Tool("xmark", isKo ? "목록에서 제거" : "Remove", side: 26) {
+                                    Tool("xmark", L10n.t("devops.action.remove", lang: lang), side: 26) {
                                         store.removeWatchedRepo(path: repo.path)
                                     }
                                 }
@@ -525,23 +669,33 @@ struct DevOpsHubStudioView: View {
         .padding(.bottom, 16)
     }
 
-    private func portRow(_ entry: ListeningPortEntry) -> some View {
+    private func portRow(
+        _ entry: ListeningPortEntry,
+        isConflicting: Bool,
+        linkedContainers: [PortContainerLink]
+    ) -> some View {
         HStack(spacing: 10) {
             Text(verbatim: ":\(entry.port)")
                 .font(.system(size: 14, weight: .bold, design: .monospaced).monospacedDigit())
-                .foregroundStyle(M.selectedInk)
+                .foregroundStyle(isConflicting ? M.danger : M.selectedInk)
                 .padding(.horizontal, 10)
                 .frame(minWidth: 68, minHeight: 30)
-                .background(M.selectedRow, in: M.shape(9))
+                .background(isConflicting ? M.danger.opacity(0.14) : M.selectedRow, in: M.shape(9))
 
-            VStack(alignment: .leading, spacing: 2) {
+            VStack(alignment: .leading, spacing: 3) {
                 HStack(spacing: 6) {
                     Text(verbatim: entry.processName)
                         .font(M.Fonts.title)
                         .foregroundStyle(M.ink)
                         .lineLimit(1)
+                    if isConflicting {
+                        StatusPill(label: L10n.t("devops.conflict.badge", lang: lang), icon: "exclamationmark.triangle", tone: .danger)
+                    }
                     if !entry.runtime.isEmpty {
                         StatusPill(label: entry.runtime, tone: .ok)
+                    }
+                    if entry.addresses.count > 1 {
+                        StatusPill(label: L10n.t("devops.ports.dual_stack", lang: lang), tone: .accent)
                     }
                     Text(verbatim: "PID \(entry.pid)")
                         .font(M.Fonts.metric)
@@ -557,12 +711,26 @@ struct DevOpsHubStudioView: View {
                     Text(verbatim: "\(entry.address):\(entry.port)")
                         .font(M.Fonts.mono(10.5))
                         .foregroundStyle(M.sub)
+                    if entry.parentPID > 0 && !entry.parentProcessName.isEmpty {
+                        Text(L10n.tf("devops.ports.parent_process", lang: lang, entry.parentProcessName, Int(entry.parentPID)))
+                            .font(M.Fonts.caption)
+                            .foregroundStyle(M.quiet)
+                            .lineLimit(1)
+                    }
+                    if let firstContainer = linkedContainers.first {
+                        StatusPill(
+                            label: L10n.tf("devops.ports.container_link", lang: lang, firstContainer.containerName),
+                            icon: "shippingbox.fill",
+                            tone: .accent
+                        )
+                    }
                     if !entry.gitRoot.isEmpty {
                         HStack(spacing: 4) {
                             Glyph("arrow.triangle.branch", 10).foregroundStyle(FlagshipPalette.indigo)
                             Text(verbatim: "\(entry.gitRoot) (\(entry.gitBranch.isEmpty ? "git" : entry.gitBranch))")
                                 .font(M.Fonts.caption)
                                 .foregroundStyle(M.ink)
+                                .lineLimit(1)
                             if entry.gitDirtyCount > 0 {
                                 Text(verbatim: "*\(entry.gitDirtyCount)")
                                     .font(M.Fonts.mono(10))
@@ -586,23 +754,23 @@ struct DevOpsHubStudioView: View {
                 }
             }
 
-            Tool("doc.on.doc", isKo ? "주소 복사" : "Copy URL", side: 28) {
+            Tool("doc.on.doc", L10n.t("devops.action.copy_url", lang: lang), side: 28) {
                 ClipboardProBroker.shared.copyPlainString("http://localhost:\(entry.port)")
                 appState.showToast("http://localhost:\(entry.port)")
             }
 
             if !entry.cwd.isEmpty {
-                Tool("folder", isKo ? "프로젝트 폴더 열기" : "Reveal CWD", side: 28) {
+                Tool("folder", L10n.t("devops.action.reveal_cwd", lang: lang), side: 28) {
                     NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: entry.cwd)])
                 }
             }
 
             if entry.ownedByCurrentUser {
-                Action("stop.fill", isKo ? "종료" : "Stop", kind: .destructive) {
+                Action("stop.fill", L10n.t("devops.action.stop", lang: lang), kind: .destructive) {
                     store.terminatePort(entry, escalate: true, appState: appState)
                 }
             } else {
-                StatusPill(label: isKo ? "시스템" : "System", icon: "lock.fill", tone: .neutral)
+                StatusPill(label: L10n.t("devops.ports.system_badge", lang: lang), icon: "lock.fill", tone: .neutral)
             }
         }
         .padding(.horizontal, 12)
@@ -620,18 +788,16 @@ struct DevOpsHubStudioView: View {
             if !snap.isReachable {
                 FlagshipEmptyState(
                     icon: "shippingbox",
-                    title: isKo ? "Docker / OrbStack 데몬 대기 중" : "Docker / OrbStack Standby",
-                    subtitle: isKo
-                        ? "/var/run/docker.sock 및 ~/.orbstack/run/docker.sock 소켓이 감지되지 않았습니다. OrbStack 또는 Docker Desktop 실행 후 새로고침하세요."
-                        : "Neither /var/run/docker.sock nor ~/.orbstack/run/docker.sock is active. Launch OrbStack or Docker Desktop and refresh.",
-                    actionTitle: isKo ? "소켓 다시 감지" : "Retry Socket Detection",
+                    title: L10n.t("devops.docker.standby_title", lang: lang),
+                    subtitle: L10n.t("devops.docker.standby_subtitle", lang: lang),
+                    actionTitle: L10n.t("devops.docker.retry_socket", lang: lang),
                     actionIcon: "arrow.clockwise"
                 ) {
                     store.refreshAll()
                 }
             } else {
                 HStack(spacing: 8) {
-                    StatusPill(label: snap.runtime.displayName(isKo: isKo), icon: "shippingbox.fill", tone: .ok)
+                    StatusPill(label: runtimeDisplayName(snap.runtime), icon: "shippingbox.fill", tone: .ok)
                     if let path = snap.socketPath {
                         Text(path)
                             .font(M.Fonts.mono(10.5))
@@ -651,7 +817,9 @@ struct DevOpsHubStudioView: View {
                     }
                     if !members.isEmpty {
                         FlagshipSectionCard(
-                            title: group.isStandalone ? (isKo ? "단독 컨테이너" : "Standalone Containers") : "Compose · \(group.projectName)",
+                            title: group.isStandalone
+                                ? L10n.t("devops.docker.standalone", lang: lang)
+                                : "Compose · \(group.projectName)",
                             icon: group.isStandalone ? "cube" : "square.stack.3d.up.fill",
                             tint: FlagshipPalette.cyan,
                             headerTrailing: {
@@ -668,7 +836,7 @@ struct DevOpsHubStudioView: View {
                 }
 
                 if let logTarget = store.activeLogContainer {
-                    dockerLogPanel(for: logTarget)
+                    DevOpsLiveLogPanel(store: store, appState: appState, container: logTarget)
                 }
             }
         }
@@ -720,73 +888,30 @@ struct DevOpsHubStudioView: View {
             Spacer(minLength: 6)
 
             if c.isRunning {
-                Action("stop.fill", isKo ? "중지" : "Stop", kind: .destructive) {
+                Action("stop.fill", L10n.t("devops.action.container_stop", lang: lang), kind: .destructive) {
                     store.dockerAction(c, action: "stop", appState: appState)
                 }
-                Tool("arrow.clockwise", isKo ? "재시작" : "Restart", side: 28) {
+                Tool("arrow.clockwise", L10n.t("devops.action.restart", lang: lang), side: 28) {
                     store.dockerAction(c, action: "restart", appState: appState)
                 }
             } else {
-                Action("play.fill", isKo ? "시작" : "Start", kind: .selected) {
+                Action("play.fill", L10n.t("devops.action.start", lang: lang), kind: .selected) {
                     store.dockerAction(c, action: "start", appState: appState)
                 }
             }
 
-            Tool("doc.text.magnifyingglass", isKo ? "로그 보기" : "View Logs", selected: store.activeLogContainer?.id == c.id, side: 28) {
-                store.loadLogs(for: c)
+            Tool(
+                "doc.text.magnifyingglass",
+                L10n.t("devops.docker.view_logs", lang: lang),
+                selected: store.activeLogContainer?.id == c.id,
+                side: 28
+            ) {
+                store.startLiveLogs(for: c)
             }
         }
         .padding(.horizontal, 12)
         .padding(.vertical, 9)
         .background(M.over, in: M.shape(11))
-    }
-
-    private func dockerLogPanel(for container: DockerContainerInfo) -> some View {
-        FlagshipSectionCard(
-            title: isKo ? "컨테이너 로그 · \(container.name)" : "Container Logs · \(container.name)",
-            icon: "terminal.fill",
-            tint: FlagshipPalette.primary,
-            headerTrailing: {
-                HStack(spacing: 6) {
-                    Tool("arrow.clockwise", isKo ? "새로고침" : "Refresh", side: 24) {
-                        store.loadLogs(for: container)
-                    }
-                    Tool("doc.on.doc", isKo ? "로그 복사" : "Copy Logs", side: 24) {
-                        ClipboardProBroker.shared.copyPlainString(store.containerLogs.joined(separator: "\n"))
-                        appState.showToast(isKo ? "로그 복사 완료" : "Logs copied")
-                    }
-                    Tool("xmark", isKo ? "닫기" : "Close", side: 24) {
-                        store.activeLogContainer = nil
-                        store.containerLogs = []
-                    }
-                }
-            }
-        ) {
-            if store.isLoadingLogs {
-                Text(isKo ? "로그 불러오는 중..." : "Loading logs...")
-                    .font(M.Fonts.mono(11))
-                    .foregroundStyle(M.sub)
-            } else if store.containerLogs.isEmpty {
-                Text(isKo ? "출력된 로그가 없습니다." : "No log output.")
-                    .font(M.Fonts.mono(11))
-                    .foregroundStyle(M.quiet)
-            } else {
-                ScrollView(.vertical, showsIndicators: true) {
-                    LazyVStack(alignment: .leading, spacing: 2) {
-                        ForEach(Array(store.containerLogs.enumerated()), id: \.offset) { _, line in
-                            Text(line)
-                                .font(M.Fonts.mono(10.5))
-                                .foregroundStyle(M.ink)
-                                .textSelection(.enabled)
-                                .frame(maxWidth: .infinity, alignment: .leading)
-                        }
-                    }
-                    .padding(10)
-                }
-                .frame(height: 220)
-                .background(M.over, in: M.shape(11))
-            }
-        }
     }
 
     // MARK: - Tab 3: Homebrew Services
@@ -800,18 +925,18 @@ struct DevOpsHubStudioView: View {
             if !snap.brewAvailable {
                 FlagshipEmptyState(
                     icon: "cup.and.saucer",
-                    title: isKo ? "Homebrew가 감지되지 않았습니다" : "Homebrew Not Detected",
-                    subtitle: isKo ? "/opt/homebrew/bin/brew 또는 /usr/local/bin/brew 경로에 설치되면 로컬 DB 및 백그라운드 서비스를 제어할 수 있습니다." : "Install Homebrew to inspect and control local services."
+                    title: L10n.t("devops.brew.not_detected_title", lang: lang),
+                    subtitle: L10n.t("devops.brew.not_detected_subtitle", lang: lang)
                 )
             } else if filtered.isEmpty {
                 FlagshipEmptyState(
                     icon: "cup.and.saucer",
-                    title: isKo ? "등록된 Homebrew 서비스가 없습니다" : "No Homebrew Services Registered",
-                    subtitle: isKo ? "brew install postgresql / redis 등으로 서비스를 설치하면 여기에서 1클릭 제어할 수 있습니다." : "Installed brew services will appear here for one-click control."
+                    title: L10n.t("devops.brew.empty_title", lang: lang),
+                    subtitle: L10n.t("devops.brew.empty_subtitle", lang: lang)
                 )
             } else {
                 FlagshipSectionCard(
-                    title: isKo ? "Homebrew 로컬 서비스" : "Homebrew Local Services",
+                    title: L10n.t("devops.brew.card_title", lang: lang),
                     icon: "cup.and.saucer.fill",
                     tint: FlagshipPalette.amber
                 ) {
@@ -841,14 +966,14 @@ struct DevOpsHubStudioView: View {
                                 }
                                 Spacer()
                                 if svc.isRunning {
-                                    Action("stop.fill", isKo ? "중지" : "Stop", kind: .destructive) {
+                                    Action("stop.fill", L10n.t("devops.action.container_stop", lang: lang), kind: .destructive) {
                                         store.controlBrewService(svc, action: "stop", appState: appState)
                                     }
-                                    Tool("arrow.clockwise", isKo ? "재시작" : "Restart", side: 28) {
+                                    Tool("arrow.clockwise", L10n.t("devops.action.restart", lang: lang), side: 28) {
                                         store.controlBrewService(svc, action: "restart", appState: appState)
                                     }
                                 } else {
-                                    Action("play.fill", isKo ? "시작" : "Start", kind: .selected) {
+                                    Action("play.fill", L10n.t("devops.action.start", lang: lang), kind: .selected) {
                                         store.controlBrewService(svc, action: "start", appState: appState)
                                     }
                                 }
@@ -879,7 +1004,7 @@ struct DevOpsHubStudioView: View {
         }
 
         return FlagshipSectionCard(
-            title: isKo ? "프로세스별 열린 소켓 · 아웃바운드 인스펙터" : "Process Sockets & Outbound Inspector",
+            title: L10n.t("devops.sockets.title", lang: lang),
             icon: "shield.lefthalf.filled.badge.checkmark",
             tint: FlagshipPalette.indigo,
             headerTrailing: {
@@ -887,7 +1012,7 @@ struct DevOpsHubStudioView: View {
                     store.outboundSocketsOnly.toggle()
                 } label: {
                     StatusPill(
-                        label: isKo ? "아웃바운드만 보기" : "Outbound Only",
+                        label: L10n.t("devops.sockets.outbound_only", lang: lang),
                         icon: "arrow.up.right",
                         tone: store.outboundSocketsOnly ? .accent : .neutral
                     )
@@ -896,7 +1021,7 @@ struct DevOpsHubStudioView: View {
             }
         ) {
             if filtered.isEmpty {
-                Text(isKo ? "조건에 맞는 활성 소켓이 없습니다." : "No matching open sockets.")
+                Text(L10n.t("devops.sockets.empty", lang: lang))
                     .font(M.Fonts.label)
                     .foregroundStyle(M.sub)
                     .padding(.vertical, 12)
@@ -946,16 +1071,18 @@ struct DevOpsPopoverCompactView: View {
 
     @State private var showDocker = false
 
-    private var isKo: Bool { appState.lang == .ko }
+    private var lang: ResolvedLanguage { appState.lang }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 6) {
                 ModivSegmentedControl(items: [false, true], selection: $showDocker) { isDk in
-                    isDk ? "Docker (\(store.dockerSnapshot.runningCount))" : (isKo ? "포트 (\(store.listeningPorts.count))" : "Ports (\(store.listeningPorts.count))")
+                    isDk
+                        ? "Docker (\(store.dockerSnapshot.runningCount))"
+                        : L10n.tf("devops.popover.ports_tab", lang: lang, store.listeningPorts.count)
                 }
                 Spacer()
-                Tool("arrow.clockwise", isKo ? "새로고침" : "Refresh", side: 26) {
+                Tool("arrow.clockwise", L10n.t("devops.action.refresh", lang: lang), side: 26) {
                     store.refreshSocketsAndDocker()
                 }
             }
@@ -963,22 +1090,24 @@ struct DevOpsPopoverCompactView: View {
             ScrollView(.vertical, showsIndicators: false) {
                 if !showDocker {
                     if store.listeningPorts.isEmpty {
-                        Text(isKo ? "활성 로컬 포트 없음" : "No active local ports")
+                        Text(L10n.t("devops.popover.no_ports", lang: lang))
                             .font(M.Fonts.label)
                             .foregroundStyle(M.sub)
                             .frame(maxWidth: .infinity)
                             .padding(.vertical, 30)
                     } else {
+                        let conflictSet = store.conflictingPorts
                         LazyVStack(spacing: 5) {
                             ForEach(store.listeningPorts.prefix(16)) { entry in
+                                let isConflicting = conflictSet.contains(entry.port)
                                 HStack(spacing: 8) {
                                     Text(verbatim: ":\(entry.port)")
                                         .font(M.Fonts.mono(12))
                                         .fontWeight(.bold)
-                                        .foregroundStyle(M.selectedInk)
+                                        .foregroundStyle(isConflicting ? M.danger : M.selectedInk)
                                         .padding(.horizontal, 7)
                                         .padding(.vertical, 3)
-                                        .background(M.selectedRow, in: M.shape(6))
+                                        .background(isConflicting ? M.danger.opacity(0.14) : M.selectedRow, in: M.shape(6))
                                     VStack(alignment: .leading, spacing: 1) {
                                         Text(verbatim: entry.gitRoot.isEmpty ? entry.processName : entry.gitRoot)
                                             .font(M.Fonts.label)
@@ -990,13 +1119,13 @@ struct DevOpsPopoverCompactView: View {
                                             .foregroundStyle(M.quiet)
                                     }
                                     Spacer()
-                                    Tool("safari", "Open", side: 24) {
+                                    Tool("safari", L10n.t("devops.action.open", lang: lang), side: 24) {
                                         if let url = URL(string: "http://localhost:\(entry.port)") {
                                             NSWorkspace.shared.open(url)
                                         }
                                     }
                                     if entry.ownedByCurrentUser {
-                                        Tool("stop.fill", isKo ? "종료" : "Stop", side: 24) {
+                                        Tool("stop.fill", L10n.t("devops.action.stop", lang: lang), side: 24) {
                                             store.terminatePort(entry, escalate: true, appState: appState)
                                         }
                                     }
@@ -1009,7 +1138,7 @@ struct DevOpsPopoverCompactView: View {
                     }
                 } else {
                     if !store.dockerSnapshot.isReachable {
-                        Text(isKo ? "Docker / OrbStack 데몬 미실행" : "Docker / OrbStack Offline")
+                        Text(L10n.t("devops.popover.docker_offline", lang: lang))
                             .font(M.Fonts.label)
                             .foregroundStyle(M.sub)
                             .frame(maxWidth: .infinity)
@@ -1033,7 +1162,11 @@ struct DevOpsPopoverCompactView: View {
                                             .lineLimit(1)
                                     }
                                     Spacer()
-                                    Tool(c.isRunning ? "stop.fill" : "play.fill", c.isRunning ? "Stop" : "Start", side: 24) {
+                                    Tool(
+                                        c.isRunning ? "stop.fill" : "play.fill",
+                                        c.isRunning ? L10n.t("devops.action.container_stop", lang: lang) : L10n.t("devops.action.start", lang: lang),
+                                        side: 24
+                                    ) {
                                         store.dockerAction(c, action: c.isRunning ? "stop" : "start", appState: appState)
                                     }
                                 }
@@ -1049,7 +1182,7 @@ struct DevOpsPopoverCompactView: View {
             HStack {
                 StatusPill(label: "libproc + UDS", tone: .ok)
                 Spacer()
-                Text(isKo ? "UID 안전 종료" : "UID Guarded")
+                Text(L10n.t("devops.popover.uid_guarded", lang: lang))
                     .font(M.Fonts.caption)
                     .foregroundStyle(M.quiet)
             }
