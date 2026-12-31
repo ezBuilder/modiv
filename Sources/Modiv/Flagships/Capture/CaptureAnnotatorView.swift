@@ -4,17 +4,7 @@ import ModivBrokers
 import ModivCore
 import SwiftUI
 
-enum AnnotationToolKind: String, CaseIterable, Identifiable {
-    case arrow
-    case stepNumber
-    case highlighter
-    case textCallout
-    case mosaic
-    case blur
-    case pixelRuler
-
-    var id: String { rawValue }
-
+extension CaptureAnnotationTool {
     var icon: String {
         switch self {
         case .arrow: return "arrow.up.right"
@@ -27,15 +17,15 @@ enum AnnotationToolKind: String, CaseIterable, Identifiable {
         }
     }
 
-    func label(isKo: Bool) -> String {
+    func label(lang: ResolvedLanguage) -> String {
         switch self {
-        case .arrow: return isKo ? "화살표" : "Arrow"
-        case .stepNumber: return isKo ? "단계 번호" : "Step #"
-        case .highlighter: return isKo ? "형광펜" : "Highlight"
-        case .textCallout: return isKo ? "텍스트" : "Text"
-        case .mosaic: return isKo ? "모자이크" : "Mosaic"
-        case .blur: return isKo ? "블러" : "Blur"
-        case .pixelRuler: return isKo ? "픽셀 자" : "Ruler"
+        case .arrow: return L10nCaptureTables.t("capture.ann.tool.arrow", lang: lang)
+        case .stepNumber: return L10nCaptureTables.t("capture.ann.tool.step", lang: lang)
+        case .highlighter: return L10nCaptureTables.t("capture.ann.tool.highlighter", lang: lang)
+        case .textCallout: return L10nCaptureTables.t("capture.ann.tool.text", lang: lang)
+        case .mosaic: return L10nCaptureTables.t("capture.ann.tool.mosaic", lang: lang)
+        case .blur: return L10nCaptureTables.t("capture.ann.tool.blur", lang: lang)
+        case .pixelRuler: return L10nCaptureTables.t("capture.ann.tool.ruler", lang: lang)
         }
     }
 }
@@ -78,47 +68,30 @@ enum PresentationGradientPreset: String, CaseIterable, Identifiable {
         }
     }
 
-    func label(isKo: Bool) -> String {
+    func label(lang: ResolvedLanguage) -> String {
         switch self {
-        case .none: return isKo ? "패딩 없음" : "None"
-        case .cobaltOcean: return isKo ? "코발트" : "Cobalt"
-        case .twilightIndigo: return isKo ? "인디고" : "Indigo"
-        case .sunsetRose: return isKo ? "로즈 선셋" : "Sunset"
-        case .warmAmber: return isKo ? "앰버" : "Amber"
-        case .slateMinimal: return isKo ? "슬레이트" : "Slate"
+        case .none: return L10nCaptureTables.t("capture.ann.grad.none", lang: lang)
+        case .cobaltOcean: return L10nCaptureTables.t("capture.ann.grad.cobalt", lang: lang)
+        case .twilightIndigo: return L10nCaptureTables.t("capture.ann.grad.indigo", lang: lang)
+        case .sunsetRose: return L10nCaptureTables.t("capture.ann.grad.sunset", lang: lang)
+        case .warmAmber: return L10nCaptureTables.t("capture.ann.grad.amber", lang: lang)
+        case .slateMinimal: return L10nCaptureTables.t("capture.ann.grad.slate", lang: lang)
         }
     }
 }
 
-struct AnnotationElement: Identifiable {
-    let id = UUID()
-    let tool: AnnotationToolKind
-    var start: CGPoint        // Normalized 0...1 coordinates relative to image
-    var end: CGPoint          // Normalized 0...1 coordinates relative to image
-    var colorHex: Int
-    var strokeWidth: CGFloat
-    var stepNumber: Int = 1
-    var text: String = ""
-
-    var normalizedRect: CGRect {
-        CGRect(
-            x: min(start.x, end.x),
-            y: min(start.y, end.y),
-            width: abs(end.x - start.x),
-            height: abs(end.y - start.y)
-        )
-    }
-}
-
-/// CleanShot X + Shottr 수준 내장 주석 캔버스:
-/// 화살표·자동 단계 번호·형광펜·텍스트 콜아웃·CoreImage 모자이크/블러·픽셀 거리 자·프레젠테이션 그라디언트 패딩.
+/// Built-in annotation canvas with CleanShot X style undo/redo & keyboard editing:
+/// arrows, numbered steps, highlighter, text callout, CoreImage mosaic/blur,
+/// pixel distance ruler, gradient presentation frame, and keyboard manipulation.
 struct CaptureAnnotatorView: View {
     let sourceImage: CGImage?
+    let sourceToken: UUID?
     let lang: ResolvedLanguage
     var onExportPNG: (Data, CGImage) -> Void
+    var onExportFailed: () -> Void
     var onPinToScreen: (CGImage) -> Void
 
-    @State private var selectedTool: AnnotationToolKind = .arrow
+    @State private var selectedTool: CaptureAnnotationTool = .arrow
     @State private var selectedColorHex: Int = 0xE11D48
     @State private var strokeWidth: Double = 3.5
     @State private var calloutText: String = ""
@@ -126,14 +99,12 @@ struct CaptureAnnotatorView: View {
     @State private var paddingAmount: Double = 28
     @State private var cornerRadiusAmount: Double = 14
 
-    @State private var elements: [AnnotationElement] = []
-    @State private var undoneElements: [AnnotationElement] = []
-    @State private var draftElement: AnnotationElement?
-    @State private var nextStepNumber: Int = 1
+    @State private var engine = CaptureAnnotationEngine()
+    @State private var draftElement: CaptureAnnotationItem?
     @State private var rulerMeasurement: PixelEdgeMeasurement?
     @State private var redactedPreview: CGImage?
-
-    private var isKo: Bool { lang == .ko }
+    @State private var keyMonitor: Any?
+    @State private var keyContext = CaptureAnnotatorKeyContext()
 
     private let paletteHexes: [Int] = [
         0xE11D48, // Rose
@@ -155,30 +126,39 @@ struct CaptureAnnotatorView: View {
             } else {
                 FlagshipEmptyState(
                     icon: "pencil.and.outline",
-                    title: isKo ? "편집할 캡처가 없습니다" : "No Capture Loaded",
-                    subtitle: isKo
-                        ? "상단 캡처 바에서 화면을 찍거나 갤러리에서 이미지를 선택하면 주석·모자이크·픽셀 자를 바로 사용할 수 있습니다."
-                        : "Take a screenshot above or pick an item from Gallery to annotate, redact, or measure pixels."
+                    title: L10nCaptureTables.t("capture.ann.empty_title", lang: lang),
+                    subtitle: L10nCaptureTables.t("capture.ann.empty_sub", lang: lang)
                 )
             }
         }
-        .onChange(of: sourceImage?.width) { _, _ in
-            elements.removeAll()
-            undoneElements.removeAll()
-            draftElement = nil
-            nextStepNumber = 1
-            rulerMeasurement = nil
-            redactedPreview = nil
+        .background(CaptureAnnotatorHostReader(context: keyContext, image: sourceImage))
+        .onChange(of: sourceToken) { _, _ in
+            keyContext.image = sourceImage
+            resetCanvasState()
         }
+        .onAppear {
+            keyContext.image = sourceImage
+            installKeyMonitor()
+        }
+        .onDisappear {
+            removeKeyMonitor()
+        }
+    }
+
+    private func resetCanvasState() {
+        engine.reset()
+        draftElement = nil
+        rulerMeasurement = nil
+        redactedPreview = nil
     }
 
     private var toolBarSection: some View {
         FlagshipSectionCard(padding: 12, radius: 14) {
             VStack(alignment: .leading, spacing: 10) {
                 FlowChipLayout(spacing: 6, rowSpacing: 6) {
-                    ForEach(AnnotationToolKind.allCases) { tool in
+                    ForEach(CaptureAnnotationTool.allCases) { tool in
                         let active = selectedTool == tool
-                        Action(tool.icon, tool.label(isKo: isKo), kind: active ? .primary : .soft) {
+                        Action(tool.icon, "\(tool.shortcutDigit). \(tool.label(lang: lang))", kind: active ? .primary : .soft) {
                             selectedTool = tool
                         }
                     }
@@ -208,11 +188,11 @@ struct CaptureAnnotatorView: View {
                     }
 
                     if selectedTool == .textCallout {
-                        Field(hint: isKo ? "콜아웃 문구 입력 후 클릭" : "Type callout then click", value: $calloutText, icon: "text.bubble")
+                        Field(hint: L10nCaptureTables.t("capture.ann.callout_hint", lang: lang), value: $calloutText, icon: "text.bubble")
                             .frame(maxWidth: 220)
                     } else {
                         HStack(spacing: 6) {
-                            Text(isKo ? "굵기" : "Width")
+                            Text(L10nCaptureTables.t("capture.ann.width", lang: lang))
                                 .font(M.Fonts.caption)
                                 .foregroundStyle(M.sub)
                             Slider(value: $strokeWidth, in: 2...10, step: 0.5)
@@ -226,24 +206,40 @@ struct CaptureAnnotatorView: View {
 
                     Spacer(minLength: 4)
 
-                    Tool("arrow.uturn.backward", isKo ? "실행 취소" : "Undo", side: 28) {
-                        undoLast()
+                    Tool("arrow.uturn.backward", L10nCaptureTables.t("capture.ann.undo", lang: lang), side: 28) {
+                        performUndo()
                     }
-                    .disabled(elements.isEmpty)
+                    .disabled(!engine.canUndo)
 
-                    Tool("arrow.uturn.forward", isKo ? "다시 실행" : "Redo", side: 28) {
-                        redoLast()
+                    Tool("arrow.uturn.forward", L10nCaptureTables.t("capture.ann.redo", lang: lang), side: 28) {
+                        performRedo()
                     }
-                    .disabled(undoneElements.isEmpty)
+                    .disabled(!engine.canRedo)
 
-                    Tool("trash", isKo ? "전체 지우기" : "Clear", side: 28) {
-                        elements.removeAll()
-                        undoneElements.removeAll()
-                        nextStepNumber = 1
+                    Tool("trash", L10nCaptureTables.t("capture.ann.clear", lang: lang), side: 28) {
+                        engine.clearAll()
                         rulerMeasurement = nil
                         redactedPreview = nil
                     }
-                    .disabled(elements.isEmpty && rulerMeasurement == nil)
+                    .disabled(engine.elements.isEmpty && rulerMeasurement == nil)
+                }
+
+                if engine.selectedElement != nil {
+                    FlowChipLayout(spacing: 6, rowSpacing: 6) {
+                        StatusPill(label: L10nCaptureTables.t("capture.ann.selected", lang: lang), icon: "selection.pin.in.out", tone: .accent)
+                        Action("plus.square.on.square", L10nCaptureTables.t("capture.ann.duplicate", lang: lang), kind: .soft) {
+                            duplicateSelected()
+                        }
+                        Action("square.3.layers.3d.top.filled", L10nCaptureTables.t("capture.ann.front", lang: lang), kind: .soft) {
+                            if engine.bringSelectedToFront() { refreshRedactionIfNeeded() }
+                        }
+                        Action("square.3.layers.3d.bottom.filled", L10nCaptureTables.t("capture.ann.back", lang: lang), kind: .soft) {
+                            if engine.sendSelectedToBack() { refreshRedactionIfNeeded() }
+                        }
+                        Action("trash", L10nCaptureTables.t("capture.ann.delete", lang: lang), kind: .soft) {
+                            deleteSelected()
+                        }
+                    }
                 }
             }
         }
@@ -309,7 +305,7 @@ struct CaptureAnnotatorView: View {
                     tone: .neutral
                 )
                 StatusPill(
-                    label: isKo ? "주석 \(elements.count)건" : "\(elements.count) marks",
+                    label: L10nCaptureTables.tf("capture.ann.marks_fmt", lang: lang, engine.elements.count),
                     icon: "pencil.tip",
                     tone: .accent
                 )
@@ -321,6 +317,10 @@ struct CaptureAnnotatorView: View {
                     )
                 }
                 Spacer()
+                Text(L10nCaptureTables.t("capture.ann.shortcuts", lang: lang))
+                    .font(M.Fonts.caption)
+                    .foregroundStyle(M.quiet)
+                    .lineLimit(1)
             }
         }
         .padding(14)
@@ -329,9 +329,10 @@ struct CaptureAnnotatorView: View {
 
     private func annotationOverlayCanvas(size: CGSize, rawImage: CGImage) -> some View {
         Canvas { ctx, canvasSize in
-            let all = elements + (draftElement.map { [$0] } ?? [])
+            let all = engine.elements + (draftElement.map { [$0] } ?? [])
             for item in all {
-                drawAnnotation(item, in: &ctx, size: canvasSize)
+                let isSelected = (item.id == engine.selectedID && draftElement == nil)
+                drawAnnotation(item, in: &ctx, size: canvasSize, isSelected: isSelected)
             }
 
             if let ruler = rulerMeasurement {
@@ -359,10 +360,16 @@ struct CaptureAnnotatorView: View {
         }
     }
 
-    private func drawAnnotation(_ item: AnnotationElement, in ctx: inout GraphicsContext, size: CGSize) {
+    private func drawAnnotation(
+        _ item: CaptureAnnotationItem,
+        in ctx: inout GraphicsContext,
+        size: CGSize,
+        isSelected: Bool
+    ) {
         let p0 = CGPoint(x: item.start.x * size.width, y: item.start.y * size.height)
         let p1 = CGPoint(x: item.end.x * size.width, y: item.end.y * size.height)
         let color = M.tint(item.colorHex)
+        let fallbackNote = L10nCaptureTables.t("capture.ann.callout_default", lang: lang)
 
         switch item.tool {
         case .arrow:
@@ -382,6 +389,11 @@ struct CaptureAnnotatorView: View {
             head.addLine(to: a2)
             ctx.stroke(head, with: .color(color), style: StrokeStyle(lineWidth: item.strokeWidth, lineCap: .round, lineJoin: .round))
 
+            if isSelected {
+                drawSelectionRing(at: p0, in: &ctx)
+                drawSelectionRing(at: p1, in: &ctx)
+            }
+
         case .stepNumber:
             let radius: CGFloat = 13
             let rect = CGRect(x: p0.x - radius, y: p0.y - radius, width: radius * 2, height: radius * 2)
@@ -390,6 +402,10 @@ struct CaptureAnnotatorView: View {
                 .font(.system(size: 12, weight: .bold).monospacedDigit())
                 .foregroundStyle(item.colorHex == 0xFFFFFF ? M.ink : Color.white)
             ctx.draw(text, at: p0, anchor: .center)
+            if isSelected {
+                let halo = rect.insetBy(dx: -4, dy: -4)
+                ctx.stroke(Path(ellipseIn: halo), with: .color(M.accent), style: StrokeStyle(lineWidth: 1.6, dash: [4, 2]))
+            }
 
         case .highlighter:
             let rect = CGRect(
@@ -399,26 +415,33 @@ struct CaptureAnnotatorView: View {
                 height: max(14, abs(p1.y - p0.y))
             )
             ctx.fill(Path(roundedRect: rect, cornerRadius: 4), with: .color(color.opacity(0.32)))
+            if isSelected {
+                ctx.stroke(Path(roundedRect: rect.insetBy(dx: -3, dy: -3), cornerRadius: 6), with: .color(M.accent), style: StrokeStyle(lineWidth: 1.5, dash: [4, 3]))
+            }
 
         case .textCallout:
-            let label = item.text.isEmpty ? (isKo ? "메모" : "Note") : item.text
-            let bgRect = CGRect(x: p0.x - 4, y: p0.y - 13, width: max(54, CGFloat(label.count) * 8.5 + 18), height: 26)
-            ctx.fill(Path(roundedRect: bgRect, cornerRadius: 8), with: .color(color))
-            let txt = Text(label)
-                .font(.system(size: 12, weight: .semibold))
+            let metrics = CaptureDisplayGeometry.calloutMetrics(text: item.text, scaleFactor: 1.0, fallbackLabel: fallbackNote)
+            let bgRect = CGRect(x: p0.x - 4, y: p0.y - metrics.height / 2, width: metrics.width, height: metrics.height)
+            ctx.fill(Path(roundedRect: bgRect, cornerRadius: metrics.cornerRadius), with: .color(color))
+            let txt = Text(metrics.label)
+                .font(.system(size: metrics.fontSize, weight: .semibold))
                 .foregroundStyle(item.colorHex == 0xFFFFFF ? M.ink : Color.white)
             ctx.draw(txt, at: CGPoint(x: bgRect.midX, y: bgRect.midY), anchor: .center)
+            if isSelected {
+                ctx.stroke(Path(roundedRect: bgRect.insetBy(dx: -3, dy: -3), cornerRadius: metrics.cornerRadius + 2), with: .color(M.accent), style: StrokeStyle(lineWidth: 1.5, dash: [4, 3]))
+            }
 
         case .mosaic, .blur:
-            // CoreImage 이미 적용 완료 영역은 드래그 중에만 미리보기 표시
+            let r = CGRect(
+                x: min(p0.x, p1.x),
+                y: min(p0.y, p1.y),
+                width: abs(p1.x - p0.x),
+                height: abs(p1.y - p0.y)
+            )
             if draftElement?.id == item.id {
-                let r = CGRect(
-                    x: min(p0.x, p1.x),
-                    y: min(p0.y, p1.y),
-                    width: abs(p1.x - p0.x),
-                    height: abs(p1.y - p0.y)
-                )
                 ctx.fill(Path(roundedRect: r, cornerRadius: 4), with: .color(M.accent.opacity(0.24)))
+            } else if isSelected {
+                ctx.stroke(Path(roundedRect: r.insetBy(dx: -2, dy: -2), cornerRadius: 5), with: .color(M.accent), style: StrokeStyle(lineWidth: 1.5, dash: [4, 3]))
             }
 
         case .pixelRuler:
@@ -426,9 +449,16 @@ struct CaptureAnnotatorView: View {
         }
     }
 
+    private func drawSelectionRing(at point: CGPoint, in ctx: inout GraphicsContext) {
+        let r: CGFloat = 5.5
+        let circle = Path(ellipseIn: CGRect(x: point.x - r, y: point.y - r, width: r * 2, height: r * 2))
+        ctx.fill(circle, with: .color(Color.white))
+        ctx.stroke(circle, with: .color(M.accent), style: StrokeStyle(lineWidth: 1.8))
+    }
+
     private func presentationBar(rawImage: CGImage) -> some View {
         FlagshipSectionCard(
-            title: isKo ? "프레젠테이션 배경 · 내보내기" : "Presentation Frame & Export",
+            title: L10nCaptureTables.t("capture.ann.frame_title", lang: lang),
             icon: "sparkles.rectangle.stack",
             tint: FlagshipPalette.rose,
             padding: 14,
@@ -447,7 +477,7 @@ struct CaptureAnnotatorView: View {
                                         .fill(LinearGradient(colors: [preset.colors.0, preset.colors.1], startPoint: .leading, endPoint: .trailing))
                                         .frame(width: 14, height: 14)
                                 }
-                                Text(preset.label(isKo: isKo))
+                                Text(preset.label(lang: lang))
                                     .font(M.Fonts.label)
                                     .foregroundStyle(active ? .white : M.ink)
                             }
@@ -464,7 +494,7 @@ struct CaptureAnnotatorView: View {
                         FlagshipSliderRow(
                             icon: "arrow.up.left.and.arrow.down.right",
                             tint: FlagshipPalette.rose,
-                            title: isKo ? "패딩" : "Padding",
+                            title: L10nCaptureTables.t("capture.ann.padding", lang: lang),
                             valueLabel: "\(Int(paddingAmount)) px",
                             value: $paddingAmount,
                             range: 12...96,
@@ -473,7 +503,7 @@ struct CaptureAnnotatorView: View {
                         FlagshipSliderRow(
                             icon: "rectangle.roundedtop",
                             tint: FlagshipPalette.primary,
-                            title: isKo ? "모서리" : "Radius",
+                            title: L10nCaptureTables.t("capture.ann.radius", lang: lang),
                             valueLabel: "\(Int(cornerRadiusAmount)) px",
                             value: $cornerRadiusAmount,
                             range: 0...32,
@@ -483,17 +513,22 @@ struct CaptureAnnotatorView: View {
                 }
 
                 HStack(spacing: 8) {
-                    Primary(title: isKo ? "합성 PNG 복사 · 저장" : "Export & Copy PNG", icon: "square.and.arrow.up") {
+                    Primary(title: L10nCaptureTables.t("capture.ann.export_btn", lang: lang), icon: "square.and.arrow.up") {
                         if let rendered = renderFinalImage(rawImage: rawImage),
                            let png = VisionCaptureBroker.shared.encodePNG(rendered) {
                             VisionCaptureBroker.shared.copyPNGToClipboard(png)
                             onExportPNG(png, rendered)
+                        } else {
+                            onExportFailed()
                         }
                     }
 
-                    Action("pin.fill", isKo ? "화면 최상단 핀 고정" : "Pin to Screen", kind: .selected) {
-                        let target = renderFinalImage(rawImage: rawImage) ?? rawImage
-                        onPinToScreen(target)
+                    Action("pin.fill", L10nCaptureTables.t("capture.ann.pin_btn", lang: lang), kind: .selected) {
+                        if let rendered = renderFinalImage(rawImage: rawImage) {
+                            onPinToScreen(rendered)
+                        } else {
+                            onExportFailed()
+                        }
                     }
 
                     Spacer()
@@ -502,7 +537,7 @@ struct CaptureAnnotatorView: View {
         }
     }
 
-    // MARK: - Interactions & CoreImage Baking
+    // MARK: - Interactions & Keyboard Monitor
 
     private func handleDragChanged(_ value: DragGesture.Value, in fitted: CGSize, rawImage: CGImage) {
         let startNorm = CGPoint(
@@ -523,13 +558,13 @@ struct CaptureAnnotatorView: View {
             return
         }
 
-        draftElement = AnnotationElement(
+        draftElement = CaptureAnnotationItem(
             tool: selectedTool,
             start: startNorm,
             end: curNorm,
             colorHex: selectedColorHex,
             strokeWidth: CGFloat(strokeWidth),
-            stepNumber: nextStepNumber,
+            stepNumber: engine.nextStepNumber,
             text: calloutText
         )
     }
@@ -539,68 +574,163 @@ struct CaptureAnnotatorView: View {
             handleDragChanged(value, in: fitted, rawImage: rawImage)
             return
         }
-        guard var finished = draftElement else { return }
+        guard let finished = draftElement else { return }
         draftElement = nil
-        if finished.tool == .stepNumber {
-            finished.stepNumber = nextStepNumber
-            nextStepNumber += 1
+
+        let dragDist = hypot(finished.end.x - finished.start.x, finished.end.y - finished.start.y)
+        let isTap = dragDist < 0.008
+        if isTap && selectedTool != .stepNumber && selectedTool != .textCallout {
+            if let hit = engine.hitTest(point: finished.start) {
+                engine.select(id: hit)
+                return
+            }
+            engine.select(id: nil)
+            return
         }
-        elements.append(finished)
-        undoneElements.removeAll()
-        if finished.tool == .mosaic || finished.tool == .blur {
+
+        engine.add(finished)
+        if finished.tool.isRedaction {
             rebuildRedactedPreview(rawImage: rawImage)
         }
     }
 
-    private func undoLast() {
-        guard let last = elements.popLast() else { return }
-        undoneElements.append(last)
-        if last.tool == .stepNumber {
-            nextStepNumber = max(1, nextStepNumber - 1)
-        }
-        if let raw = sourceImage {
-            rebuildRedactedPreview(rawImage: raw)
+    private func installKeyMonitor() {
+        guard keyMonitor == nil else { return }
+        keyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
+            // Only the window hosting this canvas: pinned panels and popovers keep their own Esc/Delete/arrows.
+            guard let window = keyContext.view?.window, event.window === window else { return event }
+            // Do not hijack typing inside TextField/NSTextView.
+            if window.firstResponder is NSTextView {
+                return event
+            }
+            let flags = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
+            let chars = event.charactersIgnoringModifiers ?? ""
+            guard let cmd = CaptureKeyCommand.parse(
+                characters: chars,
+                keyCode: event.keyCode,
+                command: flags.contains(.command),
+                shift: flags.contains(.shift),
+                option: flags.contains(.option)
+            ) else {
+                return event
+            }
+            return handleKeyCommand(cmd) ? nil : event
         }
     }
 
-    private func redoLast() {
-        guard let next = undoneElements.popLast() else { return }
-        elements.append(next)
-        if next.tool == .stepNumber {
-            nextStepNumber += 1
+    private func removeKeyMonitor() {
+        if let monitor = keyMonitor {
+            NSEvent.removeMonitor(monitor)
+            keyMonitor = nil
         }
-        if let raw = sourceImage {
+    }
+
+    private func handleKeyCommand(_ cmd: CaptureKeyCommand) -> Bool {
+        switch cmd {
+        case .undo:
+            guard engine.canUndo else { return false }
+            performUndo()
+            return true
+        case .redo:
+            guard engine.canRedo else { return false }
+            performRedo()
+            return true
+        case .deleteSelected:
+            return deleteSelected()
+        case .duplicateSelected:
+            return duplicateSelected()
+        case .bringToFront:
+            guard engine.bringSelectedToFront() else { return false }
+            refreshRedactionIfNeeded()
+            return true
+        case .sendToBack:
+            guard engine.sendSelectedToBack() else { return false }
+            refreshRedactionIfNeeded()
+            return true
+        case .increaseStroke:
+            if let next = engine.adjustSelectedStroke(delta: CaptureAnnotationEngine.strokeWidthStep) {
+                strokeWidth = Double(next)
+            } else {
+                strokeWidth = min(10.0, strokeWidth + 0.5)
+            }
+            return true
+        case .decreaseStroke:
+            if let next = engine.adjustSelectedStroke(delta: -CaptureAnnotationEngine.strokeWidthStep) {
+                strokeWidth = Double(next)
+            } else {
+                strokeWidth = max(2.0, strokeWidth - 0.5)
+            }
+            return true
+        case .nudge(let dx, let dy):
+            guard let raw = keyContext.image else { return false }
+            let moved = engine.nudgeSelected(dxPixels: dx, dyPixels: dy, imageWidth: raw.width, imageHeight: raw.height)
+            if moved { refreshRedactionIfNeeded() }
+            return moved
+        case .deselect:
+            guard engine.selectedID != nil else { return false }
+            engine.select(id: nil)
+            return true
+        case .selectTool(let tool):
+            selectedTool = tool
+            return true
+        }
+    }
+
+    private func performUndo() {
+        if engine.undo() {
+            refreshRedactionIfNeeded()
+        }
+    }
+
+    private func performRedo() {
+        if engine.redo() {
+            refreshRedactionIfNeeded()
+        }
+    }
+
+    @discardableResult
+    private func deleteSelected() -> Bool {
+        guard engine.deleteSelected() else { return false }
+        refreshRedactionIfNeeded()
+        return true
+    }
+
+    @discardableResult
+    private func duplicateSelected() -> Bool {
+        guard let copy = engine.duplicateSelected() else { return false }
+        if copy.tool.isRedaction {
+            refreshRedactionIfNeeded()
+        }
+        return true
+    }
+
+    private func refreshRedactionIfNeeded() {
+        // The key monitor closure outlives view updates, so read the live image instead of the captured one.
+        if let raw = keyContext.image {
             rebuildRedactedPreview(rawImage: raw)
         }
     }
 
     private func rebuildRedactedPreview(rawImage: CGImage) {
-        let w = CGFloat(rawImage.width)
-        let h = CGFloat(rawImage.height)
-        let pixRects = elements
-            .filter { $0.tool == .mosaic }
-            .map { r in
-                let nr = r.normalizedRect
-                return CGRect(x: nr.origin.x * w, y: nr.origin.y * h, width: nr.width * w, height: nr.height * h)
-            }
-        let blurRects = elements
-            .filter { $0.tool == .blur }
-            .map { r in
-                let nr = r.normalizedRect
-                return CGRect(x: nr.origin.x * w, y: nr.origin.y * h, width: nr.width * w, height: nr.height * h)
-            }
-        if pixRects.isEmpty && blurRects.isEmpty {
+        let rects = engine.redactionRects(imageWidth: rawImage.width, imageHeight: rawImage.height)
+        if rects.pixelate.isEmpty && rects.blur.isEmpty {
             redactedPreview = nil
         } else {
             redactedPreview = VisionCaptureBroker.shared.renderRedactedImage(
                 cgImage: rawImage,
-                pixelateRects: pixRects,
-                blurRects: blurRects
+                pixelateRects: rects.pixelate,
+                blurRects: rects.blur
             )
         }
     }
 
+    // MARK: - Final PNG Composite (Vector + Step Digits + Callout Text + Presentation Frame)
+
     private func renderFinalImage(rawImage: CGImage) -> CGImage? {
+        // Never fall back to the uncovered original when a mosaic/blur exists but could not be rendered.
+        let redactions = engine.redactionRects(imageWidth: rawImage.width, imageHeight: rawImage.height)
+        let needsRedaction = !redactions.pixelate.isEmpty || !redactions.blur.isEmpty
+        if needsRedaction && redactedPreview == nil { return nil }
         let base = redactedPreview ?? rawImage
         let w = base.width
         let h = base.height
@@ -617,18 +747,25 @@ struct CaptureAnnotatorView: View {
 
         ctx.draw(base, in: CGRect(x: 0, y: 0, width: w, height: h))
 
-        // Flip context to top-left origin to draw vector annotations cleanly
-        ctx.translateBy(x: 0, y: CGFloat(h))
-        ctx.scaleBy(x: 1, y: -1)
-
         let fw = CGFloat(w)
         let fh = CGFloat(h)
         let scaleFactor = max(1.0, fw / 640.0)
+        let fallbackNote = L10nCaptureTables.t("capture.ann.callout_default", lang: lang)
 
-        for item in elements {
+        // Draw using AppKit NSGraphicsContext flipped to top-left origin so both shapes AND text render crisply.
+        NSGraphicsContext.saveGraphicsState()
+        let nsCtx = NSGraphicsContext(cgContext: ctx, flipped: true)
+        NSGraphicsContext.current = nsCtx
+        ctx.translateBy(x: 0, y: fh)
+        ctx.scaleBy(x: 1, y: -1)
+
+        for item in engine.elements {
             let p0 = CGPoint(x: item.start.x * fw, y: item.start.y * fh)
             let p1 = CGPoint(x: item.end.x * fw, y: item.end.y * fh)
             let cgCol = cgColor(from: item.colorHex)
+            let textColor: NSColor = item.colorHex == 0xFFFFFF
+                ? NSColor(srgbRed: 0.06, green: 0.09, blue: 0.16, alpha: 1.0)
+                : .white
 
             switch item.tool {
             case .arrow:
@@ -650,6 +787,12 @@ struct CaptureAnnotatorView: View {
                 let r: CGFloat = 14 * scaleFactor
                 ctx.setFillColor(cgCol)
                 ctx.fillEllipse(in: CGRect(x: p0.x - r, y: p0.y - r, width: r * 2, height: r * 2))
+                drawCenteredText(
+                    "\(item.stepNumber)",
+                    in: CGRect(x: p0.x - r, y: p0.y - r, width: r * 2, height: r * 2),
+                    font: NSFont.monospacedDigitSystemFont(ofSize: 13 * scaleFactor, weight: .bold),
+                    color: textColor
+                )
 
             case .highlighter:
                 let rect = CGRect(
@@ -662,16 +805,34 @@ struct CaptureAnnotatorView: View {
                 ctx.fill(rect)
 
             case .textCallout:
-                let rect = CGRect(x: p0.x - 4, y: p0.y - 14 * scaleFactor, width: 96 * scaleFactor, height: 28 * scaleFactor)
+                let metrics = CaptureDisplayGeometry.calloutMetrics(
+                    text: item.text,
+                    scaleFactor: scaleFactor,
+                    fallbackLabel: fallbackNote
+                )
+                let rect = CGRect(
+                    x: p0.x - 4 * scaleFactor,
+                    y: p0.y - metrics.height / 2,
+                    width: metrics.width,
+                    height: metrics.height
+                )
                 ctx.setFillColor(cgCol)
-                let path = CGPath(roundedRect: rect, cornerWidth: 8 * scaleFactor, cornerHeight: 8 * scaleFactor, transform: nil)
+                let path = CGPath(roundedRect: rect, cornerWidth: metrics.cornerRadius, cornerHeight: metrics.cornerRadius, transform: nil)
                 ctx.addPath(path)
                 ctx.fillPath()
+                drawCenteredText(
+                    metrics.label,
+                    in: rect,
+                    font: NSFont.systemFont(ofSize: metrics.fontSize, weight: .semibold),
+                    color: textColor
+                )
 
             case .mosaic, .blur, .pixelRuler:
                 break
             }
         }
+
+        NSGraphicsContext.restoreGraphicsState()
 
         guard let annotated = ctx.makeImage() else { return base }
         guard gradientPreset != .none else { return annotated }
@@ -683,6 +844,26 @@ struct CaptureAnnotatorView: View {
             startColor: g.0,
             endColor: g.1
         ) ?? annotated
+    }
+
+    private func drawCenteredText(_ string: String, in rect: CGRect, font: NSFont, color: NSColor) {
+        let paragraph = NSMutableParagraphStyle()
+        paragraph.alignment = .center
+        paragraph.lineBreakMode = .byTruncatingTail
+        let attrs: [NSAttributedString.Key: Any] = [
+            .font: font,
+            .foregroundColor: color,
+            .paragraphStyle: paragraph
+        ]
+        let nsString = string as NSString
+        let textSize = nsString.size(withAttributes: attrs)
+        let drawRect = CGRect(
+            x: rect.minX + 4,
+            y: rect.midY - textSize.height / 2,
+            width: max(1, rect.width - 8),
+            height: textSize.height
+        )
+        nsString.draw(in: drawRect, withAttributes: attrs)
     }
 
     private func cgColor(from hex: Int) -> CGColor {
@@ -703,5 +884,29 @@ struct CaptureAnnotatorView: View {
             let w = container.width
             return CGSize(width: w, height: w / safeAspect)
         }
+    }
+}
+
+// MARK: - Key Monitor Context (host window scope + live image)
+
+private final class CaptureAnnotatorKeyContext {
+    weak var view: NSView?
+    var image: CGImage?
+}
+
+private struct CaptureAnnotatorHostReader: NSViewRepresentable {
+    let context: CaptureAnnotatorKeyContext
+    let image: CGImage?
+
+    func makeNSView(context _: Context) -> NSView {
+        let view = NSView()
+        context.view = view
+        context.image = image
+        return view
+    }
+
+    func updateNSView(_ nsView: NSView, context _: Context) {
+        context.view = nsView
+        context.image = image
     }
 }

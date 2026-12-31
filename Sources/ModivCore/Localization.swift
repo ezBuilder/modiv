@@ -674,6 +674,7 @@ public enum L10n {
         baseTable(for: lang)
             .merging(L10nClipboardTables.table(for: lang)) { _, clipboardValue in clipboardValue }
             .merging(L10nWindowTables.table(for: lang)) { _, windowValue in windowValue }
+            .merging(L10nCaptureTables.table(for: lang)) { _, captureValue in captureValue }
     }
 
     private static func baseTable(for lang: ResolvedLanguage) -> [String: String] {
@@ -695,6 +696,7 @@ public enum L10n {
         // Runs for every label on every render, so look tables up directly instead of merging them.
         if let hit = L10nClipboardTables.table(for: lang)[key]
             ?? L10nWindowTables.table(for: lang)[key]
+            ?? L10nCaptureTables.table(for: lang)[key]
             ?? baseTable(for: lang)[key] {
             return hit
         }

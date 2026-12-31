@@ -402,8 +402,14 @@ public final class VisionCaptureBroker: @unchecked Sendable {
            let scDisplay = content.displays.first(where: { $0.displayID == targetID }) ?? content.displays.first {
             let filter = SCContentFilter(display: scDisplay, excludingWindows: [])
             let cfg = SCStreamConfiguration()
-            cfg.width = scDisplay.width * 2
-            cfg.height = scDisplay.height * 2
+            let scale = await backingScale(forDisplayID: scDisplay.displayID)
+            let px = CaptureDisplayGeometry.pixelDimensions(
+                logicalWidth: CGFloat(scDisplay.width),
+                logicalHeight: CGFloat(scDisplay.height),
+                backingScale: scale
+            )
+            cfg.width = px.width
+            cfg.height = px.height
             cfg.showsCursor = false
             if let cgImg = try? await SCScreenshotManager.captureImage(contentFilter: filter, configuration: cfg),
                let png = encodePNG(cgImg) {
@@ -413,7 +419,12 @@ public final class VisionCaptureBroker: @unchecked Sendable {
             }
         }
 
-        return runScreenCaptureCLI(args: ["-x", "-t", "png"], mode: mode, runOCR: false)
+        var args = ["-x", "-t", "png"]
+        let activeIDs = await activeDisplayIDs()
+        if let displayIndex = CaptureDisplayGeometry.cliDisplayIndex(targetID: targetID, activeDisplayIDs: activeIDs) {
+            args.append(contentsOf: ["-D", "\(displayIndex)"])
+        }
+        return await runScreenCaptureCLIAsync(args: args, mode: mode, runOCR: false)
     }
 
     public func captureWindow(
@@ -429,8 +440,14 @@ public final class VisionCaptureBroker: @unchecked Sendable {
            let scWin = content.windows.first(where: { $0.windowID == windowID }) {
             let filter = SCContentFilter(desktopIndependentWindow: scWin)
             let cfg = SCStreamConfiguration()
-            cfg.width = max(1, Int(scWin.frame.width * 2))
-            cfg.height = max(1, Int(scWin.frame.height * 2))
+            let scale = await backingScale(forWindowFrame: scWin.frame)
+            let px = CaptureDisplayGeometry.pixelDimensions(
+                logicalWidth: scWin.frame.width,
+                logicalHeight: scWin.frame.height,
+                backingScale: scale
+            )
+            cfg.width = px.width
+            cfg.height = px.height
             cfg.ignoreShadowsDisplay = !includeShadow
             cfg.showsCursor = false
             if let cgImg = try? await SCScreenshotManager.captureImage(contentFilter: filter, configuration: cfg),
@@ -443,7 +460,7 @@ public final class VisionCaptureBroker: @unchecked Sendable {
 
         var args = ["-l", "\(windowID)", "-x", "-t", "png"]
         if !includeShadow { args.insert("-o", at: 0) }
-        return runScreenCaptureCLI(args: args, mode: .window, runOCR: false)
+        return await runScreenCaptureCLIAsync(args: args, mode: .window, runOCR: false)
     }
 
     public func captureInteractive(
@@ -467,7 +484,57 @@ public final class VisionCaptureBroker: @unchecked Sendable {
         case .fullScreen, .timer3s, .timer5s:
             args = ["-x", "-t", "png"]
         }
-        return runScreenCaptureCLI(args: args, mode: mode, runOCR: mode == .ocrArea, joinOCRLines: joinOCRLines)
+        return await runScreenCaptureCLIAsync(args: args, mode: mode, runOCR: mode == .ocrArea, joinOCRLines: joinOCRLines)
+    }
+
+    @MainActor
+    private func backingScale(forDisplayID displayID: CGDirectDisplayID) -> CGFloat {
+        for screen in NSScreen.screens {
+            if let num = screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber,
+               CGDirectDisplayID(num.uint32Value) == displayID {
+                return screen.backingScaleFactor
+            }
+        }
+        return NSScreen.main?.backingScaleFactor ?? 2.0
+    }
+
+    @MainActor
+    private func backingScale(forWindowFrame frame: CGRect) -> CGFloat {
+        let center = CGPoint(x: frame.midX, y: frame.midY)
+        // SCWindow frames use top-left global coordinates, so compare with CGDisplayBounds, not NSScreen.frame.
+        if let id = activeDisplayIDs().first(where: { CGDisplayBounds($0).contains(center) }) {
+            return backingScale(forDisplayID: id)
+        }
+        return NSScreen.main?.backingScaleFactor ?? 2.0
+    }
+
+    @MainActor
+    private func activeDisplayIDs() -> [CGDirectDisplayID] {
+        NSScreen.screens.compactMap { screen in
+            guard let num = screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber else {
+                return nil
+            }
+            return CGDirectDisplayID(num.uint32Value)
+        }
+    }
+
+    private func runScreenCaptureCLIAsync(
+        args: [String],
+        mode: CaptureMode,
+        runOCR: Bool,
+        joinOCRLines: Bool = false
+    ) async -> CaptureOutput? {
+        await withCheckedContinuation { continuation in
+            DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+                let result = self?.runScreenCaptureCLI(
+                    args: args,
+                    mode: mode,
+                    runOCR: runOCR,
+                    joinOCRLines: joinOCRLines
+                )
+                continuation.resume(returning: result)
+            }
+        }
     }
 
     private func runScreenCaptureCLI(
@@ -809,6 +876,19 @@ public final class VisionCaptureBroker: @unchecked Sendable {
         CGImageDestinationAddImage(dest, image, nil)
         guard CGImageDestinationFinalize(dest) else { return nil }
         return out as Data
+    }
+
+    /// Downsamples PNG/image data via ImageIO for gallery thumbnails without decoding full 5K buffers.
+    public func decodeThumbnail(from data: Data, maxPixelSize: Int) -> CGImage? {
+        let safeMax = max(64, maxPixelSize)
+        guard let src = CGImageSourceCreateWithData(data as CFData, nil) else { return nil }
+        let opts: [CFString: Any] = [
+            kCGImageSourceCreateThumbnailFromImageAlways: true,
+            kCGImageSourceCreateThumbnailWithTransform: true,
+            kCGImageSourceShouldCacheImmediately: true,
+            kCGImageSourceThumbnailMaxPixelSize: safeMax
+        ]
+        return CGImageSourceCreateThumbnailAtIndex(src, 0, opts as CFDictionary)
     }
 
     public func copyPNGToClipboard(_ data: Data) {

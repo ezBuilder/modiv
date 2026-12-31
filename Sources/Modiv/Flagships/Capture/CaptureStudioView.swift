@@ -5,7 +5,7 @@ import ModivCore
 import SwiftUI
 import UniformTypeIdentifiers
 
-/// #4 캡처·OCR·미디어 최적화 공식 네이티브 플래그십 모듈 계약 구현.
+/// #4 Capture, OCR, and Media Optimization official native flagship module.
 @MainActor
 public struct CaptureFlagshipModule: FlagshipStudioModule {
     public static let pluginID: String = FlagshipCatalog.captureID
@@ -72,12 +72,12 @@ private enum CaptureStudioTab: String, CaseIterable, Hashable {
     case ocrColor
     case optimizer
 
-    func label(isKo: Bool) -> String {
+    func label(lang: ResolvedLanguage) -> String {
         switch self {
-        case .gallery: return isKo ? "캡처 갤러리" : "Gallery"
-        case .annotator: return isKo ? "주석 캔버스" : "Annotator"
-        case .ocrColor: return isKo ? "OCR · 스포이드" : "OCR & Color"
-        case .optimizer: return isKo ? "미디어 최적화" : "Optimizer"
+        case .gallery: return L10nCaptureTables.t("capture.tab.gallery", lang: lang)
+        case .annotator: return L10nCaptureTables.t("capture.tab.annotator", lang: lang)
+        case .ocrColor: return L10nCaptureTables.t("capture.tab.ocr_color", lang: lang)
+        case .optimizer: return L10nCaptureTables.t("capture.tab.optimizer", lang: lang)
         }
     }
 }
@@ -96,8 +96,10 @@ struct CaptureStudioView: View {
 
     @State private var tab: CaptureStudioTab = .gallery
     @State private var captures: [CaptureRecord] = []
+    @State private var thumbnailCache: [UUID: CGImage] = [:]
     @State private var selectedCaptureID: UUID?
     @State private var loadedAnnotatorImage: CGImage?
+    @State private var annotatorSourceToken: UUID = UUID()
     @State private var ocrEntries: [OCRHistoryEntry] = []
     @State private var sampledColors: [SampledColor] = []
     @State private var optimizationRecords: [OptimizationRecord] = []
@@ -112,14 +114,14 @@ struct CaptureStudioView: View {
     @State private var screenRecordingGranted: Bool = PermissionCenter.shared.isGranted(.screenRecording)
     @State private var windows: [ShareableWindowSummary] = []
 
-    private var isKo: Bool { appState.lang == .ko }
+    private var lang: ResolvedLanguage { appState.lang }
     private let pluginID = FlagshipCatalog.captureID
 
     var body: some View {
         ScrollView(.vertical, showsIndicators: false) {
             VStack(alignment: .leading, spacing: 14) {
                 if !screenRecordingGranted {
-                    FlagshipPermissionBanner(kind: .screenRecording, lang: appState.lang) {
+                    FlagshipPermissionBanner(kind: .screenRecording, lang: lang) {
                         screenRecordingGranted = PermissionCenter.shared.isGranted(.screenRecording)
                     }
                 }
@@ -128,13 +130,13 @@ struct CaptureStudioView: View {
 
                 HStack(spacing: 10) {
                     FlagshipTabBar(items: CaptureStudioTab.allCases, selection: $tab) { item in
-                        item.label(isKo: isKo)
+                        item.label(lang: lang)
                     }
                     Spacer(minLength: 6)
                     if availableWidth >= 760 {
-                        StatusPill(label: isKo ? "온디바이스" : "On-Device", tone: .accent)
+                        StatusPill(label: L10nCaptureTables.t("capture.on_device", lang: lang), tone: .accent)
                     }
-                    Primary(title: isKo ? "영역 캡처" : "Capture Area", icon: "viewfinder.circle.fill") {
+                    Primary(title: L10nCaptureTables.t("capture.capture_area", lang: lang), icon: "viewfinder.circle.fill") {
                         triggerCapture(mode: .area)
                     }
                     .disabled(isCapturing)
@@ -146,10 +148,14 @@ struct CaptureStudioView: View {
                 case .annotator:
                     CaptureAnnotatorView(
                         sourceImage: loadedAnnotatorImage,
-                        lang: appState.lang,
+                        sourceToken: annotatorSourceToken,
+                        lang: lang,
                         onExportPNG: { pngData, cgImg in
                             saveCapturedImage(pngData: pngData, image: cgImg, mode: .area, ocr: nil)
-                            appState.showToast(isKo ? "주석 합성 PNG를 복사하고 볼트에 저장했습니다." : "Exported annotated PNG to clipboard and vault.")
+                            appState.showToast(L10nCaptureTables.t("capture.toast.exported", lang: lang))
+                        },
+                        onExportFailed: {
+                            appState.showToast(L10nCaptureTables.t("capture.toast.export_failed", lang: lang))
                         },
                         onPinToScreen: { cgImg in
                             pinImageToScreen(cgImg)
@@ -164,6 +170,7 @@ struct CaptureStudioView: View {
             .padding(.bottom, 16)
         }
         .onAppear {
+            screenRecordingGranted = PermissionCenter.shared.isGranted(.screenRecording)
             loadPersistedState()
             refreshWindows()
         }
@@ -173,7 +180,7 @@ struct CaptureStudioView: View {
 
     private var quickLauncherBar: some View {
         FlagshipSectionCard(
-            title: isKo ? "원클릭 캡처 · 추출 바" : "One-Click Capture & Extraction",
+            title: L10nCaptureTables.t("capture.launcher.title", lang: lang),
             icon: "camera.viewfinder",
             tint: FlagshipPalette.rose,
             padding: 14,
@@ -181,28 +188,28 @@ struct CaptureStudioView: View {
         ) {
             VStack(alignment: .leading, spacing: 10) {
                 FlowChipLayout(spacing: 8, rowSpacing: 8) {
-                    Action("rectangle.dashed", isKo ? "영역 캡처" : "Area", kind: .selected) {
+                    Action("rectangle.dashed", L10nCaptureTables.t("capture.action.area", lang: lang), kind: .selected) {
                         triggerCapture(mode: .area)
                     }
-                    Action("macwindow", isKo ? "창 캡처" : "Window", kind: .soft) {
+                    Action("macwindow", L10nCaptureTables.t("capture.action.window", lang: lang), kind: .soft) {
                         triggerCapture(mode: .window)
                     }
-                    Action("rectangle.inset.filled", isKo ? "전체 화면" : "Full Screen", kind: .soft) {
+                    Action("rectangle.inset.filled", L10nCaptureTables.t("capture.action.fullscreen", lang: lang), kind: .soft) {
                         triggerFullScreenCapture(delaySeconds: 0)
                     }
-                    Action("timer", isKo ? "3초 타이머" : "3s Timer", kind: .soft) {
+                    Action("timer", L10nCaptureTables.t("capture.action.timer3s", lang: lang), kind: .soft) {
                         triggerFullScreenCapture(delaySeconds: 3)
                     }
-                    Action("text.viewfinder", isKo ? "OCR · QR 스냅" : "Snap OCR / QR", kind: .selected) {
+                    Action("text.viewfinder", L10nCaptureTables.t("capture.action.ocr", lang: lang), kind: .selected) {
                         triggerCapture(mode: .ocrArea)
                     }
-                    Action("eyedropper.halffull", isKo ? "화면 스포이드" : "Color Loupe", kind: .soft) {
+                    Action("eyedropper.halffull", L10nCaptureTables.t("capture.action.loupe", lang: lang), kind: .soft) {
                         triggerColorSampler()
                     }
-                    Action("doc.on.clipboard", isKo ? "클립보드 OCR" : "Clipboard OCR", kind: .soft) {
+                    Action("doc.on.clipboard", L10nCaptureTables.t("capture.action.clip_ocr", lang: lang), kind: .soft) {
                         runClipboardOCR()
                     }
-                    Action("arrow.down.right.and.arrow.up.left", isKo ? "클립보드 압축" : "Compress Clip", kind: .soft) {
+                    Action("arrow.down.right.and.arrow.up.left", L10nCaptureTables.t("capture.action.compress_clip", lang: lang), kind: .soft) {
                         optimizeClipboardNow()
                     }
                 }
@@ -210,10 +217,8 @@ struct CaptureStudioView: View {
                 FlagshipToggleRow(
                     icon: "eye.slash",
                     tint: FlagshipPalette.indigo,
-                    title: isKo ? "캡처 전 바탕화면 아이콘 일시 숨김" : "Hide Desktop Icons During Capture",
-                    subtitle: isKo
-                        ? "UF_HIDDEN 비파괴 숨김 후 캡처 종료 시 자동 복원합니다."
-                        : "Non-destructive UF_HIDDEN hide while capturing, restored immediately.",
+                    title: L10nCaptureTables.t("capture.hide_desktop.title", lang: lang),
+                    subtitle: L10nCaptureTables.t("capture.hide_desktop.sub", lang: lang),
                     isOn: $hideDesktopOnCapture
                 ) { next in
                     try? host.vault.setKV(pluginID: pluginID, key: "hide_desktop_on_capture", value: next ? "true" : "false")
@@ -228,7 +233,7 @@ struct CaptureStudioView: View {
         VStack(alignment: .leading, spacing: 12) {
             if !windows.isEmpty {
                 FlagshipSectionCard(
-                    title: isKo ? "열린 창 바로 캡처 (ScreenCaptureKit)" : "Capture Specific Window",
+                    title: L10nCaptureTables.t("capture.windows.title", lang: lang),
                     icon: "macwindow.on.rectangle",
                     tint: FlagshipPalette.primary,
                     padding: 14,
@@ -262,11 +267,9 @@ struct CaptureStudioView: View {
             if captures.isEmpty {
                 FlagshipEmptyState(
                     icon: "photo.on.rectangle.angled",
-                    title: isKo ? "최근 캡처가 아직 없습니다" : "No Recent Captures Yet",
-                    subtitle: isKo
-                        ? "영역·창·전체화면 캡처를 실행하면 볼트에 격리 저장되고 주석·화면 핀·OCR을 원클릭으로 이어갈 수 있습니다."
-                        : "Captured screenshots are stored in your isolated vault for annotation, pinning, and OCR.",
-                    actionTitle: isKo ? "영역 캡처 시작" : "Capture Area",
+                    title: L10nCaptureTables.t("capture.gallery.empty_title", lang: lang),
+                    subtitle: L10nCaptureTables.t("capture.gallery.empty_sub", lang: lang),
+                    actionTitle: L10nCaptureTables.t("capture.capture_area", lang: lang),
                     actionIcon: "viewfinder"
                 ) {
                     triggerCapture(mode: .area)
@@ -286,11 +289,11 @@ struct CaptureStudioView: View {
     }
 
     private func captureCard(_ rec: CaptureRecord) -> some View {
-        let img = loadCGImage(for: rec)
+        let thumb = thumbnailCache[rec.id]
         return VStack(alignment: .leading, spacing: 10) {
             ZStack(alignment: .topTrailing) {
-                if let img {
-                    Image(decorative: img, scale: 1.0)
+                if let thumb {
+                    Image(decorative: thumb, scale: 1.0)
                         .resizable()
                         .aspectRatio(contentMode: .fill)
                         .frame(height: 140)
@@ -323,35 +326,41 @@ struct CaptureStudioView: View {
             }
 
             HStack(spacing: 6) {
-                Action("pencil.tip", isKo ? "주석" : "Annotate", kind: .selected) {
-                    if let img {
+                Action("pencil.tip", L10nCaptureTables.t("capture.card.annotate", lang: lang), kind: .selected) {
+                    if let fullImg = loadCGImage(for: rec) {
                         selectedCaptureID = rec.id
-                        loadedAnnotatorImage = img
+                        loadedAnnotatorImage = fullImg
+                        annotatorSourceToken = UUID()
                         tab = .annotator
                     }
                 }
-                Action("pin.fill", isKo ? "핀" : "Pin", kind: .soft) {
-                    if let img {
-                        pinImageToScreen(img)
+                Action("pin.fill", L10nCaptureTables.t("capture.card.pin", lang: lang), kind: .soft) {
+                    if let fullImg = loadCGImage(for: rec) {
+                        pinImageToScreen(fullImg)
                     }
                 }
-                Tool("text.viewfinder", isKo ? "OCR 추출" : "Run OCR", side: 28) {
-                    if let img { runOCR(on: img, recordID: rec.id) }
+                Tool("text.viewfinder", L10nCaptureTables.t("capture.card.ocr", lang: lang), side: 28) {
+                    if let fullImg = loadCGImage(for: rec) {
+                        runOCR(on: fullImg, recordID: rec.id)
+                    }
                 }
-                Tool("doc.on.doc", isKo ? "PNG 복사" : "Copy PNG", side: 28) {
+                Tool("doc.on.doc", L10nCaptureTables.t("capture.card.copy_png", lang: lang), side: 28) {
                     if let data = try? host.vault.readVaultData(pluginID: pluginID, bucket: "data", relativePath: rec.relativePath) {
                         VisionCaptureBroker.shared.copyPNGToClipboard(data)
-                        appState.showToast(isKo ? "이미지를 클립보드에 복사했습니다." : "Copied capture PNG.")
+                        appState.showToast(L10nCaptureTables.t("capture.toast.copied_png", lang: lang))
                     }
                 }
                 Spacer(minLength: 2)
-                Tool("trash", isKo ? "삭제" : "Delete", side: 28) {
+                Tool("trash", L10nCaptureTables.t("capture.card.delete", lang: lang), side: 28) {
                     deleteCapture(rec)
                 }
             }
         }
         .padding(12)
         .elevatedCard(15)
+        .task(id: rec.id) {
+            await loadThumbnailIfNeeded(for: rec)
+        }
     }
 
     // MARK: - OCR, QR & Color Loupe Tab
@@ -359,23 +368,23 @@ struct CaptureStudioView: View {
     private var ocrAndColorTabView: some View {
         VStack(alignment: .leading, spacing: 12) {
             FlagshipSectionCard(
-                title: isKo ? "화면 스포이드 · 색상 토큰 (HEX / RGB / OKLCH / SwiftUI)" : "Screen Color Loupe (HEX / RGB / OKLCH / SwiftUI)",
+                title: L10nCaptureTables.t("capture.color.title", lang: lang),
                 icon: "eyedropper.halffull",
                 tint: FlagshipPalette.rose
             ) {
                 HStack(spacing: 8) {
-                    Primary(title: isKo ? "화면 색상 추출" : "Pick Screen Color", icon: "eyedropper") {
+                    Primary(title: L10nCaptureTables.t("capture.color.pick", lang: lang), icon: "eyedropper") {
                         triggerColorSampler()
                     }
                     Spacer()
                     StatusPill(
-                        label: isKo ? "\(sampledColors.count)개 보관" : "\(sampledColors.count) saved",
+                        label: L10nCaptureTables.tf("capture.color.saved_fmt", lang: lang, sampledColors.count),
                         tone: .neutral
                     )
                 }
 
                 if sampledColors.isEmpty {
-                    Text(isKo ? "스포이드로 화면의 픽셀을 찍으면 HEX·RGB·OKLCH·SwiftUI 코드가 자동 생성됩니다." : "Sample any screen pixel to copy HEX, RGB, OKLCH, or SwiftUI Color.")
+                    Text(L10nCaptureTables.t("capture.color.empty", lang: lang))
                         .font(M.Fonts.label)
                         .foregroundStyle(M.sub)
                 } else {
@@ -388,22 +397,22 @@ struct CaptureStudioView: View {
             }
 
             FlagshipSectionCard(
-                title: isKo ? "Vision 온디바이스 OCR · QR 함" : "On-Device Vision OCR & QR Inbox",
+                title: L10nCaptureTables.t("capture.ocr.title", lang: lang),
                 icon: "text.viewfinder",
                 tint: FlagshipPalette.primary
             ) {
                 FlagshipToggleRow(
                     icon: "text.alignleft",
                     tint: FlagshipPalette.primary,
-                    title: isKo ? "줄바꿈 합치기 (단일 문단)" : "Join Line Breaks",
-                    subtitle: isKo ? "PDF·슬라이드 여러 줄 텍스트를 한 문장으로 이어 붙입니다." : "Merge multi-line OCR text into a single paragraph.",
+                    title: L10nCaptureTables.t("capture.ocr.join_title", lang: lang),
+                    subtitle: L10nCaptureTables.t("capture.ocr.join_sub", lang: lang),
                     isOn: $joinOCRLines
                 ) { next in
                     try? host.vault.setKV(pluginID: pluginID, key: "join_ocr_lines", value: next ? "true" : "false")
                 }
 
                 if ocrEntries.isEmpty {
-                    Text(isKo ? "OCR 스냅 또는 클립보드 OCR을 실행하면 한/영 텍스트와 QR 코드가 여기에 쌓입니다." : "Run Snap OCR or Clipboard OCR to collect extracted text and QR payloads.")
+                    Text(L10nCaptureTables.t("capture.ocr.empty", lang: lang))
                         .font(M.Fonts.label)
                         .foregroundStyle(M.sub)
                 } else {
@@ -411,7 +420,7 @@ struct CaptureStudioView: View {
                         VStack(alignment: .leading, spacing: 8) {
                             HStack {
                                 StatusPill(
-                                    label: isKo ? "\(entry.text.count)자" : "\(entry.text.count) chars",
+                                    label: L10nCaptureTables.tf("capture.ocr.chars_fmt", lang: lang, entry.text.count),
                                     icon: "doc.plaintext",
                                     tone: .accent
                                 )
@@ -430,7 +439,7 @@ struct CaptureStudioView: View {
                                 Text(entry.timestamp.formatted(date: .omitted, time: .shortened))
                                     .font(M.Fonts.metric)
                                     .foregroundStyle(M.sub)
-                                Tool("doc.on.doc", isKo ? "복사" : "Copy", side: 24) {
+                                Tool("doc.on.doc", L10nCaptureTables.t("capture.ocr.copy", lang: lang), side: 24) {
                                     copyText(entry.text)
                                 }
                             }
@@ -493,37 +502,37 @@ struct CaptureStudioView: View {
                 FlagshipKPITile(
                     icon: "arrow.down.circle.fill",
                     tint: FlagshipPalette.secondary,
-                    title: isKo ? "누적 절감 용량" : "Total Saved",
+                    title: L10nCaptureTables.t("capture.opt.kpi_saved", lang: lang),
                     value: M.formatBytes(optimizationStats.totalSavedBytes),
-                    subtitle: isKo ? "원본 1클릭 복원 지원" : "1-click restore backed"
+                    subtitle: L10nCaptureTables.t("capture.opt.kpi_saved_sub", lang: lang)
                 )
                 FlagshipKPITile(
                     icon: "percent",
                     tint: FlagshipPalette.primary,
-                    title: isKo ? "평균 압축률" : "Avg Reduction",
+                    title: L10nCaptureTables.t("capture.opt.kpi_ratio", lang: lang),
                     value: String(format: "%.1f%%", optimizationStats.overallSavingsPercent),
-                    subtitle: isKo ? "화질 체감 손실 최소화" : "High-efficiency ImageIO",
+                    subtitle: L10nCaptureTables.t("capture.opt.kpi_ratio_sub", lang: lang),
                     progress: optimizationStats.overallSavingsPercent
                 )
                 FlagshipKPITile(
                     icon: "doc.zipper",
                     tint: FlagshipPalette.indigo,
-                    title: isKo ? "최적화 완료" : "Optimized Items",
+                    title: L10nCaptureTables.t("capture.opt.kpi_items", lang: lang),
                     value: "\(optimizationStats.totalItems)",
                     subtitle: "PNG · JPEG · HEIC · PDF · GIF"
                 )
             }
 
             FlagshipSectionCard(
-                title: isKo ? "자동 최적화 규칙 · 파일 / GIF 변환" : "Auto-Optimization Rules & File / GIF Tools",
+                title: L10nCaptureTables.t("capture.opt.rules_title", lang: lang),
                 icon: "wand.and.stars",
                 tint: FlagshipPalette.indigo
             ) {
                 ModivSegmentedControl(items: OptimizationPreset.allCases, selection: $optimizerPreset) { preset in
                     switch preset {
-                    case .lossless: return isKo ? "무손실 우선" : "Lossless"
-                    case .balanced: return isKo ? "균형 (권장)" : "Balanced"
-                    case .compact: return isKo ? "고압축" : "Compact"
+                    case .lossless: return L10nCaptureTables.t("capture.opt.preset_lossless", lang: lang)
+                    case .balanced: return L10nCaptureTables.t("capture.opt.preset_balanced", lang: lang)
+                    case .compact: return L10nCaptureTables.t("capture.opt.preset_compact", lang: lang)
                     }
                 }
                 .onChange(of: optimizerPreset) { _, next in
@@ -533,8 +542,8 @@ struct CaptureStudioView: View {
                 FlagshipToggleRow(
                     icon: "doc.on.clipboard.fill",
                     tint: FlagshipPalette.primary,
-                    title: isKo ? "클립보드 이미지 자동 최적화" : "Auto-Optimize Clipboard Images",
-                    subtitle: isKo ? "복사한 스크린샷의 메타데이터 제거 및 무손실·고효율 압축" : "Automatically compress newly copied screenshots.",
+                    title: L10nCaptureTables.t("capture.opt.auto_clip_title", lang: lang),
+                    subtitle: L10nCaptureTables.t("capture.opt.auto_clip_sub", lang: lang),
                     isOn: $autoOptimizeClipboard
                 ) { next in
                     try? host.vault.setKV(pluginID: pluginID, key: "auto_optimize_clipboard", value: next ? "true" : "false")
@@ -552,33 +561,39 @@ struct CaptureStudioView: View {
                 }
 
                 HStack(spacing: 8) {
-                    Action("folder.badge.gearshape", watchFolderPath.isEmpty ? (isKo ? "감시 폴더 지정 (FSEvents)" : "Choose Watch Folder") : URL(fileURLWithPath: watchFolderPath).lastPathComponent, kind: .selected) {
+                    Action(
+                        "folder.badge.gearshape",
+                        watchFolderPath.isEmpty
+                            ? L10nCaptureTables.t("capture.opt.watch_choose", lang: lang)
+                            : URL(fileURLWithPath: watchFolderPath).lastPathComponent,
+                        kind: .selected
+                    ) {
                         chooseWatchFolder()
                     }
                     if !watchFolderPath.isEmpty {
-                        Tool("xmark", isKo ? "감시 해제" : "Stop Watching", side: 28) {
+                        Tool("xmark", L10nCaptureTables.t("capture.opt.watch_stop", lang: lang), side: 28) {
                             watchFolderPath = ""
                             try? host.vault.setKV(pluginID: pluginID, key: "watch_folder", value: "")
                             MediaOptimizerBroker.shared.stopWatchingFolder()
                         }
                     }
                     Spacer()
-                    Action("doc.badge.plus", isKo ? "이미지·PDF 압축" : "Optimize File", kind: .soft) {
+                    Action("doc.badge.plus", L10nCaptureTables.t("capture.opt.file_btn", lang: lang), kind: .soft) {
                         pickAndOptimizeFile()
                     }
-                    Action("film", isKo ? "MP4 -> GIF" : "MP4 -> GIF", kind: .soft) {
+                    Action("film", L10nCaptureTables.t("capture.opt.gif_btn", lang: lang), kind: .soft) {
                         pickVideoToGIF()
                     }
                 }
             }
 
             FlagshipSectionCard(
-                title: isKo ? "최적화 이력 (원본 1클릭 복원)" : "Optimization History (1-Click Restore)",
+                title: L10nCaptureTables.t("capture.opt.history_title", lang: lang),
                 icon: "clock.arrow.circlepath",
                 tint: FlagshipPalette.secondary
             ) {
                 if optimizationRecords.isEmpty {
-                    Text(isKo ? "이미지·PDF를 최적화하거나 MP4를 GIF로 변환하면 절감 바이트와 원본 복원 버튼이 표시됩니다." : "Optimize an image/PDF or convert video to GIF to track byte savings.")
+                    Text(L10nCaptureTables.t("capture.opt.history_empty", lang: lang))
                         .font(M.Fonts.label)
                         .foregroundStyle(M.sub)
                 } else {
@@ -597,12 +612,12 @@ struct CaptureStudioView: View {
                                 }
                                 Spacer()
                                 if rec.restored {
-                                    StatusPill(label: isKo ? "복원됨" : "Restored", tone: .neutral)
+                                    StatusPill(label: L10nCaptureTables.t("capture.opt.restored", lang: lang), tone: .neutral)
                                 } else if rec.originalBackupPath != nil {
-                                    Action("arrow.uturn.backward", isKo ? "원본 복원" : "Restore", kind: .soft) {
+                                    Action("arrow.uturn.backward", L10nCaptureTables.t("capture.opt.restore", lang: lang), kind: .soft) {
                                         if MediaOptimizerBroker.shared.restoreOriginal(recordID: rec.id) {
                                             refreshOptimizationState()
-                                            appState.showToast(isKo ? "원본 파일을 복원했습니다." : "Restored original media.")
+                                            appState.showToast(L10nCaptureTables.t("capture.toast.restored", lang: lang))
                                         }
                                     }
                                 }
@@ -630,15 +645,19 @@ struct CaptureStudioView: View {
             )
             await MainActor.run {
                 isCapturing = false
-                guard let output else { return }
+                guard let output else {
+                    appState.showToast(L10nCaptureTables.t("capture.toast.cancelled_or_denied", lang: lang))
+                    return
+                }
                 saveCapturedImage(pngData: output.pngData, image: output.image, mode: output.mode, ocr: output.ocr)
                 if let ocr = output.ocr {
                     appendOCREntry(ocr)
                     tab = .ocrColor
-                    appState.showToast(isKo ? "OCR 추출 완료(\(ocr.text.count)자) · 클립보드 복사됨" : "OCR extracted (\(ocr.text.count) chars) to clipboard.")
+                    appState.showToast(ocrToastMessage(for: ocr))
                 } else {
                     loadedAnnotatorImage = output.image
-                    appState.showToast(isKo ? "캡처 완료 (\(output.width)×\(output.height))" : "Captured \(output.width)×\(output.height).")
+                    annotatorSourceToken = UUID()
+                    appState.showToast(L10nCaptureTables.tf("capture.toast.captured_fmt", lang: lang, output.width, output.height))
                 }
             }
         }
@@ -654,10 +673,14 @@ struct CaptureStudioView: View {
             )
             await MainActor.run {
                 isCapturing = false
-                guard let output else { return }
+                guard let output else {
+                    appState.showToast(L10nCaptureTables.t("capture.toast.cancelled_or_denied", lang: lang))
+                    return
+                }
                 saveCapturedImage(pngData: output.pngData, image: output.image, mode: output.mode, ocr: nil)
                 loadedAnnotatorImage = output.image
-                appState.showToast(isKo ? "전체 화면 캡처 완료" : "Full-screen capture saved.")
+                annotatorSourceToken = UUID()
+                appState.showToast(L10nCaptureTables.t("capture.toast.fullscreen_saved", lang: lang))
             }
         }
     }
@@ -673,10 +696,14 @@ struct CaptureStudioView: View {
             )
             await MainActor.run {
                 isCapturing = false
-                guard let output else { return }
+                guard let output else {
+                    appState.showToast(L10nCaptureTables.t("capture.toast.cancelled_or_denied", lang: lang))
+                    return
+                }
                 saveCapturedImage(pngData: output.pngData, image: output.image, mode: .window, ocr: nil)
                 loadedAnnotatorImage = output.image
-                appState.showToast(isKo ? "\(win.ownerName) 창 캡처 완료" : "Captured \(win.ownerName).")
+                annotatorSourceToken = UUID()
+                appState.showToast(L10nCaptureTables.tf("capture.toast.window_saved_fmt", lang: lang, win.ownerName))
             }
         }
     }
@@ -691,7 +718,7 @@ struct CaptureStudioView: View {
                 persistJSON(sampledColors, key: "sampled_colors_json")
                 copyText(picked.hexString)
                 tab = .ocrColor
-                appState.showToast(isKo ? "색상 \(picked.hexString) 복사됨" : "Copied \(picked.hexString).")
+                appState.showToast(L10nCaptureTables.tf("capture.toast.color_copied_fmt", lang: lang, picked.hexString))
             }
         }
     }
@@ -699,27 +726,50 @@ struct CaptureStudioView: View {
     private func runClipboardOCR() {
         let res = VisionCaptureBroker.shared.ocrClipboard(joinLines: joinOCRLines)
         guard (res["ok"] as? Bool) == true else {
-            appState.showToast(isKo ? "클립보드에 이미지가 없습니다." : "No image on clipboard.")
+            appState.showToast(L10nCaptureTables.t("capture.toast.no_clip_image", lang: lang))
             return
         }
         let text = (res["text"] as? String) ?? ""
         let codes = (res["barcodes"] as? [String]) ?? []
         let ocr = OCRResult(text: text, lines: text.components(separatedBy: .newlines), barcodes: codes)
         appendOCREntry(ocr)
-        if !text.isEmpty { copyText(text) }
+        if CaptureOCRFeedback.shouldCopyText(for: ocr) {
+            copyText(ocr.text)
+        }
+        appState.showToast(ocrToastMessage(for: ocr))
         tab = .ocrColor
     }
 
     private func runOCR(on image: CGImage, recordID: UUID) {
-        let ocr = VisionCaptureBroker.shared.recognize(cgImage: image, joinLines: joinOCRLines)
-        appendOCREntry(ocr)
-        if let idx = captures.firstIndex(where: { $0.id == recordID }) {
-            captures[idx].ocrText = ocr.text
-            captures[idx].barcodes = ocr.barcodes
-            persistJSON(captures, key: "captures_index_json")
+        let join = joinOCRLines
+        Task.detached(priority: .userInitiated) {
+            let ocr = VisionCaptureBroker.shared.recognize(cgImage: image, joinLines: join)
+            await MainActor.run {
+                appendOCREntry(ocr)
+                syncCapturesFromVault()
+                if let idx = captures.firstIndex(where: { $0.id == recordID }) {
+                    captures[idx].ocrText = ocr.text
+                    captures[idx].barcodes = ocr.barcodes
+                    persistJSON(captures, key: "captures_index_json")
+                }
+                if CaptureOCRFeedback.shouldCopyText(for: ocr) {
+                    copyText(ocr.text)
+                }
+                appState.showToast(ocrToastMessage(for: ocr))
+                tab = .ocrColor
+            }
         }
-        if !ocr.text.isEmpty { copyText(ocr.text) }
-        tab = .ocrColor
+    }
+
+    private func ocrToastMessage(for ocr: OCRResult) -> String {
+        switch CaptureOCRFeedback.classify(ocr) {
+        case .copiedText:
+            return L10nCaptureTables.tf("capture.toast.ocr_copied_fmt", lang: lang, ocr.text.count)
+        case .barcodesOnly:
+            return L10nCaptureTables.tf("capture.toast.ocr_qr_only_fmt", lang: lang, ocr.barcodes.count)
+        case .empty:
+            return L10nCaptureTables.t("capture.toast.ocr_empty", lang: lang)
+        }
     }
 
     private func optimizeClipboardNow() {
@@ -728,13 +778,9 @@ struct CaptureStudioView: View {
             backupDirectory: originalsBackupDirectory()
         ) {
             refreshOptimizationState()
-            appState.showToast(
-                isKo
-                    ? "클립보드 압축 완료 (-\(String(format: "%.1f%%", res.savingsPercent)))"
-                    : "Clipboard compressed (-\(String(format: "%.1f%%", res.savingsPercent)))"
-            )
+            appState.showToast(L10nCaptureTables.tf("capture.toast.clip_compressed_fmt", lang: lang, res.savingsPercent))
         } else {
-            appState.showToast(isKo ? "클립보드에 압축할 이미지가 없습니다." : "No image on clipboard to optimize.")
+            appState.showToast(L10nCaptureTables.t("capture.toast.no_clip_optimize", lang: lang))
         }
     }
 
@@ -753,7 +799,7 @@ struct CaptureStudioView: View {
             ) { _ in
                 DispatchQueue.main.async { refreshOptimizationState() }
             }
-            appState.showToast(isKo ? "감시 폴더 활성화: \(url.lastPathComponent)" : "Watching folder: \(url.lastPathComponent)")
+            appState.showToast(L10nCaptureTables.tf("capture.toast.watch_enabled_fmt", lang: lang, url.lastPathComponent))
         }
     }
 
@@ -771,11 +817,7 @@ struct CaptureStudioView: View {
                 origin: "manual"
             ) {
                 refreshOptimizationState()
-                appState.showToast(
-                    isKo
-                        ? "\(url.lastPathComponent) 압축 완료 (-\(M.formatBytes(Int64(res.savedBytes))))"
-                        : "Saved \(M.formatBytes(Int64(res.savedBytes))) on \(url.lastPathComponent)"
-                )
+                appState.showToast(L10nCaptureTables.tf("capture.toast.file_saved_fmt", lang: lang, M.formatBytes(Int64(res.savedBytes)), url.lastPathComponent))
             }
         }
     }
@@ -792,9 +834,9 @@ struct CaptureStudioView: View {
                 await MainActor.run {
                     refreshOptimizationState()
                     if let res {
-                        appState.showToast(isKo ? "GIF 변환 완료 (\(M.formatBytes(Int64(res.optimizedBytes))))" : "GIF exported (\(M.formatBytes(Int64(res.optimizedBytes))))")
+                        appState.showToast(L10nCaptureTables.tf("capture.toast.gif_done_fmt", lang: lang, M.formatBytes(Int64(res.optimizedBytes))))
                     } else {
-                        appState.showToast(isKo ? "GIF 변환에 실패했습니다." : "Failed to convert video to GIF.")
+                        appState.showToast(L10nCaptureTables.t("capture.toast.gif_failed", lang: lang))
                     }
                 }
             }
@@ -802,29 +844,33 @@ struct CaptureStudioView: View {
     }
 
     private func pinImageToScreen(_ cgImage: CGImage) {
-        let aspect = CGFloat(max(1, cgImage.width)) / CGFloat(max(1, cgImage.height))
-        let w = min(460, max(240, CGFloat(cgImage.width) * 0.5))
-        let h = min(380, max(160, w / aspect)) + 36
-        let screen = NSScreen.main?.visibleFrame ?? CGRect(x: 0, y: 0, width: 1280, height: 800)
-        let frame = CGRect(x: screen.maxX - w - 24, y: screen.maxY - h - 40, width: w, height: h)
+        let visibleFrames = NSScreen.screens.map(\.visibleFrame)
+        let mousePoint = NSEvent.mouseLocation
+        let frame = CaptureDisplayGeometry.pinnedOverlayFrame(
+            imageWidth: cgImage.width,
+            imageHeight: cgImage.height,
+            visibleFrames: visibleFrames,
+            preferredPoint: mousePoint
+        )
         OverlayPanelManager.shared.show(
             slot: .captureHUD,
             frame: frame,
             appearance: appState.nsAppearance,
-            activates: false,
+            activates: true,
             ignoresMouseEvents: false
         ) {
-            PinnedCaptureOverlayView(image: cgImage, lang: appState.lang) {
+            PinnedCaptureOverlayView(image: cgImage, lang: lang) {
                 OverlayPanelManager.shared.hide(slot: .captureHUD)
             }
         }
-        appState.showToast(isKo ? "화면에 핀 고정했습니다 (Esc로 닫기)." : "Pinned to screen (press Esc to close).")
+        appState.showToast(L10nCaptureTables.t("capture.toast.pinned", lang: lang))
     }
 
     private func saveCapturedImage(pngData: Data, image: CGImage, mode: CaptureMode, ocr: OCRResult?) {
         let id = UUID()
         let rel = "captures/cap-\(id.uuidString).png"
         guard (try? host.vault.writeVaultData(pngData, pluginID: pluginID, bucket: "data", relativePath: rel)) != nil else {
+            appState.showToast(L10nCaptureTables.t("capture.toast.vault_write_failed", lang: lang))
             return
         }
         let rec = CaptureRecord(
@@ -837,20 +883,58 @@ struct CaptureStudioView: View {
             ocrText: ocr?.text,
             barcodes: ocr?.barcodes ?? []
         )
+        let maxPx = CaptureDisplayGeometry.thumbnailMaxPixelSize()
+        if let thumb = VisionCaptureBroker.shared.decodeThumbnail(from: pngData, maxPixelSize: maxPx) {
+            thumbnailCache[id] = thumb
+        }
+
+        syncCapturesFromVault()
         captures.insert(rec, at: 0)
-        if captures.count > 24 {
-            captures = Array(captures.prefix(24))
+        let partitioned = CaptureVaultPolicy.partition(records: captures)
+        captures = partitioned.kept
+        for old in partitioned.evicted {
+            thumbnailCache.removeValue(forKey: old.id)
+            if let url = try? host.vault.safeVaultFileURL(pluginID: pluginID, bucket: "data", relativePath: old.relativePath) {
+                try? FileManager.default.removeItem(at: url)
+            }
         }
         selectedCaptureID = rec.id
         persistJSON(captures, key: "captures_index_json")
     }
 
+    /// The menu bar popover also writes this index; re-read it so neither side drops the other's captures.
+    private func syncCapturesFromVault() {
+        guard let raw = try? host.vault.getKV(pluginID: pluginID, key: "captures_index_json"),
+              let data = raw.data(using: .utf8),
+              let decoded = try? JSONDecoder().decode([CaptureRecord].self, from: data) else { return }
+        captures = decoded
+    }
+
     private func deleteCapture(_ rec: CaptureRecord) {
+        syncCapturesFromVault()
+        thumbnailCache.removeValue(forKey: rec.id)
         if let url = try? host.vault.safeVaultFileURL(pluginID: pluginID, bucket: "data", relativePath: rec.relativePath) {
             try? FileManager.default.removeItem(at: url)
         }
         captures.removeAll { $0.id == rec.id }
         persistJSON(captures, key: "captures_index_json")
+    }
+
+    private func loadThumbnailIfNeeded(for rec: CaptureRecord) async {
+        guard thumbnailCache[rec.id] == nil else { return }
+        let vault = host.vault
+        let pid = pluginID
+        let rel = rec.relativePath
+        let maxPx = CaptureDisplayGeometry.thumbnailMaxPixelSize()
+        let decoded: CGImage? = await Task.detached(priority: .utility) {
+            guard let data = try? vault.readVaultData(pluginID: pid, bucket: "data", relativePath: rel) else {
+                return nil
+            }
+            return VisionCaptureBroker.shared.decodeThumbnail(from: data, maxPixelSize: maxPx)
+        }.value
+        if let decoded {
+            thumbnailCache[rec.id] = decoded
+        }
     }
 
     private func loadCGImage(for rec: CaptureRecord) -> CGImage? {
@@ -910,6 +994,7 @@ struct CaptureStudioView: View {
             captures = decoded
             if loadedAnnotatorImage == nil, let first = decoded.first {
                 loadedAnnotatorImage = loadCGImage(for: first)
+                annotatorSourceToken = UUID()
             }
         }
         if let raw = try? host.vault.getKV(pluginID: pluginID, key: "ocr_history_json"),
@@ -933,7 +1018,7 @@ struct CaptureStudioView: View {
     }
 }
 
-/// OverlayPanelManager.captureHUD 슬롯에 표시되는 반투명 조절 가능 화면 핀 오버레이.
+/// OverlayPanelManager.captureHUD floating pinned screenshot view.
 private struct PinnedCaptureOverlayView: View {
     let image: CGImage
     let lang: ResolvedLanguage
@@ -951,12 +1036,12 @@ private struct PinnedCaptureOverlayView: View {
                     .tint(FlagshipPalette.rose)
                     .frame(width: 82)
                 Spacer()
-                Tool("doc.on.doc", lang == .ko ? "복사" : "Copy", side: 22) {
+                Tool("doc.on.doc", L10nCaptureTables.t("capture.pin.copy", lang: lang), side: 22) {
                     if let png = VisionCaptureBroker.shared.encodePNG(image) {
                         VisionCaptureBroker.shared.copyPNGToClipboard(png)
                     }
                 }
-                Tool("xmark", lang == .ko ? "닫기" : "Close", side: 22, action: onClose)
+                Tool("xmark", L10nCaptureTables.t("capture.pin.close", lang: lang), side: 22, action: onClose)
             }
             .padding(.horizontal, 10)
             .padding(.top, 6)
@@ -973,7 +1058,7 @@ private struct PinnedCaptureOverlayView: View {
     }
 }
 
-/// 메뉴바 팝오버(376x590) 전용 컴팩트 캡처·OCR·압축 제어 뷰.
+/// Compact menu bar popover (376x590) capture/OCR/compression controls.
 struct CapturePopoverCompactView: View {
     @ObservedObject var host: PluginHost
     @ObservedObject var appState: ModivAppState
@@ -981,7 +1066,8 @@ struct CapturePopoverCompactView: View {
     @State private var lastColor: SampledColor?
     @State private var stats = MediaOptimizerBroker.shared.statsSnapshot()
 
-    private var isKo: Bool { appState.lang == .ko }
+    private var lang: ResolvedLanguage { appState.lang }
+    private let pluginID = FlagshipCatalog.captureID
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
@@ -991,10 +1077,10 @@ struct CapturePopoverCompactView: View {
                     .frame(width: 30, height: 30)
                     .background(FlagshipPalette.rose.opacity(0.14), in: M.shape(8))
                 VStack(alignment: .leading, spacing: 1) {
-                    Text(isKo ? "캡처 · OCR · 최적화" : "Capture & OCR")
+                    Text(L10nCaptureTables.t("capture.pop.title", lang: lang))
                         .font(M.Fonts.title)
                         .foregroundStyle(M.ink)
-                    Text(isKo ? "절감 \(M.formatBytes(stats.totalSavedBytes))" : "Saved \(M.formatBytes(stats.totalSavedBytes))")
+                    Text(L10nCaptureTables.tf("capture.pop.saved_fmt", lang: lang, M.formatBytes(stats.totalSavedBytes)))
                         .font(M.Fonts.metric)
                         .foregroundStyle(M.sub)
                 }
@@ -1003,25 +1089,44 @@ struct CapturePopoverCompactView: View {
             }
 
             LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible())], spacing: 8) {
-                Action("rectangle.dashed", isKo ? "영역 캡처" : "Area Shot", kind: .primary, expand: true) {
+                Action("rectangle.dashed", L10nCaptureTables.t("capture.pop.area", lang: lang), kind: .primary, expand: true) {
                     Task {
                         if let out = await VisionCaptureBroker.shared.captureInteractive(mode: .area) {
                             await MainActor.run {
+                                persistPopoverCapture(out)
                                 statusText = "\(out.width)×\(out.height) PNG"
+                            }
+                        } else {
+                            await MainActor.run {
+                                statusText = L10nCaptureTables.t("capture.toast.cancelled_or_denied", lang: lang)
                             }
                         }
                     }
                 }
-                Action("text.viewfinder", isKo ? "OCR 스냅" : "Snap OCR", kind: .selected, expand: true) {
+                Action("text.viewfinder", L10nCaptureTables.t("capture.pop.ocr", lang: lang), kind: .selected, expand: true) {
                     Task {
                         if let out = await VisionCaptureBroker.shared.captureInteractive(mode: .ocrArea) {
                             await MainActor.run {
-                                statusText = out.ocr?.text.prefix(48).description ?? "OCR"
+                                persistPopoverCapture(out)
+                                if let ocr = out.ocr {
+                                    switch CaptureOCRFeedback.classify(ocr) {
+                                    case .copiedText:
+                                        statusText = ocr.text.prefix(48).description
+                                    case .barcodesOnly:
+                                        statusText = L10nCaptureTables.tf("capture.toast.ocr_qr_only_fmt", lang: lang, ocr.barcodes.count)
+                                    case .empty:
+                                        statusText = L10nCaptureTables.t("capture.toast.ocr_empty", lang: lang)
+                                    }
+                                }
+                            }
+                        } else {
+                            await MainActor.run {
+                                statusText = L10nCaptureTables.t("capture.toast.cancelled_or_denied", lang: lang)
                             }
                         }
                     }
                 }
-                Action("eyedropper.halffull", isKo ? "스포이드" : "Color Loupe", kind: .soft, expand: true) {
+                Action("eyedropper.halffull", L10nCaptureTables.t("capture.pop.loupe", lang: lang), kind: .soft, expand: true) {
                     VisionCaptureBroker.shared.sampleScreenColor { col in
                         DispatchQueue.main.async {
                             lastColor = col
@@ -1034,10 +1139,12 @@ struct CapturePopoverCompactView: View {
                         }
                     }
                 }
-                Action("arrow.down.right.and.arrow.up.left", isKo ? "클립보드 압축" : "Compress Clip", kind: .soft, expand: true) {
+                Action("arrow.down.right.and.arrow.up.left", L10nCaptureTables.t("capture.pop.compress", lang: lang), kind: .soft, expand: true) {
                     if let res = MediaOptimizerBroker.shared.optimizeClipboardNow() {
                         stats = MediaOptimizerBroker.shared.statsSnapshot()
                         statusText = "-\(String(format: "%.1f%%", res.savingsPercent)) (\(M.formatBytes(Int64(res.savedBytes))))"
+                    } else {
+                        statusText = L10nCaptureTables.t("capture.toast.no_clip_optimize", lang: lang)
                     }
                 }
             }
@@ -1069,5 +1176,40 @@ struct CapturePopoverCompactView: View {
         .padding(14)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .background(M.cell, in: M.shape(16))
+    }
+
+    private func persistPopoverCapture(_ output: CaptureOutput) {
+        let id = UUID()
+        let rel = "captures/cap-\(id.uuidString).png"
+        guard (try? host.vault.writeVaultData(output.pngData, pluginID: pluginID, bucket: "data", relativePath: rel)) != nil else {
+            return
+        }
+        var records: [CaptureRecord] = []
+        if let raw = try? host.vault.getKV(pluginID: pluginID, key: "captures_index_json"),
+           let data = raw.data(using: .utf8),
+           let decoded = try? JSONDecoder().decode([CaptureRecord].self, from: data) {
+            records = decoded
+        }
+        let rec = CaptureRecord(
+            id: id,
+            mode: output.mode,
+            width: output.width,
+            height: output.height,
+            relativePath: rel,
+            byteSize: output.pngData.count,
+            ocrText: output.ocr?.text,
+            barcodes: output.ocr?.barcodes ?? []
+        )
+        records.insert(rec, at: 0)
+        let partitioned = CaptureVaultPolicy.partition(records: records)
+        for old in partitioned.evicted {
+            if let url = try? host.vault.safeVaultFileURL(pluginID: pluginID, bucket: "data", relativePath: old.relativePath) {
+                try? FileManager.default.removeItem(at: url)
+            }
+        }
+        if let data = try? JSONEncoder().encode(partitioned.kept),
+           let str = String(data: data, encoding: .utf8) {
+            try? host.vault.setKV(pluginID: pluginID, key: "captures_index_json", value: str)
+        }
     }
 }
