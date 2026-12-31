@@ -67,13 +67,48 @@ public struct AudioFlagshipModule: FlagshipStudioModule {
                 AudioProcessTapEngine.shared.applyEQPreset(eq.preset)
             }
         }
+
+        let quickConfigs: [AudioQuickConfig]
+        if let rawConfigs = try? host.vault.getKV(pluginID: Self.pluginID, key: "quick_configs_json") {
+            quickConfigs = AudioQuickConfig.decodeListCompatible(from: rawConfigs)
+        } else {
+            quickConfigs = []
+        }
+        let autoApplyConfig: AudioAutoApplyConfig
+        if let rawAuto = try? host.vault.getKV(pluginID: Self.pluginID, key: "auto_apply_config_json") {
+            autoApplyConfig = AudioAutoApplyConfig.decodeCompatible(from: rawAuto)
+        } else {
+            autoApplyConfig = .default
+        }
+        let pluginID = Self.pluginID
+        let persistLiveAudioState: () -> Void = { [weak host] in
+            guard let host else { return }
+            let rules = AudioProcessTapEngine.shared.exportMixRules()
+            if let data = try? JSONEncoder().encode(rules), let str = String(data: data, encoding: .utf8) {
+                try? host.vault.setKV(pluginID: pluginID, key: "app_mix_rules_json", value: str)
+            }
+            let eqState = AudioProcessTapEngine.shared.currentEQState()
+            try? host.vault.setKV(pluginID: pluginID, key: "eq_preset", value: eqState.preset.rawValue)
+            try? host.vault.setKV(pluginID: pluginID, key: "eq_enabled", value: eqState.enabled ? "true" : "false")
+            if let data = try? JSONEncoder().encode(eqState.gains), let str = String(data: data, encoding: .utf8) {
+                try? host.vault.setKV(pluginID: pluginID, key: "eq_gains_json", value: str)
+            }
+        }
+        AudioAutoApplyCoordinator.shared.activate(
+            quickConfigs: quickConfigs,
+            autoApplyConfig: autoApplyConfig,
+            onApplied: { _ in persistLiveAudioState() },
+            onStateRestored: { persistLiveAudioState() }
+        )
     }
 
     public func suspend() {
+        AudioAutoApplyCoordinator.shared.suspend()
         DemandDrivenScheduler.shared.unregister(owner: Self.pluginID)
     }
 
     public func teardown() {
+        AudioAutoApplyCoordinator.shared.teardown()
         suspend()
         AudioProcessTapEngine.shared.stopAllTaps()
         AudioBroker.shared.removeCoreAudioListeners()
@@ -114,8 +149,11 @@ struct AudioStudioPreviewFixture {
 struct AudioStudioView: View {
     @ObservedObject var host: PluginHost
     @ObservedObject var appState: ModivAppState
+    @ObservedObject private var coordinator = AudioAutoApplyCoordinator.shared
     let availableWidth: CGFloat
     private let previewFixture: AudioStudioPreviewFixture?
+
+    private static let viewRefreshObserverID = "audio.view.refresh"
 
     @State private var tab: AudioStudioTab
     @State private var snapshot: AudioMasterSnapshot
@@ -133,12 +171,10 @@ struct AudioStudioView: View {
     @State private var priorityRules: [DevicePriorityRule] = []
     @State private var vuTimerID: UUID?
 
-    @State private var quickConfigs: [AudioQuickConfig]
-    @State private var lastPreApplyState: AudioSystemState?
-    @State private var lastApplyReport: AudioQuickConfigApplyReport?
-    @State private var autoApplyConfig: AudioAutoApplyConfig
-    @State private var autoApplyEngine = AudioAutoApplyEngine()
-    @State private var autoApplyPendingWork: DispatchWorkItem?
+    @State private var previewQuickConfigs: [AudioQuickConfig]
+    @State private var previewLastPreApplyState: AudioSystemState?
+    @State private var previewLastApplyReport: AudioQuickConfigApplyReport?
+    @State private var previewAutoApplyConfig: AudioAutoApplyConfig
     @State private var isSyncingUI: Bool = false
 
     private var lang: ResolvedLanguage { appState.lang }
@@ -172,10 +208,10 @@ struct AudioStudioView: View {
             _eqPreset = State(initialValue: fixture.eqPreset)
             _eqGains = State(initialValue: fixture.eqGains)
             _eqEnabled = State(initialValue: fixture.eqEnabled)
-            _quickConfigs = State(initialValue: fixture.quickConfigs)
-            _lastPreApplyState = State(initialValue: fixture.lastPreApplyState)
-            _lastApplyReport = State(initialValue: fixture.lastApplyReport)
-            _autoApplyConfig = State(initialValue: fixture.autoApplyConfig)
+            _previewQuickConfigs = State(initialValue: fixture.quickConfigs)
+            _previewLastPreApplyState = State(initialValue: fixture.lastPreApplyState)
+            _previewLastApplyReport = State(initialValue: fixture.lastApplyReport)
+            _previewAutoApplyConfig = State(initialValue: fixture.autoApplyConfig)
         } else {
             let liveSnap = AudioBroker.shared.masterSnapshot()
             _tab = State(initialValue: .mixer)
@@ -189,10 +225,10 @@ struct AudioStudioView: View {
             _eqPreset = State(initialValue: .flat)
             _eqGains = State(initialValue: EQPreset.flat.defaultGains)
             _eqEnabled = State(initialValue: true)
-            _quickConfigs = State(initialValue: [])
-            _lastPreApplyState = State(initialValue: nil)
-            _lastApplyReport = State(initialValue: nil)
-            _autoApplyConfig = State(initialValue: .default)
+            _previewQuickConfigs = State(initialValue: [])
+            _previewLastPreApplyState = State(initialValue: nil)
+            _previewLastApplyReport = State(initialValue: nil)
+            _previewAutoApplyConfig = State(initialValue: .default)
         }
     }
 
@@ -223,7 +259,7 @@ struct AudioStudioView: View {
                         kind: snapshot.inputMuted ? .destructive : .selected
                     ) {
                         guard previewFixture == nil else { return }
-                        autoApplyEngine.recordManualChange()
+                        coordinator.recordManualChange()
                         _ = AudioBroker.shared.toggleInputMute()
                         refreshMaster()
                     }
@@ -237,16 +273,31 @@ struct AudioStudioView: View {
                         lang: lang,
                         availableWidth: availableWidth,
                         devices: snapshot.outputs + snapshot.inputs,
-                        quickConfigs: quickConfigs,
-                        lastPreApplyState: lastPreApplyState,
-                        lastApplyReport: lastApplyReport,
-                        autoApplyConfig: $autoApplyConfig,
+                        quickConfigs: previewFixture != nil ? previewQuickConfigs : coordinator.quickConfigs,
+                        lastPreApplyState: previewFixture != nil ? previewLastPreApplyState : coordinator.lastPreApplyState,
+                        lastApplyReport: previewFixture != nil ? previewLastApplyReport : coordinator.lastApplyReport,
+                        autoApplyConfig: Binding(
+                            get: { previewFixture != nil ? previewAutoApplyConfig : coordinator.autoApplyConfig },
+                            set: { updated in
+                                if previewFixture != nil {
+                                    previewAutoApplyConfig = updated
+                                } else {
+                                    handleAutoApplyConfigChanged(updated)
+                                }
+                            }
+                        ),
                         onSaveConfig: saveCurrentQuickConfig,
                         onApplyConfig: applyQuickConfig,
                         onOverwriteConfig: overwriteQuickConfig,
                         onDeleteConfig: deleteQuickConfig,
                         onRevertLast: revertLastQuickConfig,
-                        onDismissReport: { lastApplyReport = nil },
+                        onDismissReport: {
+                            if previewFixture != nil {
+                                previewLastApplyReport = nil
+                            } else {
+                                coordinator.dismissApplyReport()
+                            }
+                        },
                         onAutoApplyChanged: handleAutoApplyConfigChanged
                     )
                 case .equalizer:
@@ -261,14 +312,17 @@ struct AudioStudioView: View {
             guard previewFixture == nil else { return }
             loadPersistedState()
             refreshAll()
-            configureAudioListeners()
+            configureViewListeners()
             startVUPolling()
         }
         .onDisappear {
             guard previewFixture == nil else { return }
-            autoApplyPendingWork?.cancel()
-            autoApplyPendingWork = nil
+            AudioBroker.shared.setDeviceListObserver(id: Self.viewRefreshObserverID, handler: nil)
             stopVUPolling()
+        }
+        .onChange(of: coordinator.applyCount) { _, _ in
+            guard previewFixture == nil else { return }
+            syncAfterProgrammaticApply()
         }
     }
 
@@ -307,7 +361,7 @@ struct AudioStudioView: View {
                     side: 26
                 ) {
                     guard previewFixture == nil else { return }
-                    autoApplyEngine.recordManualChange()
+                    coordinator.recordManualChange()
                     _ = AudioBroker.shared.toggleMute()
                     refreshMaster()
                 }
@@ -324,7 +378,7 @@ struct AudioStudioView: View {
             )
             .onChange(of: outputVolume) { _, next in
                 guard previewFixture == nil, !isSyncingUI else { return }
-                autoApplyEngine.recordManualChange()
+                coordinator.recordManualChange()
                 _ = AudioBroker.shared.setOutputVolume(Float(next / 100.0))
             }
 
@@ -336,7 +390,7 @@ struct AudioStudioView: View {
                         kind: dev.isDefaultOutput ? .primary : .soft
                     ) {
                         guard previewFixture == nil else { return }
-                        autoApplyEngine.recordManualChange()
+                        coordinator.recordManualChange()
                         _ = AudioBroker.shared.setDefaultDevice(dev.id, isInput: false)
                         if btGuardEnabled && dev.isBluetooth {
                             _ = AudioBroker.shared.enforceBluetoothMicGuard()
@@ -379,7 +433,7 @@ struct AudioStudioView: View {
             )
             .onChange(of: inputVolume) { _, next in
                 guard previewFixture == nil, !isSyncingUI else { return }
-                autoApplyEngine.recordManualChange()
+                coordinator.recordManualChange()
                 _ = AudioBroker.shared.setInputVolume(Float(next / 100.0))
             }
 
@@ -391,7 +445,7 @@ struct AudioStudioView: View {
                         kind: dev.isDefaultInput ? .primary : .soft
                     ) {
                         guard previewFixture == nil else { return }
-                        autoApplyEngine.recordManualChange()
+                        coordinator.recordManualChange()
                         _ = AudioBroker.shared.setDefaultDevice(dev.id, isInput: true)
                         refreshMaster()
                     }
@@ -432,7 +486,7 @@ struct AudioStudioView: View {
             ) { next in
                 guard previewFixture == nil else { return }
                 try? host.vault.setKV(pluginID: pluginID, key: "bt_mic_guard_enabled", value: next ? "true" : "false")
-                configureAudioListeners()
+                configureViewListeners()
                 refreshMaster()
             }
 
@@ -448,7 +502,7 @@ struct AudioStudioView: View {
                                 guard previewFixture == nil else { return }
                                 preferredMicUID = mic.uid
                                 try? host.vault.setKV(pluginID: pluginID, key: "preferred_mic_uid", value: mic.uid)
-                                configureAudioListeners()
+                                configureViewListeners()
                                 refreshMaster()
                             }
                         }
@@ -527,7 +581,7 @@ struct AudioStudioView: View {
                     side: 26
                 ) {
                     guard previewFixture == nil else { return }
-                    autoApplyEngine.recordManualChange()
+                    coordinator.recordManualChange()
                     AudioProcessTapEngine.shared.setAppMuted(pid: proc.pid, bundleID: proc.bundleID, muted: !proc.isMuted)
                     persistMixRules()
                     refreshProcesses()
@@ -558,7 +612,7 @@ struct AudioStudioView: View {
                         get: { Double((proc.volume * 100).rounded()) },
                         set: { val in
                             guard previewFixture == nil else { return }
-                            autoApplyEngine.recordManualChange()
+                            coordinator.recordManualChange()
                             let snapped = Float(val.rounded() / 100.0)
                             AudioProcessTapEngine.shared.setAppVolume(pid: proc.pid, bundleID: proc.bundleID, volume: snapped)
                             persistMixRules()
@@ -572,7 +626,7 @@ struct AudioStudioView: View {
                 Menu {
                     Button(L10n.t("audio.mixer.system_default_output", lang: lang)) {
                         guard previewFixture == nil else { return }
-                        autoApplyEngine.recordManualChange()
+                        coordinator.recordManualChange()
                         AudioProcessTapEngine.shared.setAppOutputDevice(pid: proc.pid, bundleID: proc.bundleID, deviceUID: nil)
                         persistMixRules()
                         refreshProcesses()
@@ -580,7 +634,7 @@ struct AudioStudioView: View {
                     ForEach(snapshot.outputs) { dev in
                         Button(dev.name) {
                             guard previewFixture == nil else { return }
-                            autoApplyEngine.recordManualChange()
+                            coordinator.recordManualChange()
                             AudioProcessTapEngine.shared.setAppOutputDevice(pid: proc.pid, bundleID: proc.bundleID, deviceUID: dev.uid)
                             persistMixRules()
                             refreshProcesses()
@@ -625,7 +679,7 @@ struct AudioStudioView: View {
                     }
                     Button {
                         guard previewFixture == nil else { return }
-                        autoApplyEngine.recordManualChange()
+                        coordinator.recordManualChange()
                         eqEnabled.toggle()
                         AudioProcessTapEngine.shared.setEQEnabled(eqEnabled)
                         try? host.vault.setKV(pluginID: pluginID, key: "eq_enabled", value: eqEnabled ? "true" : "false")
@@ -667,7 +721,7 @@ struct AudioStudioView: View {
                                 get: { Double(idx < eqGains.count ? eqGains[idx] : 0) },
                                 set: { next in
                                     guard previewFixture == nil else { return }
-                                    autoApplyEngine.recordManualChange()
+                                    coordinator.recordManualChange()
                                     let val = Float((next * 2.0).rounded() / 2.0)
                                     if idx < eqGains.count {
                                         eqGains[idx] = val
@@ -842,67 +896,63 @@ struct AudioStudioView: View {
         guard previewFixture == nil else { return }
         let backend = LiveAudioQuickConfigBackend()
         let captured = AudioQuickConfig.capture(name: name, from: backend.captureState())
-        quickConfigs.insert(captured, at: 0)
-        persistQuickConfigs()
+        var next = coordinator.quickConfigs
+        next.insert(captured, at: 0)
+        coordinator.updateQuickConfigs(next)
+        persistQuickConfigs(next)
     }
 
     private func overwriteQuickConfig(_ existing: AudioQuickConfig) {
         guard previewFixture == nil else { return }
         let backend = LiveAudioQuickConfigBackend()
-        var updated = AudioQuickConfig.capture(name: existing.name, from: backend.captureState())
-        updated = AudioQuickConfig(
+        let captured = AudioQuickConfig.capture(name: existing.name, from: backend.captureState())
+        let updated = AudioQuickConfig(
             id: existing.id,
             name: existing.name,
-            outputDeviceUID: updated.outputDeviceUID,
-            outputDeviceName: updated.outputDeviceName,
-            outputVolume: updated.outputVolume,
-            outputMuted: updated.outputMuted,
-            inputDeviceUID: updated.inputDeviceUID,
-            inputDeviceName: updated.inputDeviceName,
-            inputVolume: updated.inputVolume,
-            inputMuted: updated.inputMuted,
-            appMixRules: updated.appMixRules,
-            eq: updated.eq,
+            outputDeviceUID: captured.outputDeviceUID,
+            outputDeviceName: captured.outputDeviceName,
+            outputVolume: captured.outputVolume,
+            outputMuted: captured.outputMuted,
+            inputDeviceUID: captured.inputDeviceUID,
+            inputDeviceName: captured.inputDeviceName,
+            inputVolume: captured.inputVolume,
+            inputMuted: captured.inputMuted,
+            appMixRules: captured.appMixRules,
+            eq: captured.eq,
             createdAt: existing.createdAt,
             updatedAt: Date()
         )
-        if let idx = quickConfigs.firstIndex(where: { $0.id == existing.id }) {
-            quickConfigs[idx] = updated
-            persistQuickConfigs()
+        var next = coordinator.quickConfigs
+        if let idx = next.firstIndex(where: { $0.id == existing.id }) {
+            next[idx] = updated
+            coordinator.updateQuickConfigs(next)
+            persistQuickConfigs(next)
         }
     }
 
     private func deleteQuickConfig(id: UUID) {
         guard previewFixture == nil else { return }
-        quickConfigs.removeAll { $0.id == id }
-        autoApplyConfig.rules.removeAll { $0.configID == id }
-        persistQuickConfigs()
-        persistAutoApplyConfig()
+        var nextConfigs = coordinator.quickConfigs
+        nextConfigs.removeAll { $0.id == id }
+        coordinator.updateQuickConfigs(nextConfigs)
+        persistQuickConfigs(nextConfigs)
+
+        var nextAuto = coordinator.autoApplyConfig
+        nextAuto.rules.removeAll { $0.configID == id }
+        coordinator.updateAutoApplyConfig(nextAuto)
+        persistAutoApplyConfig(nextAuto)
     }
 
     private func applyQuickConfig(_ config: AudioQuickConfig) {
         guard previewFixture == nil else { return }
-        let backend = LiveAudioQuickConfigBackend()
-        let report = AudioQuickConfigApplier.apply(config: config, backend: backend, volumeCap: nil)
-        handleApplyReport(report)
+        _ = coordinator.applyQuickConfig(config)
     }
 
     private func revertLastQuickConfig() {
-        guard previewFixture == nil, let prev = lastPreApplyState else { return }
-        let backend = LiveAudioQuickConfigBackend()
-        AudioQuickConfigApplier.restore(state: prev, backend: backend)
-        lastPreApplyState = nil
-        lastApplyReport = nil
-        syncAfterProgrammaticApply()
-        appState.showToast(L10n.t("audio.configs.reverted_toast", lang: lang))
-    }
-
-    private func handleApplyReport(_ report: AudioQuickConfigApplyReport) {
-        lastApplyReport = report
-        if !report.rolledBack {
-            lastPreApplyState = report.previousState
+        guard previewFixture == nil else { return }
+        if coordinator.restorePreviousState() {
+            appState.showToast(L10n.t("audio.configs.reverted_toast", lang: lang))
         }
-        syncAfterProgrammaticApply()
     }
 
     private func syncAfterProgrammaticApply() {
@@ -919,25 +969,17 @@ struct AudioStudioView: View {
 
     private func handleAutoApplyConfigChanged(_ updated: AudioAutoApplyConfig) {
         guard previewFixture == nil else { return }
-        autoApplyConfig = updated
-        persistAutoApplyConfig()
-        autoApplyEngine.syncBaseline(devices: AudioBroker.shared.listDevices())
-        configureAudioListeners()
+        coordinator.updateAutoApplyConfig(updated)
+        persistAutoApplyConfig(updated)
     }
 
-    private func configureAudioListeners() {
+    private func configureViewListeners() {
         guard previewFixture == nil else { return }
-        let deviceListCallback: (@Sendable () -> Void)?
-        if autoApplyConfig.enabled {
-            deviceListCallback = {
-                Task { @MainActor in
-                    handleDeviceListChanged()
-                }
+        AudioBroker.shared.setDeviceListObserver(id: Self.viewRefreshObserverID) {
+            Task { @MainActor in
+                refreshMaster()
             }
-        } else {
-            deviceListCallback = nil
         }
-
         AudioBroker.shared.setBluetoothMicGuard(
             enabled: btGuardEnabled,
             preferredMicUID: preferredMicUID.isEmpty ? nil : preferredMicUID,
@@ -946,52 +988,8 @@ struct AudioStudioView: View {
                     refreshMaster()
                     appState.showToast(L10n.tf("audio.bt_guard.restored_toast", lang: lang, restoredName))
                 }
-            },
-            onDevicesChanged: deviceListCallback
-        )
-    }
-
-    private func handleDeviceListChanged() {
-        guard previewFixture == nil else { return }
-        let devices = AudioBroker.shared.listDevices()
-        refreshMaster()
-        let decision = autoApplyEngine.handleDeviceListChange(
-            devices: devices,
-            config: autoApplyConfig,
-            quickConfigs: quickConfigs
-        )
-        switch decision {
-        case let .pending(_, _, readyAt):
-            autoApplyPendingWork?.cancel()
-            let delay = max(0.05, readyAt.timeIntervalSinceNow)
-            let work = DispatchWorkItem {
-                let latestDevices = AudioBroker.shared.listDevices()
-                let settled = autoApplyEngine.evaluatePending(
-                    devices: latestDevices,
-                    config: autoApplyConfig,
-                    quickConfigs: quickConfigs
-                )
-                if case let .apply(cfg, _, cap) = settled {
-                    let report = AudioQuickConfigApplier.apply(
-                        config: cfg,
-                        backend: LiveAudioQuickConfigBackend(),
-                        volumeCap: cap
-                    )
-                    handleApplyReport(report)
-                }
             }
-            autoApplyPendingWork = work
-            DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: work)
-        case let .apply(cfg, _, cap):
-            let report = AudioQuickConfigApplier.apply(
-                config: cfg,
-                backend: LiveAudioQuickConfigBackend(),
-                volumeCap: cap
-            )
-            handleApplyReport(report)
-        case .noChange, .suppressed:
-            break
-        }
+        )
     }
 
     // MARK: - Helpers & Vault Persistence
@@ -1030,7 +1028,7 @@ struct AudioStudioView: View {
     }
 
     private func applyEQPreset(_ preset: EQPreset) {
-        autoApplyEngine.recordManualChange()
+        coordinator.recordManualChange()
         eqPreset = preset
         eqGains = preset.defaultGains
         AudioProcessTapEngine.shared.applyEQPreset(preset)
@@ -1110,14 +1108,14 @@ struct AudioStudioView: View {
         }
     }
 
-    private func persistQuickConfigs() {
-        if let data = try? JSONEncoder().encode(quickConfigs), let str = String(data: data, encoding: .utf8) {
+    private func persistQuickConfigs(_ configs: [AudioQuickConfig]) {
+        if let data = try? JSONEncoder().encode(configs), let str = String(data: data, encoding: .utf8) {
             try? host.vault.setKV(pluginID: pluginID, key: "quick_configs_json", value: str)
         }
     }
 
-    private func persistAutoApplyConfig() {
-        if let data = try? JSONEncoder().encode(autoApplyConfig), let str = String(data: data, encoding: .utf8) {
+    private func persistAutoApplyConfig(_ config: AudioAutoApplyConfig) {
+        if let data = try? JSONEncoder().encode(config), let str = String(data: data, encoding: .utf8) {
             try? host.vault.setKV(pluginID: pluginID, key: "auto_apply_config_json", value: str)
         }
     }
@@ -1136,13 +1134,24 @@ struct AudioStudioView: View {
             priorityRules = decoded
             AudioBroker.shared.setPriorityRules(decoded)
         }
-        if let rawConfigs = try? host.vault.getKV(pluginID: pluginID, key: "quick_configs_json") {
-            quickConfigs = AudioQuickConfig.decodeListCompatible(from: rawConfigs)
+        if !coordinator.isActive {
+            let loadedConfigs: [AudioQuickConfig]
+            if let rawConfigs = try? host.vault.getKV(pluginID: pluginID, key: "quick_configs_json") {
+                loadedConfigs = AudioQuickConfig.decodeListCompatible(from: rawConfigs)
+            } else {
+                loadedConfigs = []
+            }
+            let loadedAuto: AudioAutoApplyConfig
+            if let rawAuto = try? host.vault.getKV(pluginID: pluginID, key: "auto_apply_config_json") {
+                loadedAuto = AudioAutoApplyConfig.decodeCompatible(from: rawAuto)
+            } else {
+                loadedAuto = .default
+            }
+            coordinator.activate(
+                quickConfigs: loadedConfigs,
+                autoApplyConfig: loadedAuto
+            )
         }
-        if let rawAuto = try? host.vault.getKV(pluginID: pluginID, key: "auto_apply_config_json") {
-            autoApplyConfig = AudioAutoApplyConfig.decodeCompatible(from: rawAuto)
-        }
-        autoApplyEngine.syncBaseline(devices: AudioBroker.shared.listDevices())
     }
 }
 
@@ -1226,6 +1235,7 @@ struct AudioPopoverCompactView: View {
                     snap.inputMuted ? L10n.t("audio.popover.mic_off", lang: lang) : L10n.t("audio.popover.mic_on", lang: lang),
                     kind: snap.inputMuted ? .destructive : .soft
                 ) {
+                    AudioAutoApplyCoordinator.shared.recordManualChange()
                     _ = AudioBroker.shared.toggleInputMute()
                     snap = AudioBroker.shared.masterSnapshot()
                 }
@@ -1241,6 +1251,7 @@ struct AudioPopoverCompactView: View {
                 step: 1
             )
             .onChange(of: volume) { _, next in
+                AudioAutoApplyCoordinator.shared.recordManualChange()
                 _ = AudioBroker.shared.setOutputVolume(Float(next / 100.0))
             }
 

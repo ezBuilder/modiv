@@ -1,3 +1,4 @@
+import Combine
 import Foundation
 
 // MARK: - EQ Snapshot & Legacy Compatibility
@@ -836,5 +837,200 @@ public final class AudioAutoApplyEngine: @unchecked Sendable {
             triggerDeviceUID: currentPending.deviceUID,
             volumeCap: config.clampedVolumeCap
         )
+    }
+}
+
+// MARK: - View-Independent Auto-Apply Coordinator
+
+/// 오디오 스튜디오 화면 수명주기와 무관하게 activate/suspend/teardown에 맞춰
+/// 장치 연결 자동 적용과 빠른 구성 적용 상태를 관리하는 단일 조정자.
+@MainActor
+public final class AudioAutoApplyCoordinator: ObservableObject {
+    public static let shared = AudioAutoApplyCoordinator()
+    nonisolated public static let observerID = "audio.auto_apply"
+
+    public typealias DelayedScheduler = @MainActor (_ delay: TimeInterval, _ action: @escaping @MainActor () -> Void) -> () -> Void
+    public typealias DeviceListenerRegistrar = (_ handler: (@Sendable () -> Void)?) -> Void
+
+    @Published public private(set) var isActive: Bool = false
+    @Published public private(set) var quickConfigs: [AudioQuickConfig] = []
+    @Published public private(set) var autoApplyConfig: AudioAutoApplyConfig = .default
+    @Published public private(set) var lastPreApplyState: AudioSystemState?
+    @Published public private(set) var lastApplyReport: AudioQuickConfigApplyReport?
+    @Published public private(set) var applyCount: Int = 0
+
+    private let backendFactory: () -> AudioQuickConfigBackend
+    private let nowProvider: () -> Date
+    private let scheduleDelayed: DelayedScheduler
+    private let registerDeviceListener: DeviceListenerRegistrar
+    private let engine = AudioAutoApplyEngine()
+    private var cancelPendingWork: (() -> Void)?
+    private var onApplied: ((AudioQuickConfigApplyReport) -> Void)?
+    private var onStateRestored: (() -> Void)?
+
+    public init(
+        backendFactory: @escaping () -> AudioQuickConfigBackend = { LiveAudioQuickConfigBackend() },
+        now: @escaping () -> Date = { Date() },
+        scheduleDelayed: @escaping DelayedScheduler = { delay, action in
+            let work = DispatchWorkItem {
+                Task { @MainActor in
+                    action()
+                }
+            }
+            DispatchQueue.main.asyncAfter(deadline: .now() + max(0.05, delay), execute: work)
+            return { work.cancel() }
+        },
+        registerDeviceListener: @escaping DeviceListenerRegistrar = { handler in
+            AudioBroker.shared.setDeviceListObserver(id: AudioAutoApplyCoordinator.observerID, handler: handler)
+        }
+    ) {
+        self.backendFactory = backendFactory
+        self.nowProvider = now
+        self.scheduleDelayed = scheduleDelayed
+        self.registerDeviceListener = registerDeviceListener
+    }
+
+    public func activate(
+        quickConfigs: [AudioQuickConfig],
+        autoApplyConfig: AudioAutoApplyConfig,
+        onApplied: ((AudioQuickConfigApplyReport) -> Void)? = nil,
+        onStateRestored: (() -> Void)? = nil
+    ) {
+        cancelPending()
+        self.quickConfigs = quickConfigs
+        self.autoApplyConfig = autoApplyConfig
+        self.onApplied = onApplied
+        self.onStateRestored = onStateRestored
+        self.isActive = true
+
+        engine.syncBaseline(devices: backendFactory().listDevices())
+        updateDeviceListener()
+    }
+
+    public func suspend() {
+        isActive = false
+        cancelPending()
+        registerDeviceListener(nil)
+    }
+
+    public func teardown() {
+        suspend()
+        onApplied = nil
+        onStateRestored = nil
+        engine.reset()
+    }
+
+    public func updateQuickConfigs(_ configs: [AudioQuickConfig]) {
+        quickConfigs = configs
+    }
+
+    public func updateAutoApplyConfig(_ config: AudioAutoApplyConfig) {
+        let wasEnabled = autoApplyConfig.enabled
+        autoApplyConfig = config
+        if !config.enabled {
+            cancelPending()
+        }
+        if !wasEnabled && config.enabled {
+            engine.syncBaseline(devices: backendFactory().listDevices())
+        }
+        updateDeviceListener()
+    }
+
+    public func recordManualChange() {
+        cancelPending()
+        engine.recordManualChange(at: nowProvider())
+    }
+
+    public func handleDeviceListChanged() {
+        guard isActive, autoApplyConfig.enabled else { return }
+        let now = nowProvider()
+        let devices = backendFactory().listDevices()
+        let decision = engine.handleDeviceListChange(
+            devices: devices,
+            config: autoApplyConfig,
+            quickConfigs: quickConfigs,
+            at: now
+        )
+        switch decision {
+        case let .pending(_, _, readyAt):
+            cancelPending()
+            let delay = max(0, readyAt.timeIntervalSince(now))
+            cancelPendingWork = scheduleDelayed(delay) { [weak self] in
+                guard let self, self.isActive else { return }
+                self.cancelPendingWork = nil
+                let settledDevices = self.backendFactory().listDevices()
+                let settled = self.engine.evaluatePending(
+                    devices: settledDevices,
+                    config: self.autoApplyConfig,
+                    quickConfigs: self.quickConfigs,
+                    at: self.nowProvider()
+                )
+                if case let .apply(cfg, _, cap) = settled {
+                    self.performApply(config: cfg, volumeCap: cap)
+                }
+            }
+        case let .apply(cfg, _, cap):
+            cancelPending()
+            performApply(config: cfg, volumeCap: cap)
+        case .noChange, .suppressed:
+            break
+        }
+    }
+
+    @discardableResult
+    public func applyQuickConfig(_ config: AudioQuickConfig) -> AudioQuickConfigApplyReport {
+        performApply(config: config, volumeCap: nil)
+    }
+
+    @discardableResult
+    public func restorePreviousState() -> Bool {
+        guard let prev = lastPreApplyState else { return false }
+        AudioQuickConfigApplier.restore(state: prev, backend: backendFactory())
+        lastPreApplyState = nil
+        lastApplyReport = nil
+        applyCount += 1
+        onStateRestored?()
+        return true
+    }
+
+    public func dismissApplyReport() {
+        lastApplyReport = nil
+    }
+
+    public var hasPendingAutoApply: Bool {
+        cancelPendingWork != nil
+    }
+
+    @discardableResult
+    private func performApply(config: AudioQuickConfig, volumeCap: Float?) -> AudioQuickConfigApplyReport {
+        let report = AudioQuickConfigApplier.apply(
+            config: config,
+            backend: backendFactory(),
+            volumeCap: volumeCap
+        )
+        lastApplyReport = report
+        if !report.rolledBack {
+            lastPreApplyState = report.previousState
+        }
+        applyCount += 1
+        onApplied?(report)
+        return report
+    }
+
+    private func cancelPending() {
+        cancelPendingWork?()
+        cancelPendingWork = nil
+    }
+
+    private func updateDeviceListener() {
+        guard isActive, autoApplyConfig.enabled else {
+            registerDeviceListener(nil)
+            return
+        }
+        registerDeviceListener { [weak self] in
+            Task { @MainActor [weak self] in
+                self?.handleDeviceListChanged()
+            }
+        }
     }
 }
