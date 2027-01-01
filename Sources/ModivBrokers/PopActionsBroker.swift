@@ -558,7 +558,8 @@ public final class PopActionsBroker: @unchecked Sendable {
                 "event_tap_active": eventTapActiveProvider(),
                 "actions_count": st.enabledActions.count,
                 "custom_actions_count": st.customActions.count,
-                "excluded_domains_count": st.excludedDomains.count
+                "excluded_domains_count": st.excludedDomains.count,
+                "action_groups_count": st.actionGroups.count
             ]
         default:
             return ["ok": false, "error": "unknown_popactions_command", "command": command]
@@ -652,16 +653,17 @@ public final class PopActionsBroker: @unchecked Sendable {
                 guard let allowedActions = cfg.effectiveActions(for: frontID, activeURL: activeURL) else {
                     return
                 }
-                let items = PopTextTransformEngine.availableBarItems(
+                let entries = PopTextTransformEngine.availableBarEntries(
                     for: snapshot.selectedText,
                     enabledActions: allowedActions,
-                    customActions: cfg.customActions
+                    customActions: cfg.customActions,
+                    actionGroups: cfg.actionGroups
                 )
-                guard !items.isEmpty else { return }
+                guard !entries.isEmpty else { return }
                 DispatchQueue.main.async { [weak self] in
                     self?.showFloatingPanelOnMain(
                         snapshot: snapshot,
-                        items: items,
+                        entries: entries,
                         anchor: anchorPoint,
                         autoHideSeconds: cfg.autoHideSeconds
                     )
@@ -678,7 +680,42 @@ public final class PopActionsBroker: @unchecked Sendable {
         onSelectBuiltIn: @escaping (PopActionKind) -> Void,
         onSelectCustom: @escaping (PopCustomAction) -> Void
     ) -> (view: NSView, size: CGSize) {
-        let partition = PopActionLayout.partition(items: items, maxVisibleSlots: 6)
+        buildFloatingBarView(
+            entries: items.map { .action($0) },
+            onSelectBuiltIn: onSelectBuiltIn,
+            onSelectCustom: onSelectCustom
+        )
+    }
+
+    @MainActor
+    private func makeActionMenu(
+        for items: [PopBarActionItem],
+        onSelectBuiltIn: @escaping (PopActionKind) -> Void,
+        onSelectCustom: @escaping (PopCustomAction) -> Void
+    ) -> NSMenu {
+        let menu = NSMenu()
+        for item in items {
+            switch item {
+            case .builtIn(let kind):
+                menu.addItem(PopActionCallbackMenuItem(title: localizedTitle(for: kind)) {
+                    onSelectBuiltIn(kind)
+                })
+            case .custom(let custom):
+                menu.addItem(PopActionCallbackMenuItem(title: custom.name) {
+                    onSelectCustom(custom)
+                })
+            }
+        }
+        return menu
+    }
+
+    @MainActor
+    public func buildFloatingBarView(
+        entries: [PopBarEntry],
+        onSelectBuiltIn: @escaping (PopActionKind) -> Void,
+        onSelectCustom: @escaping (PopCustomAction) -> Void
+    ) -> (view: NSView, size: CGSize) {
+        let partition = PopActionLayout.partitionEntries(entries: entries, maxVisibleSlots: 6)
         let slotCount = partition.primary.count + (partition.hasOverflow ? 1 : 0)
         let buttonWidth: CGFloat = 84
         let spacing: CGFloat = 4
@@ -698,18 +735,35 @@ public final class PopActionsBroker: @unchecked Sendable {
         stack.distribution = .fillEqually
         stack.autoresizingMask = [.width, .height]
 
-        for item in partition.primary {
-            let title: String
-            let handler: () -> Void
-            switch item {
-            case .builtIn(let kind):
-                title = localizedTitle(for: kind)
-                handler = { onSelectBuiltIn(kind) }
-            case .custom(let custom):
-                title = custom.name
-                handler = { onSelectCustom(custom) }
+        for entry in partition.primary {
+            let btn: PopActionCallbackButton
+            switch entry {
+            case .action(let item):
+                let title: String
+                let handler: () -> Void
+                switch item {
+                case .builtIn(let kind):
+                    title = localizedTitle(for: kind)
+                    handler = { onSelectBuiltIn(kind) }
+                case .custom(let custom):
+                    title = custom.name
+                    handler = { onSelectCustom(custom) }
+                }
+                btn = PopActionCallbackButton(title: title, action: handler)
+            case .group(let group, let groupItems):
+                weak var groupBtnRef: PopActionCallbackButton?
+                let groupBtn = PopActionCallbackButton(title: group.name + " ▾") { [weak self] in
+                    guard let self, let anchorButton = groupBtnRef else { return }
+                    let menu = self.makeActionMenu(
+                        for: groupItems,
+                        onSelectBuiltIn: onSelectBuiltIn,
+                        onSelectCustom: onSelectCustom
+                    )
+                    menu.popUp(positioning: nil, at: NSPoint(x: 0, y: anchorButton.bounds.height + 4), in: anchorButton)
+                }
+                groupBtnRef = groupBtn
+                btn = groupBtn
             }
-            let btn = PopActionCallbackButton(title: title, action: handler)
             btn.bezelStyle = .recessed
             btn.font = NSFont.systemFont(ofSize: 11, weight: .semibold)
             btn.contentTintColor = .white
@@ -719,23 +773,32 @@ public final class PopActionsBroker: @unchecked Sendable {
 
         if partition.hasOverflow {
             let moreTitle = localized("popactions.popup.more", fallback: "더보기") + " ▾"
-            let overflowItems = partition.overflow
+            let overflowEntries = partition.overflow
             weak var moreBtnRef: PopActionCallbackButton?
             let moreBtn = PopActionCallbackButton(title: moreTitle) { [weak self] in
                 guard let self, let anchorButton = moreBtnRef else { return }
                 let menu = NSMenu()
-                for overflowItem in overflowItems {
-                    switch overflowItem {
-                    case .builtIn(let kind):
-                        let mi = PopActionCallbackMenuItem(title: self.localizedTitle(for: kind)) {
-                            onSelectBuiltIn(kind)
+                for overflowEntry in overflowEntries {
+                    switch overflowEntry {
+                    case .action(let overflowItem):
+                        switch overflowItem {
+                        case .builtIn(let kind):
+                            menu.addItem(PopActionCallbackMenuItem(title: self.localizedTitle(for: kind)) {
+                                onSelectBuiltIn(kind)
+                            })
+                        case .custom(let custom):
+                            menu.addItem(PopActionCallbackMenuItem(title: custom.name) {
+                                onSelectCustom(custom)
+                            })
                         }
-                        menu.addItem(mi)
-                    case .custom(let custom):
-                        let mi = PopActionCallbackMenuItem(title: custom.name) {
-                            onSelectCustom(custom)
-                        }
-                        menu.addItem(mi)
+                    case .group(let group, let groupItems):
+                        let parentItem = NSMenuItem(title: group.name, action: nil, keyEquivalent: "")
+                        parentItem.submenu = self.makeActionMenu(
+                            for: groupItems,
+                            onSelectBuiltIn: onSelectBuiltIn,
+                            onSelectCustom: onSelectCustom
+                        )
+                        menu.addItem(parentItem)
                     }
                 }
                 menu.popUp(positioning: nil, at: NSPoint(x: 0, y: anchorButton.bounds.height + 4), in: anchorButton)
@@ -755,14 +818,14 @@ public final class PopActionsBroker: @unchecked Sendable {
     @MainActor
     private func showFloatingPanelOnMain(
         snapshot: PopAXSelectionSnapshot,
-        items: [PopBarActionItem],
+        entries: [PopBarEntry],
         anchor: CGPoint,
         autoHideSeconds: Double
     ) {
         closeFloatingPanelOnMain(recordDismissTimestamp: false)
 
         let built = buildFloatingBarView(
-            items: items,
+            entries: entries,
             onSelectBuiltIn: { [weak self] kind in
                 guard let self else { return }
                 self.closeFloatingPanelOnMain(recordDismissTimestamp: true)

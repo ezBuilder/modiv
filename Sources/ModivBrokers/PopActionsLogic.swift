@@ -232,6 +232,64 @@ public struct PopRunningAppInfo: Identifiable, Sendable, Equatable {
     }
 }
 
+/// Single-level action group (folder) for the popup bar.
+/// By design it holds only leaf built-in/custom action references, so nested groups cannot exist.
+public struct PopActionGroup: Codable, Sendable, Equatable, Identifiable {
+    public var id: UUID
+    public var name: String
+    public var iconSymbol: String
+    public var actions: [PopActionKind]
+    public var customActionIDs: [UUID]
+
+    public init(
+        id: UUID = UUID(),
+        name: String,
+        iconSymbol: String = "folder.fill",
+        actions: [PopActionKind] = [],
+        customActionIDs: [UUID] = []
+    ) {
+        self.id = id
+        self.name = name
+        self.iconSymbol = iconSymbol
+        self.actions = actions
+        self.customActionIDs = customActionIDs
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case id
+        case name
+        case iconSymbol
+        case actions
+        case customActionIDs
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.id = try c.decodeIfPresent(UUID.self, forKey: .id) ?? UUID()
+        self.name = try c.decodeIfPresent(String.self, forKey: .name) ?? ""
+        self.iconSymbol = try c.decodeIfPresent(String.self, forKey: .iconSymbol) ?? "folder.fill"
+        if let rawActions = try c.decodeIfPresent([String].self, forKey: .actions) {
+            var seen: Set<PopActionKind> = []
+            self.actions = rawActions.compactMap { raw in
+                guard let kind = PopActionKind(rawValue: raw), seen.insert(kind).inserted else { return nil }
+                return kind
+            }
+        } else {
+            self.actions = []
+        }
+        if let rawIDs = try c.decodeIfPresent([UUID].self, forKey: .customActionIDs) {
+            var seenIDs: Set<UUID> = []
+            self.customActionIDs = rawIDs.filter { seenIDs.insert($0).inserted }
+        } else {
+            self.customActionIDs = []
+        }
+    }
+
+    public var isEmpty: Bool {
+        actions.isEmpty && customActionIDs.isEmpty
+    }
+}
+
 public struct PopActionsSettings: Codable, Sendable, Equatable {
     public static let defaultExcludedBundleIDs: [String] = [
         "com.1password.1password",
@@ -249,6 +307,7 @@ public struct PopActionsSettings: Codable, Sendable, Equatable {
     public var replaceInPlaceWhenEditable: Bool
     public var appOverrides: [PopAppOverride]
     public var customActions: [PopCustomAction]
+    public var actionGroups: [PopActionGroup]
 
     public init(
         enabled: Bool = false,
@@ -258,7 +317,8 @@ public struct PopActionsSettings: Codable, Sendable, Equatable {
         autoHideSeconds: Double = 4.5,
         replaceInPlaceWhenEditable: Bool = true,
         appOverrides: [PopAppOverride] = [],
-        customActions: [PopCustomAction] = []
+        customActions: [PopCustomAction] = [],
+        actionGroups: [PopActionGroup] = []
     ) {
         self.enabled = enabled
         self.enabledActions = enabledActions
@@ -268,6 +328,7 @@ public struct PopActionsSettings: Codable, Sendable, Equatable {
         self.replaceInPlaceWhenEditable = replaceInPlaceWhenEditable
         self.appOverrides = appOverrides
         self.customActions = customActions
+        self.actionGroups = actionGroups
     }
 
     private enum CodingKeys: String, CodingKey {
@@ -279,6 +340,7 @@ public struct PopActionsSettings: Codable, Sendable, Equatable {
         case replaceInPlaceWhenEditable
         case appOverrides
         case customActions
+        case actionGroups
     }
 
     public init(from decoder: Decoder) throws {
@@ -315,6 +377,14 @@ public struct PopActionsSettings: Codable, Sendable, Equatable {
             }
             return false
         }
+        let decodedGroups = try c.decodeIfPresent([PopActionGroup].self, forKey: .actionGroups) ?? []
+        self.actionGroups = decodedGroups.compactMap { group in
+            let trimmed = group.name.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !trimmed.isEmpty else { return nil }
+            var normalized = group
+            normalized.name = trimmed
+            return normalized
+        }
     }
 
     public func isDomainExcluded(url: String?) -> Bool {
@@ -348,6 +418,60 @@ public struct PopActionsSettings: Codable, Sendable, Equatable {
         guard target != idx else { return }
         let item = enabledActions.remove(at: idx)
         enabledActions.insert(item, at: target)
+    }
+
+    @discardableResult
+    public mutating func addActionGroup(name: String, iconSymbol: String = "folder.fill") -> PopActionGroup? {
+        let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return nil }
+        let group = PopActionGroup(name: trimmed, iconSymbol: iconSymbol)
+        actionGroups.append(group)
+        return group
+    }
+
+    @discardableResult
+    public mutating func renameActionGroup(id: UUID, to newName: String) -> Bool {
+        let trimmed = newName.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty,
+              let idx = actionGroups.firstIndex(where: { $0.id == id }) else {
+            return false
+        }
+        actionGroups[idx].name = trimmed
+        return true
+    }
+
+    public mutating func removeActionGroup(id: UUID) {
+        actionGroups.removeAll { $0.id == id }
+    }
+
+    public mutating func addAction(_ action: PopActionKind, toGroup groupID: UUID) {
+        guard let targetIdx = actionGroups.firstIndex(where: { $0.id == groupID }) else { return }
+        for idx in actionGroups.indices where actionGroups[idx].id != groupID {
+            actionGroups[idx].actions.removeAll { $0 == action }
+        }
+        if !actionGroups[targetIdx].actions.contains(action) {
+            actionGroups[targetIdx].actions.append(action)
+        }
+    }
+
+    public mutating func removeAction(_ action: PopActionKind, fromGroup groupID: UUID) {
+        guard let idx = actionGroups.firstIndex(where: { $0.id == groupID }) else { return }
+        actionGroups[idx].actions.removeAll { $0 == action }
+    }
+
+    public mutating func addCustomAction(_ customID: UUID, toGroup groupID: UUID) {
+        guard let targetIdx = actionGroups.firstIndex(where: { $0.id == groupID }) else { return }
+        for idx in actionGroups.indices where actionGroups[idx].id != groupID {
+            actionGroups[idx].customActionIDs.removeAll { $0 == customID }
+        }
+        if !actionGroups[targetIdx].customActionIDs.contains(customID) {
+            actionGroups[targetIdx].customActionIDs.append(customID)
+        }
+    }
+
+    public mutating func removeCustomAction(_ customID: UUID, fromGroup groupID: UUID) {
+        guard let idx = actionGroups.firstIndex(where: { $0.id == groupID }) else { return }
+        actionGroups[idx].customActionIDs.removeAll { $0 == customID }
     }
 }
 
@@ -510,9 +634,36 @@ public enum PopBarActionItem: Identifiable, Sendable, Equatable {
     }
 }
 
+/// Top-level popup bar entry. Groups contain only leaf `PopBarActionItem`s (single level only).
+public enum PopBarEntry: Identifiable, Sendable, Equatable {
+    case action(PopBarActionItem)
+    case group(PopActionGroup, items: [PopBarActionItem])
+
+    public var id: String {
+        switch self {
+        case .action(let item): return item.id
+        case .group(let group, _): return "group.\(group.id.uuidString)"
+        }
+    }
+
+    public var iconSymbol: String {
+        switch self {
+        case .action(let item): return item.iconSymbol
+        case .group(let group, _): return group.iconSymbol
+        }
+    }
+}
+
 public struct PopBarActionPartition: Sendable, Equatable {
     public let primary: [PopBarActionItem]
     public let overflow: [PopBarActionItem]
+
+    public var hasOverflow: Bool { !overflow.isEmpty }
+}
+
+public struct PopBarEntryPartition: Sendable, Equatable {
+    public let primary: [PopBarEntry]
+    public let overflow: [PopBarEntry]
 
     public var hasOverflow: Bool { !overflow.isEmpty }
 }
@@ -529,6 +680,19 @@ public enum PopActionLayout {
         return PopBarActionPartition(
             primary: Array(items.prefix(primaryCount)),
             overflow: Array(items.dropFirst(primaryCount))
+        )
+    }
+
+    /// Partitions top-level bar entries (leaf actions and single-level groups) into primary buttons and overflow.
+    public static func partitionEntries(entries: [PopBarEntry], maxVisibleSlots: Int = 6) -> PopBarEntryPartition {
+        let slots = max(2, maxVisibleSlots)
+        guard entries.count > slots else {
+            return PopBarEntryPartition(primary: entries, overflow: [])
+        }
+        let primaryCount = max(1, slots - 1)
+        return PopBarEntryPartition(
+            primary: Array(entries.prefix(primaryCount)),
+            overflow: Array(entries.dropFirst(primaryCount))
         )
     }
 }
@@ -646,6 +810,63 @@ public enum PopTextTransformEngine {
             return false
         }.map { PopBarActionItem.custom($0) }
         return builtIns + customs
+    }
+
+    /// Builds top-level popup bar entries with single-level groups.
+    /// Ungrouped active actions remain at the top level in their existing order; non-empty groups follow.
+    /// Any action assigned to a group is omitted from top level so it is never duplicated.
+    public static func availableBarEntries(
+        for text: String,
+        enabledActions: [PopActionKind],
+        customActions: [PopCustomAction],
+        actionGroups: [PopActionGroup]
+    ) -> [PopBarEntry] {
+        let leafItems = availableBarItems(
+            for: text,
+            enabledActions: enabledActions,
+            customActions: customActions
+        )
+        guard !leafItems.isEmpty else { return [] }
+        guard !actionGroups.isEmpty else {
+            return leafItems.map { .action($0) }
+        }
+
+        var builtInByKind: [PopActionKind: PopBarActionItem] = [:]
+        var customByID: [UUID: PopBarActionItem] = [:]
+        for item in leafItems {
+            switch item {
+            case .builtIn(let kind):
+                builtInByKind[kind] = item
+            case .custom(let custom):
+                customByID[custom.id] = item
+            }
+        }
+
+        var claimedIDs: Set<String> = []
+        var groupEntries: [PopBarEntry] = []
+
+        for group in actionGroups {
+            var members: [PopBarActionItem] = []
+            for kind in group.actions {
+                if let item = builtInByKind[kind], claimedIDs.insert(item.id).inserted {
+                    members.append(item)
+                }
+            }
+            for customID in group.customActionIDs {
+                if let item = customByID[customID], claimedIDs.insert(item.id).inserted {
+                    members.append(item)
+                }
+            }
+            if !members.isEmpty {
+                groupEntries.append(.group(group, items: members))
+            }
+        }
+
+        let ungroupedEntries = leafItems
+            .filter { !claimedIDs.contains($0.id) }
+            .map { PopBarEntry.action($0) }
+
+        return ungroupedEntries + groupEntries
     }
 
     /// Strips actual HTML tags and comments without deleting plain-text comparisons like `a < b, c > d`,

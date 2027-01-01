@@ -74,13 +74,19 @@ struct PopActionsStudioView: View {
     @State private var newCustomTemplate: String = ""
     @State private var customValidationError: String = ""
 
+    @State private var newGroupName: String = ""
+    @State private var groupValidationError: String = ""
+    @State private var editingGroupID: UUID?
+    @State private var editingGroupName: String = ""
+
     private var lang: ResolvedLanguage { appState.lang }
 
     var body: some View {
-        let barItems = PopTextTransformEngine.availableBarItems(
+        let barEntries = PopTextTransformEngine.availableBarEntries(
             for: sampleText,
             enabledActions: settings.enabledActions,
-            customActions: settings.customActions
+            customActions: settings.customActions,
+            actionGroups: settings.actionGroups
         )
 
         ScrollView(.vertical, showsIndicators: false) {
@@ -88,8 +94,9 @@ struct PopActionsStudioView: View {
                 kpiRow
                 runtimeAlertBanner
                 toggleSection
-                sandboxSection(barItems: barItems)
+                sandboxSection(barEntries: barEntries)
                 actionOrderSection
+                actionGroupsSection
                 customActionsSection
                 perAppAndExcludedSection
                 excludedDomainsSection
@@ -179,7 +186,7 @@ struct PopActionsStudioView: View {
 
     // MARK: - Sandbox
 
-    private func sandboxSection(barItems: [PopBarActionItem]) -> some View {
+    private func sandboxSection(barEntries: [PopBarEntry]) -> some View {
         FlagshipSectionCard(
             title: L10n.t("popactions.sandbox.title", lang: lang),
             icon: "text.badge.checkmark",
@@ -197,31 +204,51 @@ struct PopActionsStudioView: View {
                     .textFieldStyle(.roundedBorder)
 
                 FlowChipLayout(spacing: 6, rowSpacing: 6) {
-                    ForEach(barItems) { item in
-                        Button {
-                            switch item {
-                            case .builtIn(let act):
-                                lastResult = PopActionsBroker.shared.executeAction(act, on: sampleText, performSideEffects: true)
-                            case .custom(let custom):
-                                lastResult = PopActionsBroker.shared.executeCustomAction(custom, on: sampleText, performSideEffects: true)
+                    ForEach(barEntries) { entry in
+                        switch entry {
+                        case .action(let item):
+                            Button {
+                                runBarItem(item)
+                            } label: {
+                                HStack(spacing: 5) {
+                                    Glyph(item.iconSymbol, 11)
+                                    Text(itemTitle(item))
+                                        .font(M.Fonts.label)
+                                        .fontWeight(.semibold)
+                                        .lineLimit(1)
+                                }
+                                .foregroundStyle(.white)
+                                .padding(.horizontal, 11)
+                                .frame(height: 30)
+                                .background(M.primaryFill, in: M.shape(9))
                             }
-                            if let res = lastResult {
-                                appState.showToast(res.summary)
+                            .buttonStyle(.plain)
+                        case .group(let group, let groupItems):
+                            Menu {
+                                ForEach(groupItems) { item in
+                                    Button {
+                                        runBarItem(item)
+                                    } label: {
+                                        Label(itemTitle(item), systemImage: item.iconSymbol)
+                                    }
+                                }
+                            } label: {
+                                HStack(spacing: 5) {
+                                    Glyph(group.iconSymbol, 11)
+                                    Text(group.name)
+                                        .font(M.Fonts.label)
+                                        .fontWeight(.semibold)
+                                        .lineLimit(1)
+                                    Glyph("chevron.down", 9)
+                                }
+                                .foregroundStyle(.white)
+                                .padding(.horizontal, 11)
+                                .frame(height: 30)
+                                .background(M.primaryFill, in: M.shape(9))
                             }
-                        } label: {
-                            HStack(spacing: 5) {
-                                Glyph(item.iconSymbol, 11)
-                                Text(itemTitle(item))
-                                    .font(M.Fonts.label)
-                                    .fontWeight(.semibold)
-                                    .lineLimit(1)
-                            }
-                            .foregroundStyle(.white)
-                            .padding(.horizontal, 11)
-                            .frame(height: 30)
-                            .background(M.primaryFill, in: M.shape(9))
+                            .menuStyle(.borderlessButton)
+                            .fixedSize()
                         }
-                        .buttonStyle(.plain)
                     }
                 }
 
@@ -320,6 +347,176 @@ struct PopActionsStudioView: View {
         }
     }
 
+    // MARK: - Action Groups (Single-Level Folders)
+
+    private var actionGroupsSection: some View {
+        FlagshipSectionCard(
+            title: L10n.t("popactions.groups.title", lang: lang),
+            icon: "folder.badge.gearshape",
+            tint: FlagshipPalette.indigo
+        ) {
+            VStack(alignment: .leading, spacing: 10) {
+                Text(L10n.t("popactions.groups.subtitle", lang: lang))
+                    .font(M.Fonts.caption)
+                    .foregroundStyle(M.sub)
+                    .fixedSize(horizontal: false, vertical: true)
+
+                HStack(spacing: 8) {
+                    TextField(L10n.t("popactions.groups.name_placeholder", lang: lang), text: $newGroupName)
+                        .textFieldStyle(.plain)
+                        .font(M.Fonts.label)
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 6)
+                        .background(M.over, in: M.shape(8))
+                        .onSubmit { createActionGroup() }
+                    Action("folder.badge.plus", L10n.t("popactions.groups.create", lang: lang), kind: .soft) {
+                        createActionGroup()
+                    }
+                    .fixedSize()
+                }
+
+                if !groupValidationError.isEmpty {
+                    Text(groupValidationError)
+                        .font(M.Fonts.caption)
+                        .foregroundStyle(M.danger)
+                }
+
+                if settings.actionGroups.isEmpty {
+                    Text(L10n.t("popactions.groups.empty", lang: lang))
+                        .font(M.Fonts.caption)
+                        .foregroundStyle(M.sub)
+                        .padding(.vertical, 4)
+                } else {
+                    ForEach(settings.actionGroups) { group in
+                        actionGroupCard(group)
+                    }
+                }
+            }
+        }
+    }
+
+    private func actionGroupCard(_ group: PopActionGroup) -> some View {
+        let memberCount = group.actions.count + group.customActionIDs.count
+        return VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 8) {
+                Glyph(group.iconSymbol, 13).foregroundStyle(M.accent)
+                if editingGroupID == group.id {
+                    TextField(L10n.t("popactions.groups.rename_placeholder", lang: lang), text: $editingGroupName)
+                        .textFieldStyle(.plain)
+                        .font(M.Fonts.label)
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 4)
+                        .background(M.card, in: M.shape(6))
+                        .onSubmit { saveGroupRename(groupID: group.id) }
+                    Action("checkmark", L10n.t("popactions.groups.save", lang: lang), kind: .soft) {
+                        saveGroupRename(groupID: group.id)
+                    }
+                    .fixedSize()
+                    Action("xmark", L10n.t("popactions.groups.cancel", lang: lang), kind: .soft) {
+                        editingGroupID = nil
+                        editingGroupName = ""
+                        groupValidationError = ""
+                    }
+                    .fixedSize()
+                } else {
+                    Text(group.name)
+                        .font(M.Fonts.label)
+                        .fontWeight(.semibold)
+                        .foregroundStyle(M.ink)
+                    StatusPill(
+                        label: L10n.tf("popactions.groups.member_count_fmt", lang: lang, memberCount),
+                        tone: memberCount > 0 ? .accent : .neutral
+                    )
+                    Spacer()
+                    Tool("pencil", L10n.t("popactions.groups.rename", lang: lang), side: 24) {
+                        editingGroupID = group.id
+                        editingGroupName = group.name
+                        groupValidationError = ""
+                    }
+                    Tool("trash", L10n.t("popactions.groups.delete", lang: lang), side: 24) {
+                        if editingGroupID == group.id {
+                            editingGroupID = nil
+                            editingGroupName = ""
+                        }
+                        update { $0.removeActionGroup(id: group.id) }
+                    }
+                }
+            }
+
+            if memberCount == 0 {
+                Text(L10n.t("popactions.groups.no_members", lang: lang))
+                    .font(M.Fonts.caption)
+                    .foregroundStyle(M.sub)
+            }
+
+            Text(L10n.t("popactions.groups.built_in_label", lang: lang))
+                .font(M.Fonts.caption)
+                .foregroundStyle(M.sub)
+
+            FlowChipLayout(spacing: 5, rowSpacing: 5) {
+                ForEach(PopActionKind.allCases) { act in
+                    let inGroup = group.actions.contains(act)
+                    Button {
+                        update { st in
+                            if inGroup {
+                                st.removeAction(act, fromGroup: group.id)
+                            } else {
+                                st.addAction(act, toGroup: group.id)
+                            }
+                        }
+                    } label: {
+                        HStack(spacing: 4) {
+                            Glyph(act.iconSymbol, 10)
+                            Text(L10n.t(act.localizationKey, lang: lang))
+                                .font(M.Fonts.caption)
+                                .fontWeight(.semibold)
+                        }
+                        .foregroundStyle(inGroup ? Color.white : M.sub)
+                        .padding(.horizontal, 8)
+                        .frame(height: 24)
+                        .background(inGroup ? M.primaryFill : M.card, in: Capsule())
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+
+            if !settings.customActions.isEmpty {
+                Text(L10n.t("popactions.groups.custom_label", lang: lang))
+                    .font(M.Fonts.caption)
+                    .foregroundStyle(M.sub)
+
+                FlowChipLayout(spacing: 5, rowSpacing: 5) {
+                    ForEach(settings.customActions) { custom in
+                        let inGroup = group.customActionIDs.contains(custom.id)
+                        Button {
+                            update { st in
+                                if inGroup {
+                                    st.removeCustomAction(custom.id, fromGroup: group.id)
+                                } else {
+                                    st.addCustomAction(custom.id, toGroup: group.id)
+                                }
+                            }
+                        } label: {
+                            HStack(spacing: 4) {
+                                Glyph(custom.iconSymbol, 10)
+                                Text(custom.name)
+                                    .font(M.Fonts.caption)
+                                    .fontWeight(.semibold)
+                            }
+                            .foregroundStyle(inGroup ? Color.white : M.sub)
+                            .padding(.horizontal, 8)
+                            .frame(height: 24)
+                            .background(inGroup ? M.primaryFill : M.card, in: Capsule())
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+            }
+        }
+        .padding(10)
+        .background(M.over, in: M.shape(10))
+    }
+
     private var customNameField: some View {
         TextField(L10n.t("popactions.custom.name_placeholder", lang: lang), text: $newCustomName)
             .textFieldStyle(.roundedBorder)
@@ -392,7 +589,12 @@ struct PopActionsStudioView: View {
                         }
                         Spacer()
                         Tool("trash", L10n.t("popactions.custom.remove", lang: lang), side: 24) {
-                            update { $0.customActions.removeAll { $0.id == custom.id } }
+                            update { st in
+                                st.customActions.removeAll { $0.id == custom.id }
+                                for idx in st.actionGroups.indices {
+                                    st.actionGroups[idx].customActionIDs.removeAll { $0 == custom.id }
+                                }
+                            }
                         }
                     }
                     .padding(.horizontal, 10)
@@ -657,6 +859,45 @@ struct PopActionsStudioView: View {
                 customValidationError = L10n.t("popactions.custom.err_invalid_url", lang: lang)
             }
         }
+    }
+
+    private func runBarItem(_ item: PopBarActionItem) {
+        switch item {
+        case .builtIn(let act):
+            lastResult = PopActionsBroker.shared.executeAction(act, on: sampleText, performSideEffects: true)
+        case .custom(let custom):
+            lastResult = PopActionsBroker.shared.executeCustomAction(custom, on: sampleText, performSideEffects: true)
+        }
+        if let res = lastResult {
+            appState.showToast(res.summary)
+        }
+    }
+
+    private func createActionGroup() {
+        let trimmed = newGroupName.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else {
+            groupValidationError = L10n.t("popactions.groups.err_empty_name", lang: lang)
+            return
+        }
+        groupValidationError = ""
+        update { st in
+            _ = st.addActionGroup(name: trimmed)
+        }
+        newGroupName = ""
+    }
+
+    private func saveGroupRename(groupID: UUID) {
+        let trimmed = editingGroupName.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else {
+            groupValidationError = L10n.t("popactions.groups.err_empty_name", lang: lang)
+            return
+        }
+        groupValidationError = ""
+        update { st in
+            _ = st.renameActionGroup(id: groupID, to: trimmed)
+        }
+        editingGroupID = nil
+        editingGroupName = ""
     }
 
     private func itemTitle(_ item: PopBarActionItem) -> String {
