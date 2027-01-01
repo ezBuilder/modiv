@@ -130,7 +130,7 @@ struct MediaArchiveStudioView: View {
                             cancelHandle.cancel()
                         }
                         .font(M.Fonts.caption)
-                        .foregroundStyle(M.inkSoft)
+                        .foregroundStyle(M.sub)
                         .buttonStyle(.plain)
                     }
                 }
@@ -489,7 +489,7 @@ struct MediaArchiveStudioView: View {
                     Spacer()
                     Text(tf("mediaconv.ffmpeg.detected", URL(fileURLWithPath: ffmpeg.executablePath).lastPathComponent))
                         .font(M.Fonts.mono(10.5))
-                        .foregroundStyle(M.inkSoft)
+                        .foregroundStyle(M.sub)
                         .lineLimit(1)
                 }
                 HStack(spacing: 6) {
@@ -513,10 +513,10 @@ struct MediaArchiveStudioView: View {
             } else {
                 HStack(spacing: 6) {
                     Glyph("info.circle", 12)
-                        .foregroundStyle(M.inkSoft)
+                        .foregroundStyle(M.sub)
                     Text(t("mediaconv.ffmpeg.not_found_hint"))
                         .font(M.Fonts.caption)
-                        .foregroundStyle(M.inkSoft)
+                        .foregroundStyle(M.sub)
                 }
             }
         }
