@@ -581,7 +581,8 @@ public enum SmartMathSheetEvaluator {
         "subtotal", "소계",
         "total", "sum", "합계",
         "avg", "average", "평균",
-        "pi", "e"
+        "pi", "e",
+        "if", "then", "else"
     ]
 
     public static func evaluate(
@@ -607,12 +608,15 @@ public enum SmartMathSheetEvaluator {
             var assignedVar: String?
             var exprText = trimmed
             if let eqIdx = trimmed.firstIndex(of: "="),
-               !trimmed.contains("=="),
                !trimmed.contains("->"),
                !trimmed.contains("=>") {
+                let prevChar = eqIdx > trimmed.startIndex ? trimmed[trimmed.index(before: eqIdx)] : nil
+                let nextIdx = trimmed.index(after: eqIdx)
+                let nextChar = nextIdx < trimmed.endIndex ? trimmed[nextIdx] : nil
+                let isStandaloneEq = (prevChar != "!" && prevChar != "<" && prevChar != ">" && prevChar != "=") && (nextChar != "=")
                 let lhs = trimmed[..<eqIdx].trimmingCharacters(in: .whitespaces)
-                let rhs = trimmed[trimmed.index(after: eqIdx)...].trimmingCharacters(in: .whitespaces)
-                if isValidVariableName(lhs), !rhs.isEmpty {
+                let rhs = trimmed[nextIdx...].trimmingCharacters(in: .whitespaces)
+                if isStandaloneEq, isValidVariableName(lhs), !rhs.isEmpty {
                     assignedVar = lhs
                     exprText = rhs
                 }
@@ -810,6 +814,11 @@ public enum SmartMathSheetEvaluator {
             rates: rates,
             resolveLine: resolveLine
         )
+
+        // 2.5) Conditional expressions ("if <condition> then <value> else <value>")
+        if let condOutcome = evaluateConditional(expr, rates: rates, resolver: resolver) {
+            return condOutcome
+        }
 
         // 3) Currency conversion (supports expressions on LHS like "(100 + 99) USD to KRW" or "prev USD to KRW")
         if let fxOutcome = evaluateCurrencyConversion(expr, rates: rates, resolver: resolver) {
@@ -1057,6 +1066,276 @@ public enum SmartMathSheetEvaluator {
             resolveLineRef: resolveLineRef,
             resolveRange: resolveRange
         )
+    }
+
+    // MARK: - Conditional Expressions (`if <cond> then <thenExpr> else <elseExpr>`)
+
+    private enum ConditionalSplit {
+        case notConditional
+        case parts(condition: String, thenExpr: String, elseExpr: String)
+        case invalid
+    }
+
+    private static func evaluateConditional(
+        _ rawText: String,
+        rates: [String: Double],
+        resolver: SymbolResolver
+    ) -> LineOutcome? {
+        let trimmed = rawText.trimmingCharacters(in: .whitespaces)
+        switch splitConditional(trimmed) {
+        case .notConditional:
+            return nil
+        case .invalid:
+            return .error(.syntaxError)
+        case .parts(let condText, let thenText, let elseText):
+            let condResult = evaluateCondition(condText, resolver: resolver)
+            switch condResult {
+            case .failure(let err):
+                return .error(err)
+            case .success(let isTrue):
+                let chosenRaw = isTrue ? thenText : elseText
+                let chosen = stripOuterParens(chosenRaw)
+                return evaluateBranchOutcome(chosen, rates: rates, resolver: resolver)
+            }
+        }
+    }
+
+    private static func evaluateBranchOutcome(
+        _ expr: String,
+        rates: [String: Double],
+        resolver: SymbolResolver
+    ) -> LineOutcome {
+        if let nested = evaluateConditional(expr, rates: rates, resolver: resolver) {
+            return nested
+        }
+        if let fxOutcome = evaluateCurrencyConversion(expr, rates: rates, resolver: resolver) {
+            return fxOutcome
+        }
+        if let unitOutcome = evaluateUnitConversion(expr, resolver: resolver) {
+            return unitOutcome
+        }
+        switch evaluateExpression(expr, resolver: resolver) {
+        case .success(let evaluated):
+            if evaluated.isPercentResult {
+                let formatted = "\(evaluated.quantity.number.formatted(maxFractionDigits: 2))%"
+                return .value(evaluated.quantity.number, formatted: formatted, unit: "%", kind: .expression)
+            }
+            let fmt = SmartMathUnitAlgebra.format(evaluated.quantity, rates: rates)
+            return .value(fmt.number, formatted: fmt.formatted, unit: fmt.unit, kind: fmt.kind)
+        case .failure(let err):
+            return .error(err)
+        }
+    }
+
+    private static func splitConditional(_ text: String) -> ConditionalSplit {
+        let s = text.trimmingCharacters(in: .whitespaces)
+        guard s.count >= 2 else { return .notConditional }
+        let prefix2 = s.prefix(2).lowercased()
+        guard prefix2 == "if" else { return .notConditional }
+        let afterIf = s.index(s.startIndex, offsetBy: 2)
+        guard afterIf < s.endIndex else { return .notConditional }
+        let nextChar = s[afterIf]
+        guard nextChar.isWhitespace || nextChar == "(" else { return .notConditional }
+
+        var parenDepth = 0
+        var ifDepth = 0
+        var thenRange: Range<String.Index>?
+        var elseRange: Range<String.Index>?
+        var sawKeyword = false
+
+        var i = afterIf
+        while i < s.endIndex {
+            let c = s[i]
+            if c == "(" {
+                parenDepth += 1
+                i = s.index(after: i)
+            } else if c == ")" {
+                parenDepth = max(0, parenDepth - 1)
+                i = s.index(after: i)
+            } else if c.isLetter || c == "_" {
+                var end = i
+                while end < s.endIndex && (s[end].isLetter || s[end].isNumber || s[end] == "_") {
+                    end = s.index(after: end)
+                }
+                if parenDepth == 0 {
+                    let word = s[i..<end].lowercased()
+                    if word == "if" {
+                        ifDepth += 1
+                    } else if word == "then" {
+                        sawKeyword = true
+                        if thenRange == nil && ifDepth == 0 {
+                            thenRange = i..<end
+                        }
+                    } else if word == "else" {
+                        sawKeyword = true
+                        if thenRange != nil {
+                            if ifDepth == 0 {
+                                elseRange = i..<end
+                                break
+                            } else {
+                                ifDepth -= 1
+                            }
+                        } else {
+                            return .invalid
+                        }
+                    }
+                }
+                i = end
+            } else {
+                i = s.index(after: i)
+            }
+        }
+
+        // Plain prose note starting with "if" (no then/else keywords) -> leave untouched
+        if !sawKeyword {
+            return .notConditional
+        }
+        guard let tr = thenRange, let er = elseRange else {
+            return .invalid
+        }
+        let condText = String(s[afterIf..<tr.lowerBound]).trimmingCharacters(in: .whitespaces)
+        let thenText = String(s[tr.upperBound..<er.lowerBound]).trimmingCharacters(in: .whitespaces)
+        let elseText = String(s[er.upperBound...]).trimmingCharacters(in: .whitespaces)
+        guard !condText.isEmpty, !thenText.isEmpty, !elseText.isEmpty else {
+            return .invalid
+        }
+        return .parts(condition: condText, thenExpr: thenText, elseExpr: elseText)
+    }
+
+    private static func stripOuterParens(_ s: String) -> String {
+        var current = s.trimmingCharacters(in: .whitespaces)
+        while current.hasPrefix("(") && current.hasSuffix(")") {
+            var depth = 0
+            var wrapsAll = true
+            let lastIdx = current.index(before: current.endIndex)
+            var i = current.startIndex
+            while i < current.endIndex {
+                let c = current[i]
+                if c == "(" { depth += 1 }
+                else if c == ")" {
+                    depth -= 1
+                    if depth == 0 && i < lastIdx {
+                        wrapsAll = false
+                        break
+                    }
+                }
+                i = current.index(after: i)
+            }
+            if wrapsAll && depth == 0 {
+                current = String(current[current.index(after: current.startIndex)..<lastIdx])
+                    .trimmingCharacters(in: .whitespaces)
+            } else {
+                break
+            }
+        }
+        return current
+    }
+
+    private static func evaluateCondition(
+        _ rawCondition: String,
+        resolver: SymbolResolver
+    ) -> Result<Bool, CalcLineError> {
+        let stripped = stripOuterParens(rawCondition)
+        guard !stripped.isEmpty else { return .failure(.syntaxError) }
+        let normalized = normalizeNaturalPercent(stripped)
+        let items: [Token]
+        switch tokenize(normalized) {
+        case .success(let t): items = t
+        case .failure(let err): return .failure(err)
+        }
+        guard !items.isEmpty else { return .failure(.syntaxError) }
+
+        var pos = 0
+        switch parseComparison(items: items, pos: &pos, resolver: resolver) {
+        case .failure(let err):
+            return .failure(err)
+        case .success(let boolVal):
+            guard pos == items.count else { return .failure(.syntaxError) }
+            return .success(boolVal)
+        }
+    }
+
+    private static func parseComparison(
+        items: [Token],
+        pos: inout Int,
+        resolver: SymbolResolver
+    ) -> Result<Bool, CalcLineError> {
+        let lhs: CalcQuantity
+        switch parseAddSub(tokens: items, pos: &pos, resolver: resolver) {
+        case .success(let v): lhs = v
+        case .failure(let err): return .failure(err)
+        }
+
+        if pos < items.count, case .cmpOp(let op) = items[pos] {
+            pos += 1
+            let rhs: CalcQuantity
+            switch parseAddSub(tokens: items, pos: &pos, resolver: resolver) {
+            case .success(let v): rhs = v
+            case .failure(let err): return .failure(err)
+            }
+            return compareQuantities(lhs, rhs, op: op, rates: resolver.rates)
+        }
+
+        // Numeric truthiness fallback when no comparison operator is given (`if flag then a else b`)
+        guard lhs.number.isFinite else { return .failure(.overflow) }
+        return .success(!lhs.number.isZero)
+    }
+
+    private static func compareQuantities(
+        _ lhs: CalcQuantity,
+        _ rhs: CalcQuantity,
+        op: String,
+        rates: [String: Double]
+    ) -> Result<Bool, CalcLineError> {
+        guard lhs.number.isFinite, rhs.number.isFinite else {
+            return .failure(.overflow)
+        }
+
+        let lDim = SmartMathUnitAlgebra.classifyUnit(lhs.unit, rates: rates)
+        let rDim = SmartMathUnitAlgebra.classifyUnit(rhs.unit, rates: rates)
+
+        let cmp: ComparisonResult
+        switch (lDim, rDim) {
+        case (.unitless, _), (_, .unitless):
+            cmp = compareNumbers(lhs.number, rhs.number)
+        default:
+            if lDim == rDim {
+                cmp = compareNumbers(lhs.number, rhs.number)
+            } else {
+                guard let targetUnit = lhs.unit else { return .failure(.incompatibleUnits) }
+                switch SmartMathUnitAlgebra.convert(rhs, toUnit: targetUnit, targetDim: lDim, rates: rates) {
+                case .failure(let err):
+                    return .failure(err)
+                case .success(let convertedRhs):
+                    cmp = compareNumbers(lhs.number, convertedRhs.number)
+                }
+            }
+        }
+
+        let result: Bool
+        switch op {
+        case "==", "=": result = (cmp == .orderedSame)
+        case "!=", "<>": result = (cmp != .orderedSame)
+        case "<": result = (cmp == .orderedAscending)
+        case "<=": result = (cmp == .orderedAscending || cmp == .orderedSame)
+        case ">": result = (cmp == .orderedDescending)
+        case ">=": result = (cmp == .orderedDescending || cmp == .orderedSame)
+        default: return .failure(.syntaxError)
+        }
+        return .success(result)
+    }
+
+    private static func compareNumbers(_ lhs: CalcNumber, _ rhs: CalcNumber) -> ComparisonResult {
+        if case .decimal(let a) = lhs, case .decimal(let b) = rhs {
+            if a < b { return .orderedAscending }
+            if a > b { return .orderedDescending }
+            return .orderedSame
+        }
+        let a = lhs.doubleValue
+        let b = rhs.doubleValue
+        if a < b { return .orderedAscending }
+        if a > b { return .orderedDescending }
+        return .orderedSame
     }
 
     // MARK: - Currency Conversion
@@ -1366,6 +1645,7 @@ public enum SmartMathSheetEvaluator {
         case lineRef(Int)
         case danglingRef
         case op(Character)
+        case cmpOp(String)
         case percent
         case lparen
         case rparen
@@ -1464,6 +1744,22 @@ public enum SmartMathSheetEvaluator {
                 tokens.append(.op("*")); i = s.index(after: i)
             } else if c == "÷" {
                 tokens.append(.op("/")); i = s.index(after: i)
+            } else if c == "=" || c == "!" || c == "<" || c == ">" {
+                let next = s.index(after: i)
+                if next < s.endIndex {
+                    let two = String([c, s[next]])
+                    if two == "==" || two == "!=" || two == "<=" || two == ">=" || two == "<>" {
+                        tokens.append(.cmpOp(two))
+                        i = s.index(after: next)
+                        continue
+                    }
+                }
+                if c == "=" || c == "<" || c == ">" {
+                    tokens.append(.cmpOp(String(c)))
+                    i = next
+                } else {
+                    return .failure(.syntaxError)
+                }
             } else if c.isLetter || c == "_" {
                 var end = i
                 while end < s.endIndex && (s[end].isLetter || s[end].isNumber || s[end] == "_") {
@@ -1685,6 +1981,10 @@ public enum SmartMathSheetEvaluator {
             pos += 1
             return .success(val)
         case .ident(let name):
+            if name.lowercased() == "if" {
+                pos += 1
+                return parseInlineConditional(tokens: tokens, pos: &pos, resolver: resolver)
+            }
             pos += 1
             if pos < tokens.count && tokens[pos] == .lparen {
                 pos += 1
@@ -1694,6 +1994,89 @@ public enum SmartMathSheetEvaluator {
         default:
             return .failure(.syntaxError)
         }
+    }
+
+    private static func parseInlineConditional(
+        tokens: [Token],
+        pos: inout Int,
+        resolver: SymbolResolver
+    ) -> Result<CalcQuantity, CalcLineError> {
+        let condRes = parseComparison(items: tokens, pos: &pos, resolver: resolver)
+        guard case .success(let isTrue) = condRes else {
+            if case .failure(let err) = condRes { return .failure(err) }
+            return .failure(.syntaxError)
+        }
+        guard pos < tokens.count, case .ident(let thenKw) = tokens[pos], thenKw.lowercased() == "then" else {
+            return .failure(.syntaxError)
+        }
+        pos += 1
+
+        if isTrue {
+            let valRes = parseAddSub(tokens: tokens, pos: &pos, resolver: resolver)
+            guard case .success(let val) = valRes else { return valRes }
+            guard pos < tokens.count, case .ident(let elseKw) = tokens[pos], elseKw.lowercased() == "else" else {
+                return .failure(.syntaxError)
+            }
+            pos += 1
+            guard skipInlineBranch(tokens: tokens, pos: &pos) else {
+                return .failure(.syntaxError)
+            }
+            return .success(val)
+        } else {
+            guard skipInlineBranch(tokens: tokens, pos: &pos, stopAtElse: true) else {
+                return .failure(.syntaxError)
+            }
+            guard pos < tokens.count, case .ident(let elseKw) = tokens[pos], elseKw.lowercased() == "else" else {
+                return .failure(.syntaxError)
+            }
+            pos += 1
+            return parseAddSub(tokens: tokens, pos: &pos, resolver: resolver)
+        }
+    }
+
+    private static func skipInlineBranch(
+        tokens: [Token],
+        pos: inout Int,
+        stopAtElse: Bool = false
+    ) -> Bool {
+        let start = pos
+        var parenDepth = 0
+        var ifDepth = 0
+        while pos < tokens.count {
+            switch tokens[pos] {
+            case .lparen:
+                parenDepth += 1
+                pos += 1
+            case .rparen:
+                if parenDepth == 0 {
+                    return pos > start
+                }
+                parenDepth -= 1
+                pos += 1
+            case .comma:
+                if parenDepth == 0 {
+                    return pos > start
+                }
+                pos += 1
+            case .ident(let w):
+                let lw = w.lowercased()
+                if parenDepth == 0 {
+                    if lw == "if" {
+                        ifDepth += 1
+                    } else if lw == "else" {
+                        if ifDepth == 0 {
+                            return stopAtElse && pos > start
+                        } else {
+                            ifDepth -= 1
+                        }
+                    }
+                }
+                pos += 1
+            default:
+                pos += 1
+            }
+        }
+        return !stopAtElse && pos > start
     }
 
     private static func parseFunctionCall(
