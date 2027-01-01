@@ -165,6 +165,7 @@ public enum L10nTimeTrackCalendarTables {
         "timetrack.calendar_toggle.title": "Importa eventi conclusi del calendario",
         "timetrack.calendar_toggle.subtitle": "Solo gli eventi di oggi selezionati vengono aggiunti come voci di tempo (disattivato per impostazione predefinita)",
         "timetrack.calendar_toggle.permission_required": "È necessario l'accesso al calendario per caricare gli eventi conclusi.",
+        "timetrack.calendar_toggle.request_permission": "Richiedi accesso",
         "timetrack.calendar.section_title": "Eventi conclusi oggi",
         "timetrack.calendar.refresh": "Aggiorna",
         "timetrack.calendar.select_all": "Seleziona tutto",
