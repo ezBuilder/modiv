@@ -10,6 +10,22 @@ public enum LinkRouteAction: String, Codable, CaseIterable, Sendable, Identifiab
     public var id: String { rawValue }
 }
 
+public enum LinkRouteModifier: String, Codable, CaseIterable, Sendable, Identifiable, Hashable {
+    case command
+    case option
+    case shift
+
+    public var id: String { rawValue }
+
+    public var symbol: String {
+        switch self {
+        case .command: return "⌘"
+        case .option: return "⌥"
+        case .shift: return "⇧"
+        }
+    }
+}
+
 public enum LinkRouteFallbackReason: String, Codable, Sendable, Equatable {
     case none
     case missingBrowser
@@ -278,9 +294,15 @@ public enum LinkRouterEngine {
         return lowerPath == lowerPrefix || lowerPath.hasPrefix(lowerPrefix + "/")
     }
 
-    public static func ruleMatches(_ rule: LinkRouteRule, url: URL?, rawURLString: String) -> Bool {
+    public static func ruleMatches(
+        _ rule: LinkRouteRule,
+        url: URL?,
+        rawURLString: String,
+        modifiers: Set<LinkRouteModifier> = []
+    ) -> Bool {
         let pat = rule.pattern.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !pat.isEmpty else { return false }
+        guard rule.requiredModifiers.isSubset(of: modifiers) else { return false }
 
         let host = url?.host?.lowercased() ?? ""
         let path = url?.path ?? "/"

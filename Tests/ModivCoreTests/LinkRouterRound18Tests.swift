@@ -449,8 +449,49 @@ final class LinkRouterRound18Tests: XCTestCase {
         XCTAssertNil(decoded[0].pathPrefix)
         XCTAssertNil(decoded[0].profileDirectory)
         XCTAssertEqual(decoded[0].action, .openBrowser)
+        XCTAssertTrue(decoded[0].requiredModifiers.isEmpty)
         XCTAssertTrue(decoded[0].stripTrackers)
         XCTAssertTrue(decoded[0].enabled)
+    }
+
+    func testModifierKeyConditionMatching() {
+        let chrome = InstalledBrowser(bundleID: "com.google.Chrome", name: "Chrome", appPath: "/Applications/Google Chrome.app")
+        let firefox = InstalledBrowser(bundleID: "org.mozilla.firefox", name: "Firefox", appPath: "/Applications/Firefox.app")
+        let safari = InstalledBrowser(bundleID: "com.apple.Safari", name: "Safari", appPath: "/Applications/Safari.app")
+
+        let cmdShiftRule = LinkRouteRule(
+            name: "GitHub Cmd+Shift",
+            pattern: "github.com",
+            targetBundleID: firefox.bundleID,
+            requiredModifiers: [.command, .shift]
+        )
+        let cmdRule = LinkRouteRule(
+            name: "GitHub Cmd",
+            pattern: "github.com",
+            targetBundleID: chrome.bundleID,
+            requiredModifiers: [.command]
+        )
+        let defaultRule = LinkRouteRule(
+            name: "GitHub Default",
+            pattern: "github.com",
+            targetBundleID: safari.bundleID
+        )
+
+        let router = LinkRouterBroker()
+        router.installedBrowsersProvider = { [chrome, firefox, safari] }
+        router.setRules([cmdShiftRule, cmdRule, defaultRule])
+        router.launchExecutor = { _, _ in true }
+
+        XCTAssertEqual(router.resolveRoute(urlString: "https://github.com/apple/swift", modifiers: []).targetBundleID, safari.bundleID)
+        XCTAssertEqual(router.resolveRoute(urlString: "https://github.com/apple/swift", modifiers: [.option]).targetBundleID, safari.bundleID)
+        XCTAssertEqual(router.resolveRoute(urlString: "https://github.com/apple/swift", modifiers: [.command]).targetBundleID, chrome.bundleID)
+        XCTAssertEqual(router.resolveRoute(urlString: "https://github.com/apple/swift", modifiers: [.command, .option]).targetBundleID, chrome.bundleID)
+        XCTAssertEqual(router.resolveRoute(urlString: "https://github.com/apple/swift", modifiers: [.command, .shift]).targetBundleID, firefox.bundleID)
+
+        router.activeModifiersProvider = { [.command, .shift] }
+        XCTAssertEqual(router.openRoutedURL("https://github.com/apple/swift").targetBundleID, firefox.bundleID)
+
+        XCTAssertEqual(LinkRouterBroker.currentActiveModifiers(from: [.command, .shift, .control]), [.command, .shift])
     }
 
     // MARK: - 7. 10-Language Localization Parity & No Legacy isKo

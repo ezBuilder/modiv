@@ -40,6 +40,7 @@ public struct LinkRouteRule: Identifiable, Codable, Sendable, Equatable {
     public var targetBundleID: String
     public var profileDirectory: String?
     public var action: LinkRouteAction
+    public var requiredModifiers: Set<LinkRouteModifier>
     public var stripTrackers: Bool
     public var enabled: Bool
 
@@ -52,6 +53,7 @@ public struct LinkRouteRule: Identifiable, Codable, Sendable, Equatable {
         targetBundleID: String,
         profileDirectory: String? = nil,
         action: LinkRouteAction = .openBrowser,
+        requiredModifiers: Set<LinkRouteModifier> = [],
         stripTrackers: Bool = true,
         enabled: Bool = true
     ) {
@@ -63,12 +65,13 @@ public struct LinkRouteRule: Identifiable, Codable, Sendable, Equatable {
         self.targetBundleID = targetBundleID
         self.profileDirectory = profileDirectory
         self.action = action
+        self.requiredModifiers = requiredModifiers
         self.stripTrackers = stripTrackers
         self.enabled = enabled
     }
 
     enum CodingKeys: String, CodingKey {
-        case id, name, pattern, pathPrefix, matchKind, targetBundleID, profileDirectory, action, stripTrackers, enabled
+        case id, name, pattern, pathPrefix, matchKind, targetBundleID, profileDirectory, action, requiredModifiers, stripTrackers, enabled
     }
 
     public init(from decoder: Decoder) throws {
@@ -81,6 +84,7 @@ public struct LinkRouteRule: Identifiable, Codable, Sendable, Equatable {
         self.targetBundleID = try c.decodeIfPresent(String.self, forKey: .targetBundleID) ?? "com.apple.Safari"
         self.profileDirectory = try c.decodeIfPresent(String.self, forKey: .profileDirectory)
         self.action = try c.decodeIfPresent(LinkRouteAction.self, forKey: .action) ?? .openBrowser
+        self.requiredModifiers = try c.decodeIfPresent(Set<LinkRouteModifier>.self, forKey: .requiredModifiers) ?? []
         self.stripTrackers = try c.decodeIfPresent(Bool.self, forKey: .stripTrackers) ?? true
         self.enabled = try c.decodeIfPresent(Bool.self, forKey: .enabled) ?? true
     }
@@ -166,6 +170,7 @@ public final class LinkRouterBroker: @unchecked Sendable {
     public var selfBundleIDProvider: @Sendable () -> String? = { Bundle.main.bundleIdentifier }
     public var installedBrowsersProvider: (@Sendable () -> [InstalledBrowser])?
     public var applicationSupportURLProvider: (@Sendable () -> URL?)?
+    public var activeModifiersProvider: @Sendable () -> Set<LinkRouteModifier> = { LinkRouterBroker.currentActiveModifiers() }
     public var launchExecutor: (@Sendable (LinkLaunchPlan, URL) -> Bool)?
 
     public init() {}
@@ -330,19 +335,28 @@ public final class LinkRouterBroker: @unchecked Sendable {
         return (res.cleaned, res.stripped)
     }
 
+    public static func currentActiveModifiers(from flags: NSEvent.ModifierFlags = NSEvent.modifierFlags) -> Set<LinkRouteModifier> {
+        var result: Set<LinkRouteModifier> = []
+        if flags.contains(.command) { result.insert(.command) }
+        if flags.contains(.option) { result.insert(.option) }
+        if flags.contains(.shift) { result.insert(.shift) }
+        return result
+    }
+
     /// 규칙 우선순위에 따라 대상 브라우저를 결정하고 URL 트래커를 세탁한다.
     public func resolveRoute(
         urlString: String,
         rules customRules: [LinkRouteRule]? = nil,
         defaultBundleID: String? = nil,
-        installedBrowsers: [InstalledBrowser]? = nil
+        installedBrowsers: [InstalledBrowser]? = nil,
+        modifiers: Set<LinkRouteModifier> = []
     ) -> LinkRouteResult {
         let activeRules = (customRules ?? currentRules()).filter(\.enabled)
         let parsedURL = URL(string: urlString)
 
         var matchedRule: LinkRouteRule?
         for r in activeRules {
-            if LinkRouterEngine.ruleMatches(r, url: parsedURL, rawURLString: urlString) {
+            if LinkRouterEngine.ruleMatches(r, url: parsedURL, rawURLString: urlString, modifiers: modifiers) {
                 matchedRule = r
                 break
             }
@@ -442,9 +456,10 @@ public final class LinkRouterBroker: @unchecked Sendable {
     }
 
     @discardableResult
-    public func openRoutedURL(_ urlString: String) -> LinkRouteResult {
+    public func openRoutedURL(_ urlString: String, modifiers: Set<LinkRouteModifier>? = nil) -> LinkRouteResult {
         let browsers = discoverInstalledBrowsers()
-        let res = resolveRoute(urlString: urlString, installedBrowsers: browsers)
+        let activeMods = modifiers ?? activeModifiersProvider()
+        let res = resolveRoute(urlString: urlString, installedBrowsers: browsers, modifiers: activeMods)
 
         if res.action == .askEveryTime {
             enqueuePickerRequest(for: res, browsers: browsers)

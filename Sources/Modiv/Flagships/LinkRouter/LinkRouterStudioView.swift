@@ -86,6 +86,7 @@ struct LinkRouterStudioView: View {
     @State private var newPathPrefix: String = ""
     @State private var newMatchKind: LinkMatchKind = .domainSuffix
     @State private var newAction: LinkRouteAction = .openBrowser
+    @State private var newRequiredModifiers: Set<LinkRouteModifier> = []
     @State private var newTargetBundleID: String = "com.apple.Safari"
     @State private var newProfileDirectory: String = ""
 
@@ -165,7 +166,8 @@ struct LinkRouterStudioView: View {
                     Action("wand.and.stars", L10n.t("linkrouter.tester.test", lang: lang), kind: .primary) {
                         lastResult = LinkRouterBroker.shared.resolveRoute(
                             urlString: testURL,
-                            installedBrowsers: browsers
+                            installedBrowsers: browsers,
+                            modifiers: LinkRouterBroker.shared.activeModifiersProvider()
                         )
                         history = LinkRouterBroker.shared.recentHistory(limit: 15)
                     }
@@ -301,6 +303,31 @@ struct LinkRouterStudioView: View {
                     .fixedSize()
                 }
 
+                // Row 2.5: Optional modifier key condition (Command / Option / Shift)
+                HStack(spacing: 8) {
+                    Glyph("command", 12).foregroundStyle(M.sub)
+                    Text(L10n.t("linkrouter.rules.modifiers_label", lang: lang))
+                        .font(M.Fonts.caption)
+                        .foregroundStyle(M.sub)
+                    ForEach(LinkRouteModifier.allCases) { mod in
+                        let selected = newRequiredModifiers.contains(mod)
+                        Button {
+                            if selected {
+                                newRequiredModifiers.remove(mod)
+                            } else {
+                                newRequiredModifiers.insert(mod)
+                            }
+                        } label: {
+                            StatusPill(
+                                label: "\(mod.symbol) \(L10n.t("linkrouter.modifier.\(mod.rawValue)", lang: lang))",
+                                tone: selected ? .accent : .neutral
+                            )
+                        }
+                        .buttonStyle(.plain)
+                    }
+                    Spacer()
+                }
+
                 // Row 3: Profile selector or unsupported notice
                 if newAction == .openBrowser && !newTargetBundleID.isEmpty {
                     if LinkRouterBroker.shared.supportsProfiles(bundleID: newTargetBundleID) {
@@ -355,6 +382,10 @@ struct LinkRouterStudioView: View {
                             label: L10n.tf("linkrouter.profile.badge", lang: lang, profileDisplayName(bundleID: rule.targetBundleID, directory: prof)),
                             tone: .accent
                         )
+                    }
+                    if !rule.requiredModifiers.isEmpty {
+                        let badge = LinkRouteModifier.allCases.filter { rule.requiredModifiers.contains($0) }.map(\.symbol).joined()
+                        StatusPill(label: badge, tone: .accent)
                     }
                     if let path = rule.pathPrefix, !path.isEmpty {
                         StatusPill(label: path, tone: .neutral)
@@ -464,13 +495,15 @@ struct LinkRouterStudioView: View {
             matchKind: newMatchKind,
             targetBundleID: newTargetBundleID,
             profileDirectory: profileDir,
-            action: newAction
+            action: newAction,
+            requiredModifiers: newRequiredModifiers
         )
         rules.insert(rule, at: 0)
         LinkRouterBroker.shared.setRules(rules)
         newRuleName = ""
         newPattern = ""
         newPathPrefix = ""
+        newRequiredModifiers = []
         newProfileDirectory = ""
         appState.showToast(L10n.t("linkrouter.toast.rule_added", lang: lang))
     }
