@@ -1,8 +1,10 @@
 import AppKit
-import AVFoundation
+@preconcurrency import AVFoundation
 import Carbon
 import CoreGraphics
+import CoreMediaIO
 import Foundation
+import IOKit.pwr_mgt
 
 // MARK: - Wellness Studio Models (Hand Mirror + LookAway + Klack Replacement)
 
@@ -24,12 +26,21 @@ public enum MechanicalSwitchProfile: String, Codable, CaseIterable, Sendable, Id
 
     public var id: String { rawValue }
 
+    public var titleLocalizationKey: String {
+        switch self {
+        case .cherryBlue: return "wellness.switch.cherryBlue"
+        case .cherryBrown: return "wellness.switch.cherryBrown"
+        case .topre: return "wellness.switch.topre"
+        case .holyPanda: return "wellness.switch.holyPanda"
+        }
+    }
+
     public var titleKo: String {
         switch self {
-        case .cherryBlue: return "Cherry MX Blue (청축)"
-        case .cherryBrown: return "Cherry MX Brown (갈축)"
-        case .topre: return "Topre 정전용량 (도각)"
-        case .holyPanda: return "Holy Panda (톡톡)"
+        case .cherryBlue: return "Cherry MX Blue"
+        case .cherryBrown: return "Cherry MX Brown"
+        case .topre: return "Topre"
+        case .holyPanda: return "Holy Panda"
         }
     }
 
@@ -45,19 +56,39 @@ public enum MechanicalSwitchProfile: String, Codable, CaseIterable, Sendable, Id
 
 public enum EyeBreakPhase: String, Sendable, Equatable {
     case working
+    case breakPreview
     case breakDue
     case resting
     case pausedIdle
+    case deferred
 }
 
 public struct EyeBreakStateMachine: Codable, Sendable, Equatable {
     public var workIntervalSeconds: Int
     public var breakDurationSeconds: Int
+    public var previewDurationSeconds: Int
     public var idlePauseThresholdSeconds: Int
     public var elapsedWorkSeconds: Int
+    public var remainingPreviewSeconds: Int
     public var remainingBreakSeconds: Int
     public var completedBreaksToday: Int
+    public var lastStatsDateKey: String
+    public var dailyHistory: [WellnessDayStats]
     public var enabled: Bool
+
+    private enum CodingKeys: String, CodingKey {
+        case workIntervalSeconds
+        case breakDurationSeconds
+        case previewDurationSeconds
+        case idlePauseThresholdSeconds
+        case elapsedWorkSeconds
+        case remainingPreviewSeconds
+        case remainingBreakSeconds
+        case completedBreaksToday
+        case lastStatsDateKey
+        case dailyHistory
+        case enabled
+    }
 
     public init(
         workIntervalSeconds: Int = 20 * 60,
@@ -66,49 +97,283 @@ public struct EyeBreakStateMachine: Codable, Sendable, Equatable {
         elapsedWorkSeconds: Int = 0,
         remainingBreakSeconds: Int = 0,
         completedBreaksToday: Int = 0,
-        enabled: Bool = true
+        enabled: Bool = true,
+        previewDurationSeconds: Int = 0,
+        remainingPreviewSeconds: Int = 0,
+        lastStatsDateKey: String? = nil,
+        dailyHistory: [WellnessDayStats] = []
     ) {
         self.workIntervalSeconds = max(60, workIntervalSeconds)
         self.breakDurationSeconds = max(5, breakDurationSeconds)
+        self.previewDurationSeconds = max(0, previewDurationSeconds)
         self.idlePauseThresholdSeconds = max(30, idlePauseThresholdSeconds)
-        self.elapsedWorkSeconds = elapsedWorkSeconds
-        self.remainingBreakSeconds = remainingBreakSeconds
-        self.completedBreaksToday = completedBreaksToday
+        self.elapsedWorkSeconds = max(0, elapsedWorkSeconds)
+        self.remainingPreviewSeconds = max(0, remainingPreviewSeconds)
+        self.remainingBreakSeconds = max(0, remainingBreakSeconds)
+        self.completedBreaksToday = max(0, completedBreaksToday)
+        let key = lastStatsDateKey ?? WellnessDayHistory.dayKey(for: Date())
+        self.lastStatsDateKey = key
+        var history = dailyHistory
+        if completedBreaksToday > 0 && !history.contains(where: { $0.dateKey == key }) {
+            history.append(WellnessDayStats(dateKey: key, completed: completedBreaksToday))
+        }
+        self.dailyHistory = history
         self.enabled = enabled
     }
 
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        let work = try c.decodeIfPresent(Int.self, forKey: .workIntervalSeconds) ?? 20 * 60
+        let brk = try c.decodeIfPresent(Int.self, forKey: .breakDurationSeconds) ?? 20
+        let preview = try c.decodeIfPresent(Int.self, forKey: .previewDurationSeconds) ?? 10
+        let idle = try c.decodeIfPresent(Int.self, forKey: .idlePauseThresholdSeconds) ?? 180
+        let elapsed = try c.decodeIfPresent(Int.self, forKey: .elapsedWorkSeconds) ?? 0
+        let remPreview = try c.decodeIfPresent(Int.self, forKey: .remainingPreviewSeconds) ?? 0
+        let remBreak = try c.decodeIfPresent(Int.self, forKey: .remainingBreakSeconds) ?? 0
+        let completed = try c.decodeIfPresent(Int.self, forKey: .completedBreaksToday) ?? 0
+        let dateKey = try c.decodeIfPresent(String.self, forKey: .lastStatsDateKey)
+        let history = try c.decodeIfPresent([WellnessDayStats].self, forKey: .dailyHistory) ?? []
+        let enabled = try c.decodeIfPresent(Bool.self, forKey: .enabled) ?? true
+
+        self.init(
+            workIntervalSeconds: work,
+            breakDurationSeconds: brk,
+            idlePauseThresholdSeconds: idle,
+            elapsedWorkSeconds: elapsed,
+            remainingBreakSeconds: remBreak,
+            completedBreaksToday: completed,
+            enabled: enabled,
+            previewDurationSeconds: preview,
+            remainingPreviewSeconds: remPreview,
+            lastStatsDateKey: dateKey,
+            dailyHistory: history
+        )
+    }
+
+    @discardableResult
+    public mutating func rolloverDayIfNeeded(now: Date = Date(), calendar: Calendar = .current) -> Bool {
+        let todayKey = WellnessDayHistory.dayKey(for: now, calendar: calendar)
+        guard lastStatsDateKey != todayKey else { return false }
+        lastStatsDateKey = todayKey
+        dailyHistory = WellnessDayHistory.pruned(dailyHistory, endingOn: now, keepDays: 7, calendar: calendar)
+        completedBreaksToday = dailyHistory.first(where: { $0.dateKey == todayKey })?.completed ?? 0
+        return true
+    }
+
+    public mutating func sanitizeForLaunch(now: Date = Date(), calendar: Calendar = .current) {
+        remainingBreakSeconds = 0
+        remainingPreviewSeconds = 0
+        rolloverDayIfNeeded(now: now, calendar: calendar)
+        dailyHistory = WellnessDayHistory.pruned(dailyHistory, endingOn: now, keepDays: 7, calendar: calendar)
+    }
+
+    public mutating func cancelActiveBreak() {
+        remainingBreakSeconds = 0
+        remainingPreviewSeconds = 0
+    }
+
     public mutating func tick(deltaSeconds: Int, systemIdleSeconds: Double) -> EyeBreakPhase {
-        guard enabled else { return .working }
+        advance(
+            deltaSeconds: deltaSeconds,
+            systemIdleSeconds: systemIdleSeconds,
+            deferReason: .none,
+            now: Date(),
+            calendar: .current
+        ).phase
+    }
+
+    public mutating func advance(
+        deltaSeconds: Int,
+        systemIdleSeconds: Double,
+        deferReason: WellnessDeferReason = .none,
+        sleepGapSeconds: TimeInterval = 0,
+        now: Date = Date(),
+        calendar: Calendar = .current
+    ) -> WellnessTickOutcome {
+        let rolledOver = rolloverDayIfNeeded(now: now, calendar: calendar)
+        guard enabled else {
+            let hadActive = remainingBreakSeconds > 0 || remainingPreviewSeconds > 0
+            remainingBreakSeconds = 0
+            remainingPreviewSeconds = 0
+            return WellnessTickOutcome(
+                phase: .working,
+                shouldPersist: rolledOver || hadActive,
+                didCompleteBreak: false,
+                didRollOverDay: rolledOver,
+                didResetForIdleOrSleep: false,
+                deferReason: .none
+            )
+        }
+
+        let safeDelta = max(0, deltaSeconds)
+
         if remainingBreakSeconds > 0 {
-            remainingBreakSeconds = max(0, remainingBreakSeconds - deltaSeconds)
+            remainingBreakSeconds = max(0, remainingBreakSeconds - safeDelta)
             if remainingBreakSeconds == 0 {
-                completedBreaksToday += 1
+                let todayKey = WellnessDayHistory.dayKey(for: now, calendar: calendar)
+                WellnessDayHistory.increment(.completed, in: &dailyHistory, on: todayKey)
+                dailyHistory = WellnessDayHistory.pruned(dailyHistory, endingOn: now, keepDays: 7, calendar: calendar)
+                completedBreaksToday = dailyHistory.first(where: { $0.dateKey == todayKey })?.completed ?? (completedBreaksToday + 1)
                 elapsedWorkSeconds = 0
-                return .working
+                return WellnessTickOutcome(
+                    phase: .working,
+                    shouldPersist: true,
+                    didCompleteBreak: true,
+                    didRollOverDay: rolledOver,
+                    didResetForIdleOrSleep: false,
+                    deferReason: .none
+                )
             }
-            return .resting
+            return WellnessTickOutcome(
+                phase: .resting,
+                shouldPersist: rolledOver,
+                didCompleteBreak: false,
+                didRollOverDay: rolledOver,
+                didResetForIdleOrSleep: false,
+                deferReason: .none
+            )
         }
+
+        // Long sleep counts as rested and resets the work timer (sleep time is never added to work time).
+        if sleepGapSeconds >= Double(max(idlePauseThresholdSeconds, breakDurationSeconds)) {
+            let didReset = elapsedWorkSeconds > 0 || remainingPreviewSeconds > 0
+            elapsedWorkSeconds = 0
+            remainingPreviewSeconds = 0
+            return WellnessTickOutcome(
+                phase: .pausedIdle,
+                shouldPersist: rolledOver || didReset,
+                didCompleteBreak: false,
+                didRollOverDay: rolledOver,
+                didResetForIdleOrSleep: didReset,
+                deferReason: .none
+            )
+        }
+
+        if deferReason.isDeferred {
+            // Checked before idle: watching a video or listening in a call has no input but is not rest.
+            // Screen time keeps counting (capped at the interval) so the break comes right after the deferral ends.
+            elapsedWorkSeconds = min(max(elapsedWorkSeconds, workIntervalSeconds), elapsedWorkSeconds + safeDelta)
+            remainingPreviewSeconds = 0
+            return WellnessTickOutcome(
+                phase: .deferred,
+                shouldPersist: rolledOver,
+                didCompleteBreak: false,
+                didRollOverDay: rolledOver,
+                didResetForIdleOrSleep: false,
+                deferReason: deferReason
+            )
+        }
+
         if systemIdleSeconds >= Double(idlePauseThresholdSeconds) {
-            return .pausedIdle
+            var didReset = false
+            if WellnessIdlePolicy.shouldResetWorkAfterIdle(
+                idleSeconds: systemIdleSeconds,
+                idlePauseThresholdSeconds: idlePauseThresholdSeconds,
+                breakDurationSeconds: breakDurationSeconds
+            ) {
+                didReset = elapsedWorkSeconds > 0 || remainingPreviewSeconds > 0
+                elapsedWorkSeconds = 0
+                remainingPreviewSeconds = 0
+            }
+            return WellnessTickOutcome(
+                phase: .pausedIdle,
+                shouldPersist: rolledOver || didReset,
+                didCompleteBreak: false,
+                didRollOverDay: rolledOver,
+                didResetForIdleOrSleep: didReset,
+                deferReason: .none
+            )
         }
-        elapsedWorkSeconds += deltaSeconds
+
+        if remainingPreviewSeconds > 0 {
+            remainingPreviewSeconds = max(0, remainingPreviewSeconds - safeDelta)
+            if remainingPreviewSeconds == 0 {
+                remainingBreakSeconds = breakDurationSeconds
+                return WellnessTickOutcome(
+                    phase: .breakDue,
+                    shouldPersist: rolledOver,
+                    didCompleteBreak: false,
+                    didRollOverDay: rolledOver,
+                    didResetForIdleOrSleep: false,
+                    deferReason: .none
+                )
+            }
+            return WellnessTickOutcome(
+                phase: .breakPreview,
+                shouldPersist: rolledOver,
+                didCompleteBreak: false,
+                didRollOverDay: rolledOver,
+                didResetForIdleOrSleep: false,
+                deferReason: .none
+            )
+        }
+
+        elapsedWorkSeconds += safeDelta
         if elapsedWorkSeconds >= workIntervalSeconds {
+            if previewDurationSeconds > 0 {
+                remainingPreviewSeconds = previewDurationSeconds
+                return WellnessTickOutcome(
+                    phase: .breakPreview,
+                    shouldPersist: rolledOver,
+                    didCompleteBreak: false,
+                    didRollOverDay: rolledOver,
+                    didResetForIdleOrSleep: false,
+                    deferReason: .none
+                )
+            }
             remainingBreakSeconds = breakDurationSeconds
-            return .breakDue
+            return WellnessTickOutcome(
+                phase: .breakDue,
+                shouldPersist: rolledOver,
+                didCompleteBreak: false,
+                didRollOverDay: rolledOver,
+                didResetForIdleOrSleep: false,
+                deferReason: .none
+            )
         }
-        return .working
+
+        return WellnessTickOutcome(
+            phase: .working,
+            shouldPersist: rolledOver,
+            didCompleteBreak: false,
+            didRollOverDay: rolledOver,
+            didResetForIdleOrSleep: false,
+            deferReason: .none
+        )
     }
 
     public mutating func startBreakNow() {
+        remainingPreviewSeconds = 0
         remainingBreakSeconds = breakDurationSeconds
     }
 
-    public mutating func snooze(minutes: Int = 5) {
+    public mutating func recordCompletedBreak(now: Date = Date(), calendar: Calendar = .current) {
+        rolloverDayIfNeeded(now: now, calendar: calendar)
+        let todayKey = WellnessDayHistory.dayKey(for: now, calendar: calendar)
+        WellnessDayHistory.increment(.completed, in: &dailyHistory, on: todayKey)
+        dailyHistory = WellnessDayHistory.pruned(dailyHistory, endingOn: now, keepDays: 7, calendar: calendar)
+        completedBreaksToday = dailyHistory.first(where: { $0.dateKey == todayKey })?.completed ?? (completedBreaksToday + 1)
+        remainingPreviewSeconds = 0
         remainingBreakSeconds = 0
-        elapsedWorkSeconds = max(0, workIntervalSeconds - minutes * 60)
+        elapsedWorkSeconds = 0
     }
 
-    public mutating func skipBreak() {
+    public mutating func snooze(minutes: Int = 5, now: Date = Date(), calendar: Calendar = .current) {
+        rolloverDayIfNeeded(now: now, calendar: calendar)
+        let todayKey = WellnessDayHistory.dayKey(for: now, calendar: calendar)
+        WellnessDayHistory.increment(.snoozed, in: &dailyHistory, on: todayKey)
+        dailyHistory = WellnessDayHistory.pruned(dailyHistory, endingOn: now, keepDays: 7, calendar: calendar)
+        remainingPreviewSeconds = 0
+        remainingBreakSeconds = 0
+        elapsedWorkSeconds = max(0, workIntervalSeconds - max(1, minutes) * 60)
+    }
+
+    public mutating func skipBreak(now: Date = Date(), calendar: Calendar = .current) {
+        rolloverDayIfNeeded(now: now, calendar: calendar)
+        let todayKey = WellnessDayHistory.dayKey(for: now, calendar: calendar)
+        WellnessDayHistory.increment(.skipped, in: &dailyHistory, on: todayKey)
+        dailyHistory = WellnessDayHistory.pruned(dailyHistory, endingOn: now, keepDays: 7, calendar: calendar)
+        remainingPreviewSeconds = 0
         remainingBreakSeconds = 0
         elapsedWorkSeconds = 0
     }
@@ -116,21 +381,38 @@ public struct EyeBreakStateMachine: Codable, Sendable, Equatable {
     public var remainingWorkSeconds: Int {
         max(0, workIntervalSeconds - elapsedWorkSeconds)
     }
+
+    public func recentSevenDays(now: Date = Date(), calendar: Calendar = .current) -> [WellnessDayStats] {
+        WellnessDayHistory.paddedSeries(from: dailyHistory, endingOn: now, count: 7, calendar: calendar)
+    }
 }
 
 public struct WellnessSettings: Codable, Sendable, Equatable {
     public var mirrorFlipped: Bool
     public var ringLightEnabled: Bool
     public var eyeBreak: EyeBreakStateMachine
+    public var autoDeferDuringMeetingsOrVideo: Bool
     public var keySoundEnabled: Bool
     public var keySoundProfile: MechanicalSwitchProfile
     public var keySoundVolume: Double
     public var muteInSecureInput: Bool
 
+    private enum CodingKeys: String, CodingKey {
+        case mirrorFlipped
+        case ringLightEnabled
+        case eyeBreak
+        case autoDeferDuringMeetingsOrVideo
+        case keySoundEnabled
+        case keySoundProfile
+        case keySoundVolume
+        case muteInSecureInput
+    }
+
     public init(
         mirrorFlipped: Bool = true,
         ringLightEnabled: Bool = false,
-        eyeBreak: EyeBreakStateMachine = EyeBreakStateMachine(),
+        eyeBreak: EyeBreakStateMachine = EyeBreakStateMachine(previewDurationSeconds: 10),
+        autoDeferDuringMeetingsOrVideo: Bool = true,
         keySoundEnabled: Bool = false,
         keySoundProfile: MechanicalSwitchProfile = .topre,
         keySoundVolume: Double = 0.55,
@@ -139,17 +421,29 @@ public struct WellnessSettings: Codable, Sendable, Equatable {
         self.mirrorFlipped = mirrorFlipped
         self.ringLightEnabled = ringLightEnabled
         self.eyeBreak = eyeBreak
+        self.autoDeferDuringMeetingsOrVideo = autoDeferDuringMeetingsOrVideo
         self.keySoundEnabled = keySoundEnabled
         self.keySoundProfile = keySoundProfile
         self.keySoundVolume = keySoundVolume
         self.muteInSecureInput = muteInSecureInput
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.mirrorFlipped = try c.decodeIfPresent(Bool.self, forKey: .mirrorFlipped) ?? true
+        self.ringLightEnabled = try c.decodeIfPresent(Bool.self, forKey: .ringLightEnabled) ?? false
+        self.eyeBreak = try c.decodeIfPresent(EyeBreakStateMachine.self, forKey: .eyeBreak) ?? EyeBreakStateMachine(previewDurationSeconds: 10)
+        self.autoDeferDuringMeetingsOrVideo = try c.decodeIfPresent(Bool.self, forKey: .autoDeferDuringMeetingsOrVideo) ?? true
+        self.keySoundEnabled = try c.decodeIfPresent(Bool.self, forKey: .keySoundEnabled) ?? false
+        self.keySoundProfile = try c.decodeIfPresent(MechanicalSwitchProfile.self, forKey: .keySoundProfile) ?? .topre
+        self.keySoundVolume = try c.decodeIfPresent(Double.self, forKey: .keySoundVolume) ?? 0.55
+        self.muteInSecureInput = try c.decodeIfPresent(Bool.self, forKey: .muteInSecureInput) ?? true
     }
 }
 
 // MARK: - Procedural Mechanical Switch DSP (0 MB External Audio Files)
 
 public enum MechanicalKeySoundDSP {
-    /// 순수 수학 프로시저럴 PCM 파형 합성 (테스트 가능, 피크 클리핑 방지).
     public static func synthesizeSwitchSamples(
         profile: MechanicalSwitchProfile,
         isKeyDown: Bool,
@@ -177,8 +471,96 @@ public enum MechanicalKeySoundDSP {
     }
 }
 
-// MARK: - Full-Screen Glass Eye Break Overlay Panel
+// MARK: - Non-Focus-Stealing Preview Banner & Multi-Monitor Glass Eye Break Overlay
 
+@MainActor
+private final class EyeBreakPreviewPanel: NSPanel {
+    override var canBecomeKey: Bool { false }
+    override var canBecomeMain: Bool { false }
+}
+
+@MainActor
+private final class EyeBreakPreviewContentView: NSView {
+    private let titleLabel = NSTextField(labelWithString: "")
+    private let countdownLabel = NSTextField(labelWithString: "")
+    private let formatSeconds: @Sendable (Int) -> String
+    private var onSnooze: (() -> Void)?
+    private var onStartNow: (() -> Void)?
+
+    init(
+        frame: NSRect,
+        remainingSeconds: Int,
+        titleText: String,
+        snoozeTitle: String,
+        startNowTitle: String,
+        formatSeconds: @escaping @Sendable (Int) -> String,
+        onSnooze: @escaping () -> Void,
+        onStartNow: @escaping () -> Void
+    ) {
+        self.formatSeconds = formatSeconds
+        self.onSnooze = onSnooze
+        self.onStartNow = onStartNow
+        super.init(frame: frame)
+        wantsLayer = true
+        layer?.cornerRadius = 14
+        layer?.masksToBounds = true
+
+        let effect = NSVisualEffectView(frame: bounds)
+        effect.autoresizingMask = [.width, .height]
+        effect.material = .hudWindow
+        effect.blendingMode = .behindWindow
+        effect.state = .active
+        effect.appearance = NSAppearance(named: .darkAqua)
+        addSubview(effect)
+
+        let stack = NSStackView()
+        stack.orientation = .horizontal
+        stack.alignment = .centerY
+        stack.spacing = 12
+        stack.edgeInsets = NSEdgeInsets(top: 10, left: 16, bottom: 10, right: 16)
+        stack.translatesAutoresizingMaskIntoConstraints = false
+
+        titleLabel.stringValue = titleText
+        titleLabel.font = NSFont.systemFont(ofSize: 13, weight: .semibold)
+        titleLabel.textColor = .white
+
+        countdownLabel.font = NSFont.monospacedDigitSystemFont(ofSize: 14, weight: .bold)
+        countdownLabel.textColor = NSColor(srgbRed: 0.38, green: 0.65, blue: 0.98, alpha: 1.0)
+        countdownLabel.stringValue = formatSeconds(max(1, remainingSeconds))
+
+        let snoozeBtn = NSButton(title: snoozeTitle, target: self, action: #selector(handleSnooze))
+        snoozeBtn.bezelStyle = .rounded
+        snoozeBtn.controlSize = .small
+
+        let nowBtn = NSButton(title: startNowTitle, target: self, action: #selector(handleStartNow))
+        nowBtn.bezelStyle = .rounded
+        nowBtn.controlSize = .small
+
+        stack.addArrangedSubview(titleLabel)
+        stack.addArrangedSubview(countdownLabel)
+        stack.addArrangedSubview(snoozeBtn)
+        stack.addArrangedSubview(nowBtn)
+
+        addSubview(stack)
+        NSLayoutConstraint.activate([
+            stack.leadingAnchor.constraint(equalTo: leadingAnchor),
+            stack.trailingAnchor.constraint(equalTo: trailingAnchor),
+            stack.topAnchor.constraint(equalTo: topAnchor),
+            stack.bottomAnchor.constraint(equalTo: bottomAnchor)
+        ])
+    }
+
+    required init?(coder: NSCoder) { nil }
+
+    func updateCountdown(_ seconds: Int) {
+        countdownLabel.stringValue = formatSeconds(max(0, seconds))
+    }
+
+    @objc private func handleSnooze() { onSnooze?() }
+    @objc private func handleStartNow() { onStartNow?() }
+}
+
+@MainActor
 private final class EyeBreakOverlayPanel: NSPanel {
     var onEscape: (() -> Void)?
     override var canBecomeKey: Bool { true }
@@ -186,14 +568,27 @@ private final class EyeBreakOverlayPanel: NSPanel {
     override func cancelOperation(_ sender: Any?) { onEscape?() }
 }
 
+@MainActor
 private final class EyeBreakOverlayContentView: NSView {
-    private let titleLabel = NSTextField(labelWithString: "20-20-20 눈 휴식 시간")
-    private let subtitleLabel = NSTextField(labelWithString: "잠시 6m 이상 먼 곳을 바라보며 눈의 피로를 풀어주세요")
-    private let countdownLabel = NSTextField(labelWithString: "20초")
+    private let titleLabel = NSTextField(labelWithString: "")
+    private let subtitleLabel = NSTextField(labelWithString: "")
+    private let countdownLabel = NSTextField(labelWithString: "")
+    private let formatSeconds: @Sendable (Int) -> String
     private var onSnooze: (() -> Void)?
     private var onSkip: (() -> Void)?
 
-    init(frame: NSRect, remainingSeconds: Int, onSnooze: @escaping () -> Void, onSkip: @escaping () -> Void) {
+    init(
+        frame: NSRect,
+        remainingSeconds: Int,
+        titleText: String,
+        subtitleText: String,
+        snoozeTitle: String,
+        skipTitle: String,
+        formatSeconds: @escaping @Sendable (Int) -> String,
+        onSnooze: @escaping () -> Void,
+        onSkip: @escaping () -> Void
+    ) {
+        self.formatSeconds = formatSeconds
         self.onSnooze = onSnooze
         self.onSkip = onSkip
         super.init(frame: frame)
@@ -213,23 +608,27 @@ private final class EyeBreakOverlayContentView: NSView {
         stack.spacing = 16
         stack.translatesAutoresizingMaskIntoConstraints = false
 
+        titleLabel.stringValue = titleText
         titleLabel.font = NSFont.systemFont(ofSize: 28, weight: .bold)
         titleLabel.textColor = .white
+
+        subtitleLabel.stringValue = subtitleText
         subtitleLabel.font = NSFont.systemFont(ofSize: 15, weight: .medium)
         subtitleLabel.textColor = NSColor.white.withAlphaComponent(0.80)
+
         countdownLabel.font = NSFont.monospacedDigitSystemFont(ofSize: 64, weight: .bold)
         countdownLabel.textColor = NSColor(srgbRed: 0.38, green: 0.65, blue: 0.98, alpha: 1.0)
-        countdownLabel.stringValue = "\(max(1, remainingSeconds))초"
+        countdownLabel.stringValue = formatSeconds(max(1, remainingSeconds))
 
         let btnRow = NSStackView()
         btnRow.orientation = .horizontal
         btnRow.spacing = 12
 
-        let snoozeBtn = NSButton(title: "+5분 연기", target: self, action: #selector(handleSnooze))
+        let snoozeBtn = NSButton(title: snoozeTitle, target: self, action: #selector(handleSnooze))
         snoozeBtn.bezelStyle = .rounded
         snoozeBtn.controlSize = .large
 
-        let skipBtn = NSButton(title: "지금 건너뛰기 (ESC)", target: self, action: #selector(handleSkip))
+        let skipBtn = NSButton(title: skipTitle, target: self, action: #selector(handleSkip))
         skipBtn.bezelStyle = .rounded
         skipBtn.controlSize = .large
 
@@ -251,7 +650,7 @@ private final class EyeBreakOverlayContentView: NSView {
     required init?(coder: NSCoder) { nil }
 
     func updateCountdown(_ seconds: Int) {
-        countdownLabel.stringValue = "\(max(0, seconds))초"
+        countdownLabel.stringValue = formatSeconds(max(0, seconds))
     }
 
     @objc private func handleSnooze() { onSnooze?() }
@@ -264,23 +663,67 @@ public final class WellnessStudioBroker: @unchecked Sendable {
     public static let shared = WellnessStudioBroker()
     private static let ownerID = "modiv.wellness"
     private static let eyeBreakTimerOwnerID = "modiv.wellness.eyebreak"
+    private static let audioPoolSize = 4
 
     private let lock = NSLock()
+    private let cameraQueue = DispatchQueue(label: "app.ezbuilder.modiv.wellness.camera", qos: .userInitiated)
+    private let audioQueue = DispatchQueue(label: "app.ezbuilder.modiv.wellness.audio", qos: .userInteractive)
+    private let deferralProbe: WellnessSystemDeferralProbe.Provider
+
     private var settings = WellnessSettings()
+    private var monotonicClock = WellnessMonotonicClock()
+    private var lastDeferReason: WellnessDeferReason = .none
+    private var isActive: Bool = false
+
     private var tapToken: GlobalEventTapHub.SubscriptionToken?
-    private var audioEngine: AVAudioEngine?
-    private var playerNode: AVAudioPlayerNode?
+    private var audioConfigObserver: NSObjectProtocol?
+
+    // Single-owner camera session state
     private var captureSession: AVCaptureSession?
-    private var eyeBreakPanel: EyeBreakOverlayPanel?
-    private var eyeBreakContentView: EyeBreakOverlayContentView?
+    private var activeCameraDeviceID: String = ""
+    private var cameraGeneration: UInt64 = 0
+
+    // Pre-generated audio state (accessed exclusively on `audioQueue`)
+    private var audioEngine: AVAudioEngine?
+    private var playerPool: [AVAudioPlayerNode] = []
+    private var nextPoolIndex: Int = 0
+    private var cachedBuffers: [WellnessKeySoundPolicy.CacheKey: AVAudioPCMBuffer] = [:]
+    private var lastKeyDispatchUptime: TimeInterval = 0
+    private var audioGeneration: UInt64 = 0
+
+    // Overlay state (accessed on MainActor, guarded by `overlayGeneration` under `lock`)
+    private var overlayGeneration: UInt64 = 0
+    private var eyeBreakPanels: [EyeBreakOverlayPanel] = []
+    private var eyeBreakContentViews: [EyeBreakOverlayContentView] = []
+    private var previewPanels: [EyeBreakPreviewPanel] = []
+    private var previewContentViews: [EyeBreakPreviewContentView] = []
 
     public var onPersistSettings: (@Sendable (String) -> Void)?
     public var onEyeBreakStateChanged: (@Sendable (EyeBreakStateMachine, EyeBreakPhase) -> Void)?
+    public var onDeferReasonChanged: (@Sendable (WellnessDeferReason) -> Void)?
+    public var localizeString: (@Sendable (String) -> String)?
 
-    public init() {}
+    public init(deferralProbe: @escaping WellnessSystemDeferralProbe.Provider = WellnessStudioBroker.defaultSystemDeferralProbe) {
+        self.deferralProbe = deferralProbe
+    }
 
     deinit {
         teardown()
+    }
+
+    private func localized(_ key: String, fallback: String) -> String {
+        lock.lock()
+        let fn = localizeString
+        lock.unlock()
+        if let value = fn?(key), !value.isEmpty, value != key {
+            return value
+        }
+        return fallback
+    }
+
+    private func formattedSeconds(_ seconds: Int) -> String {
+        let template = localized("wellness.overlay.seconds_fmt", fallback: "%ds")
+        return String(format: template, max(0, seconds))
     }
 
     public func currentSettings() -> WellnessSettings {
@@ -289,21 +732,45 @@ public final class WellnessStudioBroker: @unchecked Sendable {
         return settings
     }
 
+    public func currentDeferReason() -> WellnessDeferReason {
+        lock.lock()
+        defer { lock.unlock() }
+        return lastDeferReason
+    }
+
     public func updateSettings(_ mutate: (inout WellnessSettings) -> Void) {
         lock.lock()
+        let wasEnabled = settings.eyeBreak.enabled
         mutate(&settings)
+        let shouldDismissOverlays = wasEnabled && !settings.eyeBreak.enabled
+        if shouldDismissOverlays {
+            settings.eyeBreak.cancelActiveBreak()
+            overlayGeneration &+= 1
+        }
         let copy = settings
         let cb = onPersistSettings
+        let keySoundActive = isActive && copy.keySoundEnabled
         lock.unlock()
-        if let data = try? JSONEncoder().encode(copy), let json = String(data: data, encoding: .utf8) {
-            cb?(json)
+
+        persistSettings(copy, callback: cb)
+        reconcileKeySoundTap(enabled: keySoundActive)
+
+        if shouldDismissOverlays {
+            dismissEyeBreakOverlay()
         }
-        reconcileKeySoundTap(enabled: copy.keySoundEnabled)
+    }
+
+    private func persistSettings(_ snapshot: WellnessSettings, callback: (@Sendable (String) -> Void)?) {
+        guard let callback,
+              let data = try? JSONEncoder().encode(snapshot),
+              let json = String(data: data, encoding: .utf8) else { return }
+        callback(json)
     }
 
     public func importSettingsJSON(_ json: String) {
         guard let data = json.data(using: .utf8),
-              let decoded = try? JSONDecoder().decode(WellnessSettings.self, from: data) else { return }
+              var decoded = try? JSONDecoder().decode(WellnessSettings.self, from: data) else { return }
+        decoded.eyeBreak.sanitizeForLaunch(now: Date())
         lock.lock()
         settings = decoded
         lock.unlock()
@@ -328,39 +795,175 @@ public final class WellnessStudioBroker: @unchecked Sendable {
         availableCameraDevices().map(\.name)
     }
 
-    public func stopCameraSession() {
+    // MARK: - Single-Owner Camera Session (All startRunning/stopRunning on dedicated serial queue)
+
+    public func startCameraSession(
+        deviceID: String,
+        onReady: @escaping @Sendable (AVCaptureSession?) -> Void
+    ) {
         lock.lock()
-        let session = captureSession
-        captureSession = nil
+        cameraGeneration &+= 1
+        let gen = cameraGeneration
+        let existing = captureSession
+        let existingID = activeCameraDeviceID
         lock.unlock()
-        if let session, session.isRunning {
-            session.stopRunning()
+
+        if let existing, existingID == deviceID {
+            onReady(existing)
+            return
+        }
+
+        // Stop any previous session first on the same serial queue.
+        if let existing {
+            lock.lock()
+            captureSession = nil
+            activeCameraDeviceID = ""
+            lock.unlock()
+            cameraQueue.async {
+                if existing.isRunning {
+                    existing.stopRunning()
+                }
+            }
+        }
+
+        cameraQueue.async { [weak self] in
+            guard let self else {
+                onReady(nil)
+                return
+            }
+            guard self.isCameraGenerationCurrent(gen) else {
+                onReady(nil)
+                return
+            }
+            guard let device = AVCaptureDevice(uniqueID: deviceID) ?? AVCaptureDevice.default(for: .video),
+                  let input = try? AVCaptureDeviceInput(device: device) else {
+                onReady(nil)
+                return
+            }
+            let session = AVCaptureSession()
+            session.sessionPreset = .medium
+            guard session.canAddInput(input) else {
+                onReady(nil)
+                return
+            }
+            session.addInput(input)
+
+            guard self.isCameraGenerationCurrent(gen) else {
+                onReady(nil)
+                return
+            }
+
+            self.lock.lock()
+            guard self.cameraGeneration == gen else {
+                self.lock.unlock()
+                onReady(nil)
+                return
+            }
+            self.captureSession = session
+            self.activeCameraDeviceID = device.uniqueID
+            self.lock.unlock()
+
+            onReady(session)
+            session.startRunning()
+
+            if !self.isCameraGenerationCurrent(gen) && session.isRunning {
+                session.stopRunning()
+            }
         }
     }
 
+    public func stopCameraSession() {
+        lock.lock()
+        cameraGeneration &+= 1
+        let session = captureSession
+        captureSession = nil
+        activeCameraDeviceID = ""
+        lock.unlock()
+
+        guard let session else { return }
+        cameraQueue.async {
+            if session.isRunning {
+                session.stopRunning()
+            }
+        }
+    }
+
+    private func isCameraGenerationCurrent(_ gen: UInt64) -> Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        return cameraGeneration == gen
+    }
+
+    // MARK: - Break Overlay Controls
+
     public func triggerEyeBreakOverlayNow() {
-        updateSettings { $0.eyeBreak.startBreakNow() }
-        let rem = currentSettings().eyeBreak.remainingBreakSeconds
+        lock.lock()
+        settings.eyeBreak.startBreakNow()
+        let copy = settings
+        let rem = settings.eyeBreak.remainingBreakSeconds
+        overlayGeneration &+= 1
+        let gen = overlayGeneration
+        let persistCB = onPersistSettings
+        let stateCB = onEyeBreakStateChanged
+        lock.unlock()
+
+        persistSettings(copy, callback: persistCB)
+        stateCB?(copy.eyeBreak, .breakDue)
         DispatchQueue.main.async { [weak self] in
-            self?.showEyeBreakOverlayOnMain(remainingSeconds: rem)
+            guard let self, self.isOverlayGenerationCurrent(gen) else { return }
+            self.showEyeBreakOverlaysOnMain(remainingSeconds: rem, expectedGeneration: gen)
         }
     }
 
     public func dismissEyeBreakOverlay() {
+        lock.lock()
+        overlayGeneration &+= 1
+        lock.unlock()
         DispatchQueue.main.async { [weak self] in
-            self?.closeEyeBreakOverlayOnMain()
+            self?.closeAllOverlaysOnMain()
         }
     }
+
+    private func isOverlayGenerationCurrent(_ gen: UInt64) -> Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        return overlayGeneration == gen && isActive
+    }
+
+    // MARK: - Key Sound Preview
 
     public func playPreviewClick(profile: MechanicalSwitchProfile? = nil) {
         let cfg = currentSettings()
         let p = profile ?? cfg.keySoundProfile
-        let samples = MechanicalKeySoundDSP.synthesizeSwitchSamples(profile: p, isKeyDown: true, volume: cfg.keySoundVolume)
-        playSamples(samples)
+        let vol = cfg.keySoundVolume
+        lock.lock()
+        let gen = audioGeneration
+        lock.unlock()
+
+        audioQueue.async { [weak self] in
+            self?.playCachedSoundOnAudioQueue(profile: p, isKeyDown: true, volume: vol, expectedGeneration: gen, allowInactivePreview: true)
+        }
     }
 
+    // MARK: - Lifecycle
+
     public func start() {
-        reconcileKeySoundTap(enabled: currentSettings().keySoundEnabled)
+        lock.lock()
+        isActive = true
+        overlayGeneration &+= 1
+        monotonicClock.reset(uptime: ProcessInfo.processInfo.systemUptime, wallDate: Date())
+        let keySoundEnabled = settings.keySoundEnabled
+        let didRoll = settings.eyeBreak.rolloverDayIfNeeded(now: Date())
+        settings.eyeBreak.sanitizeForLaunch(now: Date())
+        let snapshot = settings
+        let persistCB = onPersistSettings
+        lock.unlock()
+
+        if didRoll {
+            persistSettings(snapshot, callback: persistCB)
+        }
+
+        reconcileKeySoundTap(enabled: keySoundEnabled)
         DemandDrivenScheduler.shared.register(owner: Self.eyeBreakTimerOwnerID, tier: .menuBar, interval: 1.0) { [weak self] in
             self?.tickEyeBreak()
         }
@@ -368,14 +971,30 @@ public final class WellnessStudioBroker: @unchecked Sendable {
 
     public func stop() {
         DemandDrivenScheduler.shared.unregister(owner: Self.eyeBreakTimerOwnerID)
+
+        lock.lock()
+        isActive = false
+        overlayGeneration &+= 1
+        audioGeneration &+= 1
+        let audioObs = audioConfigObserver
+        audioConfigObserver = nil
+        lastDeferReason = .none
+        lock.unlock()
+
+        if let audioObs {
+            NotificationCenter.default.removeObserver(audioObs)
+        }
+
         reconcileKeySoundTap(enabled: false)
         stopCameraSession()
-        dismissEyeBreakOverlay()
-        lock.lock()
-        audioEngine?.stop()
-        audioEngine = nil
-        playerNode = nil
-        lock.unlock()
+
+        DispatchQueue.main.async { [weak self] in
+            self?.closeAllOverlaysOnMain()
+        }
+
+        audioQueue.async { [weak self] in
+            self?.shutdownAudioOnAudioQueue()
+        }
     }
 
     public func teardown() {
@@ -383,17 +1002,20 @@ public final class WellnessStudioBroker: @unchecked Sendable {
     }
 
     public func estimatedMemoryBytes() -> UInt64 {
-        UInt64(18 * 1024)
+        UInt64(24 * 1024)
     }
 
     public func execute(command: String, arguments: [String: String]) -> [String: Any] {
         switch command {
         case "wellness.status":
             let st = currentSettings()
+            let deferReason = currentDeferReason()
             return [
                 "ok": true,
                 "eye_break_enabled": st.eyeBreak.enabled,
                 "remaining_work_seconds": st.eyeBreak.remainingWorkSeconds,
+                "completed_breaks_today": st.eyeBreak.completedBreaksToday,
+                "defer_reason": deferReason.rawValue,
                 "key_sound": st.keySoundEnabled,
                 "cameras": availableCameraNames().count
             ]
@@ -402,79 +1024,303 @@ public final class WellnessStudioBroker: @unchecked Sendable {
         }
     }
 
+    // MARK: - Monotonic Timer & Deferral Tick
+
     private func tickEyeBreak() {
+        let now = Date()
+        let uptime = ProcessInfo.processInfo.systemUptime
         let anyEvent = CGEventType(rawValue: ~0) ?? .keyDown
         let idleSec = CGEventSource.secondsSinceLastEventType(.combinedSessionState, eventType: anyEvent)
+
+        let autoDeferEnabled = currentSettings().autoDeferDuringMeetingsOrVideo
+        let probe = autoDeferEnabled ? deferralProbe() : (cameraInUse: false, displaySleepPrevented: false)
+        let deferReason = WellnessDeferralEvaluator.evaluate(
+            enabled: autoDeferEnabled,
+            cameraInUse: probe.cameraInUse,
+            displaySleepPrevented: probe.displaySleepPrevented
+        )
+
         lock.lock()
-        let phase = settings.eyeBreak.tick(deltaSeconds: 1, systemIdleSeconds: idleSec)
-        let snapshot = settings.eyeBreak
-        let cb = onEyeBreakStateChanged
+        guard isActive else {
+            lock.unlock()
+            return
+        }
+        let clockSample = monotonicClock.sample(uptime: uptime, wallDate: now)
+        let outcome = settings.eyeBreak.advance(
+            deltaSeconds: clockSample.workDeltaSeconds,
+            systemIdleSeconds: idleSec,
+            deferReason: deferReason,
+            sleepGapSeconds: clockSample.sleepGapSeconds,
+            now: now
+        )
+        let settingsSnapshot = settings
+        let ebSnapshot = settings.eyeBreak
+        let deferChanged = lastDeferReason != deferReason
+        lastDeferReason = deferReason
+        let stateCB = onEyeBreakStateChanged
+        let deferCB = onDeferReasonChanged
+        let persistCB = onPersistSettings
+        let currentGen = overlayGeneration
         lock.unlock()
 
-        cb?(snapshot, phase)
+        if outcome.shouldPersist {
+            persistSettings(settingsSnapshot, callback: persistCB)
+        }
+        if deferChanged {
+            deferCB?(deferReason)
+        }
+        stateCB?(ebSnapshot, outcome.phase)
 
-        if phase == .breakDue {
+        switch outcome.phase {
+        case .breakPreview:
+            let rem = ebSnapshot.remainingPreviewSeconds
             DispatchQueue.main.async { [weak self] in
-                self?.showEyeBreakOverlayOnMain(remainingSeconds: snapshot.remainingBreakSeconds)
+                guard let self, self.isOverlayGenerationCurrent(currentGen) else { return }
+                if self.previewPanels.isEmpty {
+                    self.showPreviewOverlaysOnMain(remainingSeconds: rem, expectedGeneration: currentGen)
+                } else {
+                    for view in self.previewContentViews {
+                        view.updateCountdown(rem)
+                    }
+                }
             }
-        } else if phase == .resting {
+        case .breakDue:
+            let rem = ebSnapshot.remainingBreakSeconds
             DispatchQueue.main.async { [weak self] in
-                self?.eyeBreakContentView?.updateCountdown(snapshot.remainingBreakSeconds)
+                guard let self, self.isOverlayGenerationCurrent(currentGen) else { return }
+                self.showEyeBreakOverlaysOnMain(remainingSeconds: rem, expectedGeneration: currentGen)
             }
-        } else if phase == .working {
+        case .resting:
+            let rem = ebSnapshot.remainingBreakSeconds
             DispatchQueue.main.async { [weak self] in
-                if self?.eyeBreakPanel?.isVisible == true {
-                    self?.closeEyeBreakOverlayOnMain()
+                guard let self, self.isOverlayGenerationCurrent(currentGen) else { return }
+                for view in self.eyeBreakContentViews {
+                    view.updateCountdown(rem)
+                }
+            }
+        case .working, .pausedIdle, .deferred:
+            DispatchQueue.main.async { [weak self] in
+                guard let self else { return }
+                if !self.eyeBreakPanels.isEmpty || !self.previewPanels.isEmpty {
+                    self.closeAllOverlaysOnMain()
                 }
             }
         }
     }
 
-    @MainActor
-    private func showEyeBreakOverlayOnMain(remainingSeconds: Int) {
-        closeEyeBreakOverlayOnMain()
-        guard let screen = NSScreen.main ?? NSScreen.screens.first else { return }
-        let panel = EyeBreakOverlayPanel(
-            contentRect: screen.frame,
-            styleMask: [.borderless, .nonactivatingPanel],
-            backing: .buffered,
-            defer: false
+    // MARK: - Public-API Deferral Probes (Never Open Camera / Never Request Permission)
+
+    public static func defaultSystemDeferralProbe() -> (cameraInUse: Bool, displaySleepPrevented: Bool) {
+        (cameraInUse: isAnyCameraRunningSomewhere(), displaySleepPrevented: isOtherAppPreventingDisplaySleep())
+    }
+
+    private static func isAnyCameraRunningSomewhere() -> Bool {
+        var addr = CMIOObjectPropertyAddress(
+            mSelector: CMIOObjectPropertySelector(kCMIOHardwarePropertyDevices),
+            mScope: CMIOObjectPropertyScope(kCMIOObjectPropertyScopeGlobal),
+            mElement: CMIOObjectPropertyElement(kCMIOObjectPropertyElementMain)
         )
-        panel.level = .screenSaver
-        panel.isOpaque = false
-        panel.backgroundColor = NSColor.black.withAlphaComponent(0.35)
-        panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .ignoresCycle]
-        panel.onEscape = { [weak self] in
-            self?.updateSettings { $0.eyeBreak.skipBreak() }
-            self?.closeEyeBreakOverlayOnMain()
+        var dataSize: UInt32 = 0
+        guard CMIOObjectGetPropertyDataSize(CMIOObjectID(kCMIOObjectSystemObject), &addr, 0, nil, &dataSize) == noErr,
+              dataSize > 0 else {
+            return false
+        }
+        let count = Int(dataSize) / MemoryLayout<CMIODeviceID>.size
+        var ids = [CMIODeviceID](repeating: 0, count: count)
+        var used: UInt32 = 0
+        guard CMIOObjectGetPropertyData(CMIOObjectID(kCMIOObjectSystemObject), &addr, 0, nil, dataSize, &used, &ids) == noErr else {
+            return false
         }
 
-        let content = EyeBreakOverlayContentView(
-            frame: CGRect(origin: .zero, size: screen.frame.size),
-            remainingSeconds: remainingSeconds,
-            onSnooze: { [weak self] in
-                self?.updateSettings { $0.eyeBreak.snooze(minutes: 5) }
-                self?.closeEyeBreakOverlayOnMain()
-            },
-            onSkip: { [weak self] in
-                self?.updateSettings { $0.eyeBreak.skipBreak() }
-                self?.closeEyeBreakOverlayOnMain()
+        for devID in ids {
+            var streamAddr = CMIOObjectPropertyAddress(
+                mSelector: CMIOObjectPropertySelector(kCMIODevicePropertyStreams),
+                mScope: CMIOObjectPropertyScope(kCMIODevicePropertyScopeInput),
+                mElement: CMIOObjectPropertyElement(kCMIOObjectPropertyElementMain)
+            )
+            var streamSize: UInt32 = 0
+            guard CMIOObjectGetPropertyDataSize(devID, &streamAddr, 0, nil, &streamSize) == noErr,
+                  streamSize > 0 else {
+                continue
             }
-        )
-        panel.contentView = content
-        panel.makeKeyAndOrderFront(nil)
-        eyeBreakPanel = panel
-        eyeBreakContentView = content
+
+            var runningAddr = CMIOObjectPropertyAddress(
+                mSelector: CMIOObjectPropertySelector(kCMIODevicePropertyDeviceIsRunningSomewhere),
+                mScope: CMIOObjectPropertyScope(kCMIOObjectPropertyScopeGlobal),
+                mElement: CMIOObjectPropertyElement(kCMIOObjectPropertyElementMain)
+            )
+            var running: UInt32 = 0
+            var runningUsed: UInt32 = 0
+            if CMIOObjectGetPropertyData(devID, &runningAddr, 0, nil, UInt32(MemoryLayout<UInt32>.size), &runningUsed, &running) == noErr,
+               running != 0 {
+                return true
+            }
+        }
+        return false
+    }
+
+    private static func isOtherAppPreventingDisplaySleep() -> Bool {
+        var assertionsRef: Unmanaged<CFDictionary>?
+        guard IOPMCopyAssertionsByProcess(&assertionsRef) == kIOReturnSuccess,
+              let dict = assertionsRef?.takeRetainedValue() as? [NSNumber: [[String: Any]]] else {
+            return false
+        }
+        let selfPID = getpid()
+        for (pidNum, assertions) in dict {
+            if pidNum.int32Value == selfPID { continue }
+            for entry in assertions {
+                guard let type = entry[kIOPMAssertionTypeKey as String] as? String else { continue }
+                let onLevel = Int(kIOPMAssertionLevelOn)
+                let level = (entry[kIOPMAssertionLevelKey as String] as? NSNumber)?.intValue ?? onLevel
+                if level == onLevel &&
+                    (type == kIOPMAssertionTypePreventUserIdleDisplaySleep as String ||
+                     type == kIOPMAssertionTypeNoDisplaySleep as String) {
+                    return true
+                }
+            }
+        }
+        return false
+    }
+
+    // MARK: - Overlay Presentation (MainActor)
+
+    @MainActor
+    private func showPreviewOverlaysOnMain(remainingSeconds: Int, expectedGeneration: UInt64) {
+        guard isOverlayGenerationCurrent(expectedGeneration) else { return }
+        closePreviewOverlaysOnMain()
+
+        let title = localized("wellness.preview.title", fallback: "Eye break soon")
+        let snoozeTitle = localized("wellness.overlay.snooze_5m", fallback: "Snooze +5m")
+        let startNowTitle = localized("wellness.preview.start_now", fallback: "Break Now")
+
+        let panelsize = NSSize(width: 440, height: 52)
+        for screen in NSScreen.screens {
+            let vf = screen.visibleFrame
+            let origin = NSPoint(
+                x: vf.midX - panelsize.width / 2,
+                y: vf.maxY - panelsize.height - 16
+            )
+            let rect = NSRect(origin: origin, size: panelsize)
+            let panel = EyeBreakPreviewPanel(
+                contentRect: rect,
+                styleMask: [.borderless, .nonactivatingPanel],
+                backing: .buffered,
+                defer: false
+            )
+            panel.level = .floating
+            panel.isOpaque = false
+            panel.backgroundColor = .clear
+            panel.hasShadow = true
+            panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .ignoresCycle]
+
+            let content = EyeBreakPreviewContentView(
+                frame: NSRect(origin: .zero, size: panelsize),
+                remainingSeconds: remainingSeconds,
+                titleText: title,
+                snoozeTitle: snoozeTitle,
+                startNowTitle: startNowTitle,
+                formatSeconds: { [weak self] s in
+                    self?.formattedSeconds(s) ?? "\(s)s"
+                },
+                onSnooze: { [weak self] in
+                    self?.updateSettings { $0.eyeBreak.snooze(minutes: 5) }
+                    self?.dismissEyeBreakOverlay()
+                },
+                onStartNow: { [weak self] in
+                    self?.triggerEyeBreakOverlayNow()
+                }
+            )
+            panel.contentView = content
+            panel.orderFrontRegardless()
+            previewPanels.append(panel)
+            previewContentViews.append(content)
+        }
     }
 
     @MainActor
-    private func closeEyeBreakOverlayOnMain() {
-        eyeBreakPanel?.orderOut(nil)
-        eyeBreakPanel?.contentView = nil
-        eyeBreakPanel?.close()
-        eyeBreakPanel = nil
-        eyeBreakContentView = nil
+    private func showEyeBreakOverlaysOnMain(remainingSeconds: Int, expectedGeneration: UInt64) {
+        guard isOverlayGenerationCurrent(expectedGeneration) else { return }
+        closeAllOverlaysOnMain()
+
+        let screens = NSScreen.screens
+        guard !screens.isEmpty else { return }
+
+        let title = localized("wellness.overlay.title", fallback: "20-20-20 Eye Break")
+        let subtitle = localized("wellness.overlay.subtitle", fallback: "Look at something 6 m away and rest your eyes")
+        let snoozeTitle = localized("wellness.overlay.snooze_5m", fallback: "Snooze +5m")
+        let skipTitle = localized("wellness.overlay.skip_esc", fallback: "Skip (ESC)")
+
+        let keyScreen = NSScreen.main ?? screens.first
+        for screen in screens {
+            let panel = EyeBreakOverlayPanel(
+                contentRect: screen.frame,
+                styleMask: [.borderless, .nonactivatingPanel],
+                backing: .buffered,
+                defer: false
+            )
+            panel.level = .screenSaver
+            panel.isOpaque = false
+            panel.backgroundColor = NSColor.black.withAlphaComponent(0.35)
+            panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .ignoresCycle]
+            panel.onEscape = { [weak self] in
+                self?.updateSettings { $0.eyeBreak.skipBreak() }
+                self?.dismissEyeBreakOverlay()
+            }
+
+            let content = EyeBreakOverlayContentView(
+                frame: CGRect(origin: .zero, size: screen.frame.size),
+                remainingSeconds: remainingSeconds,
+                titleText: title,
+                subtitleText: subtitle,
+                snoozeTitle: snoozeTitle,
+                skipTitle: skipTitle,
+                formatSeconds: { [weak self] s in
+                    self?.formattedSeconds(s) ?? "\(s)s"
+                },
+                onSnooze: { [weak self] in
+                    self?.updateSettings { $0.eyeBreak.snooze(minutes: 5) }
+                    self?.dismissEyeBreakOverlay()
+                },
+                onSkip: { [weak self] in
+                    self?.updateSettings { $0.eyeBreak.skipBreak() }
+                    self?.dismissEyeBreakOverlay()
+                }
+            )
+            panel.contentView = content
+            if screen == keyScreen {
+                panel.makeKeyAndOrderFront(nil)
+            } else {
+                panel.orderFrontRegardless()
+            }
+            eyeBreakPanels.append(panel)
+            eyeBreakContentViews.append(content)
+        }
     }
+
+    @MainActor
+    private func closePreviewOverlaysOnMain() {
+        for panel in previewPanels {
+            panel.orderOut(nil)
+            panel.contentView = nil
+            panel.close()
+        }
+        previewPanels.removeAll()
+        previewContentViews.removeAll()
+    }
+
+    @MainActor
+    private func closeAllOverlaysOnMain() {
+        closePreviewOverlaysOnMain()
+        for panel in eyeBreakPanels {
+            panel.orderOut(nil)
+            panel.contentView = nil
+            panel.close()
+        }
+        eyeBreakPanels.removeAll()
+        eyeBreakContentViews.removeAll()
+    }
+
+    // MARK: - Key Sound Tap & Pre-Generated Audio Pool
 
     private func reconcileKeySoundTap(enabled: Bool) {
         lock.lock()
@@ -482,9 +1328,22 @@ public final class WellnessStudioBroker: @unchecked Sendable {
         lock.unlock()
 
         if enabled && existing == nil {
+            let cfg = currentSettings()
+            lock.lock()
+            let gen = audioGeneration
+            lock.unlock()
+            audioQueue.async { [weak self] in
+                self?.prepareAudioEngineAndWarmCacheOnAudioQueue(
+                    profile: cfg.keySoundProfile,
+                    volume: cfg.keySoundVolume,
+                    expectedGeneration: gen
+                )
+            }
+
             let mask = GlobalEventTapHub.mask(for: [.keyDown, .keyUp])
             let token = GlobalEventTapHub.shared.register(owner: Self.ownerID, eventsOfInterest: mask, priority: 30) { [weak self] type, event in
-                self?.handleKeyAcoustic(isDown: type == .keyDown)
+                let isRepeat = event.getIntegerValueField(.keyboardEventAutorepeat) != 0
+                self?.handleKeyAcousticCallback(isDown: type == .keyDown, isAutoRepeat: isRepeat)
                 return Unmanaged.passUnretained(event)
             }
             lock.lock()
@@ -498,38 +1357,180 @@ public final class WellnessStudioBroker: @unchecked Sendable {
         }
     }
 
-    private func handleKeyAcoustic(isDown: Bool) {
-        let cfg = currentSettings()
-        guard cfg.keySoundEnabled else { return }
-        if cfg.muteInSecureInput && IsSecureEventInputEnabled() { return }
-        let samples = MechanicalKeySoundDSP.synthesizeSwitchSamples(profile: cfg.keySoundProfile, isKeyDown: isDown, volume: cfg.keySoundVolume)
-        playSamples(samples)
-    }
-
-    private func playSamples(_ samples: [Float]) {
-        guard !samples.isEmpty else { return }
+    private func handleKeyAcousticCallback(isDown: Bool, isAutoRepeat: Bool) {
         lock.lock()
-        if audioEngine == nil {
-            let engine = AVAudioEngine()
-            let node = AVAudioPlayerNode()
-            engine.attach(node)
-            if let format = AVAudioFormat(standardFormatWithSampleRate: 44_100, channels: 1) {
-                engine.connect(node, to: engine.mainMixerNode, format: format)
-            }
-            try? engine.start()
-            audioEngine = engine
-            playerNode = node
-        }
-        let node = playerNode
+        let cfg = settings
+        let active = isActive
+        let gen = audioGeneration
         lock.unlock()
 
-        guard let node, let format = AVAudioFormat(standardFormatWithSampleRate: 44_100, channels: 1),
-              let buf = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: AVAudioFrameCount(samples.count)) else { return }
+        guard active else { return }
+        let isSecure = cfg.muteInSecureInput ? IsSecureEventInputEnabled() : false
+        guard WellnessKeySoundPolicy.shouldPlayKeyEvent(
+            enabled: cfg.keySoundEnabled,
+            isAutoRepeat: isAutoRepeat,
+            isSecureInput: isSecure,
+            muteInSecureInput: cfg.muteInSecureInput
+        ) else { return }
+
+        let nowUptime = ProcessInfo.processInfo.systemUptime
+        let profile = cfg.keySoundProfile
+        let volume = cfg.keySoundVolume
+
+        // Keep callback non-blocking: dispatch pre-buffered playback onto dedicated serial audioQueue.
+        audioQueue.async { [weak self] in
+            guard let self else { return }
+            if nowUptime - self.lastKeyDispatchUptime < WellnessKeySoundPolicy.minDispatchIntervalSeconds {
+                return
+            }
+            self.lastKeyDispatchUptime = nowUptime
+            self.playCachedSoundOnAudioQueue(
+                profile: profile,
+                isKeyDown: isDown,
+                volume: volume,
+                expectedGeneration: gen,
+                allowInactivePreview: false
+            )
+        }
+    }
+
+    private func prepareAudioEngineAndWarmCacheOnAudioQueue(
+        profile: MechanicalSwitchProfile,
+        volume: Double,
+        expectedGeneration: UInt64
+    ) {
+        guard isAudioGenerationValid(expectedGeneration, allowInactive: false) else { return }
+        _ = bufferForKey(profile: profile, isKeyDown: true, volume: volume)
+        _ = bufferForKey(profile: profile, isKeyDown: false, volume: volume)
+        _ = ensureRunningEngineOnAudioQueue(expectedGeneration: expectedGeneration, allowInactive: false)
+    }
+
+    private func playCachedSoundOnAudioQueue(
+        profile: MechanicalSwitchProfile,
+        isKeyDown: Bool,
+        volume: Double,
+        expectedGeneration: UInt64,
+        allowInactivePreview: Bool
+    ) {
+        guard isAudioGenerationValid(expectedGeneration, allowInactive: allowInactivePreview) else { return }
+        guard let buffer = bufferForKey(profile: profile, isKeyDown: isKeyDown, volume: volume),
+              ensureRunningEngineOnAudioQueue(expectedGeneration: expectedGeneration, allowInactive: allowInactivePreview),
+              !playerPool.isEmpty else {
+            return
+        }
+
+        let node = playerPool[nextPoolIndex]
+        nextPoolIndex = WellnessKeySoundPolicy.roundRobinNextIndex(current: nextPoolIndex, poolSize: playerPool.count)
+        node.scheduleBuffer(buffer, at: nil, options: .interrupts, completionHandler: nil)
+        if !node.isPlaying {
+            node.play()
+        }
+    }
+
+    private func bufferForKey(
+        profile: MechanicalSwitchProfile,
+        isKeyDown: Bool,
+        volume: Double
+    ) -> AVAudioPCMBuffer? {
+        let key = WellnessKeySoundPolicy.CacheKey(profileRaw: profile.rawValue, isKeyDown: isKeyDown, volume: volume)
+        if let cached = cachedBuffers[key] {
+            return cached
+        }
+        let samples = MechanicalKeySoundDSP.synthesizeSwitchSamples(
+            profile: profile,
+            isKeyDown: isKeyDown,
+            volume: Double(key.volumePercent) / 100.0
+        )
+        guard !samples.isEmpty,
+              let format = AVAudioFormat(standardFormatWithSampleRate: 44_100, channels: 1),
+              let buf = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: AVAudioFrameCount(samples.count)) else {
+            return nil
+        }
         buf.frameLength = AVAudioFrameCount(samples.count)
         if let ch = buf.floatChannelData?[0] {
             for i in 0..<samples.count { ch[i] = samples[i] }
         }
-        node.scheduleBuffer(buf, at: nil, options: [], completionHandler: nil)
-        if !node.isPlaying { node.play() }
+        if cachedBuffers.count > 24 {
+            cachedBuffers.removeAll(keepingCapacity: true)
+        }
+        cachedBuffers[key] = buf
+        return buf
+    }
+
+    private func ensureRunningEngineOnAudioQueue(expectedGeneration: UInt64, allowInactive: Bool) -> Bool {
+        guard isAudioGenerationValid(expectedGeneration, allowInactive: allowInactive) else { return false }
+
+        if audioEngine == nil {
+            let engine = AVAudioEngine()
+            guard let format = AVAudioFormat(standardFormatWithSampleRate: 44_100, channels: 1) else { return false }
+            var pool: [AVAudioPlayerNode] = []
+            for _ in 0..<Self.audioPoolSize {
+                let node = AVAudioPlayerNode()
+                engine.attach(node)
+                engine.connect(node, to: engine.mainMixerNode, format: format)
+                pool.append(node)
+            }
+            let observer = NotificationCenter.default.addObserver(
+                forName: .AVAudioEngineConfigurationChange,
+                object: engine,
+                queue: nil
+            ) { [weak self] _ in
+                self?.handleAudioConfigurationChange()
+            }
+            audioEngine = engine
+            playerPool = pool
+            nextPoolIndex = 0
+            lock.lock()
+            let oldObs = audioConfigObserver
+            audioConfigObserver = observer
+            lock.unlock()
+            if let oldObs {
+                NotificationCenter.default.removeObserver(oldObs)
+            }
+        }
+
+        guard let engine = audioEngine else { return false }
+        if !engine.isRunning {
+            do {
+                try engine.start()
+            } catch {
+                return false
+            }
+        }
+        return engine.isRunning
+    }
+
+    private func handleAudioConfigurationChange() {
+        lock.lock()
+        let active = isActive
+        let gen = audioGeneration
+        let keySoundEnabled = settings.keySoundEnabled
+        lock.unlock()
+        guard active && keySoundEnabled else { return }
+
+        audioQueue.async { [weak self] in
+            guard let self, self.isAudioGenerationValid(gen, allowInactive: false) else { return }
+            if let engine = self.audioEngine, !engine.isRunning {
+                _ = try? engine.start()
+            }
+        }
+    }
+
+    private func shutdownAudioOnAudioQueue() {
+        for node in playerPool {
+            node.stop()
+        }
+        audioEngine?.stop()
+        audioEngine = nil
+        playerPool.removeAll()
+        cachedBuffers.removeAll()
+        nextPoolIndex = 0
+    }
+
+    private func isAudioGenerationValid(_ gen: UInt64, allowInactive: Bool) -> Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        if allowInactive { return true }
+        return isActive && audioGeneration == gen
     }
 }
