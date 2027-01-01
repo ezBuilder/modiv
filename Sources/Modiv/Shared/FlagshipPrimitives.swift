@@ -110,17 +110,17 @@ struct FlagshipSectionCard<HeaderTrailing: View, Content: View>: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             if let title, !title.isEmpty {
-                HStack(spacing: 7) {
-                    if let icon, !icon.isEmpty {
-                        Glyph(icon, 13.5).foregroundStyle(tint)
+                // 오른쪽 컨트롤이 온전히 들어가지 않으면 글자를 줄이지 않고 아래 줄로 내린다.
+                ViewThatFits(in: .horizontal) {
+                    HStack(spacing: 7) {
+                        headerTitle(title)
+                            .frame(idealWidth: 160, maxWidth: .infinity, alignment: .leading)
+                        headerTrailing()
                     }
-                    Text(title)
-                        .font(M.Fonts.title)
-                        .foregroundStyle(M.ink)
-                        .lineLimit(2)
-                        .fixedSize(horizontal: false, vertical: true)
-                    Spacer(minLength: 4)
-                    headerTrailing()
+                    VStack(alignment: .leading, spacing: 10) {
+                        headerTitle(title)
+                        headerTrailing()
+                    }
                 }
             }
             content()
@@ -128,6 +128,19 @@ struct FlagshipSectionCard<HeaderTrailing: View, Content: View>: View {
         .padding(padding)
         .frame(maxWidth: .infinity, alignment: .topLeading)
         .elevatedCard(radius)
+    }
+
+    private func headerTitle(_ title: String) -> some View {
+        HStack(spacing: 7) {
+            if let icon, !icon.isEmpty {
+                Glyph(icon, 13.5).foregroundStyle(tint)
+            }
+            Text(title)
+                .font(M.Fonts.title)
+                .foregroundStyle(M.ink)
+                .lineLimit(2)
+                .fixedSize(horizontal: false, vertical: true)
+        }
     }
 }
 
