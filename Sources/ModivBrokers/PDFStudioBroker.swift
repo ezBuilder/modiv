@@ -1124,10 +1124,7 @@ public final class PDFStudioBroker: @unchecked Sendable {
                 continue
             }
 
-            let req = VNRecognizeTextRequest()
-            req.recognitionLevel = .accurate
-            req.recognitionLanguages = ["ko-KR", "en-US"]
-            req.usesLanguageCorrection = true
+            let req = OCRTextRecognition.makeRequest()
             let handler = VNImageRequestHandler(cgImage: rendered.image, options: [:])
             do {
                 try handler.perform([req])

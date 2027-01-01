@@ -863,7 +863,7 @@ public final class ClipboardProBroker: @unchecked Sendable {
         return try? Data(contentsOf: url)
     }
 
-    // MARK: - Vision On-Device OCR (Korean + English)
+    // MARK: - Vision On-Device OCR
 
     public func recognizeText(fromImageData data: Data) async -> String? {
         guard let source = CGImageSourceCreateWithData(data as CFData, nil),
@@ -872,10 +872,7 @@ public final class ClipboardProBroker: @unchecked Sendable {
         }
         return await withCheckedContinuation { continuation in
             DispatchQueue.global(qos: .userInitiated).async {
-                let request = VNRecognizeTextRequest()
-                request.recognitionLevel = .accurate
-                request.recognitionLanguages = ["ko-KR", "en-US"]
-                request.usesLanguageCorrection = true
+                let request = OCRTextRecognition.makeRequest()
                 let handler = VNImageRequestHandler(cgImage: cgImage, options: [:])
                 do {
                     try handler.perform([request])

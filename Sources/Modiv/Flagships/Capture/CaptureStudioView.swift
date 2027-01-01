@@ -826,20 +826,26 @@ struct CaptureStudioView: View {
     }
 
     private func runClipboardOCR() {
-        let res = VisionCaptureBroker.shared.ocrClipboard(joinLines: joinOCRLines)
-        guard (res["ok"] as? Bool) == true else {
+        guard !isCapturing else { return }
+        guard let image = VisionCaptureBroker.shared.clipboardCGImage() else {
             appState.showToast(L10nCaptureTables.t("capture.toast.no_clip_image", lang: lang))
             return
         }
-        let text = (res["text"] as? String) ?? ""
-        let codes = (res["barcodes"] as? [String]) ?? []
-        let ocr = OCRResult(text: text, lines: text.components(separatedBy: .newlines), barcodes: codes)
-        appendOCREntry(ocr)
-        if CaptureOCRFeedback.shouldCopyText(for: ocr) {
-            copyText(ocr.text)
+        // The first recognition after an install can take many seconds while the system prepares its model.
+        isCapturing = true
+        let join = joinOCRLines
+        Task.detached(priority: .userInitiated) {
+            let ocr = VisionCaptureBroker.shared.recognize(cgImage: image, joinLines: join)
+            await MainActor.run {
+                isCapturing = false
+                appendOCREntry(ocr)
+                if CaptureOCRFeedback.shouldCopyText(for: ocr) {
+                    copyText(ocr.text)
+                }
+                appState.showToast(ocrToastMessage(for: ocr))
+                tab = .ocrColor
+            }
         }
-        appState.showToast(ocrToastMessage(for: ocr))
-        tab = .ocrColor
     }
 
     private func runOCR(on image: CGImage, recordID: UUID) {

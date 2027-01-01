@@ -300,7 +300,7 @@ public final class VisionCaptureBroker: @unchecked Sendable {
         var recognizedLines: [String] = []
         var barcodes: [String] = []
 
-        let textRequest = VNRecognizeTextRequest { request, _ in
+        let textRequest = OCRTextRecognition.makeRequest { request, _ in
             guard let observations = request.results as? [VNRecognizedTextObservation] else { return }
             for obs in observations {
                 if let top = obs.topCandidates(1).first {
@@ -308,9 +308,6 @@ public final class VisionCaptureBroker: @unchecked Sendable {
                 }
             }
         }
-        textRequest.recognitionLevel = .accurate
-        textRequest.recognitionLanguages = ["ko-KR", "en-US"]
-        textRequest.usesLanguageCorrection = true
 
         let barcodeRequest = VNDetectBarcodesRequest { request, _ in
             guard let observations = request.results as? [VNBarcodeObservation] else { return }
@@ -324,9 +321,10 @@ public final class VisionCaptureBroker: @unchecked Sendable {
         let handler = VNImageRequestHandler(cgImage: cgImage, options: [:])
         try? handler.perform([textRequest, barcodeRequest])
 
-        let separator = joinLines ? " " : "\n"
         return OCRResult(
-            text: recognizedLines.joined(separator: separator),
+            text: joinLines
+                ? OCRTextRecognition.joinWrappedLines(recognizedLines)
+                : recognizedLines.joined(separator: "\n"),
             lines: recognizedLines,
             barcodes: barcodes
         )
@@ -1053,7 +1051,7 @@ public final class VisionCaptureBroker: @unchecked Sendable {
         }
     }
 
-    private func clipboardCGImage() -> CGImage? {
+    public func clipboardCGImage() -> CGImage? {
         let pb = NSPasteboard.general
         if let nsImage = NSImage(pasteboard: pb) {
             var rect = NSRect(origin: .zero, size: nsImage.size)
