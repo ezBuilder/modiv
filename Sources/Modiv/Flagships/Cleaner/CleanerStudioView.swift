@@ -650,7 +650,7 @@ final class CleanerViewModel: ObservableObject {
 
     func startSimilarPhotoScan(root: URL) {
         similarPhotoCancellation?.cancel()
-        let token =[REDACTED]
+        let token = CleanerScanCancellation()
         similarPhotoCancellation = token
         duplicateScanRootURL = root
         isScanningSimilarPhotos = true

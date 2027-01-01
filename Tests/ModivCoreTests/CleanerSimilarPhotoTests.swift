@@ -132,7 +132,7 @@ struct CleanerSimilarPhotoTests {
         #expect(sanitized.protectedPaths == Set([originalURL.path]))
 
         // Cancellation exits cleanly with empty groups.
-        let token =[REDACTED]
+        let token = CleanerScanCancellation()
         token.cancel()
         let cancelled = scanner.scan(rootURL: scanDir, cancellation: token)
         #expect(cancelled.wasCancelled)
