@@ -124,6 +124,6 @@ final class AudioRound47BalanceTests: XCTestCase {
         let config = AudioQuickConfig.capture(name: "Headphones", from: state)
         let data = try JSONEncoder().encode(config)
         let decoded = try JSONDecoder().decode(AudioQuickConfig.self, from: data)
-        XCTAssertEqual(decoded.appMixRules.first?.balance, 0.35, accuracy: 0.0001)
+        XCTAssertEqual(try XCTUnwrap(decoded.appMixRules.first).balance, 0.35, accuracy: 0.0001)
     }
 }
