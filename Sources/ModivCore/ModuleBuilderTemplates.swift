@@ -10,14 +10,18 @@ public enum NoCodeBlueprintKind: String, CaseIterable, Identifiable, Sendable {
 
     public var id: String { rawValue }
 
-    public func title(isKo: Bool) -> String {
+    public func title(lang: ResolvedLanguage) -> String {
         switch self {
-        case .textTransformer: return isKo ? "텍스트 변환기" : "Text Transformer"
-        case .checklistBoard: return isKo ? "체크리스트 · 메모" : "Checklist & Notes"
-        case .formulaCalculator: return isKo ? "맞춤 계산기" : "Custom Calculator"
-        case .snippetVault: return isKo ? "상용구 보관함" : "Snippet Vault"
-        case .countdownTimer: return isKo ? "집중 · 루틴 타이머" : "Routine Timer"
+        case .textTransformer: return L10n.t("store.nocode.bp.text_transformer", lang: lang)
+        case .checklistBoard: return L10n.t("store.nocode.bp.checklist_board", lang: lang)
+        case .formulaCalculator: return L10n.t("store.nocode.bp.formula_calculator", lang: lang)
+        case .snippetVault: return L10n.t("store.nocode.bp.snippet_vault", lang: lang)
+        case .countdownTimer: return L10n.t("store.nocode.bp.countdown_timer", lang: lang)
         }
+    }
+
+    public func title(isKo: Bool) -> String {
+        title(lang: isKo ? .ko : .en)
     }
 
     public var defaultIcon: String {

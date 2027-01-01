@@ -7,7 +7,6 @@ struct VaultAuditView: View {
     @ObservedObject var appState: ModivAppState
     var availableWidth: CGFloat = 1040
 
-    private var isKo: Bool { appState.lang == .ko }
     private var summary: HostTelemetrySummary { host.telemetrySummary }
     private var maxModuleMemory: Double { Double(max(summary.modules.map(\.memoryBytes).max() ?? 1, 1)) }
 
@@ -35,9 +34,7 @@ struct VaultAuditView: View {
                         let afterMB = host.telemetrySummary.hostFootprintMB
                         let delta = max(0, beforeMB - afterMB)
                         appState.showToast(
-                            isKo
-                                ? String(format: "캐시·SQLite 메모리 회수 완료 (현재 %.1f MB · %.1f MB 절감)", afterMB, delta)
-                                : String(format: "Memory optimized (%.1f MB live · %.1f MB freed)", afterMB, delta)
+                            L10n.tf("store.vault.memory_optimized", lang: appState.lang, afterMB, delta)
                         )
                     }
                     Action("arrow.clockwise", appState.t("common.refresh"), kind: .soft) {
@@ -141,7 +138,7 @@ struct VaultAuditView: View {
                     StatusPill(
                         label: report.isZeroResidueVerified
                             ? appState.t("monitor.verified_zero")
-                            : (isKo ? "잔여 감지" : "Residue Found"),
+                            : appState.t("store.vault.residue_found"),
                         icon: report.isZeroResidueVerified ? "checkmark.shield.fill" : "exclamationmark.triangle",
                         tone: report.isZeroResidueVerified ? .ok : .danger
                     )
@@ -155,7 +152,7 @@ struct VaultAuditView: View {
                             Glyph(step.succeeded ? "checkmark.circle.fill" : "xmark.circle.fill", 14)
                                 .foregroundStyle(step.succeeded ? M.ok : M.danger)
                             VStack(alignment: .leading, spacing: 2) {
-                                Text("\(step.step)단계 · \(step.title)")
+                                Text(L10n.tf("store.vault.purge_step", lang: appState.lang, step.step, step.title))
                                     .font(M.Fonts.title)
                                 Text(step.detail)
                                     .font(M.Fonts.caption)
@@ -172,7 +169,7 @@ struct VaultAuditView: View {
                     Glyph("checkmark.shield", 28).foregroundStyle(M.ok)
                     Text(appState.t("monitor.no_purge_yet"))
                         .font(M.Fonts.title)
-                    Text(isKo ? "도구를 삭제하면 6단계 0-Byte 정리 영수증이 여기에 기록됩니다" : "Remove any tool to view its 6-step 0-Byte cleanup receipt")
+                    Text(appState.t("store.vault.no_purge_hint"))
                         .font(M.Fonts.caption)
                         .foregroundStyle(M.sub)
                         .multilineTextAlignment(.center)

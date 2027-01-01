@@ -93,8 +93,6 @@ struct StoreRecommendedPacksView: View {
     @ObservedObject var appState: ModivAppState
     let isCompact: Bool
 
-    private var isKo: Bool { appState.lang == .ko }
-
     var body: some View {
         let cols = isCompact
             ? [GridItem(.flexible(minimum: 0), spacing: 14)]
@@ -312,7 +310,7 @@ struct ModivSupportSheet: View {
     private var isKo: Bool { appState.lang == .ko }
 
     private var modulePickerOptions: [(id: String, name: String)] {
-        let hostLabel = isKo ? "Modiv 허브 · 대시보드 · 스토어 · 코어 엔진" : "Modiv Hub / Dashboard / Store / Core Engine"
+        let hostLabel = appState.t("store.support.host_label")
         var list: [(id: String, name: String)] = [("_host", hostLabel)]
         for manifest in FlagshipCatalog.all {
             let meta = L10n.localizedModuleMeta(id: manifest.id, lang: appState.lang, fallback: manifest)
@@ -448,7 +446,7 @@ struct ModivSupportSheet: View {
 
         return VStack(alignment: .leading, spacing: 12) {
             HStack(spacing: 10) {
-                Tool("chevron.left", isKo ? "뒤로" : "Back", side: 28) {
+                Tool("chevron.left", appState.t("store.support.back"), side: 28) {
                     activeComposerKind = nil
                 }
                 Glyph(meta.icon, 14)
@@ -462,7 +460,8 @@ struct ModivSupportSheet: View {
                     Text(meta.guide)
                         .font(M.Fonts.caption)
                         .foregroundStyle(M.sub)
-                        .lineLimit(1)
+                        .lineLimit(2)
+                        .fixedSize(horizontal: false, vertical: true)
                 }
                 Spacer()
                 Tool("xmark", appState.t("common.close"), side: 28) {
@@ -473,7 +472,7 @@ struct ModivSupportSheet: View {
             VStack(alignment: .leading, spacing: 10) {
                 if needsModulePicker {
                     VStack(alignment: .leading, spacing: 4) {
-                        Text(isKo ? "대상 모듈" : "Target Module")
+                        Text(appState.t("store.support.target_module"))
                             .font(M.Fonts.caption)
                             .fontWeight(.semibold)
                             .foregroundStyle(M.sub)
@@ -489,7 +488,7 @@ struct ModivSupportSheet: View {
                 }
 
                 VStack(alignment: .leading, spacing: 4) {
-                    Text(isKo ? "제목" : "Title")
+                    Text(appState.t("store.support.title_field"))
                         .font(M.Fonts.caption)
                         .fontWeight(.semibold)
                         .foregroundStyle(M.sub)
@@ -506,14 +505,14 @@ struct ModivSupportSheet: View {
                         VStack(alignment: .leading, spacing: 4) {
                             Text(
                                 kind == .newModuleRequest
-                                    ? (isKo ? "기준 실제 맥 앱 (필수 권장)" : "Reference macOS App")
-                                    : (isKo ? "기준이 되는 실제 앱 (있으면 구현 정확도 2배)" : "Reference macOS App (Optional)")
+                                    ? appState.t("store.support.ref_app_required")
+                                    : appState.t("store.support.ref_app_optional")
                             )
                                 .font(M.Fonts.caption)
                                 .fontWeight(.semibold)
                                 .foregroundStyle(M.sub)
                             TextField(
-                                isKo ? "예: Rectangle Pro, BetterDisplay, CleanShot X" : "e.g. Rectangle Pro, BetterDisplay, CleanShot X",
+                                appState.t("store.support.ref_app_placeholder"),
                                 text: $referenceAppName
                             )
                                 .textFieldStyle(.plain)
@@ -523,7 +522,7 @@ struct ModivSupportSheet: View {
                                 .background(M.over, in: M.shape(9))
                         }
                         VStack(alignment: .leading, spacing: 4) {
-                            Text(isKo ? "기준 앱 공식 링크 / GitHub URL" : "Reference App URL")
+                            Text(appState.t("store.support.ref_url_label"))
                                 .font(M.Fonts.caption)
                                 .fontWeight(.semibold)
                                 .foregroundStyle(M.sub)
@@ -539,12 +538,12 @@ struct ModivSupportSheet: View {
 
                 VStack(alignment: .leading, spacing: 4) {
                     HStack {
-                        Text(isKo ? "상세 작성 (유형별 기본 템플릿)" : "Details (Guided Template)")
+                        Text(appState.t("store.support.details_label"))
                             .font(M.Fonts.caption)
                             .fontWeight(.semibold)
                             .foregroundStyle(M.sub)
                         Spacer()
-                        Button(isKo ? "템플릿 초기화" : "Reset Template") {
+                        Button(appState.t("store.support.reset_template")) {
                             draftBody = ModivFeedbackRouter.defaultTemplate(kind: kind, isKorean: isKo)
                         }
                         .buttonStyle(.plain)
@@ -569,14 +568,14 @@ struct ModivSupportSheet: View {
                     tone: .neutral
                 )
                 Spacer()
-                Action("doc.on.doc", isKo ? "템플릿 복사" : "Copy Markdown", kind: .soft) {
+                Action("doc.on.doc", appState.t("store.support.copy_markdown"), kind: .soft) {
                     let md = buildCopyableMarkdown(for: kind)
                     NSPasteboard.general.clearContents()
                     NSPasteboard.general.setString(md, forType: .string)
-                    appState.showToast(isKo ? "작성된 템플릿을 클립보드에 복사했습니다" : "Copied template to clipboard")
+                    appState.showToast(appState.t("store.support.copied_template_toast"))
                 }
                 Primary(
-                    title: isKo ? "GitHub에 바로 접수" : "Submit on GitHub",
+                    title: appState.t("store.support.submit_github"),
                     icon: "arrow.up.right"
                 ) {
                     submitComposer(for: kind)
@@ -604,7 +603,7 @@ struct ModivSupportSheet: View {
         let modName: String? = {
             guard kind != .newModuleRequest else { return nil }
             if selectedModuleID == "_host" {
-                return isKo ? "Modiv 허브" : "Modiv Hub"
+                return appState.t("store.support.host_short")
             }
             if let m = FlagshipCatalog.all.first(where: { $0.id == selectedModuleID }) {
                 return L10n.localizedModuleMeta(id: m.id, lang: appState.lang, fallback: m).name
@@ -651,22 +650,22 @@ struct ModivSupportSheet: View {
             return (
                 "plus.app.fill", M.accent,
                 appState.t("store.request_module"),
-                isKo ? "기준 맥 앱과 핵심 기능을 적으면 공식 스토어 네이티브 개발 우선순위에 반영됩니다." : "Share the reference macOS app and core features for the official store.",
-                isKo ? "예: Bartender 대체 메뉴바 정리 모듈 신청" : "e.g. Native replacement for Bartender"
+                appState.t("store.support.guide_new_module"),
+                appState.t("store.support.placeholder_new_module")
             )
         case .bugReport:
             return (
                 "ant.fill", FlagshipPalette.rose,
                 appState.t("community.report_bug"),
-                isKo ? "기대한 동작·실제 문제·재현 순서를 적으면 원인을 빠르게 재현해 수정합니다." : "Include expected vs actual behavior and steps to reproduce.",
-                isKo ? "예: 보조 모니터 절전 복귀 시 밝기가 20%로 초기화됨" : "e.g. External monitor resets brightness to 20% after wake"
+                appState.t("store.support.guide_bug"),
+                appState.t("store.support.placeholder_bug")
             )
         case .featureRequest:
             return (
                 "lightbulb.fill", FlagshipPalette.indigo,
                 appState.t("community.feature_request"),
-                isKo ? "기준이 되는 실제 앱과 원하는 동작을 적어 주시면 더 정확하게 구현할 수 있습니다." : "Include a reference app if one exists so we can match or exceed its UX.",
-                isKo ? "예: 창 가장자리 드래그 스냅에 240ms 딜레이 옵션 추가" : "e.g. Add 240ms dwell delay for drag-to-edge window snap"
+                appState.t("store.support.guide_feature"),
+                appState.t("store.support.placeholder_feature")
             )
         }
     }

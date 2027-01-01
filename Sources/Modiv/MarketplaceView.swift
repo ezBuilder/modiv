@@ -18,7 +18,6 @@ struct MarketplaceView: View {
     @State private var activeTab: StoreTab = .flagships
     @State private var detailEntry: MarketplaceEntry?
 
-    private var isKo: Bool { appState.lang == .ko }
     private var allLabel: String { appState.t("common.all") }
 
     private var flagshipEntries: [MarketplaceEntry] {
@@ -114,7 +113,7 @@ struct MarketplaceView: View {
                     } else {
                         Task { @MainActor in
                             let n = await host.updateAllPluginsAsync()
-                            appState.showToast(isKo ? "\(n)개 모듈 최신 버전으로 업데이트 완료" : "Updated \(n) tools")
+                            appState.showToast(L10n.tf("store.update.updated_count", lang: appState.lang, n))
                         }
                     }
                 }
@@ -145,7 +144,7 @@ struct MarketplaceView: View {
                                 entry: hero,
                                 meta: heroMeta,
                                 installed: host.installedPlugins[hero.id] != nil,
-                                isKo: isKo,
+                                lang: appState.lang,
                                 onOpen: {
                                     appState.activePluginID = hero.id
                                     appState.selectedTab = .modules
@@ -327,9 +326,9 @@ struct MarketplaceView: View {
             if count > 0 {
                 if host.autoUpdateEnabled {
                     let applied = await host.updateAllPluginsAsync()
-                    appState.showToast(isKo ? "\(applied)개 모듈 자동 업데이트 완료" : "Auto-updated \(applied) tools")
+                    appState.showToast(L10n.tf("store.update.auto_updated_count", lang: appState.lang, applied))
                 } else {
-                    appState.showToast(isKo ? "업데이트 가능한 모듈 \(count)개 발견" : "\(count) updates available")
+                    appState.showToast(L10n.tf("store.update.available_count", lang: appState.lang, count))
                 }
             }
         }
@@ -382,13 +381,11 @@ private struct VisualStoreCard: View, Equatable {
             && lhs.lang == rhs.lang
     }
 
-    private var isKo: Bool { lang == .ko }
-
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             // 상단 124px: 모듈별 전용 미니 UI 비주얼 스테이지
             ZStack(alignment: .topLeading) {
-                StoreCardVisualStage(manifest: entry.manifest, isKo: isKo, height: 124)
+                StoreCardVisualStage(manifest: entry.manifest, lang: lang, height: 124)
 
                 // 대체 앱 1개만 은은한 글래스 태그로 표기 (배지 도배 제거)
                 if let rep = StoreCardCopy.replacesShort(for: entry.manifest, lang: lang) {
@@ -463,7 +460,7 @@ private struct VisualStoreCard: View, Equatable {
             } else {
                 Button(L10n.t("common.install", lang: lang), action: onInstall)
             }
-            Button(isKo ? "상세 정보 보기" : "Quick Look", action: onInspect)
+            Button(L10n.t("store.card.quick_look", lang: lang), action: onInspect)
         }
     }
 }
@@ -476,7 +473,6 @@ private struct ModuleDetailSheet: View {
     @ObservedObject var appState: ModivAppState
     let onDismiss: () -> Void
 
-    private var isKo: Bool { appState.lang == .ko }
     private var installed: Bool { host.installedPlugins[entry.id] != nil }
 
     var body: some View {
@@ -484,7 +480,7 @@ private struct ModuleDetailSheet: View {
 
         VStack(alignment: .leading, spacing: 16) {
             ZStack(alignment: .topTrailing) {
-                StoreCardVisualStage(manifest: entry.manifest, isKo: isKo, height: 152)
+                StoreCardVisualStage(manifest: entry.manifest, lang: appState.lang, height: 152)
                     .clipShape(M.shape(16))
 
                 Tool("xmark", appState.t("common.close"), side: 28) { onDismiss() }

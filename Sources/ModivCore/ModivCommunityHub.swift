@@ -117,6 +117,9 @@ public struct ModivAnnouncement: Identifiable, Codable, Sendable, Equatable {
     public func title(isKo: Bool) -> String { isKo ? titleKo : titleEn }
     public func body(isKo: Bool) -> String { isKo ? bodyKo : bodyEn }
     public func actionLabel(isKo: Bool) -> String? { isKo ? actionLabelKo : actionLabelEn }
+    public func title(lang: ResolvedLanguage) -> String { title(isKo: lang == .ko) }
+    public func body(lang: ResolvedLanguage) -> String { body(isKo: lang == .ko) }
+    public func actionLabel(lang: ResolvedLanguage) -> String? { actionLabel(isKo: lang == .ko) }
 
     public init(
         id: String,

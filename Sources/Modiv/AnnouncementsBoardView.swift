@@ -139,7 +139,7 @@ struct ModivAnnouncementsSheet: View {
                         .foregroundStyle(M.ink)
                     StatusPill(label: "\(appState.announcements.count)", tone: .neutral)
                     if appState.unreadAnnouncementCount > 0 {
-                        StatusPill(label: "NEW \(appState.unreadAnnouncementCount)", tone: .accent)
+                        StatusPill(label: L10n.tf("store.board.new_badge", lang: appState.lang, appState.unreadAnnouncementCount), tone: .accent)
                     }
                 }
                 Text("Modiv v\(ModivCommunityConfig.currentAppVersion) · \(appState.t("board.changelog"))")
