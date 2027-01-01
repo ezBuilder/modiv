@@ -22,6 +22,8 @@ final class NotchOverlayController: ObservableObject {
 
     @Published var isOpen: Bool = false
     @Published var activeMode: NotchOverlayMode = .shelf
+    @Published var shelves: [ShelfGroup] = NotchShelfBroker.shared.shelvesSnapshot()
+    @Published var activeShelfID: UUID = NotchShelfBroker.shared.activeShelfID()
     @Published var items: [NotchShelfItem] = []
     @Published var media: NotchMediaSnapshot = NotchMediaSnapshot()
     @Published var menuBarAnalysis: MenuBarAnalysisSnapshot = MenuBarManagerBroker.shared.analyzeMenuBar()
@@ -35,6 +37,8 @@ final class NotchOverlayController: ObservableObject {
     private init() {}
 
     func syncFromBrokers() {
+        shelves = NotchShelfBroker.shared.shelvesSnapshot()
+        activeShelfID = NotchShelfBroker.shared.activeShelfID()
         items = NotchShelfBroker.shared.itemsSnapshot()
         media = NotchShelfBroker.shared.fetchNowPlaying()
         lanSession = NotchShelfBroker.shared.currentLANSession()
@@ -294,7 +298,39 @@ struct NotchFloatingPanelView: View {
     }
 
     private var shelfBody: some View {
-        VStack(spacing: 10) {
+        VStack(spacing: 8) {
+            if controller.shelves.count > 1 {
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 6) {
+                        ForEach(controller.shelves) { shelf in
+                            let selected = shelf.id == controller.activeShelfID
+                            let dotColor = M.tint(shelf.color.hexValue)
+                            let label = (shelf.isDefault && shelf.name == ShelfGroup.defaultName) ? t("shelf.multi.default_name") : shelf.name
+                            Button {
+                                _ = NotchShelfBroker.shared.switchShelf(id: shelf.id)
+                                controller.syncFromBrokers()
+                            } label: {
+                                HStack(spacing: 5) {
+                                    Circle()
+                                        .fill(dotColor)
+                                        .frame(width: 7, height: 7)
+                                    Text(label)
+                                        .font(M.Fonts.caption)
+                                        .foregroundStyle(selected ? .white : Color.white.opacity(0.65))
+                                        .lineLimit(1)
+                                    Text("\(shelf.items.count)")
+                                        .font(M.Fonts.mono(9.5))
+                                        .foregroundStyle(selected ? dotColor : Color.white.opacity(0.45))
+                                }
+                                .padding(.horizontal, 9)
+                                .frame(height: 22)
+                                .background(selected ? dotColor.opacity(0.22) : Color.white.opacity(0.07), in: Capsule())
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    }
+                }
+            }
             if controller.items.isEmpty {
                 VStack(spacing: 6) {
                     Glyph("arrow.down.doc.fill", 22)

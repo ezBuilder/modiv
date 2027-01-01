@@ -441,8 +441,27 @@ public final class NotchShelfBroker: @unchecked Sendable {
     public static let ownerID = "modiv.shelf"
 
     private let lock = NSLock()
-    private var items: [NotchShelfItem] = []
+    private var shelfState: ShelfCollectionState = ShelfCollectionState.initialDefault()
     private var recentShelves: [ShelfHistoryEntry] = []
+
+    /// Call with `lock` held. Guarantees `activeShelfID` always points to an existing shelf.
+    private var activeShelfIndex: Int {
+        if let idx = shelfState.shelves.firstIndex(where: { $0.id == shelfState.activeShelfID }) {
+            return idx
+        }
+        if let defIdx = shelfState.shelves.firstIndex(where: { $0.isDefault }) {
+            shelfState.activeShelfID = shelfState.shelves[defIdx].id
+            return defIdx
+        }
+        shelfState = ShelfCollectionState.initialDefault()
+        return 0
+    }
+
+    /// Call with `lock` held. Active shelf's isolated item list.
+    private var items: [NotchShelfItem] {
+        get { shelfState.shelves[activeShelfIndex].items }
+        set { shelfState.shelves[activeShelfIndex].items = newValue }
+    }
     private var settings = ShelfSettings()
     private let shakeDetector = DragShakeDetector()
     private var eventTapToken: GlobalEventTapHub.SubscriptionToken?
@@ -464,6 +483,9 @@ public final class NotchShelfBroker: @unchecked Sendable {
     public var onItemsChanged: (@Sendable ([NotchShelfItem]) -> Void)?
     public var onBackupCorruptItems: (@Sendable (String) -> Bool)?
     private var itemsPersistenceGuard = ResilientPersistenceGuard()
+    public var onShelvesChanged: (@Sendable ([ShelfGroup], UUID) -> Void)?
+    public var onBackupCorruptShelves: (@Sendable (String) -> Bool)?
+    private var shelvesPersistenceGuard = ResilientPersistenceGuard()
     public var onRecentShelvesChanged: (@Sendable ([ShelfHistoryEntry]) -> Void)?
     public var onBackupCorruptRecentShelves: (@Sendable (String) -> Bool)?
     private var historyPersistenceGuard = ResilientPersistenceGuard()
@@ -472,6 +494,7 @@ public final class NotchShelfBroker: @unchecked Sendable {
     public var onLANSessionChanged: (@Sendable (LANShareSession) -> Void)?
     public var onPersistSettings: (@Sendable (String) -> Void)?
     public var onPersistItems: (@Sendable (String) -> Void)?
+    public var onPersistShelves: (@Sendable (String) -> Void)?
     public var onPersistRecentShelves: (@Sendable (String) -> Void)?
     public var frontmostBundleIDProvider: @Sendable () -> String? = {
         NSWorkspace.shared.frontmostApplication?.bundleIdentifier
@@ -533,6 +556,28 @@ public final class NotchShelfBroker: @unchecked Sendable {
         return allowed ? onPersistItems : nil
     }
 
+    /// Call with `lock` held. Returns nil while a damaged multi-shelf original has not been backed up yet.
+    private func shelvesPersistLocked() -> (@Sendable (String) -> Void)? {
+        let backup = onBackupCorruptShelves
+        let allowed = shelvesPersistenceGuard.canProceedWithSave { raw in backup?(raw) ?? false }
+        return allowed ? onPersistShelves : nil
+    }
+
+    private func finishItemsLocked(notifyItems: Bool = true) -> (() -> Void) {
+        let stateSnap = shelfState
+        let itemSnap = items
+        let itemsCB = notifyItems ? onItemsChanged : nil
+        let shelvesCB = onShelvesChanged
+        let itemsPersist = notifyItems ? itemsPersistLocked() : nil
+        let shelvesPersist = shelvesPersistLocked()
+        return { [weak self] in
+            itemsCB?(itemSnap)
+            shelvesCB?(stateSnap.shelves, stateSnap.activeShelfID)
+            if let json = self?.encodeJSON(itemSnap) { itemsPersist?(json) }
+            if let sJSON = ShelfCollectionsLogic.encodeJSON(stateSnap) { shelvesPersist?(sJSON) }
+        }
+    }
+
     /// Call with `lock` held. Returns nil while a damaged history original has not been backed up yet.
     private func historyPersistLocked() -> (@Sendable (String) -> Void)? {
         let backup = onBackupCorruptRecentShelves
@@ -549,37 +594,141 @@ public final class NotchShelfBroker: @unchecked Sendable {
 
     @discardableResult
     public func importItemsJSON(_ json: String) -> ResilientListResult<NotchShelfItem> {
-        let result = ResilientListDecoder.decodeList(
-            NotchShelfItem.self,
-            from: json,
-            isValid: { item in
-                switch item.kind {
-                case .file, .image:
-                    return !(item.path?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true)
-                case .url:
-                    return !(item.urlString?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true)
-                case .text:
-                    return true
-                }
-            }
+        let decoded = ShelfCollectionsLogic.decodeOrMigrate(from: json)
+        let activeItems: [NotchShelfItem]
+        if let idx = decoded.state.shelves.firstIndex(where: { $0.id == decoded.state.activeShelfID }) {
+            activeItems = decoded.state.shelves[idx].items
+        } else {
+            activeItems = decoded.state.shelves.first?.items ?? []
+        }
+        let result = ResilientListResult<NotchShelfItem>(
+            items: activeItems,
+            droppedCount: decoded.droppedCount,
+            isCorrupted: decoded.isCorrupted
         )
         lock.lock()
-        itemsPersistenceGuard.recordDecode(raw: json, isCorrupted: result.isCorrupted, droppedCount: result.droppedCount)
-        guard !result.isCorrupted else {
+        itemsPersistenceGuard.recordDecode(raw: json, isCorrupted: decoded.isCorrupted, droppedCount: decoded.droppedCount)
+        guard !decoded.isCorrupted else {
             if let backup = onBackupCorruptItems {
                 _ = itemsPersistenceGuard.writePendingBackupIfNeeded(backup)
             }
             lock.unlock()
             return result
         }
-        items = result.items
-        if result.hasLoss, let backup = onBackupCorruptItems {
+        if decoded.migratedFromLegacy {
+            let defID = ShelfCollectionsLogic.defaultShelfID(in: shelfState)
+            if let defIdx = shelfState.shelves.firstIndex(where: { $0.id == defID }) {
+                shelfState.shelves[defIdx].items = activeItems
+            } else {
+                shelfState = decoded.state
+            }
+        } else {
+            shelfState = decoded.state
+        }
+        if decoded.hasLoss, let backup = onBackupCorruptItems {
             _ = itemsPersistenceGuard.writePendingBackupIfNeeded(backup)
         }
+        let stateSnapshot = shelfState
+        let currentItems = items
         let cb = onItemsChanged
+        let shelvesCB = onShelvesChanged
         lock.unlock()
-        cb?(result.items)
+        cb?(currentItems)
+        shelvesCB?(stateSnapshot.shelves, stateSnapshot.activeShelfID)
         return result
+    }
+
+    // MARK: - Multiple Named & Colored Shelves
+
+    public func shelvesSnapshot() -> [ShelfGroup] { lock.lock(); defer { lock.unlock() }; return shelfState.shelves }
+    public func activeShelfID() -> UUID { lock.lock(); defer { lock.unlock() }; _ = activeShelfIndex; return shelfState.activeShelfID }
+    public func activeShelfSnapshot() -> ShelfGroup { lock.lock(); defer { lock.unlock() }; return shelfState.shelves[activeShelfIndex] }
+    public func exportShelvesJSON() -> String { lock.lock(); let copy = shelfState; lock.unlock(); return ShelfCollectionsLogic.encodeJSON(copy) ?? "{}" }
+
+    @discardableResult
+    public func importShelvesJSON(_ json: String) -> ShelfCollectionDecodeResult {
+        let decoded = ShelfCollectionsLogic.decodeOrMigrate(from: json)
+        lock.lock()
+        shelvesPersistenceGuard.recordDecode(raw: json, isCorrupted: decoded.isCorrupted, droppedCount: decoded.droppedCount)
+        guard !decoded.isCorrupted else {
+            if let backup = onBackupCorruptShelves { _ = shelvesPersistenceGuard.writePendingBackupIfNeeded(backup) }
+            lock.unlock(); return decoded
+        }
+        shelfState = ShelfCollectionsLogic.ensureInvariants(decoded.state)
+        if decoded.hasLoss, let backup = onBackupCorruptShelves { _ = shelvesPersistenceGuard.writePendingBackupIfNeeded(backup) }
+        let stateSnap = shelfState, activeItems = items, itemsCB = onItemsChanged, shelvesCB = onShelvesChanged
+        lock.unlock()
+        itemsCB?(activeItems); shelvesCB?(stateSnap.shelves, stateSnap.activeShelfID)
+        return ShelfCollectionDecodeResult(state: stateSnap, isCorrupted: false, droppedCount: decoded.droppedCount, migratedFromLegacy: decoded.migratedFromLegacy)
+    }
+
+    @discardableResult
+    public func createShelf(name: String, color: ShelfColorTag = .blue, activate: Bool = true) -> ShelfGroup? {
+        let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return nil }
+        lock.lock()
+        guard shelfState.shelves.count < ShelfCollectionsLogic.maxShelves else { lock.unlock(); return nil }
+        let shelf = ShelfGroup(name: ShelfCollectionsLogic.normalizeName(trimmed), color: color, isDefault: false)
+        shelfState.shelves.append(shelf)
+        if activate { shelfState.activeShelfID = shelf.id }
+        let flush = finishItemsLocked(notifyItems: activate)
+        lock.unlock(); flush(); return shelf
+    }
+
+    @discardableResult
+    public func renameShelf(id: UUID, name: String) -> Bool {
+        let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return false }
+        let normalized = ShelfCollectionsLogic.normalizeName(trimmed)
+        lock.lock()
+        guard let idx = shelfState.shelves.firstIndex(where: { $0.id == id }) else { lock.unlock(); return false }
+        guard shelfState.shelves[idx].name != normalized else { lock.unlock(); return true }
+        shelfState.shelves[idx].name = normalized
+        let flush = finishItemsLocked(notifyItems: false)
+        lock.unlock(); flush(); return true
+    }
+
+    @discardableResult
+    public func setShelfColor(id: UUID, color: ShelfColorTag) -> Bool {
+        lock.lock()
+        guard let idx = shelfState.shelves.firstIndex(where: { $0.id == id }) else { lock.unlock(); return false }
+        guard shelfState.shelves[idx].color != color else { lock.unlock(); return true }
+        shelfState.shelves[idx].color = color
+        let flush = finishItemsLocked(notifyItems: false)
+        lock.unlock(); flush(); return true
+    }
+
+    @discardableResult
+    public func switchShelf(id: UUID) -> Bool {
+        lock.lock()
+        guard shelfState.shelves.contains(where: { $0.id == id }) else { lock.unlock(); return false }
+        guard shelfState.activeShelfID != id else { lock.unlock(); return true }
+        shelfState.activeShelfID = id
+        let flush = finishItemsLocked()
+        lock.unlock(); flush(); return true
+    }
+
+    @discardableResult
+    public func deleteShelf(id: UUID) -> Bool {
+        lock.lock()
+        guard ShelfCollectionsLogic.canDeleteShelf(id: id, in: shelfState),
+              let idx = shelfState.shelves.firstIndex(where: { $0.id == id }) else { lock.unlock(); return false }
+        let removed = shelfState.shelves.remove(at: idx)
+        var historyToNotify: [ShelfHistoryEntry]? = nil
+        var historyPersist: (@Sendable (String) -> Void)? = nil
+        if !removed.items.isEmpty && settings.keepRecentShelves {
+            let updated = ShelfRecentHistoryLogic.record(items: removed.items, reason: .closed, into: recentShelves, enabled: true, shelfID: removed.id, shelfName: removed.name, shelfColor: removed.color)
+            recentShelves = updated; historyToNotify = updated; historyPersist = historyPersistLocked()
+        }
+        if shelfState.activeShelfID == id { shelfState.activeShelfID = ShelfCollectionsLogic.defaultShelfID(in: shelfState) }
+        shelfState = ShelfCollectionsLogic.ensureInvariants(shelfState)
+        let flush = finishItemsLocked(), historyCB = onRecentShelvesChanged
+        lock.unlock(); flush()
+        if let historyToNotify {
+            historyCB?(historyToNotify)
+            if let json = ShelfRecentHistoryLogic.encodeJSON(historyToNotify) { historyPersist?(json) }
+        }
+        return true
     }
 
     // MARK: - Recent Shelves History (Local Only, Max 10, Reference Only)
@@ -632,12 +781,16 @@ public final class NotchShelfBroker: @unchecked Sendable {
         lock.lock()
         let beforeCount = recentShelves.count
         let previousFirstID = recentShelves.first?.id
+        let active = shelfState.shelves[activeShelfIndex]
         let updated = ShelfRecentHistoryLogic.record(
-            items: items,
+            items: active.items,
             reason: reason,
             into: recentShelves,
             enabled: settings.keepRecentShelves,
-            now: now
+            now: now,
+            shelfID: active.id,
+            shelfName: active.name,
+            shelfColor: active.color
         )
         guard updated.count != beforeCount || updated.first?.id != previousFirstID else {
             lock.unlock()
@@ -662,26 +815,32 @@ public final class NotchShelfBroker: @unchecked Sendable {
             return nil
         }
         let entry = recentShelves.remove(at: idx)
-        if replaceCurrent && !items.isEmpty && settings.keepRecentShelves {
+        if let targetID = entry.shelfID,
+           shelfState.shelves.contains(where: { $0.id == targetID }) {
+            shelfState.activeShelfID = targetID
+        }
+        let targetShelf = shelfState.shelves[activeShelfIndex]
+        if replaceCurrent && !targetShelf.items.isEmpty && settings.keepRecentShelves {
             recentShelves = ShelfRecentHistoryLogic.record(
-                items: items,
+                items: targetShelf.items,
                 reason: .closed,
                 into: recentShelves,
-                enabled: true
+                enabled: true,
+                shelfID: targetShelf.id,
+                shelfName: targetShelf.name,
+                shelfColor: targetShelf.color
             )
         }
         items = entry.items
         let itemsSnapshotCopy = items
+        let flush = finishItemsLocked()
         let historySnapshotCopy = recentShelves
-        let itemsCB = onItemsChanged
         let historyCB = onRecentShelvesChanged
-        let itemsPersist = itemsPersistLocked()
         let historyPersist = historyPersistLocked()
         lock.unlock()
 
-        itemsCB?(itemsSnapshotCopy)
+        flush()
         historyCB?(historySnapshotCopy)
-        if let json = encodeJSON(itemsSnapshotCopy) { itemsPersist?(json) }
         if let json = ShelfRecentHistoryLogic.encodeJSON(historySnapshotCopy) { historyPersist?(json) }
         return itemsSnapshotCopy
     }
@@ -729,15 +888,9 @@ public final class NotchShelfBroker: @unchecked Sendable {
         let before = items.count
         items.removeAll { $0.availability == .missing }
         let removedCount = before - items.count
-        let snapshot = items
-        let cb = onItemsChanged
-        let persist = itemsPersistLocked()
+        let flush = removedCount > 0 ? finishItemsLocked() : nil
         lock.unlock()
-
-        if removedCount > 0 {
-            cb?(snapshot)
-            if let json = encodeJSON(snapshot) { persist?(json) }
-        }
+        flush?()
         return removedCount
     }
 
@@ -944,12 +1097,9 @@ public final class NotchShelfBroker: @unchecked Sendable {
             items.insert(item, at: 0)
         }
         let snapshot = items
-        let cb = onItemsChanged
-        let persist = itemsPersistLocked()
+        let flush = finishItemsLocked()
         lock.unlock()
-
-        cb?(snapshot)
-        if let json = encodeJSON(snapshot) { persist?(json) }
+        flush()
         return snapshot
     }
 
@@ -969,13 +1119,9 @@ public final class NotchShelfBroker: @unchecked Sendable {
         )
         lock.lock()
         items.insert(item, at: 0)
-        let snapshot = items
-        let cb = onItemsChanged
-        let persist = itemsPersistLocked()
+        let flush = finishItemsLocked()
         lock.unlock()
-
-        cb?(snapshot)
-        if let json = encodeJSON(snapshot) { persist?(json) }
+        flush()
         return item
     }
 
@@ -1001,26 +1147,18 @@ public final class NotchShelfBroker: @unchecked Sendable {
         if !items.contains(where: { $0.urlString == trimmed }) {
             items.insert(item, at: 0)
         }
-        let snapshot = items
-        let cb = onItemsChanged
-        let persist = itemsPersistLocked()
+        let flush = finishItemsLocked()
         lock.unlock()
-
-        cb?(snapshot)
-        if let json = encodeJSON(snapshot) { persist?(json) }
+        flush()
         return item
     }
 
     public func removeItem(id: UUID) {
         lock.lock()
         items.removeAll { $0.id == id }
-        let snapshot = items
-        let cb = onItemsChanged
-        let persist = itemsPersistLocked()
+        let flush = finishItemsLocked()
         lock.unlock()
-
-        cb?(snapshot)
-        if let json = encodeJSON(snapshot) { persist?(json) }
+        flush()
     }
 
     public func clearItems() {
@@ -1029,24 +1167,25 @@ public final class NotchShelfBroker: @unchecked Sendable {
         var historyToNotify: [ShelfHistoryEntry]? = nil
         var historyPersist: (@Sendable (String) -> Void)? = nil
         if shouldRecord {
+            let active = shelfState.shelves[activeShelfIndex]
             let updated = ShelfRecentHistoryLogic.record(
-                items: items,
+                items: active.items,
                 reason: .cleared,
                 into: recentShelves,
-                enabled: true
+                enabled: true,
+                shelfID: active.id,
+                shelfName: active.name,
+                shelfColor: active.color
             )
             recentShelves = updated
             historyToNotify = updated
             historyPersist = historyPersistLocked()
         }
         items.removeAll()
-        let cb = onItemsChanged
+        let flush = finishItemsLocked()
         let historyCB = onRecentShelvesChanged
-        let persist = itemsPersistLocked()
         lock.unlock()
-
-        cb?([])
-        persist?("[]")
+        flush()
         if let historyToNotify {
             historyCB?(historyToNotify)
             if let json = ShelfRecentHistoryLogic.encodeJSON(historyToNotify) { historyPersist?(json) }
@@ -1679,7 +1818,7 @@ public final class NotchShelfBroker: @unchecked Sendable {
 
     public func estimatedMemoryBytes() -> UInt64 {
         lock.lock()
-        let count = items.count
+        let count = shelfState.shelves.reduce(0) { $0 + $1.items.count }
         let historyItemCount = recentShelves.reduce(0) { $0 + $1.items.count }
         let running = lanRunning
         lock.unlock()
@@ -1795,7 +1934,7 @@ public final class NotchShelfBroker: @unchecked Sendable {
     public func handleWatchFolderEvents(_ urls: [URL]) -> [NotchShelfItem] {
         guard !urls.isEmpty else { return [] }
         lock.lock()
-        let shelfPaths = Set(items.compactMap(\.path))
+        let shelfPaths = Set(shelfState.shelves.flatMap { $0.items.compactMap(\.path) })
         let eligible = watchState.acceptNewCandidates(urls, alreadyOnShelfPaths: shelfPaths)
         lock.unlock()
         guard !eligible.isEmpty else { return [] }
@@ -1825,7 +1964,7 @@ public final class NotchShelfBroker: @unchecked Sendable {
         GlobalEventTapHub.shared.unregister(owner: Self.ownerID)
         DemandDrivenScheduler.shared.unregister(owner: Self.ownerID)
         lock.lock()
-        items.removeAll()
+        shelfState = ShelfCollectionState.initialDefault()
         recentShelves.removeAll()
         lock.unlock()
     }

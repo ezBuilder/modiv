@@ -51,6 +51,12 @@ public struct ShelfFlagshipModule: FlagshipStudioModule {
         if let itemsJSON = try? vault.getKV(pluginID: pid, key: "shelf_items_json") {
             NotchShelfBroker.shared.importItemsJSON(itemsJSON)
         }
+        NotchShelfBroker.shared.onBackupCorruptShelves = { raw in
+            (try? vault.setKV(pluginID: pid, key: ResilientPersistenceGuard.backupKVKey(for: "shelf_collections_json"), value: raw)) != nil
+        }
+        if let shelvesJSON = try? vault.getKV(pluginID: pid, key: "shelf_collections_json") {
+            NotchShelfBroker.shared.importShelvesJSON(shelvesJSON)
+        }
         NotchShelfBroker.shared.onBackupCorruptRecentShelves = { raw in
             (try? vault.setKV(pluginID: pid, key: ResilientPersistenceGuard.backupKVKey(for: "shelf_recent_shelves_json"), value: raw)) != nil
         }
@@ -72,6 +78,9 @@ public struct ShelfFlagshipModule: FlagshipStudioModule {
         }
         NotchShelfBroker.shared.onPersistItems = { json in
             try? vault.setKV(pluginID: pid, key: "shelf_items_json", value: json)
+        }
+        NotchShelfBroker.shared.onPersistShelves = { json in
+            try? vault.setKV(pluginID: pid, key: "shelf_collections_json", value: json)
         }
         NotchShelfBroker.shared.onPersistRecentShelves = { json in
             try? vault.setKV(pluginID: pid, key: "shelf_recent_shelves_json", value: json)
@@ -140,6 +149,8 @@ struct ShelfStudioView: View {
     let availableWidth: CGFloat
 
     @State private var selectedTab: ShelfStudioTab = .shelfNotch
+    @State private var shelves: [ShelfGroup] = NotchShelfBroker.shared.shelvesSnapshot()
+    @State private var activeShelfID: UUID = NotchShelfBroker.shared.activeShelfID()
     @State private var items: [NotchShelfItem] = NotchShelfBroker.shared.itemsSnapshot()
     @State private var recentShelves: [ShelfHistoryEntry] = NotchShelfBroker.shared.recentShelvesSnapshot()
     @State private var settings: ShelfSettings = NotchShelfBroker.shared.currentSettings()
@@ -264,6 +275,40 @@ struct ShelfStudioView: View {
                 }
             } content: {
                 VStack(spacing: 12) {
+                    ShelfSelectorBar(
+                        shelves: shelves,
+                        activeShelfID: activeShelfID,
+                        lang: appState.lang,
+                        onSelect: { id in
+                            if NotchShelfBroker.shared.switchShelf(id: id) {
+                                selectedItemID = nil
+                                refreshAll()
+                            }
+                        },
+                        onCreate: { name, color in
+                            if NotchShelfBroker.shared.createShelf(name: name, color: color) != nil {
+                                selectedItemID = nil
+                                refreshAll()
+                            }
+                        },
+                        onRename: { id, name in
+                            if NotchShelfBroker.shared.renameShelf(id: id, name: name) {
+                                refreshAll()
+                            }
+                        },
+                        onColorChange: { id, color in
+                            if NotchShelfBroker.shared.setShelfColor(id: id, color: color) {
+                                refreshAll()
+                            }
+                        },
+                        onDelete: { id in
+                            if NotchShelfBroker.shared.deleteShelf(id: id) {
+                                selectedItemID = nil
+                                refreshAll()
+                            }
+                        }
+                    )
+
                     VStack(spacing: 8) {
                         Glyph("arrow.down.to.line.circle.fill", 26)
                             .foregroundStyle(isDropTargeted ? M.ok : M.accent)
@@ -721,6 +766,8 @@ struct ShelfStudioView: View {
     // MARK: - Actions
 
     private func refreshAll() {
+        shelves = NotchShelfBroker.shared.shelvesSnapshot()
+        activeShelfID = NotchShelfBroker.shared.activeShelfID()
         items = NotchShelfBroker.shared.itemsSnapshot()
         recentShelves = NotchShelfBroker.shared.recentShelvesSnapshot()
         settings = NotchShelfBroker.shared.currentSettings()
@@ -1086,6 +1133,20 @@ private struct ShelfRecentShelvesCard: View {
                                             label: t(entry.reason == .cleared ? "shelf.recent.reason_cleared" : "shelf.recent.reason_closed"),
                                             tone: .neutral
                                         )
+                                        if let sName = entry.shelfName, !sName.isEmpty {
+                                            HStack(spacing: 4) {
+                                                Circle()
+                                                    .fill(M.tint((entry.shelfColor ?? .blue).hexValue))
+                                                    .frame(width: 6, height: 6)
+                                                Text(sName == ShelfGroup.defaultName ? t("shelf.multi.default_name") : sName)
+                                                    .font(M.Fonts.caption)
+                                                    .foregroundStyle(M.sub)
+                                                    .lineLimit(1)
+                                            }
+                                            .padding(.horizontal, 7)
+                                            .padding(.vertical, 2)
+                                            .background(M.cell, in: Capsule())
+                                        }
                                         if entry.missingCount > 0 {
                                             StatusPill(
                                                 label: L10n.tf("shelf.recent.missing_count", lang: lang, entry.missingCount),
@@ -1116,6 +1177,91 @@ private struct ShelfRecentShelvesCard: View {
                         }
                     }
                 }
+            }
+        }
+    }
+}
+
+
+// MARK: - Multi-Shelf Selector Bar (Borderless, No Emoji)
+
+private struct ShelfSelectorBar: View {
+    let shelves: [ShelfGroup]
+    let activeShelfID: UUID
+    let lang: ResolvedLanguage
+    let onSelect: (UUID) -> Void
+    let onCreate: (String, ShelfColorTag) -> Void
+    let onRename: (UUID, String) -> Void
+    let onColorChange: (UUID, ShelfColorTag) -> Void
+    let onDelete: (UUID) -> Void
+
+    @State private var isCreating = false
+    @State private var isEditing = false
+    @State private var draftName = ""
+    @State private var draftColor: ShelfColorTag = .blue
+
+    private func t(_ key: String) -> String { L10n.t(key, lang: lang) }
+    private var activeShelf: ShelfGroup? { shelves.first { $0.id == activeShelfID } ?? shelves.first }
+    private func displayName(_ s: ShelfGroup) -> String { (s.isDefault && s.name == ShelfGroup.defaultName) ? t("shelf.multi.default_name") : s.name }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 6) {
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 6) {
+                        ForEach(shelves) { shelf in
+                            let selected = shelf.id == activeShelfID
+                            let dot = M.tint(shelf.color.hexValue)
+                            Button { isCreating = false; isEditing = false; onSelect(shelf.id) } label: {
+                                HStack(spacing: 6) {
+                                    Circle().fill(dot).frame(width: 8, height: 8)
+                                    Text(displayName(shelf)).font(M.Fonts.small).fontWeight(selected ? .semibold : .regular).foregroundStyle(selected ? M.ink : M.sub).lineLimit(1)
+                                    Text("\(shelf.items.count)").font(M.Fonts.mono(10)).foregroundStyle(selected ? dot : M.quiet)
+                                }
+                                .padding(.horizontal, 10).frame(height: 28).background(selected ? dot.opacity(0.16) : M.over, in: Capsule())
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    }
+                }
+                Spacer(minLength: 4)
+                if let active = activeShelf {
+                    Tool("pencil", t("shelf.multi.rename"), side: 26) { isCreating = false; isEditing.toggle(); draftName = displayName(active); draftColor = active.color }
+                    if !active.isDefault && shelves.count > 1 {
+                        Tool("trash", t("shelf.multi.delete"), side: 26) { isCreating = false; isEditing = false; onDelete(active.id) }
+                    }
+                }
+                Action("plus", t("shelf.multi.new_shelf"), kind: isCreating ? .selected : .soft) {
+                    isEditing = false; isCreating.toggle(); draftName = ""
+                    draftColor = ShelfColorTag.allCases[shelves.count % ShelfColorTag.allCases.count]
+                }
+            }
+            if isCreating || isEditing {
+                HStack(spacing: 8) {
+                    Field(hint: t("shelf.multi.name_placeholder"), value: $draftName, icon: "tray")
+                    HStack(spacing: 5) {
+                        ForEach(ShelfColorTag.allCases, id: \.self) { tag in
+                            let sel = draftColor == tag
+                            Button {
+                                draftColor = tag
+                                if isEditing, let active = activeShelf { onColorChange(active.id, tag) }
+                            } label: {
+                                Circle().fill(M.tint(tag.hexValue)).frame(width: sel ? 18 : 13, height: sel ? 18 : 13)
+                                    .padding(2).background(sel ? M.tint(tag.hexValue).opacity(0.24) : Color.clear, in: Circle())
+                            }
+                            .buttonStyle(.plain).accessibilityLabel(t(tag.localizationKey))
+                        }
+                    }
+                    Action("checkmark", t(isCreating ? "shelf.multi.add" : "shelf.multi.save"), kind: .primary) {
+                        let cleaned = draftName.trimmingCharacters(in: .whitespacesAndNewlines)
+                        guard !cleaned.isEmpty else { return }
+                        if isCreating { onCreate(cleaned, draftColor) }
+                        else if let active = activeShelf { onRename(active.id, cleaned); onColorChange(active.id, draftColor) }
+                        isCreating = false; isEditing = false; draftName = ""
+                    }
+                    Tool("xmark", t("shelf.multi.cancel"), side: 26) { isCreating = false; isEditing = false; draftName = "" }
+                }
+                .padding(.horizontal, 10).padding(.vertical, 8).background(M.over, in: M.shape(11))
             }
         }
     }

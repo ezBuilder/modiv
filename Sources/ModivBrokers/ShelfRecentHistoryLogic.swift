@@ -13,6 +13,9 @@ public struct ShelfHistoryEntry: Identifiable, Codable, Sendable, Equatable {
     public let savedAt: Date
     public let reason: ShelfRecentHistoryReason
     public let items: [NotchShelfItem]
+    public let shelfID: UUID?
+    public let shelfName: String?
+    public let shelfColor: ShelfColorTag?
 
     public var itemCount: Int { items.count }
     public var missingCount: Int { items.filter { $0.availability == .missing }.count }
@@ -21,16 +24,22 @@ public struct ShelfHistoryEntry: Identifiable, Codable, Sendable, Equatable {
         id: UUID = UUID(),
         savedAt: Date = Date(),
         reason: ShelfRecentHistoryReason,
-        items: [NotchShelfItem]
+        items: [NotchShelfItem],
+        shelfID: UUID? = nil,
+        shelfName: String? = nil,
+        shelfColor: ShelfColorTag? = nil
     ) {
         self.id = id
         self.savedAt = savedAt
         self.reason = reason
         self.items = items
+        self.shelfID = shelfID
+        self.shelfName = shelfName
+        self.shelfColor = shelfColor
     }
 
     private enum CodingKeys: String, CodingKey {
-        case id, savedAt, reason, items
+        case id, savedAt, reason, items, shelfID, shelfName, shelfColor
     }
 
     public init(from decoder: Decoder) throws {
@@ -39,6 +48,9 @@ public struct ShelfHistoryEntry: Identifiable, Codable, Sendable, Equatable {
         self.savedAt = try c.decodeIfPresent(Date.self, forKey: .savedAt) ?? Date(timeIntervalSince1970: 0)
         self.reason = try c.decodeIfPresent(ShelfRecentHistoryReason.self, forKey: .reason) ?? .cleared
         self.items = try c.decode([NotchShelfItem].self, forKey: .items)
+        self.shelfID = try c.decodeIfPresent(UUID.self, forKey: .shelfID)
+        self.shelfName = try c.decodeIfPresent(String.self, forKey: .shelfName)
+        self.shelfColor = try c.decodeIfPresent(ShelfColorTag.self, forKey: .shelfColor)
     }
 }
 
@@ -75,10 +87,14 @@ public enum ShelfRecentHistoryLogic {
         enabled: Bool,
         now: Date = Date(),
         maxEntries: Int = maxEntries,
-        id: UUID = UUID()
+        id: UUID = UUID(),
+        shelfID: UUID? = nil,
+        shelfName: String? = nil,
+        shelfColor: ShelfColorTag? = nil
     ) -> [ShelfHistoryEntry] {
         guard enabled, !items.isEmpty, maxEntries > 0 else { return history }
         if let latest = history.first,
+           latest.shelfID == shelfID,
            signatures(for: latest.items) == signatures(for: items) {
             return history
         }
@@ -86,7 +102,10 @@ public enum ShelfRecentHistoryLogic {
             id: id,
             savedAt: now,
             reason: reason,
-            items: items
+            items: items,
+            shelfID: shelfID,
+            shelfName: shelfName,
+            shelfColor: shelfColor
         )
         var next = history
         next.insert(entry, at: 0)

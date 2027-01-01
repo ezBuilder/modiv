@@ -187,7 +187,24 @@ public enum L10nShelfTables {
         "shelf.setting.watch_folder_clear": "Clear watched folder",
         "shelf.setting.watch_folder_none": "No watched folder selected",
         "shelf.setting.watch_folder_active_fmt": "Watching: %@",
-        "shelf.setting.watch_folder_toast_fmt": "Watching folder: %@"
+        "shelf.setting.watch_folder_toast_fmt": "Watching folder: %@",
+        "shelf.multi.default_name": "Default",
+        "shelf.multi.new_shelf": "New Shelf",
+        "shelf.multi.name_placeholder": "Shelf name",
+        "shelf.multi.add": "Add",
+        "shelf.multi.rename": "Rename",
+        "shelf.multi.delete": "Delete Shelf",
+        "shelf.multi.save": "Save",
+        "shelf.multi.cancel": "Cancel",
+        "shelf.multi.color_label": "Color",
+        "shelf.multi.default_protected": "Default shelf cannot be deleted.",
+        "shelf.multi.color.blue": "Blue",
+        "shelf.multi.color.indigo": "Indigo",
+        "shelf.multi.color.teal": "Teal",
+        "shelf.multi.color.green": "Green",
+        "shelf.multi.color.amber": "Amber",
+        "shelf.multi.color.rose": "Rose",
+        "shelf.multi.color.slate": "Slate"
     ]
 
     static let ko: [String: String] = [
@@ -360,7 +377,24 @@ public enum L10nShelfTables {
         "shelf.setting.watch_folder_clear": "감시 폴더 해제",
         "shelf.setting.watch_folder_none": "선택된 감시 폴더 없음",
         "shelf.setting.watch_folder_active_fmt": "감시 중: %@",
-        "shelf.setting.watch_folder_toast_fmt": "감시 폴더 설정됨: %@"
+        "shelf.setting.watch_folder_toast_fmt": "감시 폴더 설정됨: %@",
+        "shelf.multi.default_name": "기본",
+        "shelf.multi.new_shelf": "새 선반",
+        "shelf.multi.name_placeholder": "선반 이름",
+        "shelf.multi.add": "추가",
+        "shelf.multi.rename": "이름 변경",
+        "shelf.multi.delete": "선반 삭제",
+        "shelf.multi.save": "저장",
+        "shelf.multi.cancel": "취소",
+        "shelf.multi.color_label": "색상",
+        "shelf.multi.default_protected": "기본 선반은 삭제할 수 없습니다.",
+        "shelf.multi.color.blue": "파랑",
+        "shelf.multi.color.indigo": "남색",
+        "shelf.multi.color.teal": "청록",
+        "shelf.multi.color.green": "초록",
+        "shelf.multi.color.amber": "호박색",
+        "shelf.multi.color.rose": "장미색",
+        "shelf.multi.color.slate": "슬레이트"
     ]
 
     static let ja: [String: String] = [
@@ -533,7 +567,24 @@ public enum L10nShelfTables {
         "shelf.setting.watch_folder_clear": "監視フォルダを解除",
         "shelf.setting.watch_folder_none": "監視フォルダは未選択です",
         "shelf.setting.watch_folder_active_fmt": "監視中: %@",
-        "shelf.setting.watch_folder_toast_fmt": "監視フォルダを設定: %@"
+        "shelf.setting.watch_folder_toast_fmt": "監視フォルダを設定: %@",
+        "shelf.multi.default_name": "デフォルト",
+        "shelf.multi.new_shelf": "新しい棚",
+        "shelf.multi.name_placeholder": "棚の名前",
+        "shelf.multi.add": "追加",
+        "shelf.multi.rename": "名前を変更",
+        "shelf.multi.delete": "棚を削除",
+        "shelf.multi.save": "保存",
+        "shelf.multi.cancel": "キャンセル",
+        "shelf.multi.color_label": "色",
+        "shelf.multi.default_protected": "デフォルトの棚は削除できません。",
+        "shelf.multi.color.blue": "ブルー",
+        "shelf.multi.color.indigo": "インディゴ",
+        "shelf.multi.color.teal": "ティール",
+        "shelf.multi.color.green": "グリーン",
+        "shelf.multi.color.amber": "アンバー",
+        "shelf.multi.color.rose": "ローズ",
+        "shelf.multi.color.slate": "スレート"
     ]
 
     static let zhHans: [String: String] = [
@@ -706,7 +757,24 @@ public enum L10nShelfTables {
         "shelf.setting.watch_folder_clear": "清除监视文件夹",
         "shelf.setting.watch_folder_none": "未选择监视文件夹",
         "shelf.setting.watch_folder_active_fmt": "正在监视：%@",
-        "shelf.setting.watch_folder_toast_fmt": "已设置监视文件夹：%@"
+        "shelf.setting.watch_folder_toast_fmt": "已设置监视文件夹：%@",
+        "shelf.multi.default_name": "默认",
+        "shelf.multi.new_shelf": "新建暂存架",
+        "shelf.multi.name_placeholder": "暂存架名称",
+        "shelf.multi.add": "添加",
+        "shelf.multi.rename": "重命名",
+        "shelf.multi.delete": "删除暂存架",
+        "shelf.multi.save": "保存",
+        "shelf.multi.cancel": "取消",
+        "shelf.multi.color_label": "颜色",
+        "shelf.multi.default_protected": "默认暂存架无法删除。",
+        "shelf.multi.color.blue": "蓝色",
+        "shelf.multi.color.indigo": "靛蓝",
+        "shelf.multi.color.teal": "青色",
+        "shelf.multi.color.green": "绿色",
+        "shelf.multi.color.amber": "琥珀色",
+        "shelf.multi.color.rose": "玫红",
+        "shelf.multi.color.slate": "板岩灰"
     ]
 
     static let zhHant: [String: String] = [
@@ -879,7 +947,24 @@ public enum L10nShelfTables {
         "shelf.setting.watch_folder_clear": "清除監視資料夾",
         "shelf.setting.watch_folder_none": "尚未選擇監視資料夾",
         "shelf.setting.watch_folder_active_fmt": "監視中：%@",
-        "shelf.setting.watch_folder_toast_fmt": "已設定監視資料夾：%@"
+        "shelf.setting.watch_folder_toast_fmt": "已設定監視資料夾：%@",
+        "shelf.multi.default_name": "預設",
+        "shelf.multi.new_shelf": "新增暫存架",
+        "shelf.multi.name_placeholder": "暫存架名稱",
+        "shelf.multi.add": "新增",
+        "shelf.multi.rename": "重新命名",
+        "shelf.multi.delete": "刪除暫存架",
+        "shelf.multi.save": "儲存",
+        "shelf.multi.cancel": "取消",
+        "shelf.multi.color_label": "顏色",
+        "shelf.multi.default_protected": "預設暫存架無法刪除。",
+        "shelf.multi.color.blue": "藍色",
+        "shelf.multi.color.indigo": "靛藍",
+        "shelf.multi.color.teal": "青色",
+        "shelf.multi.color.green": "綠色",
+        "shelf.multi.color.amber": "琥珀色",
+        "shelf.multi.color.rose": "玫紅",
+        "shelf.multi.color.slate": "板岩灰"
     ]
 
     static let es: [String: String] = [
@@ -1052,7 +1137,24 @@ public enum L10nShelfTables {
         "shelf.setting.watch_folder_clear": "Quitar carpeta vigilada",
         "shelf.setting.watch_folder_none": "Ninguna carpeta vigilada seleccionada",
         "shelf.setting.watch_folder_active_fmt": "Vigilando: %@",
-        "shelf.setting.watch_folder_toast_fmt": "Carpeta vigilada: %@"
+        "shelf.setting.watch_folder_toast_fmt": "Carpeta vigilada: %@",
+        "shelf.multi.default_name": "Predeterminado",
+        "shelf.multi.new_shelf": "Nuevo estante",
+        "shelf.multi.name_placeholder": "Nombre del estante",
+        "shelf.multi.add": "Añadir",
+        "shelf.multi.rename": "Renombrar",
+        "shelf.multi.delete": "Eliminar estante",
+        "shelf.multi.save": "Guardar",
+        "shelf.multi.cancel": "Cancelar",
+        "shelf.multi.color_label": "Color",
+        "shelf.multi.default_protected": "El estante predeterminado no se puede eliminar.",
+        "shelf.multi.color.blue": "Azul",
+        "shelf.multi.color.indigo": "Índigo",
+        "shelf.multi.color.teal": "Verde azulado",
+        "shelf.multi.color.green": "Verde",
+        "shelf.multi.color.amber": "Ámbar",
+        "shelf.multi.color.rose": "Rosa",
+        "shelf.multi.color.slate": "Pizarra"
     ]
 
     static let de: [String: String] = [
@@ -1225,7 +1327,24 @@ public enum L10nShelfTables {
         "shelf.setting.watch_folder_clear": "Überwachten Ordner entfernen",
         "shelf.setting.watch_folder_none": "Kein überwachter Ordner ausgewählt",
         "shelf.setting.watch_folder_active_fmt": "Überwacht: %@",
-        "shelf.setting.watch_folder_toast_fmt": "Ordner wird überwacht: %@"
+        "shelf.setting.watch_folder_toast_fmt": "Ordner wird überwacht: %@",
+        "shelf.multi.default_name": "Standard",
+        "shelf.multi.new_shelf": "Neue Ablage",
+        "shelf.multi.name_placeholder": "Ablagename",
+        "shelf.multi.add": "Hinzufügen",
+        "shelf.multi.rename": "Umbenennen",
+        "shelf.multi.delete": "Ablage löschen",
+        "shelf.multi.save": "Speichern",
+        "shelf.multi.cancel": "Abbrechen",
+        "shelf.multi.color_label": "Farbe",
+        "shelf.multi.default_protected": "Die Standardablage kann nicht gelöscht werden.",
+        "shelf.multi.color.blue": "Blau",
+        "shelf.multi.color.indigo": "Indigo",
+        "shelf.multi.color.teal": "Blaugrün",
+        "shelf.multi.color.green": "Grün",
+        "shelf.multi.color.amber": "Bernstein",
+        "shelf.multi.color.rose": "Rosa",
+        "shelf.multi.color.slate": "Schiefer"
     ]
 
     static let fr: [String: String] = [
@@ -1398,7 +1517,24 @@ public enum L10nShelfTables {
         "shelf.setting.watch_folder_clear": "Retirer le dossier surveillé",
         "shelf.setting.watch_folder_none": "Aucun dossier surveillé sélectionné",
         "shelf.setting.watch_folder_active_fmt": "Surveillance : %@",
-        "shelf.setting.watch_folder_toast_fmt": "Dossier surveillé : %@"
+        "shelf.setting.watch_folder_toast_fmt": "Dossier surveillé : %@",
+        "shelf.multi.default_name": "Par défaut",
+        "shelf.multi.new_shelf": "Nouvelle étagère",
+        "shelf.multi.name_placeholder": "Nom de l'étagère",
+        "shelf.multi.add": "Ajouter",
+        "shelf.multi.rename": "Renommer",
+        "shelf.multi.delete": "Supprimer l'étagère",
+        "shelf.multi.save": "Enregistrer",
+        "shelf.multi.cancel": "Annuler",
+        "shelf.multi.color_label": "Couleur",
+        "shelf.multi.default_protected": "L'étagère par défaut ne peut pas être supprimée.",
+        "shelf.multi.color.blue": "Bleu",
+        "shelf.multi.color.indigo": "Indigo",
+        "shelf.multi.color.teal": "Sarcelle",
+        "shelf.multi.color.green": "Vert",
+        "shelf.multi.color.amber": "Ambre",
+        "shelf.multi.color.rose": "Rose",
+        "shelf.multi.color.slate": "Ardoise"
     ]
 
     static let ptBR: [String: String] = [
@@ -1571,7 +1707,24 @@ public enum L10nShelfTables {
         "shelf.setting.watch_folder_clear": "Remover pasta monitorada",
         "shelf.setting.watch_folder_none": "Nenhuma pasta monitorada selecionada",
         "shelf.setting.watch_folder_active_fmt": "Monitorando: %@",
-        "shelf.setting.watch_folder_toast_fmt": "Pasta monitorada: %@"
+        "shelf.setting.watch_folder_toast_fmt": "Pasta monitorada: %@",
+        "shelf.multi.default_name": "Padrão",
+        "shelf.multi.new_shelf": "Nova prateleira",
+        "shelf.multi.name_placeholder": "Nome da prateleira",
+        "shelf.multi.add": "Adicionar",
+        "shelf.multi.rename": "Renomear",
+        "shelf.multi.delete": "Excluir prateleira",
+        "shelf.multi.save": "Salvar",
+        "shelf.multi.cancel": "Cancelar",
+        "shelf.multi.color_label": "Cor",
+        "shelf.multi.default_protected": "A prateleira padrão não pode ser excluída.",
+        "shelf.multi.color.blue": "Azul",
+        "shelf.multi.color.indigo": "Índigo",
+        "shelf.multi.color.teal": "Verde-azulado",
+        "shelf.multi.color.green": "Verde",
+        "shelf.multi.color.amber": "Âmbar",
+        "shelf.multi.color.rose": "Rosa",
+        "shelf.multi.color.slate": "Ardósia"
     ]
 
     static let it: [String: String] = [
@@ -1744,6 +1897,23 @@ public enum L10nShelfTables {
         "shelf.setting.watch_folder_clear": "Rimuovi cartella monitorata",
         "shelf.setting.watch_folder_none": "Nessuna cartella monitorata selezionata",
         "shelf.setting.watch_folder_active_fmt": "Monitoraggio: %@",
-        "shelf.setting.watch_folder_toast_fmt": "Cartella monitorata: %@"
+        "shelf.setting.watch_folder_toast_fmt": "Cartella monitorata: %@",
+        "shelf.multi.default_name": "Predefinito",
+        "shelf.multi.new_shelf": "Nuovo scaffale",
+        "shelf.multi.name_placeholder": "Nome dello scaffale",
+        "shelf.multi.add": "Aggiungi",
+        "shelf.multi.rename": "Rinomina",
+        "shelf.multi.delete": "Elimina scaffale",
+        "shelf.multi.save": "Salva",
+        "shelf.multi.cancel": "Annulla",
+        "shelf.multi.color_label": "Colore",
+        "shelf.multi.default_protected": "Lo scaffale predefinito non può essere eliminato.",
+        "shelf.multi.color.blue": "Blu",
+        "shelf.multi.color.indigo": "Indaco",
+        "shelf.multi.color.teal": "Ottanio",
+        "shelf.multi.color.green": "Verde",
+        "shelf.multi.color.amber": "Ambra",
+        "shelf.multi.color.rose": "Rosa",
+        "shelf.multi.color.slate": "Ardesia"
     ]
 }
