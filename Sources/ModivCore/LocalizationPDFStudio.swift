@@ -143,7 +143,27 @@ public enum L10nPDFStudioTables {
         "pdfstudio.sign.width": "서명 크기",
         "pdfstudio.sign.remove": "선택한 서명 제거",
         "pdfstudio.sign.count": "놓은 서명 %d개",
-        "pdfstudio.sign.invalid_image": "서명 이미지를 만들거나 읽을 수 없습니다"
+        "pdfstudio.sign.invalid_image": "서명 이미지를 만들거나 읽을 수 없습니다",
+        "pdfstudio.compare.title": "두 PDF 나란히 비교 (읽기 전용)",
+        "pdfstudio.compare.readonly": "원본 파일은 수정되지 않습니다.",
+        "pdfstudio.compare.choose": "비교 PDF...",
+        "pdfstudio.compare.swap": "좌우 바꾸기",
+        "pdfstudio.compare.sync": "동기 스크롤",
+        "pdfstudio.compare.changed_only": "변경 쪽만",
+        "pdfstudio.compare.prev_diff": "이전 차이",
+        "pdfstudio.compare.next_diff": "다음 차이",
+        "pdfstudio.compare.left": "원본",
+        "pdfstudio.compare.right": "비교",
+        "pdfstudio.compare.empty": "비교할 두 번째 PDF를 선택하세요.",
+        "pdfstudio.compare.locked": "비교 PDF가 잠겨 있습니다.",
+        "pdfstudio.compare.loading": "비교 분석 중...",
+        "pdfstudio.compare.summary": "동일 %d · 변경 %d · 원본전용 %d · 비교전용 %d",
+        "pdfstudio.compare.page_diff": "%d쪽 차이",
+        "pdfstudio.compare.same": "동일",
+        "pdfstudio.compare.modified": "변경됨",
+        "pdfstudio.compare.only_left": "원본 전용",
+        "pdfstudio.compare.only_right": "비교 전용",
+        "pdfstudio.compare.no_text": "추출 가능한 텍스트 없음"
     ]
 
     public static let enTable: [String: String] = [
@@ -272,7 +292,27 @@ public enum L10nPDFStudioTables {
         "pdfstudio.sign.width": "Signature size",
         "pdfstudio.sign.remove": "Remove Selected Signature",
         "pdfstudio.sign.count": "%d signatures placed",
-        "pdfstudio.sign.invalid_image": "Could not create or read the signature image"
+        "pdfstudio.sign.invalid_image": "Could not create or read the signature image",
+        "pdfstudio.compare.title": "Side-by-Side Compare (Read-Only)",
+        "pdfstudio.compare.readonly": "Source files are never modified.",
+        "pdfstudio.compare.choose": "Compare PDF...",
+        "pdfstudio.compare.swap": "Swap",
+        "pdfstudio.compare.sync": "Sync Scroll",
+        "pdfstudio.compare.changed_only": "Changed Only",
+        "pdfstudio.compare.prev_diff": "Prev Diff",
+        "pdfstudio.compare.next_diff": "Next Diff",
+        "pdfstudio.compare.left": "Original",
+        "pdfstudio.compare.right": "Compare",
+        "pdfstudio.compare.empty": "Choose a second PDF to compare.",
+        "pdfstudio.compare.locked": "Comparison PDF is locked.",
+        "pdfstudio.compare.loading": "Comparing...",
+        "pdfstudio.compare.summary": "Same %d · Mod %d · L %d · R %d",
+        "pdfstudio.compare.page_diff": "Page %d Diff",
+        "pdfstudio.compare.same": "Same",
+        "pdfstudio.compare.modified": "Modified",
+        "pdfstudio.compare.only_left": "Left Only",
+        "pdfstudio.compare.only_right": "Right Only",
+        "pdfstudio.compare.no_text": "No extractable text"
     ]
 
     public static let jaTable: [String: String] = [
@@ -401,7 +441,27 @@ public enum L10nPDFStudioTables {
         "pdfstudio.sign.width": "署名の大きさ",
         "pdfstudio.sign.remove": "選択した署名を削除",
         "pdfstudio.sign.count": "配置した署名 %d件",
-        "pdfstudio.sign.invalid_image": "署名画像を作成または読み込めません"
+        "pdfstudio.sign.invalid_image": "署名画像を作成または読み込めません",
+        "pdfstudio.compare.title": "PDF並列比較（読み取り専用）",
+        "pdfstudio.compare.readonly": "元ファイルは変更されません。",
+        "pdfstudio.compare.choose": "比較PDF...",
+        "pdfstudio.compare.swap": "左右入替",
+        "pdfstudio.compare.sync": "同期スクロール",
+        "pdfstudio.compare.changed_only": "差分のみ",
+        "pdfstudio.compare.prev_diff": "前の差分",
+        "pdfstudio.compare.next_diff": "次の差分",
+        "pdfstudio.compare.left": "元",
+        "pdfstudio.compare.right": "比較",
+        "pdfstudio.compare.empty": "比較する2つ目のPDFを選択してください。",
+        "pdfstudio.compare.locked": "比較PDFはロックされています。",
+        "pdfstudio.compare.loading": "比較中...",
+        "pdfstudio.compare.summary": "一致 %d · 変更 %d · 左のみ %d · 右のみ %d",
+        "pdfstudio.compare.page_diff": "%dページの差分",
+        "pdfstudio.compare.same": "一致",
+        "pdfstudio.compare.modified": "変更",
+        "pdfstudio.compare.only_left": "左のみ",
+        "pdfstudio.compare.only_right": "右のみ",
+        "pdfstudio.compare.no_text": "抽出テキストなし"
     ]
 
     public static let zhHansTable: [String: String] = [
@@ -530,7 +590,27 @@ public enum L10nPDFStudioTables {
         "pdfstudio.sign.width": "签名大小",
         "pdfstudio.sign.remove": "移除所选签名",
         "pdfstudio.sign.count": "已放置 %d 个签名",
-        "pdfstudio.sign.invalid_image": "无法生成或读取签名图片"
+        "pdfstudio.sign.invalid_image": "无法生成或读取签名图片",
+        "pdfstudio.compare.title": "PDF并排比较（只读）",
+        "pdfstudio.compare.readonly": "不会修改原始文件。",
+        "pdfstudio.compare.choose": "对比PDF...",
+        "pdfstudio.compare.swap": "交换左右",
+        "pdfstudio.compare.sync": "同步滚动",
+        "pdfstudio.compare.changed_only": "仅差异页",
+        "pdfstudio.compare.prev_diff": "上一差异",
+        "pdfstudio.compare.next_diff": "下一差异",
+        "pdfstudio.compare.left": "原件",
+        "pdfstudio.compare.right": "对比",
+        "pdfstudio.compare.empty": "请选择第二个PDF进行对比。",
+        "pdfstudio.compare.locked": "对比PDF已锁定。",
+        "pdfstudio.compare.loading": "正在比较...",
+        "pdfstudio.compare.summary": "相同 %d · 修改 %d · 仅左 %d · 仅右 %d",
+        "pdfstudio.compare.page_diff": "第%d页差异",
+        "pdfstudio.compare.same": "相同",
+        "pdfstudio.compare.modified": "已修改",
+        "pdfstudio.compare.only_left": "仅左",
+        "pdfstudio.compare.only_right": "仅右",
+        "pdfstudio.compare.no_text": "无可提取文本"
     ]
 
     public static let zhHantTable: [String: String] = [
@@ -659,7 +739,27 @@ public enum L10nPDFStudioTables {
         "pdfstudio.sign.width": "簽名大小",
         "pdfstudio.sign.remove": "移除所選簽名",
         "pdfstudio.sign.count": "已放置 %d 個簽名",
-        "pdfstudio.sign.invalid_image": "無法產生或讀取簽名圖片"
+        "pdfstudio.sign.invalid_image": "無法產生或讀取簽名圖片",
+        "pdfstudio.compare.title": "PDF並排比較（唯讀）",
+        "pdfstudio.compare.readonly": "不會修改原始檔案。",
+        "pdfstudio.compare.choose": "比較PDF...",
+        "pdfstudio.compare.swap": "交換左右",
+        "pdfstudio.compare.sync": "同步捲動",
+        "pdfstudio.compare.changed_only": "僅差異頁",
+        "pdfstudio.compare.prev_diff": "上一差異",
+        "pdfstudio.compare.next_diff": "下一差異",
+        "pdfstudio.compare.left": "原件",
+        "pdfstudio.compare.right": "比較",
+        "pdfstudio.compare.empty": "請選擇第二個PDF進行比較。",
+        "pdfstudio.compare.locked": "比較PDF已鎖定。",
+        "pdfstudio.compare.loading": "比較中...",
+        "pdfstudio.compare.summary": "相同 %d · 修改 %d · 僅左 %d · 僅右 %d",
+        "pdfstudio.compare.page_diff": "第%d頁差異",
+        "pdfstudio.compare.same": "相同",
+        "pdfstudio.compare.modified": "已修改",
+        "pdfstudio.compare.only_left": "僅左",
+        "pdfstudio.compare.only_right": "僅右",
+        "pdfstudio.compare.no_text": "無可擷取文字"
     ]
 
     public static let esTable: [String: String] = [
@@ -788,7 +888,27 @@ public enum L10nPDFStudioTables {
         "pdfstudio.sign.width": "Tamaño de la firma",
         "pdfstudio.sign.remove": "Quitar firma seleccionada",
         "pdfstudio.sign.count": "%d firmas colocadas",
-        "pdfstudio.sign.invalid_image": "No se pudo crear ni leer la imagen de la firma"
+        "pdfstudio.sign.invalid_image": "No se pudo crear ni leer la imagen de la firma",
+        "pdfstudio.compare.title": "Comparar PDF (solo lectura)",
+        "pdfstudio.compare.readonly": "Los originales no se modifican.",
+        "pdfstudio.compare.choose": "Comparar PDF...",
+        "pdfstudio.compare.swap": "Intercambiar",
+        "pdfstudio.compare.sync": "Sincronizar",
+        "pdfstudio.compare.changed_only": "Solo cambios",
+        "pdfstudio.compare.prev_diff": "Dif. ant.",
+        "pdfstudio.compare.next_diff": "Dif. sig.",
+        "pdfstudio.compare.left": "Original",
+        "pdfstudio.compare.right": "Comparar",
+        "pdfstudio.compare.empty": "Elige un segundo PDF para comparar.",
+        "pdfstudio.compare.locked": "PDF de comparación bloqueado.",
+        "pdfstudio.compare.loading": "Comparando...",
+        "pdfstudio.compare.summary": "Igual %d · Mod %d · Izq %d · Der %d",
+        "pdfstudio.compare.page_diff": "Dif. página %d",
+        "pdfstudio.compare.same": "Igual",
+        "pdfstudio.compare.modified": "Modificada",
+        "pdfstudio.compare.only_left": "Solo izq.",
+        "pdfstudio.compare.only_right": "Solo der.",
+        "pdfstudio.compare.no_text": "Sin texto extraíble"
     ]
 
     public static let deTable: [String: String] = [
@@ -917,7 +1037,27 @@ public enum L10nPDFStudioTables {
         "pdfstudio.sign.width": "Unterschriftgröße",
         "pdfstudio.sign.remove": "Ausgewählte Unterschrift entfernen",
         "pdfstudio.sign.count": "%d Unterschriften platziert",
-        "pdfstudio.sign.invalid_image": "Das Unterschriftsbild konnte nicht erstellt oder gelesen werden"
+        "pdfstudio.sign.invalid_image": "Das Unterschriftsbild konnte nicht erstellt oder gelesen werden",
+        "pdfstudio.compare.title": "PDF-Vergleich (Schreibgeschützt)",
+        "pdfstudio.compare.readonly": "Quelldateien bleiben unverändert.",
+        "pdfstudio.compare.choose": "Vergleichs-PDF...",
+        "pdfstudio.compare.swap": "Tauschen",
+        "pdfstudio.compare.sync": "Sync-Scroll",
+        "pdfstudio.compare.changed_only": "Nur geänderte",
+        "pdfstudio.compare.prev_diff": "Vorh. Diff",
+        "pdfstudio.compare.next_diff": "Nächste Diff",
+        "pdfstudio.compare.left": "Original",
+        "pdfstudio.compare.right": "Vergleich",
+        "pdfstudio.compare.empty": "Zweites PDF zum Vergleich wählen.",
+        "pdfstudio.compare.locked": "Vergleichs-PDF ist gesperrt.",
+        "pdfstudio.compare.loading": "Vergleiche...",
+        "pdfstudio.compare.summary": "Gleich %d · Geänd. %d · L %d · R %d",
+        "pdfstudio.compare.page_diff": "Diff Seite %d",
+        "pdfstudio.compare.same": "Gleich",
+        "pdfstudio.compare.modified": "Geändert",
+        "pdfstudio.compare.only_left": "Nur links",
+        "pdfstudio.compare.only_right": "Nur rechts",
+        "pdfstudio.compare.no_text": "Kein extrahierbarer Text"
     ]
 
     public static let frTable: [String: String] = [
@@ -1046,7 +1186,27 @@ public enum L10nPDFStudioTables {
         "pdfstudio.sign.width": "Taille de la signature",
         "pdfstudio.sign.remove": "Retirer la signature sélectionnée",
         "pdfstudio.sign.count": "%d signatures placées",
-        "pdfstudio.sign.invalid_image": "Impossible de créer ou de lire l'image de la signature"
+        "pdfstudio.sign.invalid_image": "Impossible de créer ou de lire l'image de la signature",
+        "pdfstudio.compare.title": "Comparer PDF (lecture seule)",
+        "pdfstudio.compare.readonly": "Les originaux ne sont pas modifiés.",
+        "pdfstudio.compare.choose": "PDF à comparer...",
+        "pdfstudio.compare.swap": "Inverser",
+        "pdfstudio.compare.sync": "Sync. défil.",
+        "pdfstudio.compare.changed_only": "Modifiées",
+        "pdfstudio.compare.prev_diff": "Diff. préc.",
+        "pdfstudio.compare.next_diff": "Diff. suiv.",
+        "pdfstudio.compare.left": "Original",
+        "pdfstudio.compare.right": "Comparer",
+        "pdfstudio.compare.empty": "Choisissez un second PDF à comparer.",
+        "pdfstudio.compare.locked": "PDF de comparaison verrouillé.",
+        "pdfstudio.compare.loading": "Comparaison...",
+        "pdfstudio.compare.summary": "Idem %d · Mod %d · G %d · D %d",
+        "pdfstudio.compare.page_diff": "Diff. page %d",
+        "pdfstudio.compare.same": "Identique",
+        "pdfstudio.compare.modified": "Modifiée",
+        "pdfstudio.compare.only_left": "Gauche seul",
+        "pdfstudio.compare.only_right": "Droite seul",
+        "pdfstudio.compare.no_text": "Aucun texte extractible"
     ]
 
     public static let ptBRTable: [String: String] = [
@@ -1175,7 +1335,27 @@ public enum L10nPDFStudioTables {
         "pdfstudio.sign.width": "Tamanho da assinatura",
         "pdfstudio.sign.remove": "Remover assinatura selecionada",
         "pdfstudio.sign.count": "%d assinaturas posicionadas",
-        "pdfstudio.sign.invalid_image": "Não foi possível criar ou ler a imagem da assinatura"
+        "pdfstudio.sign.invalid_image": "Não foi possível criar ou ler a imagem da assinatura",
+        "pdfstudio.compare.title": "Comparar PDF (somente leitura)",
+        "pdfstudio.compare.readonly": "Os originais não são alterados.",
+        "pdfstudio.compare.choose": "Comparar PDF...",
+        "pdfstudio.compare.swap": "Trocar",
+        "pdfstudio.compare.sync": "Sincronizar",
+        "pdfstudio.compare.changed_only": "Só alteradas",
+        "pdfstudio.compare.prev_diff": "Diff ant.",
+        "pdfstudio.compare.next_diff": "Próx. diff",
+        "pdfstudio.compare.left": "Original",
+        "pdfstudio.compare.right": "Comparar",
+        "pdfstudio.compare.empty": "Escolha um segundo PDF para comparar.",
+        "pdfstudio.compare.locked": "PDF de comparação bloqueado.",
+        "pdfstudio.compare.loading": "Comparando...",
+        "pdfstudio.compare.summary": "Igual %d · Mod %d · Esq %d · Dir %d",
+        "pdfstudio.compare.page_diff": "Diff pág. %d",
+        "pdfstudio.compare.same": "Igual",
+        "pdfstudio.compare.modified": "Alterada",
+        "pdfstudio.compare.only_left": "Só esq.",
+        "pdfstudio.compare.only_right": "Só dir.",
+        "pdfstudio.compare.no_text": "Sem texto extraível"
     ]
 
     public static let itTable: [String: String] = [
@@ -1304,6 +1484,26 @@ public enum L10nPDFStudioTables {
         "pdfstudio.sign.width": "Dimensione firma",
         "pdfstudio.sign.remove": "Rimuovi firma selezionata",
         "pdfstudio.sign.count": "%d firme posizionate",
-        "pdfstudio.sign.invalid_image": "Impossibile creare o leggere l'immagine della firma"
+        "pdfstudio.sign.invalid_image": "Impossibile creare o leggere l'immagine della firma",
+        "pdfstudio.compare.title": "Confronta PDF (sola lettura)",
+        "pdfstudio.compare.readonly": "Gli originali non vengono modificati.",
+        "pdfstudio.compare.choose": "Confronta PDF...",
+        "pdfstudio.compare.swap": "Scambia",
+        "pdfstudio.compare.sync": "Sincronizza",
+        "pdfstudio.compare.changed_only": "Solo mod.",
+        "pdfstudio.compare.prev_diff": "Diff prec.",
+        "pdfstudio.compare.next_diff": "Diff succ.",
+        "pdfstudio.compare.left": "Originale",
+        "pdfstudio.compare.right": "Confronto",
+        "pdfstudio.compare.empty": "Scegli un secondo PDF da confrontare.",
+        "pdfstudio.compare.locked": "PDF di confronto bloccato.",
+        "pdfstudio.compare.loading": "Confronto...",
+        "pdfstudio.compare.summary": "Uguali %d · Mod %d · S %d · D %d",
+        "pdfstudio.compare.page_diff": "Diff pag. %d",
+        "pdfstudio.compare.same": "Uguale",
+        "pdfstudio.compare.modified": "Modificata",
+        "pdfstudio.compare.only_left": "Solo sin.",
+        "pdfstudio.compare.only_right": "Solo des.",
+        "pdfstudio.compare.no_text": "Nessun testo estraibile"
     ]
 }

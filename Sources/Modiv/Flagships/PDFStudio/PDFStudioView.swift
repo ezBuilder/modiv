@@ -108,6 +108,15 @@ struct PDFStudioView: View {
                     progressBanner
                 }
                 workspaceCard
+                if let firstURL = selectedURLs.first, let summary, !summary.isLocked, summary.pageCount > 0 {
+                    PDFCompareView(
+                        leftURL: firstURL,
+                        initialRightURL: selectedURLs.count >= 2 ? selectedURLs[1] : nil,
+                        leftPassword: activeDocumentPassword,
+                        lang: lang,
+                        isBusy: isBusy
+                    )
+                }
                 if let firstURL = selectedURLs.first, summary?.isLocked == false, !organizer.pages.isEmpty {
                     PDFPageOrganizerView(
                         documentURL: firstURL,
