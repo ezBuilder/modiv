@@ -384,7 +384,12 @@ struct TextExpanderStudioView: View {
                 if let idx = selectedIndex {
                     let current = snippets[idx]
                     let currentConflicts = ExpanderConflictDetector.conflicts(for: current.id, in: allConflicts)
-                    let currentFillFields = ExpanderFillInParser.parseFields(in: current.body)
+                    let currentResolvedBody = ExpanderNestedSnippetResolver.resolve(
+                        body: current.body,
+                        rootSnippetID: current.id,
+                        snippets: snippets
+                    )
+                    let currentFillFields = ExpanderFillInParser.parseFields(in: currentResolvedBody)
 
                     FlagshipSectionCard(
                         title: L10nExpanderTables.t("expander.editor.title", lang: lang),
@@ -505,6 +510,13 @@ struct TextExpanderStudioView: View {
                                         snippets[idx].body += L10nExpanderTables.t("expander.editor.date_token", lang: lang)
                                         saveSnippets()
                                     }
+                                    tokenChip(
+                                        label: L10nExpanderTables.t("expander.editor.insert_snippet", lang: lang),
+                                        tint: M.accent
+                                    ) {
+                                        snippets[idx].body += L10nExpanderTables.t("expander.editor.snippet_ref", lang: lang)
+                                        saveSnippets()
+                                    }
                                 }
                             }
 
@@ -531,7 +543,8 @@ struct TextExpanderStudioView: View {
                                                 let out = TextExpanderMatcher.expand(
                                                     snippet: current,
                                                     clipboardText: req.clipboardText,
-                                                    fillInValues: values
+                                                    fillInValues: values,
+                                                    snippets: snippets
                                                 )
                                                 testOutput = out.text
                                             },
@@ -570,12 +583,18 @@ struct TextExpanderStudioView: View {
                                 var m = TextExpanderMatcher()
                                 for ch in newVal {
                                     if let hit = m.appendCharacter(ch, snippets: snippets) {
-                                        let fields = ExpanderFillInParser.parseFields(in: hit.body)
+                                        let resolvedHitBody = ExpanderNestedSnippetResolver.resolve(
+                                            body: hit.body,
+                                            rootSnippetID: hit.id,
+                                            snippets: snippets
+                                        )
+                                        let fields = ExpanderFillInParser.parseFields(in: resolvedHitBody)
                                         let defaults = ExpanderFillInParser.defaultValues(for: fields)
                                         let out = TextExpanderMatcher.expand(
                                             snippet: hit,
                                             clipboardText: L10nExpanderTables.t("expander.sandbox.sample_clip", lang: lang),
-                                            fillInValues: fields.isEmpty ? nil : defaults
+                                            fillInValues: fields.isEmpty ? nil : defaults,
+                                            snippets: snippets
                                         )
                                         testOutput = out.text
                                         return
@@ -935,10 +954,16 @@ struct TextExpanderPopoverCompactView: View {
             }
             ForEach(snippets.prefix(5)) { item in
                 Button {
-                    let fields = ExpanderFillInParser.parseFields(in: item.body)
+                    let resolvedItemBody = ExpanderNestedSnippetResolver.resolve(
+                        body: item.body,
+                        rootSnippetID: item.id,
+                        snippets: snippets
+                    )
+                    let fields = ExpanderFillInParser.parseFields(in: resolvedItemBody)
                     let expanded = TextExpanderMatcher.expand(
                         snippet: item,
-                        fillInValues: fields.isEmpty ? nil : ExpanderFillInParser.defaultValues(for: fields)
+                        fillInValues: fields.isEmpty ? nil : ExpanderFillInParser.defaultValues(for: fields),
+                        snippets: snippets
                     )
                     ClipboardProBroker.shared.copyPlainString(expanded.text)
                     appState.showToast(L10nExpanderTables.tf("expander.pop.copied_fmt", lang: lang, item.trigger))

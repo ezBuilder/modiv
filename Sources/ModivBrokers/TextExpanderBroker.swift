@@ -216,13 +216,15 @@ public struct TextExpanderMatcher: Sendable {
         return nil
     }
 
-    /// 동적 매크로 변수(`{{date}}`, `{{time}}`, `{{datetime}}`, `{{weekday_ko}}`, `{{clipboard}}`, `{{uuid}}`, `{{cursor}}`, `{{fill:...}}`, `{{choice:...}}`, `{{date:...}}`) 치환.
+    /// 동적 매크로 변수(`{{date}}`, `{{time}}`, `{{datetime}}`, `{{weekday_ko}}`, `{{clipboard}}`, `{{uuid}}`, `{{cursor}}`, `{{fill:...}}`, `{{choice:...}}`, `{{date:...}}`, `{{snippet:약어}}`) 치환.
     public static func expand(
         snippet: TextSnippet,
         clipboardText: String = "",
         now: Date = Date(),
         uuidString: String = UUID().uuidString.lowercased(),
-        fillInValues: [String: String]? = nil
+        fillInValues: [String: String]? = nil,
+        snippets: [TextSnippet] = [],
+        maxNestingDepth: Int = ExpanderNestedSnippetResolver.defaultMaxDepth
     ) -> ExpandedSnippetOutput {
         let dateFmt = DateFormatter()
         dateFmt.locale = Locale(identifier: "ko_KR")
@@ -237,7 +239,12 @@ public struct TextExpanderMatcher: Sendable {
         wdFmt.locale = Locale(identifier: "ko_KR")
         wdFmt.dateFormat = "EEEE"
 
-        var body = snippet.body
+        var body = ExpanderNestedSnippetResolver.resolve(
+            body: snippet.body,
+            rootSnippetID: snippet.id,
+            snippets: snippets,
+            maxDepth: maxNestingDepth
+        )
         if let fillInValues {
             body = ExpanderFillInParser.render(body: body, values: fillInValues, now: now)
         }
@@ -602,10 +609,12 @@ public final class TextExpanderBroker: @unchecked Sendable {
         lock.lock()
         pendingFillInActive = false
         matcher.reset()
+        let allSnippets = snippets
         let expanded = TextExpanderMatcher.expand(
             snippet: request.snippet,
             clipboardText: request.clipboardText,
-            fillInValues: values
+            fillInValues: values,
+            snippets: allSnippets
         )
         let saved = ExpanderCharacterMetrics.savedCharacterCount(
             expandedText: expanded.text,
@@ -778,7 +787,12 @@ public final class TextExpanderBroker: @unchecked Sendable {
             return
         }
 
-        let fillInFields = ExpanderFillInParser.parseFields(in: matched.body)
+        let resolvedBody = ExpanderNestedSnippetResolver.resolve(
+            body: matched.body,
+            rootSnippetID: matched.id,
+            snippets: snippets
+        )
+        let fillInFields = ExpanderFillInParser.parseFields(in: resolvedBody)
         let deletionCount = ExpanderCharacterMetrics.triggerDeletionCount(for: matched.trigger)
         let restoreDelayMs = settings.clipboardRestoreDelayMs
 
@@ -816,7 +830,12 @@ public final class TextExpanderBroker: @unchecked Sendable {
 
         DispatchQueue.main.async {
             let clip = NSPasteboard.general.string(forType: .string) ?? ""
-            let expanded = TextExpanderMatcher.expand(snippet: matched, clipboardText: clip)
+            let allSnippets = self.currentSnippets()
+            let expanded = TextExpanderMatcher.expand(
+                snippet: matched,
+                clipboardText: clip,
+                snippets: allSnippets
+            )
             let saved = ExpanderCharacterMetrics.savedCharacterCount(
                 expandedText: expanded.text,
                 triggerDeletionCount: deletionCount

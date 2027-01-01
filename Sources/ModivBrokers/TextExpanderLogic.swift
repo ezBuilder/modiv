@@ -597,6 +597,117 @@ public enum ExpanderFillInParser {
     }
 }
 
+// MARK: - Nested Snippet Resolver
+
+/// 중첩 스니펫(`{{snippet:약어}}`) 문법 파서 및 순환 참조·깊이 제한 안전 리졸버.
+public enum ExpanderNestedSnippetResolver {
+    public static let defaultMaxDepth = 5
+
+    private static let referenceRegex: NSRegularExpression? = {
+        try? NSRegularExpression(pattern: #"\{\{snippet:([^{}]*)\}\}"#, options: [])
+    }()
+
+    /// 본문에서 `{{snippet:약어}}` 참조가 포함되어 있는지 판별한다.
+    public static func hasNestedReferences(_ body: String) -> Bool {
+        guard let regex = referenceRegex else { return false }
+        let nsRange = NSRange(body.startIndex..<body.endIndex, in: body)
+        return regex.firstMatch(in: body, options: [], range: nsRange) != nil
+    }
+
+    /// 본문 안의 `{{snippet:약어}}` 참조를 재귀적으로 치환한다.
+    /// - 순환 참조(A -> A, A -> B -> A 등)가 감지되면 해당 참조 원본을 유지한다.
+    /// - 깊이 제한(`maxDepth`)에 도달하면 더 이상 치환하지 않고 참조 원본을 유지한다.
+    /// - 일치하는 활성 스니펫이 없거나 약어가 비어 있으면 참조 원본을 유지한다.
+    /// - 동일 스니펫을 여러 번 또는 다이아몬드 형태(A -> B/C -> D)로 참조하는 것은 순환이 아니므로 정상 확장한다.
+    public static func resolve(
+        body: String,
+        rootSnippetID: UUID? = nil,
+        snippets: [TextSnippet],
+        maxDepth: Int = defaultMaxDepth
+    ) -> String {
+        guard !snippets.isEmpty, maxDepth > 0, hasNestedReferences(body) else {
+            return body
+        }
+        var activeStack: Set<UUID> = []
+        if let rootSnippetID {
+            activeStack.insert(rootSnippetID)
+        }
+        return resolveRecursive(
+            body: body,
+            snippets: snippets,
+            activeStack: &activeStack,
+            depth: 0,
+            maxDepth: maxDepth
+        )
+    }
+
+    private static func resolveRecursive(
+        body: String,
+        snippets: [TextSnippet],
+        activeStack: inout Set<UUID>,
+        depth: Int,
+        maxDepth: Int
+    ) -> String {
+        guard depth < maxDepth, let regex = referenceRegex else {
+            return body
+        }
+        let nsRange = NSRange(body.startIndex..<body.endIndex, in: body)
+        let matches = regex.matches(in: body, options: [], range: nsRange)
+        guard !matches.isEmpty else {
+            return body
+        }
+
+        var parts: [String] = []
+        var cursor = body.startIndex
+        for m in matches {
+            guard m.numberOfRanges >= 2,
+                  let fullRange = Range(m.range(at: 0), in: body),
+                  let triggerRange = Range(m.range(at: 1), in: body) else {
+                continue
+            }
+            parts.append(String(body[cursor..<fullRange.lowerBound]))
+            let rawTrigger = String(body[triggerRange]).trimmingCharacters(in: .whitespacesAndNewlines)
+            if !rawTrigger.isEmpty,
+               let target = findSnippet(trigger: rawTrigger, in: snippets),
+               !activeStack.contains(target.id) {
+                activeStack.insert(target.id)
+                let expandedTarget = resolveRecursive(
+                    body: target.body,
+                    snippets: snippets,
+                    activeStack: &activeStack,
+                    depth: depth + 1,
+                    maxDepth: maxDepth
+                )
+                activeStack.remove(target.id)
+                parts.append(expandedTarget)
+            } else {
+                // 없는 약어·빈 약어·순환 참조는 원본을 안전하게 유지한다.
+                parts.append(String(body[fullRange]))
+            }
+            cursor = fullRange.upperBound
+        }
+        parts.append(String(body[cursor...]))
+        return parts.joined()
+    }
+
+    private static func findSnippet(trigger: String, in snippets: [TextSnippet]) -> TextSnippet? {
+        let normalizedQuery = trigger.precomposedStringWithCanonicalMapping
+        for snippet in snippets where snippet.enabled && !snippet.trigger.isEmpty {
+            let normalizedTrigger = snippet.trigger.precomposedStringWithCanonicalMapping
+            if snippet.caseSensitive {
+                if normalizedTrigger == normalizedQuery {
+                    return snippet
+                }
+            } else {
+                if normalizedTrigger.lowercased() == normalizedQuery.lowercased() {
+                    return snippet
+                }
+            }
+        }
+        return nil
+    }
+}
+
 // MARK: - Abbreviation Conflict Detector
 
 public struct ExpanderAbbreviationConflict: Identifiable, Sendable, Equatable {

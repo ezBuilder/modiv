@@ -123,7 +123,8 @@ struct ExpanderFillInSheetView: View {
         TextExpanderMatcher.expand(
             snippet: request.snippet,
             clipboardText: request.clipboardText,
-            fillInValues: values
+            fillInValues: values,
+            snippets: TextExpanderBroker.shared.currentSnippets()
         ).text
     }
 
