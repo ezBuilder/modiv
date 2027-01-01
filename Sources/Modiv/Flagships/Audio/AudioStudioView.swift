@@ -134,6 +134,7 @@ public struct AudioFlagshipModule: FlagshipStudioModule {
     public func teardown() {
         AudioAutoApplyCoordinator.shared.teardown()
         suspend()
+        AudioMultiOutputManager.shared.teardown()
         AudioProcessTapEngine.shared.stopAllTaps()
         AudioBroker.shared.removeCoreAudioListeners()
     }
@@ -267,6 +268,13 @@ struct AudioStudioView: View {
                 }
 
                 masterControlSection
+                AudioMultiOutputSection(
+                    snapshot: snapshot,
+                    lang: lang,
+                    isPreview: previewFixture != nil,
+                    onChanged: { refreshMaster() },
+                    onToast: { msg in appState.showToast(msg) }
+                )
                 bluetoothGuardSection
 
                 HStack(spacing: 10) {

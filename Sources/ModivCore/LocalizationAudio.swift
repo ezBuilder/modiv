@@ -110,7 +110,19 @@ public enum L10nAudioTables {
         "audio.auto_apply.select_config": "Target Config",
         "audio.auto_apply.empty_rules": "Save a Quick Config first, then map a trigger device to auto-apply on connect.",
         "audio.auto_apply.status_off": "Auto Off",
-        "audio.auto_apply.status_on": "Auto On"
+        "audio.auto_apply.status_on": "Auto On",
+        "audio.multi_output.title": "Multi-Output Group",
+        "audio.multi_output.subtitle": "Combine two or more outputs to play simultaneously. Restores your original output on stop, disconnect, or app quit.",
+        "audio.multi_output.active_badge": "Group Active",
+        "audio.multi_output.inactive_badge": "Inactive",
+        "audio.multi_output.create_activate": "Enable Multi-Output",
+        "audio.multi_output.deactivate": "Stop & Restore Output",
+        "audio.multi_output.need_two": "Select at least two output devices to create a group.",
+        "audio.multi_output.device_unplugged_toast": "Output device disconnected. Restored %@.",
+        "audio.multi_output.activated_toast": "Multi-output group active (%d devices).",
+        "audio.multi_output.deactivated_toast": "Restored %@.",
+        "audio.multi_output.failed_toast": "Could not create multi-output device.",
+        "audio.multi_output.master_clock": "Clock"
     ]
 
     static let ko: [String: String] = [
@@ -206,7 +218,19 @@ public enum L10nAudioTables {
         "audio.auto_apply.select_config": "적용할 구성",
         "audio.auto_apply.empty_rules": "빠른 구성을 먼저 저장한 뒤, 장치 연결 시 자동 적용할 규칙을 추가하세요.",
         "audio.auto_apply.status_off": "자동 꺼짐",
-        "audio.auto_apply.status_on": "자동 켜짐"
+        "audio.auto_apply.status_on": "자동 켜짐",
+        "audio.multi_output.title": "다중 출력 그룹",
+        "audio.multi_output.subtitle": "두 개 이상의 출력 장치를 묶어 동시에 재생합니다. 중지·장치 분리·앱 종료 시 원래 출력 장치로 자동 복원하고 임시 장치를 정리합니다.",
+        "audio.multi_output.active_badge": "그룹 활성",
+        "audio.multi_output.inactive_badge": "비활성",
+        "audio.multi_output.create_activate": "다중 출력 켜기",
+        "audio.multi_output.deactivate": "중지 및 원래 출력 복원",
+        "audio.multi_output.need_two": "그룹을 만들려면 출력 장치를 2개 이상 선택하세요.",
+        "audio.multi_output.device_unplugged_toast": "출력 장치가 분리되어 %@ 장치로 복원했습니다.",
+        "audio.multi_output.activated_toast": "다중 출력 그룹이 활성화되었습니다 (%d개 장치).",
+        "audio.multi_output.deactivated_toast": "%@ 출력으로 복원했습니다.",
+        "audio.multi_output.failed_toast": "다중 출력 장치를 만들지 못했습니다.",
+        "audio.multi_output.master_clock": "클럭"
     ]
 
     static let ja: [String: String] = [
@@ -302,7 +326,19 @@ public enum L10nAudioTables {
         "audio.auto_apply.select_config": "適用する構成",
         "audio.auto_apply.empty_rules": "先にクイック構成を保存してから、接続トリガーを追加してください。",
         "audio.auto_apply.status_off": "自動オフ",
-        "audio.auto_apply.status_on": "自動オン"
+        "audio.auto_apply.status_on": "自動オン",
+        "audio.multi_output.title": "マルチ出力グループ",
+        "audio.multi_output.subtitle": "2つ以上の出力デバイスをまとめて同時再生します。停止・切断・アプリ終了時に元の出力へ自動復元し一時デバイスを削除します。",
+        "audio.multi_output.active_badge": "グループ有効",
+        "audio.multi_output.inactive_badge": "無効",
+        "audio.multi_output.create_activate": "マルチ出力を有効化",
+        "audio.multi_output.deactivate": "停止して元の出力へ戻す",
+        "audio.multi_output.need_two": "グループを作成するには2つ以上の出力デバイスを選択してください。",
+        "audio.multi_output.device_unplugged_toast": "出力デバイスが切断されたため %@ に復元しました。",
+        "audio.multi_output.activated_toast": "マルチ出力グループを有効化しました (%d台)。",
+        "audio.multi_output.deactivated_toast": "%@ に復元しました。",
+        "audio.multi_output.failed_toast": "マルチ出力デバイスを作成できませんでした。",
+        "audio.multi_output.master_clock": "クロック"
     ]
 
     static let zhHans: [String: String] = [
@@ -398,7 +434,19 @@ public enum L10nAudioTables {
         "audio.auto_apply.select_config": "目标配置",
         "audio.auto_apply.empty_rules": "请先保存一个快速配置，再绑定触发设备。",
         "audio.auto_apply.status_off": "自动关",
-        "audio.auto_apply.status_on": "自动开"
+        "audio.auto_apply.status_on": "自动开",
+        "audio.multi_output.title": "多输出组",
+        "audio.multi_output.subtitle": "将两个或多个输出设备组合以同时播放。停止、断开连接或退出应用时自动恢复原输出并清理临时设备。",
+        "audio.multi_output.active_badge": "组已启用",
+        "audio.multi_output.inactive_badge": "未启用",
+        "audio.multi_output.create_activate": "启用多输出",
+        "audio.multi_output.deactivate": "停止并恢复原输出",
+        "audio.multi_output.need_two": "请至少选择两个输出设备以创建多输出组。",
+        "audio.multi_output.device_unplugged_toast": "输出设备已断开，已恢复 %@。",
+        "audio.multi_output.activated_toast": "多输出组已启用 (%d 台设备)。",
+        "audio.multi_output.deactivated_toast": "已恢复 %@。",
+        "audio.multi_output.failed_toast": "无法创建多输出设备。",
+        "audio.multi_output.master_clock": "时钟"
     ]
 
     static let zhHant: [String: String] = [
@@ -494,7 +542,19 @@ public enum L10nAudioTables {
         "audio.auto_apply.select_config": "目標設定",
         "audio.auto_apply.empty_rules": "請先儲存快速設定，再綁定觸發裝置。",
         "audio.auto_apply.status_off": "自動關",
-        "audio.auto_apply.status_on": "自動開"
+        "audio.auto_apply.status_on": "自動開",
+        "audio.multi_output.title": "多輸出群組",
+        "audio.multi_output.subtitle": "將兩個或多個輸出裝置組合以同時播放。停止、中斷連線或結束應用程式時自動復原原輸出並清除暫存裝置。",
+        "audio.multi_output.active_badge": "群組已啟用",
+        "audio.multi_output.inactive_badge": "未啟用",
+        "audio.multi_output.create_activate": "啟用多輸出",
+        "audio.multi_output.deactivate": "停止並復原原輸出",
+        "audio.multi_output.need_two": "請至少選擇兩個輸出裝置以建立多輸出群組。",
+        "audio.multi_output.device_unplugged_toast": "輸出裝置已中斷連線，已復原 %@。",
+        "audio.multi_output.activated_toast": "多輸出群組已啟用 (%d 台裝置)。",
+        "audio.multi_output.deactivated_toast": "已復原 %@。",
+        "audio.multi_output.failed_toast": "無法建立多輸出裝置。",
+        "audio.multi_output.master_clock": "時脈"
     ]
 
     static let es: [String: String] = [
@@ -590,7 +650,19 @@ public enum L10nAudioTables {
         "audio.auto_apply.select_config": "Ajuste destino",
         "audio.auto_apply.empty_rules": "Guarda un ajuste rápido primero y luego asigna un dispositivo disparador.",
         "audio.auto_apply.status_off": "Auto OFF",
-        "audio.auto_apply.status_on": "Auto ON"
+        "audio.auto_apply.status_on": "Auto ON",
+        "audio.multi_output.title": "Grupo de salida múltiple",
+        "audio.multi_output.subtitle": "Combina dos o más salidas para reproducir a la vez. Restaura tu salida original al detener, desconectar o cerrar la app.",
+        "audio.multi_output.active_badge": "Grupo activo",
+        "audio.multi_output.inactive_badge": "Inactivo",
+        "audio.multi_output.create_activate": "Activar salida múltiple",
+        "audio.multi_output.deactivate": "Detener y restaurar",
+        "audio.multi_output.need_two": "Selecciona al menos dos dispositivos de salida para crear un grupo.",
+        "audio.multi_output.device_unplugged_toast": "Dispositivo desconectado. Restaurado %@.",
+        "audio.multi_output.activated_toast": "Grupo de salida múltiple activo (%d dispositivos).",
+        "audio.multi_output.deactivated_toast": "Restaurado %@.",
+        "audio.multi_output.failed_toast": "No se pudo crear el dispositivo de salida múltiple.",
+        "audio.multi_output.master_clock": "Reloj"
     ]
 
     static let de: [String: String] = [
@@ -686,7 +758,19 @@ public enum L10nAudioTables {
         "audio.auto_apply.select_config": "Zielprofil",
         "audio.auto_apply.empty_rules": "Speichere zuerst ein Schnellprofil und ordne dann ein Gerät zu.",
         "audio.auto_apply.status_off": "Auto aus",
-        "audio.auto_apply.status_on": "Auto an"
+        "audio.auto_apply.status_on": "Auto an",
+        "audio.multi_output.title": "Multi-Ausgangsgruppe",
+        "audio.multi_output.subtitle": "Bündelt zwei oder mehr Ausgänge zur gleichzeitigen Wiedergabe. Stellt beim Stoppen, Trennen oder Beenden den ursprünglichen Ausgang wieder her.",
+        "audio.multi_output.active_badge": "Gruppe aktiv",
+        "audio.multi_output.inactive_badge": "Inaktiv",
+        "audio.multi_output.create_activate": "Multi-Ausgang aktivieren",
+        "audio.multi_output.deactivate": "Stoppen & wiederherstellen",
+        "audio.multi_output.need_two": "Wähle mindestens zwei Ausgabegeräte für eine Gruppe aus.",
+        "audio.multi_output.device_unplugged_toast": "Ausgabegerät getrennt. %@ wiederhergestellt.",
+        "audio.multi_output.activated_toast": "Multi-Ausgangsgruppe aktiv (%d Geräte).",
+        "audio.multi_output.deactivated_toast": "%@ wiederhergestellt.",
+        "audio.multi_output.failed_toast": "Multi-Ausgabegerät konnte nicht erstellt werden.",
+        "audio.multi_output.master_clock": "Takt"
     ]
 
     static let fr: [String: String] = [
@@ -782,7 +866,19 @@ public enum L10nAudioTables {
         "audio.auto_apply.select_config": "Profil cible",
         "audio.auto_apply.empty_rules": "Enregistrez d'abord un profil rapide puis associez un périphérique.",
         "audio.auto_apply.status_off": "Auto OFF",
-        "audio.auto_apply.status_on": "Auto ON"
+        "audio.auto_apply.status_on": "Auto ON",
+        "audio.multi_output.title": "Groupe multi-sorties",
+        "audio.multi_output.subtitle": "Combine deux sorties ou plus pour une lecture simultanée. Rétablit la sortie d'origine à l'arrêt, la déconnexion ou la fermeture.",
+        "audio.multi_output.active_badge": "Groupe actif",
+        "audio.multi_output.inactive_badge": "Inactif",
+        "audio.multi_output.create_activate": "Activer multi-sorties",
+        "audio.multi_output.deactivate": "Arrêter et rétablir",
+        "audio.multi_output.need_two": "Sélectionnez au moins deux périphériques de sortie pour créer un groupe.",
+        "audio.multi_output.device_unplugged_toast": "Périphérique déconnecté. %@ rétabli.",
+        "audio.multi_output.activated_toast": "Groupe multi-sorties actif (%d périphériques).",
+        "audio.multi_output.deactivated_toast": "%@ rétabli.",
+        "audio.multi_output.failed_toast": "Impossible de créer le périphérique multi-sorties.",
+        "audio.multi_output.master_clock": "Horloge"
     ]
 
     static let ptBR: [String: String] = [
@@ -878,7 +974,19 @@ public enum L10nAudioTables {
         "audio.auto_apply.select_config": "Perfil alvo",
         "audio.auto_apply.empty_rules": "Salve um perfil rápido primeiro e depois vincule um dispositivo.",
         "audio.auto_apply.status_off": "Auto OFF",
-        "audio.auto_apply.status_on": "Auto ON"
+        "audio.auto_apply.status_on": "Auto ON",
+        "audio.multi_output.title": "Grupo de saída múltipla",
+        "audio.multi_output.subtitle": "Combina duas ou mais saídas para reprodução simultânea. Restaura a saída original ao parar, desconectar ou fechar o app.",
+        "audio.multi_output.active_badge": "Grupo ativo",
+        "audio.multi_output.inactive_badge": "Inativo",
+        "audio.multi_output.create_activate": "Ativar saída múltipla",
+        "audio.multi_output.deactivate": "Parar e restaurar",
+        "audio.multi_output.need_two": "Selecione pelo menos dois dispositivos de saída para criar um grupo.",
+        "audio.multi_output.device_unplugged_toast": "Dispositivo desconectado. Restaurado %@.",
+        "audio.multi_output.activated_toast": "Grupo de saída múltipla ativo (%d dispositivos).",
+        "audio.multi_output.deactivated_toast": "Restaurado %@.",
+        "audio.multi_output.failed_toast": "Não foi possível criar o dispositivo de saída múltipla.",
+        "audio.multi_output.master_clock": "Clock"
     ]
 
     static let it: [String: String] = [
@@ -974,6 +1082,18 @@ public enum L10nAudioTables {
         "audio.auto_apply.select_config": "Profilo target",
         "audio.auto_apply.empty_rules": "Salva prima un profilo rapido, poi associa un dispositivo.",
         "audio.auto_apply.status_off": "Auto OFF",
-        "audio.auto_apply.status_on": "Auto ON"
+        "audio.auto_apply.status_on": "Auto ON",
+        "audio.multi_output.title": "Gruppo multi-uscita",
+        "audio.multi_output.subtitle": "Combina due o più uscite per riprodurre simultaneamente. Ripristina l'uscita originale all'arresto, disconnessione o chiusura.",
+        "audio.multi_output.active_badge": "Gruppo attivo",
+        "audio.multi_output.inactive_badge": "Inattivo",
+        "audio.multi_output.create_activate": "Attiva multi-uscita",
+        "audio.multi_output.deactivate": "Ferma e ripristina",
+        "audio.multi_output.need_two": "Seleziona almeno due dispositivi di uscita per creare un gruppo.",
+        "audio.multi_output.device_unplugged_toast": "Dispositivo scollegato. Ripristinato %@.",
+        "audio.multi_output.activated_toast": "Gruppo multi-uscita attivo (%d dispositivi).",
+        "audio.multi_output.deactivated_toast": "Ripristinato %@.",
+        "audio.multi_output.failed_toast": "Impossibile creare il dispositivo multi-uscita.",
+        "audio.multi_output.master_clock": "Clock"
     ]
 }
