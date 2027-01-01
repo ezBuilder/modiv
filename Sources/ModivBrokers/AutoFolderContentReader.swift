@@ -84,7 +84,10 @@ public final class AutoFolderContentReader: @unchecked Sendable {
         byteSize: Int64? = nil,
         modificationDate: Date? = nil
     ) -> AutoFolderContentReadResult {
-        let rv = try? url.resourceValues(forKeys: [.fileSizeKey, .contentModificationDateKey])
+        // URL은 resourceValues를 캐시하므로, 비우지 않으면 수정된 파일의 이전 mtime이 읽힌다.
+        var freshURL = url
+        freshURL.removeAllCachedResourceValues()
+        let rv = try? freshURL.resourceValues(forKeys: [.fileSizeKey, .contentModificationDateKey])
         let resolvedSize = byteSize ?? Int64(rv?.fileSize ?? 0)
         let resolvedModDate = modificationDate ?? rv?.contentModificationDate
         let canonical = AutoFolderPathGuard.canonicalPath(url.path)
