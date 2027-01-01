@@ -22,7 +22,7 @@ final class AutoFolderContentRound44Tests: XCTestCase {
 
     // MARK: - Helpers
 
-    private func writeTextPDF(to url: URL, text: String, password=[REDACTED] = nil) throws {
+    private func writeTextPDF(to url: URL, text: String, password: String? = nil) throws {
         let pageRect = CGRect(x: 0, y: 0, width: 320, height: 180)
         let data = NSMutableData()
         guard let consumer = CGDataConsumer(data: data as CFMutableData) else {
@@ -168,7 +168,7 @@ final class AutoFolderContentRound44Tests: XCTestCase {
         try FileManager.default.createDirectory(at: watchDir, withIntermediateDirectories: true)
 
         let encryptedPDF = watchDir.appendingPathComponent("locked.pdf")
-        try writeTextPDF(to: encryptedPDF, text: "Secret Invoice", password=[REDACTED])
+        try writeTextPDF(to: encryptedPDF, text: "Secret Invoice", password: "pw-r44"))
 
         let corruptPDF = watchDir.appendingPathComponent("corrupt.pdf")
         try Data("NOT A REAL PDF".utf8).write(to: corruptPDF)
