@@ -1034,3 +1034,150 @@ public final class AudioAutoApplyCoordinator: ObservableObject {
         }
     }
 }
+
+// MARK: - Input Volume Lock (SoundSource-style)
+
+public struct AudioInputVolumeLockConfig: Codable, Sendable, Equatable {
+    public var enabled: Bool
+    public var targetVolume: Float
+    public var epsilon: Float
+    public var cooldownSeconds: TimeInterval
+
+    public static let defaultTargetVolume: Float = 0.75
+    public static let defaultEpsilon: Float = 0.01
+    public static let defaultCooldownSeconds: TimeInterval = 0.35
+
+    public static let `default` = AudioInputVolumeLockConfig(
+        enabled: false,
+        targetVolume: defaultTargetVolume,
+        epsilon: defaultEpsilon,
+        cooldownSeconds: defaultCooldownSeconds
+    )
+
+    public init(
+        enabled: Bool = false,
+        targetVolume: Float = defaultTargetVolume,
+        epsilon: Float = defaultEpsilon,
+        cooldownSeconds: TimeInterval = defaultCooldownSeconds
+    ) {
+        self.enabled = enabled
+        let safeTarget = targetVolume.isFinite ? targetVolume : Self.defaultTargetVolume
+        self.targetVolume = min(1.0, max(0.0, safeTarget))
+        let safeEpsilon = epsilon.isFinite ? epsilon : Self.defaultEpsilon
+        self.epsilon = max(0.0, safeEpsilon)
+        self.cooldownSeconds = cooldownSeconds.isFinite ? max(0.0, cooldownSeconds) : Self.defaultCooldownSeconds
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case enabled
+        case targetVolume
+        case epsilon
+        case cooldownSeconds
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        let enabled = (try? c.decode(Bool.self, forKey: .enabled)) ?? false
+        let target = (try? c.decode(Float.self, forKey: .targetVolume)) ?? Self.defaultTargetVolume
+        let epsilon = (try? c.decode(Float.self, forKey: .epsilon)) ?? Self.defaultEpsilon
+        let cooldown = (try? c.decode(TimeInterval.self, forKey: .cooldownSeconds)) ?? Self.defaultCooldownSeconds
+        self.init(enabled: enabled, targetVolume: target, epsilon: epsilon, cooldownSeconds: cooldown)
+    }
+
+    public static func decodeCompatible(from json: String) -> AudioInputVolumeLockConfig {
+        guard let data = json.data(using: .utf8),
+              let decoded = try? JSONDecoder().decode(AudioInputVolumeLockConfig.self, from: data) else {
+            return .default
+        }
+        return decoded
+    }
+}
+
+public enum AudioInputVolumeLockSkipReason: String, Sendable, Equatable {
+    case disabled
+    case noInputDevice
+    case volumeNotSupported
+    case inputMuted
+    case withinTolerance
+    case selfWriteCooldown
+    case invalidVolume
+}
+
+public enum AudioInputVolumeLockDecision: Sendable, Equatable {
+    case restore(targetVolume: Float)
+    case skip(AudioInputVolumeLockSkipReason)
+}
+
+/// 입력 볼륨 고정 판정기.
+/// - 기본 꺼짐(`config.enabled == false`)
+/// - 마이크 음소거 중(하드웨어/소프트웨어)에는 되돌리지 않음
+/// - 볼륨 설정을 지원하지 않는 입력 장치는 안전하게 건너뜀
+/// - 허용 오차(`epsilon`)와 자체 쓰기 억제 쿨다운으로 반복 루프 방지
+public final class AudioInputVolumeLockEngine: @unchecked Sendable {
+    private let lock = NSLock()
+    private var lastWriteAt: Date?
+    private var lastWriteDeviceID: UInt32?
+
+    public init() {}
+
+    public func reset() {
+        lock.lock()
+        lastWriteAt = nil
+        lastWriteDeviceID = nil
+        lock.unlock()
+    }
+
+    public func recordSelfWrite(deviceID: UInt32, at now: Date = Date()) {
+        lock.lock()
+        lastWriteAt = now
+        lastWriteDeviceID = deviceID
+        lock.unlock()
+    }
+
+    public func evaluate(
+        config: AudioInputVolumeLockConfig,
+        deviceID: UInt32,
+        currentVolume: Float,
+        isMuted: Bool,
+        supportsVolumeWrite: Bool,
+        at now: Date = Date()
+    ) -> AudioInputVolumeLockDecision {
+        guard config.enabled else {
+            return .skip(.disabled)
+        }
+        guard deviceID != 0 else {
+            return .skip(.noInputDevice)
+        }
+        guard supportsVolumeWrite else {
+            return .skip(.volumeNotSupported)
+        }
+        guard !isMuted else {
+            return .skip(.inputMuted)
+        }
+        guard currentVolume.isFinite, config.targetVolume.isFinite else {
+            return .skip(.invalidVolume)
+        }
+
+        let target = min(1.0, max(0.0, config.targetVolume))
+        let current = min(1.0, max(0.0, currentVolume))
+        let epsilon = max(0.0, config.epsilon)
+
+        if abs(current - target) <= epsilon {
+            return .skip(.withinTolerance)
+        }
+
+        lock.lock()
+        let writeAt = lastWriteAt
+        let writeDeviceID = lastWriteDeviceID
+        lock.unlock()
+
+        if let writeAt,
+           writeDeviceID == deviceID,
+           now.timeIntervalSince(writeAt) >= 0,
+           now.timeIntervalSince(writeAt) < config.cooldownSeconds {
+            return .skip(.selfWriteCooldown)
+        }
+
+        return .restore(targetVolume: target)
+    }
+}

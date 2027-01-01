@@ -184,6 +184,9 @@ struct AudioStudioView: View {
     @State private var snapshot: AudioMasterSnapshot
     @State private var outputVolume: Double
     @State private var inputVolume: Double
+    @State private var inputVolumeLockEnabled: Bool
+    @State private var inputVolumeLockTarget: Float
+    @State private var inputVolumeSupported: Bool
     @State private var btGuardEnabled: Bool
     @State private var preferredMicUID: String
 
@@ -221,6 +224,9 @@ struct AudioStudioView: View {
             _snapshot = State(initialValue: fixture.snapshot)
             _outputVolume = State(initialValue: Double((fixture.snapshot.outputVolume * 100).rounded()))
             _inputVolume = State(initialValue: Double((fixture.snapshot.inputVolume * 100).rounded()))
+            _inputVolumeLockEnabled = State(initialValue: false)
+            _inputVolumeLockTarget = State(initialValue: fixture.snapshot.inputVolume)
+            _inputVolumeSupported = State(initialValue: true)
             _btGuardEnabled = State(initialValue: fixture.snapshot.btGuard.enabled)
             _preferredMicUID = State(initialValue: fixture.snapshot.btGuard.preferredMicUID ?? "")
             _appProcesses = State(initialValue: fixture.appProcesses)
@@ -242,7 +248,11 @@ struct AudioStudioView: View {
             _tab = State(initialValue: .mixer)
             _snapshot = State(initialValue: liveSnap)
             _outputVolume = State(initialValue: Double((liveSnap.outputVolume * 100).rounded()))
+            let lockCfg = AudioBroker.shared.inputVolumeLockStatus()
             _inputVolume = State(initialValue: Double((liveSnap.inputVolume * 100).rounded()))
+            _inputVolumeLockEnabled = State(initialValue: lockCfg.enabled)
+            _inputVolumeLockTarget = State(initialValue: lockCfg.targetVolume)
+            _inputVolumeSupported = State(initialValue: AudioBroker.shared.supportsInputVolumeWrite())
             _btGuardEnabled = State(initialValue: liveSnap.btGuard.enabled)
             _preferredMicUID = State(initialValue: liveSnap.btGuard.preferredMicUID ?? "")
             _appProcesses = State(initialValue: [])
@@ -466,7 +476,35 @@ struct AudioStudioView: View {
             .onChange(of: inputVolume) { _, next in
                 guard previewFixture == nil, !isSyncingUI else { return }
                 coordinator.recordManualChange()
-                _ = AudioBroker.shared.setInputVolume(Float(next / 100.0))
+                let scalar = Float(next / 100.0)
+                if inputVolumeLockEnabled {
+                    inputVolumeLockTarget = scalar
+                    persistInputVolumeLock()
+                    AudioBroker.shared.updateInputVolumeLockTarget(scalar)
+                }
+                _ = AudioBroker.shared.setInputVolume(scalar)
+            }
+
+            FlagshipToggleRow(
+                icon: inputVolumeLockEnabled ? "lock.fill" : "lock.open",
+                tint: inputVolumeLockEnabled ? FlagshipPalette.primary : M.quiet,
+                title: L10n.t("audio.input_lock.toggle_title", lang: lang),
+                subtitle: L10n.t(
+                    snapshot.inputMuted
+                        ? "audio.input_lock.paused_muted"
+                        : (inputVolumeSupported ? "audio.input_lock.toggle_subtitle" : "audio.input_lock.unsupported"),
+                    lang: lang
+                ),
+                isOn: $inputVolumeLockEnabled
+            ) { next in
+                guard previewFixture == nil else { return }
+                let target = Float(inputVolume / 100.0)
+                inputVolumeLockTarget = target
+                persistInputVolumeLock()
+                configureInputVolumeLock()
+                if next && !snapshot.inputMuted && inputVolumeSupported {
+                    appState.showToast(L10n.tf("audio.input_lock.enabled_toast", lang: lang, Int((target * 100).rounded())))
+                }
             }
 
             FlowChipLayout(spacing: 6, rowSpacing: 6) {
@@ -1063,6 +1101,24 @@ struct AudioStudioView: View {
                 }
             }
         )
+        configureInputVolumeLock()
+    }
+
+    private func configureInputVolumeLock() {
+        guard previewFixture == nil else { return }
+        let config = AudioInputVolumeLockConfig(
+            enabled: inputVolumeLockEnabled,
+            targetVolume: inputVolumeLockTarget
+        )
+        AudioBroker.shared.setInputVolumeLock(
+            config: config,
+            onRestored: { restored in
+                Task { @MainActor in
+                    refreshMaster()
+                    appState.showToast(L10n.tf("audio.input_lock.restored_toast", lang: lang, Int((restored * 100).rounded())))
+                }
+            }
+        )
     }
 
     // MARK: - Helpers & Vault Persistence
@@ -1077,6 +1133,10 @@ struct AudioStudioView: View {
         snapshot = AudioBroker.shared.masterSnapshot()
         outputVolume = Double((snapshot.outputVolume * 100).rounded())
         inputVolume = Double((snapshot.inputVolume * 100).rounded())
+        let lockCfg = AudioBroker.shared.inputVolumeLockStatus()
+        inputVolumeLockEnabled = lockCfg.enabled
+        inputVolumeLockTarget = lockCfg.targetVolume
+        inputVolumeSupported = AudioBroker.shared.supportsInputVolumeWrite()
         btGuardEnabled = snapshot.btGuard.enabled
         if preferredMicUID.isEmpty, let uid = snapshot.btGuard.preferredMicUID {
             preferredMicUID = uid
@@ -1209,6 +1269,16 @@ struct AudioStudioView: View {
         }
     }
 
+    private func persistInputVolumeLock() {
+        let cfg = AudioInputVolumeLockConfig(
+            enabled: inputVolumeLockEnabled,
+            targetVolume: inputVolumeLockTarget
+        )
+        if let data = try? JSONEncoder().encode(cfg), let str = String(data: data, encoding: .utf8) {
+            try? host.vault.setKV(pluginID: pluginID, key: "input_volume_lock_json", value: str)
+        }
+    }
+
     private func loadPersistedState() {
         let eqState = AudioProcessTapEngine.shared.currentEQState()
         eqPreset = eqState.preset
@@ -1217,6 +1287,15 @@ struct AudioStudioView: View {
 
         btGuardEnabled = (try? host.vault.getKV(pluginID: pluginID, key: "bt_mic_guard_enabled")) != "false"
         preferredMicUID = (try? host.vault.getKV(pluginID: pluginID, key: "preferred_mic_uid")) ?? ""
+        if let rawLock = try? host.vault.getKV(pluginID: pluginID, key: "input_volume_lock_json") {
+            let lockCfg = AudioInputVolumeLockConfig.decodeCompatible(from: rawLock)
+            inputVolumeLockEnabled = lockCfg.enabled
+            inputVolumeLockTarget = lockCfg.targetVolume
+        } else {
+            inputVolumeLockEnabled = false
+            inputVolumeLockTarget = AudioInputVolumeLockConfig.defaultTargetVolume
+        }
+        configureInputVolumeLock()
         if let raw = try? host.vault.getKV(pluginID: pluginID, key: "device_priority_json") {
             let res = ResilientListDecoder.decodeList(
                 DevicePriorityRule.self,

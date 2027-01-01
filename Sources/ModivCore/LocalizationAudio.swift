@@ -122,7 +122,13 @@ public enum L10nAudioTables {
         "audio.multi_output.activated_toast": "Multi-output group active (%d devices).",
         "audio.multi_output.deactivated_toast": "Restored %@.",
         "audio.multi_output.failed_toast": "Could not create multi-output device.",
-        "audio.multi_output.master_clock": "Clock"
+        "audio.multi_output.master_clock": "Clock",
+        "audio.input_lock.toggle_title": "Lock Input Volume",
+        "audio.input_lock.toggle_subtitle": "Off by default. Restores your mic gain when another app changes it.",
+        "audio.input_lock.paused_muted": "Paused while microphone is muted.",
+        "audio.input_lock.unsupported": "Current input device does not support volume control.",
+        "audio.input_lock.enabled_toast": "Input volume locked at %d%%.",
+        "audio.input_lock.restored_toast": "Restored input volume to %d%%."
     ]
 
     static let ko: [String: String] = [
@@ -230,7 +236,13 @@ public enum L10nAudioTables {
         "audio.multi_output.activated_toast": "다중 출력 그룹이 활성화되었습니다 (%d개 장치).",
         "audio.multi_output.deactivated_toast": "%@ 출력으로 복원했습니다.",
         "audio.multi_output.failed_toast": "다중 출력 장치를 만들지 못했습니다.",
-        "audio.multi_output.master_clock": "클럭"
+        "audio.multi_output.master_clock": "클럭",
+        "audio.input_lock.toggle_title": "입력 볼륨 고정",
+        "audio.input_lock.toggle_subtitle": "기본값은 꺼짐입니다. 다른 앱이 마이크 게인을 바꾸면 설정한 값으로 되돌립니다.",
+        "audio.input_lock.paused_muted": "마이크 음소거 중에는 되돌리지 않습니다.",
+        "audio.input_lock.unsupported": "현재 입력 장치는 볼륨 조절을 지원하지 않습니다.",
+        "audio.input_lock.enabled_toast": "입력 볼륨을 %d%%로 고정했습니다.",
+        "audio.input_lock.restored_toast": "입력 볼륨을 %d%%로 되돌렸습니다."
     ]
 
     static let ja: [String: String] = [
@@ -338,7 +350,13 @@ public enum L10nAudioTables {
         "audio.multi_output.activated_toast": "マルチ出力グループを有効化しました (%d台)。",
         "audio.multi_output.deactivated_toast": "%@ に復元しました。",
         "audio.multi_output.failed_toast": "マルチ出力デバイスを作成できませんでした。",
-        "audio.multi_output.master_clock": "クロック"
+        "audio.multi_output.master_clock": "クロック",
+        "audio.input_lock.toggle_title": "入力音量を固定",
+        "audio.input_lock.toggle_subtitle": "既定はオフ。他アプリがマイクゲインを変更した際に元の値へ戻します。",
+        "audio.input_lock.paused_muted": "マイク消音中は復元を一時停止します。",
+        "audio.input_lock.unsupported": "現在の入力デバイスは音量調整に対応していません。",
+        "audio.input_lock.enabled_toast": "入力音量を %d%% に固定しました。",
+        "audio.input_lock.restored_toast": "入力音量を %d%% に戻しました。"
     ]
 
     static let zhHans: [String: String] = [
@@ -446,7 +464,13 @@ public enum L10nAudioTables {
         "audio.multi_output.activated_toast": "多输出组已启用 (%d 台设备)。",
         "audio.multi_output.deactivated_toast": "已恢复 %@。",
         "audio.multi_output.failed_toast": "无法创建多输出设备。",
-        "audio.multi_output.master_clock": "时钟"
+        "audio.multi_output.master_clock": "时钟",
+        "audio.input_lock.toggle_title": "锁定输入音量",
+        "audio.input_lock.toggle_subtitle": "默认关闭。其他应用更改麦克风增益时自动恢复为设定值。",
+        "audio.input_lock.paused_muted": "麦克风静音期间暂停恢复。",
+        "audio.input_lock.unsupported": "当前输入设备不支持音量调节。",
+        "audio.input_lock.enabled_toast": "已将输入音量锁定为 %d%%。",
+        "audio.input_lock.restored_toast": "已将输入音量恢复为 %d%%。"
     ]
 
     static let zhHant: [String: String] = [
@@ -554,7 +578,13 @@ public enum L10nAudioTables {
         "audio.multi_output.activated_toast": "多輸出群組已啟用 (%d 台裝置)。",
         "audio.multi_output.deactivated_toast": "已復原 %@。",
         "audio.multi_output.failed_toast": "無法建立多輸出裝置。",
-        "audio.multi_output.master_clock": "時脈"
+        "audio.multi_output.master_clock": "時脈",
+        "audio.input_lock.toggle_title": "鎖定輸入音量",
+        "audio.input_lock.toggle_subtitle": "預設關閉。其他應用程式變更麥克風增益時自動還原為設定值。",
+        "audio.input_lock.paused_muted": "麥克風靜音期間暫停還原。",
+        "audio.input_lock.unsupported": "目前的輸入裝置不支援音量調整。",
+        "audio.input_lock.enabled_toast": "已將輸入音量鎖定為 %d%%。",
+        "audio.input_lock.restored_toast": "已將輸入音量還原為 %d%%。"
     ]
 
     static let es: [String: String] = [
@@ -662,7 +692,13 @@ public enum L10nAudioTables {
         "audio.multi_output.activated_toast": "Grupo de salida múltiple activo (%d dispositivos).",
         "audio.multi_output.deactivated_toast": "Restaurado %@.",
         "audio.multi_output.failed_toast": "No se pudo crear el dispositivo de salida múltiple.",
-        "audio.multi_output.master_clock": "Reloj"
+        "audio.multi_output.master_clock": "Reloj",
+        "audio.input_lock.toggle_title": "Bloquear volumen de entrada",
+        "audio.input_lock.toggle_subtitle": "Desactivado por defecto. Restaura la ganancia del micro si otra app la cambia.",
+        "audio.input_lock.paused_muted": "En pausa mientras el micrófono está silenciado.",
+        "audio.input_lock.unsupported": "El dispositivo de entrada actual no admite control de volumen.",
+        "audio.input_lock.enabled_toast": "Volumen de entrada bloqueado al %d%%.",
+        "audio.input_lock.restored_toast": "Volumen de entrada restaurado al %d%%."
     ]
 
     static let de: [String: String] = [
@@ -770,7 +806,13 @@ public enum L10nAudioTables {
         "audio.multi_output.activated_toast": "Multi-Ausgangsgruppe aktiv (%d Geräte).",
         "audio.multi_output.deactivated_toast": "%@ wiederhergestellt.",
         "audio.multi_output.failed_toast": "Multi-Ausgabegerät konnte nicht erstellt werden.",
-        "audio.multi_output.master_clock": "Takt"
+        "audio.multi_output.master_clock": "Takt",
+        "audio.input_lock.toggle_title": "Eingangslautstärke sperren",
+        "audio.input_lock.toggle_subtitle": "Standardmäßig aus. Stellt den Mikrofonpegel wieder her, wenn eine andere App ihn ändert.",
+        "audio.input_lock.paused_muted": "Pausiert, solange das Mikrofon stummgeschaltet ist.",
+        "audio.input_lock.unsupported": "Das aktuelle Eingabegerät unterstützt keine Lautstärkeregelung.",
+        "audio.input_lock.enabled_toast": "Eingangslautstärke bei %d%% gesperrt.",
+        "audio.input_lock.restored_toast": "Eingangslautstärke auf %d%% wiederhergestellt."
     ]
 
     static let fr: [String: String] = [
@@ -878,7 +920,13 @@ public enum L10nAudioTables {
         "audio.multi_output.activated_toast": "Groupe multi-sorties actif (%d périphériques).",
         "audio.multi_output.deactivated_toast": "%@ rétabli.",
         "audio.multi_output.failed_toast": "Impossible de créer le périphérique multi-sorties.",
-        "audio.multi_output.master_clock": "Horloge"
+        "audio.multi_output.master_clock": "Horloge",
+        "audio.input_lock.toggle_title": "Verrouiller le volume d'entrée",
+        "audio.input_lock.toggle_subtitle": "Désactivé par défaut. Rétablit le gain du micro si une autre app le modifie.",
+        "audio.input_lock.paused_muted": "En pause lorsque le micro est coupé.",
+        "audio.input_lock.unsupported": "Le périphérique d'entrée actuel ne gère pas le volume.",
+        "audio.input_lock.enabled_toast": "Volume d'entrée verrouillé à %d%%.",
+        "audio.input_lock.restored_toast": "Volume d'entrée rétabli à %d%%."
     ]
 
     static let ptBR: [String: String] = [
@@ -986,7 +1034,13 @@ public enum L10nAudioTables {
         "audio.multi_output.activated_toast": "Grupo de saída múltipla ativo (%d dispositivos).",
         "audio.multi_output.deactivated_toast": "Restaurado %@.",
         "audio.multi_output.failed_toast": "Não foi possível criar o dispositivo de saída múltipla.",
-        "audio.multi_output.master_clock": "Clock"
+        "audio.multi_output.master_clock": "Clock",
+        "audio.input_lock.toggle_title": "Travar volume de entrada",
+        "audio.input_lock.toggle_subtitle": "Desligado por padrão. Restaura o ganho do microfone se outro app alterá-lo.",
+        "audio.input_lock.paused_muted": "Pausado enquanto o microfone está mudo.",
+        "audio.input_lock.unsupported": "O dispositivo de entrada atual não oferece suporte ao controle de volume.",
+        "audio.input_lock.enabled_toast": "Volume de entrada travado em %d%%.",
+        "audio.input_lock.restored_toast": "Volume de entrada restaurado para %d%%."
     ]
 
     static let it: [String: String] = [
@@ -1094,6 +1148,12 @@ public enum L10nAudioTables {
         "audio.multi_output.activated_toast": "Gruppo multi-uscita attivo (%d dispositivi).",
         "audio.multi_output.deactivated_toast": "Ripristinato %@.",
         "audio.multi_output.failed_toast": "Impossibile creare il dispositivo multi-uscita.",
-        "audio.multi_output.master_clock": "Clock"
+        "audio.multi_output.master_clock": "Clock",
+        "audio.input_lock.toggle_title": "Blocca volume ingresso",
+        "audio.input_lock.toggle_subtitle": "Disattivato di default. Ripristina il guadagno del microfono se un'altra app lo modifica.",
+        "audio.input_lock.paused_muted": "In pausa mentre il microfono è silenziato.",
+        "audio.input_lock.unsupported": "Il dispositivo di ingresso attuale non supporta il controllo del volume.",
+        "audio.input_lock.enabled_toast": "Volume di ingresso bloccato al %d%%.",
+        "audio.input_lock.restored_toast": "Volume di ingresso ripristinato al %d%%."
     ]
 }

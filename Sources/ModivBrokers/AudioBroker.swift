@@ -168,6 +168,14 @@ public final class AudioBroker: @unchecked Sendable {
     private var softwareInputMuted: Bool = false
     private var savedInputVolumeBeforeMute: Float = 0.75
 
+    // Input Volume Lock state (default off)
+    private var inputVolumeLockConfig: AudioInputVolumeLockConfig = .default
+    private let inputVolumeLockEngine = AudioInputVolumeLockEngine()
+    private var onInputVolumeLockRestored: (@Sendable (Float) -> Void)?
+    private var inputVolumeListenerDeviceID: AudioDeviceID = 0
+    private var inputVolumeListenerElements: [AudioObjectPropertyElement] = []
+    private var inputVolumeListener: AudioObjectPropertyListenerBlock?
+
     // Connection priority rules
     private var priorityRules: [DevicePriorityRule] = []
 
@@ -302,16 +310,37 @@ public final class AudioBroker: @unchecked Sendable {
         readVolume(deviceID: defaultDeviceID(isInput: true), scope: kAudioDevicePropertyScopeInput)
     }
 
+    public func supportsInputVolumeWrite(deviceID: AudioDeviceID? = nil) -> Bool {
+        let devID = deviceID ?? defaultDeviceID(isInput: true)
+        guard devID != 0 else { return false }
+        for element in [kAudioObjectPropertyElementMain, 1, 2] {
+            var addr = AudioObjectPropertyAddress(
+                mSelector: kAudioDevicePropertyVolumeScalar,
+                mScope: kAudioDevicePropertyScopeInput,
+                mElement: element
+            )
+            var settable: DarwinBoolean = false
+            if AudioObjectHasProperty(devID, &addr),
+               AudioObjectIsPropertySettable(devID, &addr, &settable) == noErr,
+               settable.boolValue {
+                return true
+            }
+        }
+        return false
+    }
+
     @discardableResult
     public func setInputVolume(_ volume: Float) -> Bool {
         let clamped = min(1.0, max(0.0, volume))
+        let devID = defaultDeviceID(isInput: true)
         if clamped > 0.01 {
             lock.lock()
             softwareInputMuted = false
             savedInputVolumeBeforeMute = clamped
             lock.unlock()
         }
-        return writeVolume(clamped, deviceID: defaultDeviceID(isInput: true), scope: kAudioDevicePropertyScopeInput)
+        inputVolumeLockEngine.recordSelfWrite(deviceID: devID)
+        return writeVolume(clamped, deviceID: devID, scope: kAudioDevicePropertyScopeInput)
     }
 
     public func isInputMuted() -> Bool {
@@ -345,12 +374,16 @@ public final class AudioBroker: @unchecked Sendable {
             if cur > 0.02 { savedInputVolumeBeforeMute = cur }
             softwareInputMuted = true
             lock.unlock()
+            inputVolumeLockEngine.recordSelfWrite(deviceID: devID)
             return writeVolume(0.0, deviceID: devID, scope: kAudioDevicePropertyScopeInput)
         } else {
             lock.lock()
-            let restore = max(0.25, savedInputVolumeBeforeMute)
+            let restore = inputVolumeLockConfig.enabled
+                ? inputVolumeLockConfig.targetVolume
+                : max(0.25, savedInputVolumeBeforeMute)
             softwareInputMuted = false
             lock.unlock()
+            inputVolumeLockEngine.recordSelfWrite(deviceID: devID)
             return writeVolume(restore, deviceID: devID, scope: kAudioDevicePropertyScopeInput)
         }
     }
@@ -358,6 +391,88 @@ public final class AudioBroker: @unchecked Sendable {
     @discardableResult
     public func toggleInputMute() -> Bool {
         setInputMuted(!isInputMuted())
+    }
+
+    // MARK: - Input Volume Lock
+
+    public func inputVolumeLockStatus() -> AudioInputVolumeLockConfig {
+        lock.lock()
+        defer { lock.unlock() }
+        return inputVolumeLockConfig
+    }
+
+    public func setInputVolumeLock(
+        config: AudioInputVolumeLockConfig,
+        onRestored: (@Sendable (Float) -> Void)? = nil
+    ) {
+        lock.lock()
+        inputVolumeLockConfig = config
+        if let onRestored {
+            onInputVolumeLockRestored = onRestored
+        }
+        if !config.enabled {
+            inputVolumeLockEngine.reset()
+        }
+        let needListeners = btGuardEnabled || inputVolumeLockConfig.enabled || !priorityRules.isEmpty || onDevicesChanged != nil || !deviceListObservers.isEmpty
+        lock.unlock()
+
+        if needListeners {
+            installCoreAudioListenersIfNeeded()
+        } else {
+            removeCoreAudioListeners()
+        }
+
+        if config.enabled {
+            rebindInputVolumeListener()
+            _ = enforceInputVolumeLock()
+        } else {
+            removeInputVolumeListener()
+        }
+    }
+
+    public func updateInputVolumeLockTarget(_ targetVolume: Float) {
+        let clamped = min(1.0, max(0.0, targetVolume.isFinite ? targetVolume : AudioInputVolumeLockConfig.defaultTargetVolume))
+        lock.lock()
+        inputVolumeLockConfig.targetVolume = clamped
+        lock.unlock()
+    }
+
+    @discardableResult
+    public func enforceInputVolumeLock(at now: Date = Date()) -> Bool {
+        lock.lock()
+        let config = inputVolumeLockConfig
+        lock.unlock()
+
+        guard config.enabled else { return false }
+
+        let devID = defaultDeviceID(isInput: true)
+        let supported = supportsInputVolumeWrite(deviceID: devID)
+        let muted = isInputMuted()
+        let current = readVolume(deviceID: devID, scope: kAudioDevicePropertyScopeInput)
+
+        let decision = inputVolumeLockEngine.evaluate(
+            config: config,
+            deviceID: devID,
+            currentVolume: current,
+            isMuted: muted,
+            supportsVolumeWrite: supported,
+            at: now
+        )
+
+        guard case let .restore(target) = decision else {
+            return false
+        }
+
+        // Record self-write before touching CoreAudio so the resulting notification is suppressed.
+        inputVolumeLockEngine.recordSelfWrite(deviceID: devID, at: now)
+        let ok = writeVolume(target, deviceID: devID, scope: kAudioDevicePropertyScopeInput)
+        if ok {
+            lock.lock()
+            let cb = onInputVolumeLockRestored
+            lock.unlock()
+            cb?(target)
+        }
+        return ok
     }
 
     public func isAnyMicrophoneRunning(devices: [AudioDeviceInfo]? = nil) -> Bool {
@@ -398,7 +513,7 @@ public final class AudioBroker: @unchecked Sendable {
         if let onDevicesChanged {
             self.onDevicesChanged = onDevicesChanged
         }
-        let needListeners = enabled || !priorityRules.isEmpty || self.onDevicesChanged != nil || !deviceListObservers.isEmpty
+        let needListeners = enabled || inputVolumeLockConfig.enabled || !priorityRules.isEmpty || self.onDevicesChanged != nil || !deviceListObservers.isEmpty
         lock.unlock()
 
         if needListeners {
@@ -488,7 +603,7 @@ public final class AudioBroker: @unchecked Sendable {
         } else {
             deviceListObservers.removeValue(forKey: id)
         }
-        let needListeners = btGuardEnabled || !priorityRules.isEmpty || onDevicesChanged != nil || !deviceListObservers.isEmpty
+        let needListeners = btGuardEnabled || inputVolumeLockConfig.enabled || !priorityRules.isEmpty || onDevicesChanged != nil || !deviceListObservers.isEmpty
         lock.unlock()
 
         if needListeners {
@@ -503,7 +618,7 @@ public final class AudioBroker: @unchecked Sendable {
     public func setPriorityRules(_ rules: [DevicePriorityRule]) {
         lock.lock()
         priorityRules = rules.sorted { $0.priority < $1.priority }
-        let needListeners = btGuardEnabled || !priorityRules.isEmpty || onDevicesChanged != nil || !deviceListObservers.isEmpty
+        let needListeners = btGuardEnabled || inputVolumeLockConfig.enabled || !priorityRules.isEmpty || onDevicesChanged != nil || !deviceListObservers.isEmpty
         lock.unlock()
 
         if needListeners {
@@ -605,11 +720,16 @@ public final class AudioBroker: @unchecked Sendable {
             guard let self else { return }
             self.lock.lock()
             let guardOn = self.btGuardEnabled
+            let lockOn = self.inputVolumeLockConfig.enabled
             let cb = self.onDevicesChanged
             let observers = Array(self.deviceListObservers.values)
             self.lock.unlock()
             if guardOn {
                 _ = self.enforceBluetoothMicGuard()
+            }
+            if lockOn {
+                self.rebindInputVolumeListener()
+                _ = self.enforceInputVolumeLock()
             }
             cb?()
             for observer in observers {
@@ -653,9 +773,113 @@ public final class AudioBroker: @unchecked Sendable {
             mElement: kAudioObjectPropertyElementMain
         )
         AudioObjectAddPropertyListenerBlock(AudioObjectID(kAudioObjectSystemObject), &devicesAddr, listenerQueue, devicesBlock)
+
+        lock.lock()
+        let lockOn = inputVolumeLockConfig.enabled
+        lock.unlock()
+        if lockOn {
+            rebindInputVolumeListener()
+        }
+    }
+
+    private func rebindInputVolumeListener() {
+        let devID = defaultDeviceID(isInput: true)
+        lock.lock()
+        if devID == inputVolumeListenerDeviceID && inputVolumeListener != nil {
+            lock.unlock()
+            return
+        }
+        let oldDevID = inputVolumeListenerDeviceID
+        let oldElements = inputVolumeListenerElements
+        let oldBlock = inputVolumeListener
+        inputVolumeListenerDeviceID = 0
+        inputVolumeListenerElements = []
+        inputVolumeListener = nil
+        lock.unlock()
+
+        if let oldBlock, oldDevID != 0 {
+            for element in oldElements {
+                var addr = AudioObjectPropertyAddress(
+                    mSelector: kAudioDevicePropertyVolumeScalar,
+                    mScope: kAudioDevicePropertyScopeInput,
+                    mElement: element
+                )
+                AudioObjectRemovePropertyListenerBlock(oldDevID, &addr, listenerQueue, oldBlock)
+            }
+        }
+
+        guard devID != 0 else { return }
+
+        var attachElements: [AudioObjectPropertyElement] = []
+        for element in [kAudioObjectPropertyElementMain, 1, 2] {
+            var addr = AudioObjectPropertyAddress(
+                mSelector: kAudioDevicePropertyVolumeScalar,
+                mScope: kAudioDevicePropertyScopeInput,
+                mElement: element
+            )
+            var settable: DarwinBoolean = false
+            if AudioObjectHasProperty(devID, &addr),
+               AudioObjectIsPropertySettable(devID, &addr, &settable) == noErr,
+               settable.boolValue {
+                attachElements.append(element)
+            }
+        }
+        guard !attachElements.isEmpty else { return }
+
+        let volBlock: AudioObjectPropertyListenerBlock = { [weak self] _, _ in
+            guard let self else { return }
+            self.lock.lock()
+            let lockOn = self.inputVolumeLockConfig.enabled
+            let observers = Array(self.deviceListObservers.values)
+            self.lock.unlock()
+            if lockOn {
+                _ = self.enforceInputVolumeLock()
+            }
+            for observer in observers {
+                observer()
+            }
+        }
+
+        lock.lock()
+        inputVolumeListenerDeviceID = devID
+        inputVolumeListenerElements = attachElements
+        inputVolumeListener = volBlock
+        lock.unlock()
+
+        for element in attachElements {
+            var addr = AudioObjectPropertyAddress(
+                mSelector: kAudioDevicePropertyVolumeScalar,
+                mScope: kAudioDevicePropertyScopeInput,
+                mElement: element
+            )
+            AudioObjectAddPropertyListenerBlock(devID, &addr, listenerQueue, volBlock)
+        }
+    }
+
+    private func removeInputVolumeListener() {
+        lock.lock()
+        let oldDevID = inputVolumeListenerDeviceID
+        let oldElements = inputVolumeListenerElements
+        let oldBlock = inputVolumeListener
+        inputVolumeListenerDeviceID = 0
+        inputVolumeListenerElements = []
+        inputVolumeListener = nil
+        lock.unlock()
+
+        if let oldBlock, oldDevID != 0 {
+            for element in oldElements {
+                var addr = AudioObjectPropertyAddress(
+                    mSelector: kAudioDevicePropertyVolumeScalar,
+                    mScope: kAudioDevicePropertyScopeInput,
+                    mElement: element
+                )
+                AudioObjectRemovePropertyListenerBlock(oldDevID, &addr, listenerQueue, oldBlock)
+            }
+        }
     }
 
     public func removeCoreAudioListeners() {
+        removeInputVolumeListener()
         lock.lock()
         guard listenersInstalled else {
             lock.unlock()
@@ -667,6 +891,7 @@ public final class AudioBroker: @unchecked Sendable {
         defaultInputListener = nil
         deviceListListener = nil
         onGuardIntervention = nil
+        onInputVolumeLockRestored = nil
         onDevicesChanged = nil
         deviceListObservers.removeAll()
         lock.unlock()
