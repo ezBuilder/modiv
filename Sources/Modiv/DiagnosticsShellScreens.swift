@@ -32,7 +32,7 @@ import SwiftUI
         // 기준인 한국어와, 문구가 길거나 글자 폭이 다른 언어로 잘림을 확인한다.
         for language in [AppLanguage.ko, .de, .fr, .ja] {
             let state = ModivAppState()
-            state.language = language
+            state.setLanguage(language, host: host)
             state.appearanceMode = .light
 
             func save(_ view: some View, _ name: String, _ size: CGSize) throws {

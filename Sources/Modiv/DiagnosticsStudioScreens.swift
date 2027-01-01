@@ -41,7 +41,7 @@ import SwiftUI
             // 한국어(기준)와 독일어(가장 긴 문구)로 잘림을 확인한다.
             for (language, light) in [(AppLanguage.ko, true), (.ko, false), (.de, true)] {
                 let state = ModivAppState()
-                state.language = language
+                state.setLanguage(language, host: host)
                 state.appearanceMode = light ? .light : .dark
                 state.activePluginID = id
                 let suffix = "\(language.rawValue)-\(light ? "light" : "dark")"

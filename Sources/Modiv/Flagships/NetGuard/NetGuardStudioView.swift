@@ -188,6 +188,8 @@ struct NetGuardStudioView: View {
                 subtitle: wifi.map { L10n.t($0.qualityKey, lang: lang) } ?? L10n.t("netguard.kpi.wifi_offline", lang: lang)
             )
         }
+        // 타일은 줄 높이에 맞춰 늘어나므로, 아래 스크롤 영역과 남는 높이를 나눠 갖지 않게 줄을 내용 높이로 묶는다.
+        .fixedSize(horizontal: false, vertical: true)
     }
 
     private var tabAndActionBar: some View {

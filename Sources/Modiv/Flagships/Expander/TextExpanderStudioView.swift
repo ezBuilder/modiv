@@ -315,7 +315,7 @@ struct TextExpanderStudioView: View {
                                 )
                         }
                     }
-                    Text(item.title)
+                    Text(L10nExpanderTables.snippetTitle(for: item.title, lang: lang))
                         .font(M.Fonts.caption)
                         .foregroundStyle(active ? Color.white.opacity(0.86) : M.sub)
                         .lineLimit(1)
@@ -393,8 +393,8 @@ struct TextExpanderStudioView: View {
                                 TextField(
                                     L10nExpanderTables.t("expander.editor.title_hint", lang: lang),
                                     text: Binding(
-                                        get: { snippets[idx].title },
-                                        set: { snippets[idx].title = $0; saveSnippets() }
+                                        get: { L10nExpanderTables.snippetTitle(for: snippets[idx].title, lang: lang) },
+                                        set: { snippets[idx].title = L10nExpanderTables.storedSnippetTitle(from: $0, lang: lang); saveSnippets() }
                                     )
                                 )
                                 .textFieldStyle(.plain)
@@ -805,7 +805,7 @@ struct TextExpanderPopoverCompactView: View {
                 } label: {
                     HStack {
                         Text(item.trigger).font(M.Fonts.mono(11.5)).foregroundStyle(M.accent)
-                        Text(item.title).font(M.Fonts.caption).foregroundStyle(M.ink).lineLimit(1)
+                        Text(L10nExpanderTables.snippetTitle(for: item.title, lang: lang)).font(M.Fonts.caption).foregroundStyle(M.ink).lineLimit(1)
                         Spacer()
                         Glyph("doc.on.doc", 11).foregroundStyle(M.sub)
                     }

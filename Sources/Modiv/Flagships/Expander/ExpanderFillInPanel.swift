@@ -138,7 +138,7 @@ struct ExpanderFillInSheetView: View {
                     Glyph("text.badge.plus", 16).foregroundStyle(M.accent)
                 }
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(request.snippet.title.isEmpty ? L10nExpanderTables.t("expander.fill.title", lang: lang) : request.snippet.title)
+                    Text(request.snippet.title.isEmpty ? L10nExpanderTables.t("expander.fill.title", lang: lang) : L10nExpanderTables.snippetTitle(for: request.snippet.title, lang: lang))
                         .font(M.Fonts.title)
                         .foregroundStyle(M.ink)
                         .lineLimit(1)
