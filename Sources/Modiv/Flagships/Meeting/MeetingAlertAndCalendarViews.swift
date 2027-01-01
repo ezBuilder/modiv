@@ -70,6 +70,22 @@ enum MeetingL10n {
             L10n.t("meeting.weekday.sat", lang: lang)
         ]
     }
+
+    static func countdownText(_ countdown: MeetingPreviewCountdown, lang: ResolvedLanguage) -> String {
+        switch countdown {
+        case .ongoing:
+            return L10n.t("meeting.schedule.now", lang: lang)
+        case .inMinutes(let mins):
+            return L10n.tf("meeting.schedule.in_minutes", lang: lang, mins)
+        case .inHours(let hours, let mins):
+            if mins == 0 {
+                return L10n.tf("meeting.schedule.in_hours", lang: lang, hours)
+            }
+            return L10n.tf("meeting.schedule.in_hours_minutes", lang: lang, hours, mins)
+        case .inDays(let days):
+            return L10n.tf("meeting.schedule.in_days", lang: lang, days)
+        }
+    }
 }
 
 // MARK: - Calendar Selection Card
@@ -312,5 +328,176 @@ struct MeetingAlertOverlayView: View {
         let fmt = DateFormatter()
         fmt.dateFormat = "HH:mm"
         return fmt.string(from: date)
+    }
+}
+
+
+// MARK: - Opt-In Menu Bar Next-Event Preview Card (Default Off, Borderless, No Green, No Emoji)
+
+struct MeetingMenuBarPreviewCard: View {
+    let isEnabled: Bool
+    let isAuthorized: Bool
+    let previewText: String
+    let lang: ResolvedLanguage
+    let onToggle: (Bool) -> Void
+    let onRequestAccess: () -> Void
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 8) {
+                Glyph("menubar.rectangle", 13).foregroundStyle(FlagshipPalette.primary)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(L10n.t("meeting.menubar_preview.title", lang: lang))
+                        .font(M.Fonts.label)
+                        .fontWeight(.semibold)
+                        .foregroundStyle(M.ink)
+                    Text(L10n.t("meeting.menubar_preview.subtitle", lang: lang))
+                        .font(M.Fonts.caption)
+                        .foregroundStyle(M.sub)
+                        .lineLimit(2)
+                }
+                Spacer(minLength: 8)
+                StatusPill(label: L10n.t("meeting.menubar_preview.local_only", lang: lang), tone: .neutral)
+            }
+
+            FlagshipToggleRow(
+                icon: "calendar.badge.clock",
+                tint: FlagshipPalette.indigo,
+                title: L10n.t("meeting.menubar_preview.toggle", lang: lang),
+                isOn: Binding(get: { isEnabled }, set: { onToggle($0) })
+            )
+
+            if !isAuthorized {
+                HStack(spacing: 8) {
+                    Glyph("lock.shield", 12).foregroundStyle(M.warn)
+                    Text(L10n.t("meeting.menubar_preview.permission_needed", lang: lang))
+                        .font(M.Fonts.caption)
+                        .foregroundStyle(M.sub)
+                        .lineLimit(2)
+                    Spacer(minLength: 6)
+                    Action("hand.raised.fill", L10n.t("meeting.calendars.button", lang: lang), kind: .soft, action: onRequestAccess)
+                }
+                .padding(.horizontal, 10)
+                .padding(.vertical, 8)
+                .background(M.over, in: M.shape(10))
+            } else if !isEnabled {
+                Text(L10n.t("meeting.menubar_preview.default_off_hint", lang: lang))
+                    .font(M.Fonts.caption)
+                    .foregroundStyle(M.quiet)
+            } else if !previewText.isEmpty {
+                HStack(spacing: 6) {
+                    Glyph("clock", 11).foregroundStyle(M.accent)
+                    Text(previewText)
+                        .font(M.Fonts.metric)
+                        .foregroundStyle(M.ink)
+                        .lineLimit(1)
+                    Spacer(minLength: 0)
+                }
+                .padding(.horizontal, 10)
+                .padding(.vertical, 6)
+                .background(M.selectedRow, in: M.shape(9))
+            } else {
+                Text(L10n.t("meeting.today_schedule.empty", lang: lang))
+                    .font(M.Fonts.caption)
+                    .foregroundStyle(M.quiet)
+            }
+        }
+        .padding(12)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(M.card, in: M.shape(14))
+    }
+}
+
+// MARK: - Today's Schedule List (Popover / Menu Bar Click)
+
+struct MeetingTodayScheduleListView: View {
+    let events: [CalendarMeetingEvent]
+    let isAuthorized: Bool
+    let lang: ResolvedLanguage
+    let onJoin: (CalendarMeetingEvent) -> Void
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 6) {
+                Glyph("calendar.day.timeline.left", 12).foregroundStyle(FlagshipPalette.primary)
+                Text(L10n.t("meeting.today_schedule.title", lang: lang))
+                    .font(M.Fonts.label)
+                    .fontWeight(.semibold)
+                    .foregroundStyle(M.ink)
+                Spacer(minLength: 6)
+                if isAuthorized {
+                    StatusPill(
+                        label: L10n.tf("meeting.today_schedule.count", lang: lang, events.count),
+                        tone: events.isEmpty ? .neutral : .accent
+                    )
+                }
+            }
+
+            if !isAuthorized {
+                Text(L10n.t("meeting.menubar_preview.permission_needed", lang: lang))
+                    .font(M.Fonts.caption)
+                    .foregroundStyle(M.sub)
+                    .padding(.vertical, 6)
+            } else if events.isEmpty {
+                Text(L10n.t("meeting.today_schedule.empty", lang: lang))
+                    .font(M.Fonts.caption)
+                    .foregroundStyle(M.sub)
+                    .padding(.vertical, 6)
+            } else {
+                ScrollView(.vertical, showsIndicators: false) {
+                    VStack(spacing: 5) {
+                        ForEach(events) { ev in
+                            HStack(spacing: 8) {
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text(ev.title)
+                                        .font(M.Fonts.caption)
+                                        .fontWeight(.semibold)
+                                        .foregroundStyle(M.ink)
+                                        .lineLimit(1)
+                                    HStack(spacing: 6) {
+                                        Text(
+                                            MeetingMenuBarPreviewLogic.timeRangeText(
+                                                for: ev,
+                                                allDayLabel: L10n.t("meeting.schedule.all_day", lang: lang)
+                                            )
+                                        )
+                                        .font(M.Fonts.caption.monospacedDigit())
+                                        .foregroundStyle(M.sub)
+                                        Text(ev.calendarName)
+                                            .font(M.Fonts.caption)
+                                            .foregroundStyle(M.quiet)
+                                            .lineLimit(1)
+                                    }
+                                }
+                                Spacer(minLength: 6)
+                                if ev.isAllDay {
+                                    StatusPill(label: L10n.t("meeting.schedule.all_day", lang: lang), tone: .neutral)
+                                } else if ev.meetingLink != nil {
+                                    Action("video.fill", L10n.t("meeting.schedule.join", lang: lang), kind: .soft) {
+                                        onJoin(ev)
+                                    }
+                                } else if let cd = MeetingPreviewCountdown.compute(
+                                    startDate: ev.startDate,
+                                    endDate: ev.endDate,
+                                    now: Date()
+                                ) {
+                                    Text(MeetingL10n.countdownText(cd, lang: lang))
+                                        .font(M.Fonts.caption.monospacedDigit())
+                                        .foregroundStyle(cd == .ongoing ? M.warn : M.sub)
+                                }
+                            }
+                            .padding(.horizontal, 9)
+                            .padding(.vertical, 6)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .background(M.card, in: M.shape(9))
+                        }
+                    }
+                }
+                .frame(maxHeight: 170)
+            }
+        }
+        .padding(11)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(M.over, in: M.shape(13))
     }
 }

@@ -756,6 +756,20 @@ public final class CalendarFocusBroker: @unchecked Sendable {
         return fetchEvents(from: interval.start, to: interval.end)
     }
 
+    /// Fetches all events overlapping the local calendar day for `referenceDate`,
+    /// filtered by the active `calendarSelection` and returning empty when unauthorized.
+    public func fetchTodayEvents(referenceDate: Date = Date(), calendar: Calendar = .current) -> [CalendarMeetingEvent] {
+        guard isCalendarAuthorized() else { return [] }
+        let interval = MeetingMenuBarPreviewLogic.todayInterval(for: referenceDate, calendar: calendar)
+        let raw = fetchEvents(from: interval.start, to: interval.end)
+        return MeetingMenuBarPreviewLogic.todaySchedule(
+            events: raw,
+            selection: calendarSelection,
+            now: referenceDate,
+            calendar: calendar
+        )
+    }
+
     /// Creates a real EventKit calendar event from natural language input (returns parsed draft even if unauthorized).
     public func createQuickEvent(from input: String) -> (parsed: ParsedQuickEvent?, saved: Bool, error: String?) {
         guard let parsed = NaturalLanguageEventParser.parse(input) else {

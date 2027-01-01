@@ -75,6 +75,8 @@ final class MeetingStudioStore: ObservableObject {
     @Published var selectedDate: Date = Date()
     @Published var monthEvents: [CalendarMeetingEvent] = []
     @Published var upcomingEvents: [CalendarMeetingEvent] = []
+    @Published var todayEvents: [CalendarMeetingEvent] = []
+    @Published var menuBarPreviewEnabled: Bool = MeetingMenuBarPreviewLogic.defaultPreviewEnabled
     @Published var quickEventInput: String = ""
     @Published var alertLeadMinutes: Int = 1
     @Published var activeAlertEvents: [CalendarMeetingEvent] = []
@@ -178,6 +180,7 @@ final class MeetingStudioStore: ObservableObject {
         guard isCalendarAuthorized else {
             availableCalendars = []
             upcomingEvents = []
+            todayEvents = []
             monthEvents = []
             return
         }
@@ -192,6 +195,7 @@ final class MeetingStudioStore: ObservableObject {
             CalendarFocusBroker.shared.calendarSelection = calendarSelection
         }
         upcomingEvents = CalendarFocusBroker.shared.fetchUpcomingEvents(hoursAhead: 48)
+        todayEvents = CalendarFocusBroker.shared.fetchTodayEvents()
         monthEvents = CalendarFocusBroker.shared.fetchMonthEvents(containing: displayedMonth)
     }
 
@@ -526,7 +530,27 @@ final class MeetingStudioStore: ObservableObject {
         try? boundHost?.vault.setKV(pluginID: FlagshipCatalog.meetingID, key: "auto_fade_join", value: on ? "true" : "false")
     }
 
-    // MARK: - Menu Bar Summary (<= 24 chars)
+    func setMenuBarPreviewEnabled(_ on: Bool) {
+        menuBarPreviewEnabled = on
+        try? boundHost?.vault.setKV(
+            pluginID: FlagshipCatalog.meetingID,
+            key: MeetingMenuBarPreviewLogic.menuBarPreviewKVKey,
+            value: on ? "true" : "false"
+        )
+    }
+
+    func nextEventPreviewText(now: Date = Date()) -> String {
+        let combined = MeetingMenuBarPreviewLogic.deduplicate(todayEvents + upcomingEvents)
+        return MeetingMenuBarPreviewLogic.menuBarBadgeText(
+            enabled: menuBarPreviewEnabled,
+            isAuthorized: isCalendarAuthorized,
+            events: combined,
+            selection: calendarSelection,
+            now: now
+        )
+    }
+
+    // MARK: - Menu Bar Summary (<= 24 chars, Next Event Preview Default Off)
 
     func menuBarBadgeText() -> String {
         if focusPhase == .focusing {
@@ -535,17 +559,11 @@ final class MeetingStudioStore: ObservableObject {
         if focusPhase == .onBreak {
             return "\(formattedRemainingTime) Break"
         }
-        if let next = upcomingEvents.first(where: { !$0.isAllDay }) {
-            let mins = next.minutesUntilStart()
-            if mins <= 60 && mins >= -5 {
-                let shortTitle = String(next.title.prefix(12))
-                return mins <= 0 ? "\(shortTitle) Now" : "\(shortTitle) \(mins)m"
-            }
+        if menuBarPreviewEnabled {
+            let preview = nextEventPreviewText()
+            if !preview.isEmpty { return preview }
         }
-        if soundscapePlaying {
-            return "Soundscape On"
-        }
-        return "Mtg \(upcomingEvents.count)"
+        return soundscapePlaying ? "Soundscape On" : ""
     }
 
     // MARK: - Vault KV Persistence (Zero UserDefaults)
@@ -595,6 +613,11 @@ final class MeetingStudioStore: ObservableObject {
         } else {
             calendarSelection = .allEnabled
             CalendarFocusBroker.shared.calendarSelection = .allEnabled
+        }
+        if let raw = try? host.vault.getKV(pluginID: FlagshipCatalog.meetingID, key: MeetingMenuBarPreviewLogic.menuBarPreviewKVKey) {
+            menuBarPreviewEnabled = (raw == "true")
+        } else {
+            menuBarPreviewEnabled = MeetingMenuBarPreviewLogic.defaultPreviewEnabled
         }
     }
 
@@ -699,6 +722,14 @@ struct MeetingHubStudioView: View {
                 lang: lang,
                 onToggle: { store.toggleCalendarSelection(calendarID: $0) },
                 onSelectAll: { store.selectAllCalendars() }
+            )
+            MeetingMenuBarPreviewCard(
+                isEnabled: store.menuBarPreviewEnabled,
+                isAuthorized: store.isCalendarAuthorized,
+                previewText: store.nextEventPreviewText(),
+                lang: lang,
+                onToggle: { store.setMenuBarPreviewEnabled($0) },
+                onRequestAccess: { store.requestCalendarAccess() }
             )
             upcomingMeetingsCard
             multiTimezoneSliderCard
@@ -956,17 +987,34 @@ struct MeetingPopoverCompactView: View {
     private var lang: ResolvedLanguage { appState.lang }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            // Next Meeting Highlight
-            if let next = store.upcomingEvents.first {
+        let now = Date()
+        let combinedEvents = MeetingMenuBarPreviewLogic.deduplicate(store.todayEvents + store.upcomingEvents)
+        let todayList = MeetingMenuBarPreviewLogic.todaySchedule(
+            events: combinedEvents,
+            selection: store.calendarSelection,
+            now: now
+        )
+        let nextTimed = MeetingMenuBarPreviewLogic.nextTimedEvent(
+            events: combinedEvents,
+            selection: store.calendarSelection,
+            now: now
+        )
+
+        return VStack(alignment: .leading, spacing: 10) {
+            if !store.isCalendarAuthorized {
+                FlagshipPermissionBanner(kind: .calendar, lang: lang) {
+                    store.requestCalendarAccess()
+                }
+            } else if let next = nextTimed {
                 VStack(alignment: .leading, spacing: 6) {
                     HStack {
                         StatusPill(label: L10n.t("meeting.popover.up_next", lang: lang), icon: "video.fill", tone: .accent)
                         Spacer()
-                        let mins = next.minutesUntilStart()
-                        Text(mins <= 0 ? L10n.t("meeting.schedule.now", lang: lang) : L10n.tf("meeting.schedule.in_minutes", lang: lang, mins))
-                            .font(M.Fonts.metric)
-                            .foregroundStyle(mins <= 5 ? M.warn : M.sub)
+                        if let cd = MeetingPreviewCountdown.compute(startDate: next.startDate, endDate: next.endDate, now: now) {
+                            Text(MeetingL10n.countdownText(cd, lang: lang))
+                                .font(M.Fonts.metric)
+                                .foregroundStyle(cd == .ongoing ? M.warn : M.sub)
+                        }
                     }
                     Text(next.title)
                         .font(M.Fonts.title)
@@ -992,6 +1040,25 @@ struct MeetingPopoverCompactView: View {
                 .padding(11)
                 .background(M.over, in: M.shape(12))
             }
+
+            // Today's Schedule List (click menu bar to view)
+            MeetingTodayScheduleListView(
+                events: todayList,
+                isAuthorized: store.isCalendarAuthorized,
+                lang: lang,
+                onJoin: { store.join($0, appState: appState) }
+            )
+
+            // Quick Opt-In Menu Bar Preview Toggle (Default Off)
+            FlagshipToggleRow(
+                icon: "menubar.rectangle",
+                tint: FlagshipPalette.indigo,
+                title: L10n.t("meeting.menubar_preview.toggle", lang: lang),
+                isOn: Binding(
+                    get: { store.menuBarPreviewEnabled },
+                    set: { store.setMenuBarPreviewEnabled($0) }
+                )
+            )
 
             // Compact Pomodoro Bar
             HStack(spacing: 10) {
