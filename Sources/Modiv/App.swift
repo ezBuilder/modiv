@@ -15,7 +15,7 @@ import SwiftUI
             withExtendedLifetime(daemon) { app.run() }
             return
         }
-        if args.count > 1 && ["--smoke", "--screens", "--icon", "--ram-check", "--live-capture", "--github-showcase", "--cli"].contains(args[1]) {
+        if args.count > 1 && ["--smoke", "--screens", "--studio-screens", "--icon", "--ram-check", "--live-capture", "--github-showcase", "--cli"].contains(args[1]) {
             do {
                 try Diagnostics.run(args)
             } catch {
