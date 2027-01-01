@@ -260,6 +260,10 @@ public enum ToolbarTier: Equatable {
             guard let self else { return }
             do {
                 let res = try await ModivCommunityClient.shared.downloadReleaseAsset(release)
+                guard res.sha256Verified else {
+                    self.updateState = .failed(L10n.tf("store.app_update.apply_failed", lang: self.lang, "SHA-256"))
+                    return
+                }
                 self.updateState = .downloading(progress: 0.75)
 
                 let currentBundleURL = Bundle.main.bundleURL

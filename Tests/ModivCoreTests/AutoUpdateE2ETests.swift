@@ -44,6 +44,60 @@ final class AutoUpdateE2ETests: XCTestCase {
 
     // MARK: - 1. App Version Upgrade E2E (v1.0.0 -> v1.0.1 via real DMG + SHA-256 + codesign + post-update exec)
 
+    func testAppSelfUpdateRequiresOneChecksumForTheSelectedArchive() async throws {
+        let config = URLSessionConfiguration.ephemeral
+        config.protocolClasses = [MockUpdateURLProtocol.self]
+        let client = ModivCommunityClient(session: URLSession(configuration: config))
+        let archive = Data("test update".utf8)
+        let hash = MarketplaceClient.sha256Hex(of: archive)
+        let other = String(repeating: "0", count: 64)
+        let base = URL(string: "https://example.test/")!
+        let cases: [(String?, Bool)] = [
+            (nil, false),
+            ("", false),
+            ("\(hash)\n", false),
+            ("\(hash)  Other.zip\n", false),
+            ("\(hash)0  Modiv.zip\n", false),
+            ("\(hash)  Modiv.zip\n\(other)  Modiv.zip\n", false),
+            ("\(other)  Other.zip\n\(hash.uppercased()) *Modiv.zip\n", true)
+        ]
+        for (manifest, shouldPass) in cases {
+            let release = ModivAppReleaseInfo(
+                version: "1", tagName: "v1", title: "", releaseNotes: "", publishedAt: "",
+                htmlURL: base, downloadURL: base.appendingPathComponent("Modiv.zip"),
+                assetName: "Modiv.zip", assetSizeBytes: Int64(archive.count),
+                sha256URL: manifest == nil ? nil : base.appendingPathComponent("checksums.txt")
+            )
+            MockUpdateURLProtocol.handler = { request in
+                let url = try XCTUnwrap(request.url)
+                let response = HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil, headerFields: nil)!
+                if let manifest, url == release.sha256URL { return (response, Data(manifest.utf8)) }
+                XCTAssertTrue(shouldPass, "Requested the archive without a matching checksum")
+                return (response, archive)
+            }
+            do {
+                let download = try await client.downloadReleaseAsset(release)
+                defer { try? FileManager.default.removeItem(at: download.localURL.deletingLastPathComponent()) }
+                XCTAssertTrue(shouldPass && download.sha256Verified, "Accepted \(manifest ?? "missing manifest")")
+                XCTAssertEqual(try Data(contentsOf: download.localURL), archive)
+            } catch {
+                XCTAssertFalse(shouldPass, error.localizedDescription)
+                XCTAssertEqual((error as NSError).code, 422)
+            }
+        }
+    }
+
+    func testAppSelfUpdateRefusesUnverifiedArchiveBeforeCheckingInstallLocation() {
+        let target = tempRoot.appendingPathComponent("missing/Modiv.app")
+        XCTAssertThrowsError(try ModivAppSelfUpdater.applyDownloadedArchive(
+            tempRoot.appendingPathComponent("Modiv.zip"), replacing: target,
+            expectedBundleID: "app.ezbuilder.modiv.test", expectedTeamID: nil, sha256Verified: false
+        )) { error in
+            XCTAssertEqual((error as NSError).domain, "ModivUpdater")
+            XCTAssertEqual((error as NSError).code, 422)
+        }
+    }
+
     func testAppSelfUpdateFromDMGVerifiesSHA256CodesignReplacesAtomicallyAndExecutesNewVersion() async throws {
         let installDir = tempRoot.appendingPathComponent("Applications", isDirectory: true)
         let buildDir = tempRoot.appendingPathComponent("Build", isDirectory: true)
@@ -166,7 +220,8 @@ final class AutoUpdateE2ETests: XCTestCase {
                 zipURL,
                 replacing: installedApp,
                 expectedBundleID: "app.ezbuilder.modiv.test",
-                expectedTeamID: nil
+                expectedTeamID: nil,
+                sha256Verified: true
             )
         ) { err in
             guard case ModivSelfUpdateError.bundleIDMismatch(let exp, let act) = err else {
@@ -228,7 +283,8 @@ final class AutoUpdateE2ETests: XCTestCase {
                 oldZip,
                 replacing: installedApp,
                 expectedBundleID: "app.ezbuilder.modiv.test",
-                expectedTeamID: nil
+                expectedTeamID: nil,
+                sha256Verified: true
             )
         ) { err in
             guard case ModivSelfUpdateError.downgradeBlocked(let cur, let inc) = err else {

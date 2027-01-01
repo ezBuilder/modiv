@@ -44,6 +44,27 @@ final class CommunityHubTests: XCTestCase {
         XCTAssertNotNil(parsed?.sha256URL)
     }
 
+    func testReleaseChecksumMatchesSelectedAssetWhenChecksumsAreReordered() throws {
+        let arm = "Modiv-1.2.0-arm64.dmg"
+        let intel = "Modiv-1.2.0-x86_64.dmg"
+        let base = URL(string: "https://example.test/")!
+        func parse(_ checksums: [String]) throws -> ModivAppReleaseInfo {
+            let assets = ([arm, intel] + checksums).map {
+                ["name": $0, "browser_download_url": base.appendingPathComponent($0).absoluteString]
+            }
+            let json = try JSONSerialization.data(withJSONObject: [
+                "tag_name": "v1.2.0", "html_url": base.absoluteString, "assets": assets
+            ])
+            return try XCTUnwrap(ModivCommunityClient.parseGitHubReleaseJSON(json))
+        }
+        let release = try parse([intel + ".sha256", "checksums.txt", arm + ".sha256"])
+        XCTAssertEqual(release.downloadURL?.lastPathComponent, arm)
+        XCTAssertEqual(release.sha256URL?.lastPathComponent, arm + ".sha256")
+        XCTAssertNil(try parse([intel + ".sha256"]).sha256URL)
+        XCTAssertEqual(try parse(["SHA512-checksums.txt", "SHA256SUMS"]).sha256URL?.lastPathComponent, "SHA256SUMS")
+        XCTAssertEqual(try parse([intel + ".sha256", "checksums.txt"]).sha256URL?.lastPathComponent, "checksums.txt")
+    }
+
     func testFeedbackRouterPrefillsModuleMetadataAndIssueTemplate() {
         let bugURL = ModivFeedbackRouter.issueURL(
             kind: .bugReport,
