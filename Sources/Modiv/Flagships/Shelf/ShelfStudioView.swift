@@ -51,6 +51,12 @@ public struct ShelfFlagshipModule: FlagshipStudioModule {
         if let itemsJSON = try? vault.getKV(pluginID: pid, key: "shelf_items_json") {
             NotchShelfBroker.shared.importItemsJSON(itemsJSON)
         }
+        NotchShelfBroker.shared.onBackupCorruptRecentShelves = { raw in
+            (try? vault.setKV(pluginID: pid, key: ResilientPersistenceGuard.backupKVKey(for: "shelf_recent_shelves_json"), value: raw)) != nil
+        }
+        if let recentJSON = try? vault.getKV(pluginID: pid, key: "shelf_recent_shelves_json") {
+            NotchShelfBroker.shared.importRecentShelvesJSON(recentJSON)
+        }
         let lang = host.language.resolved()
         MenuBarManagerBroker.shared.setLocalizedLabels(
             tooltip: L10n.t("shelf.ice.toggle_tooltip", lang: lang),
@@ -66,6 +72,9 @@ public struct ShelfFlagshipModule: FlagshipStudioModule {
         }
         NotchShelfBroker.shared.onPersistItems = { json in
             try? vault.setKV(pluginID: pid, key: "shelf_items_json", value: json)
+        }
+        NotchShelfBroker.shared.onPersistRecentShelves = { json in
+            try? vault.setKV(pluginID: pid, key: "shelf_recent_shelves_json", value: json)
         }
         MenuBarManagerBroker.shared.onPersistConfig = { json in
             try? vault.setKV(pluginID: pid, key: "menubar_config_json", value: json)
@@ -130,6 +139,7 @@ struct ShelfStudioView: View {
 
     @State private var selectedTab: ShelfStudioTab = .shelfNotch
     @State private var items: [NotchShelfItem] = NotchShelfBroker.shared.itemsSnapshot()
+    @State private var recentShelves: [ShelfHistoryEntry] = NotchShelfBroker.shared.recentShelvesSnapshot()
     @State private var settings: ShelfSettings = NotchShelfBroker.shared.currentSettings()
     @State private var media: NotchMediaSnapshot = NotchShelfBroker.shared.fetchNowPlaying()
     @State private var lanSession: LANShareSession = NotchShelfBroker.shared.currentLANSession()
@@ -348,6 +358,29 @@ struct ShelfStudioView: View {
                     }
                 }
             }
+
+            ShelfRecentShelvesCard(
+                entries: recentShelves,
+                keepEnabled: settings.keepRecentShelves,
+                lang: appState.lang,
+                onToggleKeep: { v in
+                    updateShelfSettings { $0.keepRecentShelves = v }
+                },
+                onRestore: { id in
+                    if let restored = NotchShelfBroker.shared.restoreRecentShelf(id: id) {
+                        refreshAll()
+                        appState.showToast(L10n.tf("shelf.recent.restored_toast", lang: appState.lang, restored.count))
+                    }
+                },
+                onRemove: { id in
+                    NotchShelfBroker.shared.removeRecentShelf(id: id)
+                    refreshAll()
+                },
+                onClearAll: {
+                    NotchShelfBroker.shared.clearRecentShelves()
+                    refreshAll()
+                }
+            )
 
             // B3: Instant Drop Actions (Resize / Format Convert / Cancellable ZIP)
             ShelfInstantActionsCard(
@@ -648,6 +681,7 @@ struct ShelfStudioView: View {
 
     private func refreshAll() {
         items = NotchShelfBroker.shared.itemsSnapshot()
+        recentShelves = NotchShelfBroker.shared.recentShelvesSnapshot()
         settings = NotchShelfBroker.shared.currentSettings()
         media = NotchShelfBroker.shared.fetchNowPlaying()
         lanSession = NotchShelfBroker.shared.currentLANSession()
@@ -810,6 +844,7 @@ struct ShelfPopoverCompactView: View {
     @ObservedObject var host: PluginHost
     @ObservedObject var appState: ModivAppState
     @State private var items: [NotchShelfItem] = NotchShelfBroker.shared.itemsSnapshot()
+    @State private var recentShelves: [ShelfHistoryEntry] = NotchShelfBroker.shared.recentShelvesSnapshot()
     @State private var menuBarCollapsed: Bool = MenuBarManagerBroker.shared.currentConfig().isCollapsed
     @State private var media: NotchMediaSnapshot = NotchShelfBroker.shared.fetchNowPlaying()
     @State private var isDropTargeted: Bool = false
@@ -885,6 +920,14 @@ struct ShelfPopoverCompactView: View {
                     Action("trash", t("shelf.popover.clear"), kind: .destructive) {
                         NotchShelfBroker.shared.clearItems()
                         items = []
+                        recentShelves = NotchShelfBroker.shared.recentShelvesSnapshot()
+                    }
+                }
+            } else if let latest = recentShelves.first {
+                Action("clock.arrow.circlepath", t("shelf.recent.reopen_latest"), kind: .soft, expand: true) {
+                    if let restored = NotchShelfBroker.shared.restoreRecentShelf(id: latest.id) {
+                        items = restored
+                        recentShelves = NotchShelfBroker.shared.recentShelvesSnapshot()
                     }
                 }
             }
@@ -921,8 +964,103 @@ struct ShelfPopoverCompactView: View {
         .background(M.cell, in: M.shape(16))
         .onAppear {
             items = NotchShelfBroker.shared.itemsSnapshot()
+            recentShelves = NotchShelfBroker.shared.recentShelvesSnapshot()
             media = NotchShelfBroker.shared.fetchNowPlaying()
             menuBarCollapsed = MenuBarManagerBroker.shared.currentConfig().isCollapsed
+        }
+    }
+}
+
+// MARK: - Recent Shelves History Card (Borderless)
+
+private struct ShelfRecentShelvesCard: View {
+    let entries: [ShelfHistoryEntry]
+    let keepEnabled: Bool
+    let lang: ResolvedLanguage
+    let onToggleKeep: (Bool) -> Void
+    let onRestore: (UUID) -> Void
+    let onRemove: (UUID) -> Void
+    let onClearAll: () -> Void
+
+    private func t(_ key: String) -> String { L10n.t(key, lang: lang) }
+
+    private func formattedTime(_ date: Date) -> String {
+        let df = DateFormatter()
+        df.dateStyle = .short
+        df.timeStyle = .short
+        return df.string(from: date)
+    }
+
+    var body: some View {
+        FlagshipSectionCard(
+            title: t("shelf.recent.title"),
+            icon: "clock.arrow.circlepath",
+            tint: FlagshipPalette.cyan
+        ) {
+            if !entries.isEmpty {
+                Action("trash", t("shelf.recent.clear_all"), kind: .destructive) {
+                    onClearAll()
+                }
+            }
+        } content: {
+            VStack(alignment: .leading, spacing: 10) {
+                FlagshipToggleRow(
+                    icon: "tray.2",
+                    tint: FlagshipPalette.cyan,
+                    title: t("shelf.recent.keep_title"),
+                    subtitle: t("shelf.recent.keep_sub"),
+                    isOn: Binding(get: { keepEnabled }, set: onToggleKeep)
+                )
+
+                if entries.isEmpty {
+                    Text(t("shelf.recent.empty"))
+                        .font(M.Fonts.caption)
+                        .foregroundStyle(M.quiet)
+                } else {
+                    VStack(spacing: 6) {
+                        ForEach(entries) { entry in
+                            HStack(spacing: 10) {
+                                VStack(alignment: .leading, spacing: 3) {
+                                    HStack(spacing: 6) {
+                                        Text(L10n.tf("shelf.recent.entry_count", lang: lang, entry.itemCount))
+                                            .font(M.Fonts.body)
+                                            .fontWeight(.medium)
+                                            .foregroundStyle(M.ink)
+                                        StatusPill(
+                                            label: t(entry.reason == .cleared ? "shelf.recent.reason_cleared" : "shelf.recent.reason_closed"),
+                                            tone: .neutral
+                                        )
+                                        if entry.missingCount > 0 {
+                                            StatusPill(
+                                                label: L10n.tf("shelf.recent.missing_count", lang: lang, entry.missingCount),
+                                                tone: .warn
+                                            )
+                                        }
+                                    }
+                                    Text(entry.items.prefix(3).map(\.title).joined(separator: ", "))
+                                        .font(M.Fonts.caption)
+                                        .foregroundStyle(M.sub)
+                                        .lineLimit(1)
+                                        .truncationMode(.middle)
+                                    Text(formattedTime(entry.savedAt))
+                                        .font(M.Fonts.mono(10))
+                                        .foregroundStyle(M.quiet)
+                                }
+                                Spacer(minLength: 6)
+                                Action("arrow.uturn.backward", t("shelf.recent.restore"), kind: .soft) {
+                                    onRestore(entry.id)
+                                }
+                                Tool("xmark", t("common.remove"), side: 26) {
+                                    onRemove(entry.id)
+                                }
+                            }
+                            .padding(.horizontal, 12)
+                            .padding(.vertical, 9)
+                            .background(M.over, in: M.shape(12))
+                        }
+                    }
+                }
+            }
         }
     }
 }

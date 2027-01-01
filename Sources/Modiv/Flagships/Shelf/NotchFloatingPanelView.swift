@@ -114,6 +114,9 @@ final class NotchOverlayController: ObservableObject {
     }
 
     func hide() {
+        if isOpen && hudNotification == nil && activeMode == .shelf {
+            _ = NotchShelfBroker.shared.recordCurrentShelfSnapshot(reason: .closed)
+        }
         hudDismissTask?.cancel()
         hudNotification = nil
         isOpen = false

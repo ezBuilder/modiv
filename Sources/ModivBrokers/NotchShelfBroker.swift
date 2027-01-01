@@ -236,6 +236,7 @@ public struct ShelfSettings: Codable, Sendable, Equatable {
     public var shakeSensitivity: Double
     public var dragTransferMode: ShelfDragTransferMode
     public var ignoredAppBundleIDs: [String]
+    public var keepRecentShelves: Bool
 
     private enum CodingKeys: String, CodingKey {
         case shakeToOpen
@@ -245,6 +246,7 @@ public struct ShelfSettings: Codable, Sendable, Equatable {
         case shakeSensitivity
         case dragTransferMode
         case ignoredAppBundleIDs
+        case keepRecentShelves
     }
 
     public init(
@@ -254,7 +256,8 @@ public struct ShelfSettings: Codable, Sendable, Equatable {
         hudOverrideEnabled: Bool = true,
         shakeSensitivity: Double = 1.0,
         dragTransferMode: ShelfDragTransferMode = .copy,
-        ignoredAppBundleIDs: [String] = []
+        ignoredAppBundleIDs: [String] = [],
+        keepRecentShelves: Bool = true
     ) {
         self.shakeToOpen = shakeToOpen
         self.notchHoverEnabled = notchHoverEnabled
@@ -263,6 +266,7 @@ public struct ShelfSettings: Codable, Sendable, Equatable {
         self.shakeSensitivity = shakeSensitivity
         self.dragTransferMode = dragTransferMode
         self.ignoredAppBundleIDs = ignoredAppBundleIDs
+        self.keepRecentShelves = keepRecentShelves
     }
 
     public init(from decoder: Decoder) throws {
@@ -274,6 +278,7 @@ public struct ShelfSettings: Codable, Sendable, Equatable {
         self.shakeSensitivity = try c.decodeIfPresent(Double.self, forKey: .shakeSensitivity) ?? 1.0
         self.dragTransferMode = try c.decodeIfPresent(ShelfDragTransferMode.self, forKey: .dragTransferMode) ?? .copy
         self.ignoredAppBundleIDs = try c.decodeIfPresent([String].self, forKey: .ignoredAppBundleIDs) ?? []
+        self.keepRecentShelves = try c.decodeIfPresent(Bool.self, forKey: .keepRecentShelves) ?? true
     }
 }
 
@@ -427,6 +432,7 @@ public final class NotchShelfBroker: @unchecked Sendable {
 
     private let lock = NSLock()
     private var items: [NotchShelfItem] = []
+    private var recentShelves: [ShelfHistoryEntry] = []
     private var settings = ShelfSettings()
     private let shakeDetector = DragShakeDetector()
     private var eventTapToken: GlobalEventTapHub.SubscriptionToken?
@@ -443,11 +449,15 @@ public final class NotchShelfBroker: @unchecked Sendable {
     public var onItemsChanged: (@Sendable ([NotchShelfItem]) -> Void)?
     public var onBackupCorruptItems: (@Sendable (String) -> Bool)?
     private var itemsPersistenceGuard = ResilientPersistenceGuard()
+    public var onRecentShelvesChanged: (@Sendable ([ShelfHistoryEntry]) -> Void)?
+    public var onBackupCorruptRecentShelves: (@Sendable (String) -> Bool)?
+    private var historyPersistenceGuard = ResilientPersistenceGuard()
     public var onShakeDetected: (@Sendable (CGPoint) -> Void)?
     public var onHUDNotification: (@Sendable (NotchHUDNotification) -> Void)?
     public var onLANSessionChanged: (@Sendable (LANShareSession) -> Void)?
     public var onPersistSettings: (@Sendable (String) -> Void)?
     public var onPersistItems: (@Sendable (String) -> Void)?
+    public var onPersistRecentShelves: (@Sendable (String) -> Void)?
     public var frontmostBundleIDProvider: @Sendable () -> String? = {
         NSWorkspace.shared.frontmostApplication?.bundleIdentifier
     }
@@ -506,6 +516,13 @@ public final class NotchShelfBroker: @unchecked Sendable {
         return allowed ? onPersistItems : nil
     }
 
+    /// Call with `lock` held. Returns nil while a damaged history original has not been backed up yet.
+    private func historyPersistLocked() -> (@Sendable (String) -> Void)? {
+        let backup = onBackupCorruptRecentShelves
+        let allowed = historyPersistenceGuard.canProceedWithSave { raw in backup?(raw) ?? false }
+        return allowed ? onPersistRecentShelves : nil
+    }
+
     public func exportItemsJSON() -> String {
         lock.lock()
         let copy = items
@@ -546,6 +563,138 @@ public final class NotchShelfBroker: @unchecked Sendable {
         lock.unlock()
         cb?(result.items)
         return result
+    }
+
+    // MARK: - Recent Shelves History (Local Only, Max 10, Reference Only)
+
+    public func recentShelvesSnapshot() -> [ShelfHistoryEntry] {
+        lock.lock()
+        defer { lock.unlock() }
+        return recentShelves
+    }
+
+    public func exportRecentShelvesJSON() -> String {
+        lock.lock()
+        let copy = recentShelves
+        lock.unlock()
+        return ShelfRecentHistoryLogic.encodeJSON(copy) ?? "[]"
+    }
+
+    @discardableResult
+    public func importRecentShelvesJSON(_ json: String) -> ResilientListResult<ShelfHistoryEntry> {
+        let result = ShelfRecentHistoryLogic.decodeResilient(json)
+        lock.lock()
+        historyPersistenceGuard.recordDecode(
+            raw: json,
+            isCorrupted: result.isCorrupted,
+            droppedCount: result.droppedCount
+        )
+        guard !result.isCorrupted else {
+            if let backup = onBackupCorruptRecentShelves {
+                _ = historyPersistenceGuard.writePendingBackupIfNeeded(backup)
+            }
+            lock.unlock()
+            return result
+        }
+        let capped = Array(result.items.prefix(ShelfRecentHistoryLogic.maxEntries))
+        recentShelves = capped
+        if result.hasLoss, let backup = onBackupCorruptRecentShelves {
+            _ = historyPersistenceGuard.writePendingBackupIfNeeded(backup)
+        }
+        let cb = onRecentShelvesChanged
+        lock.unlock()
+        cb?(capped)
+        return result
+    }
+
+    @discardableResult
+    public func recordCurrentShelfSnapshot(
+        reason: ShelfRecentHistoryReason,
+        now: Date = Date()
+    ) -> ShelfHistoryEntry? {
+        lock.lock()
+        let beforeCount = recentShelves.count
+        let previousFirstID = recentShelves.first?.id
+        let updated = ShelfRecentHistoryLogic.record(
+            items: items,
+            reason: reason,
+            into: recentShelves,
+            enabled: settings.keepRecentShelves,
+            now: now
+        )
+        guard updated.count != beforeCount || updated.first?.id != previousFirstID else {
+            lock.unlock()
+            return nil
+        }
+        recentShelves = updated
+        let recorded = updated.first
+        let cb = onRecentShelvesChanged
+        let persist = historyPersistLocked()
+        lock.unlock()
+
+        cb?(updated)
+        if let json = ShelfRecentHistoryLogic.encodeJSON(updated) { persist?(json) }
+        return recorded
+    }
+
+    @discardableResult
+    public func restoreRecentShelf(id: UUID, replaceCurrent: Bool = true) -> [NotchShelfItem]? {
+        lock.lock()
+        guard let idx = recentShelves.firstIndex(where: { $0.id == id }) else {
+            lock.unlock()
+            return nil
+        }
+        let entry = recentShelves.remove(at: idx)
+        if replaceCurrent && !items.isEmpty && settings.keepRecentShelves {
+            recentShelves = ShelfRecentHistoryLogic.record(
+                items: items,
+                reason: .closed,
+                into: recentShelves,
+                enabled: true
+            )
+        }
+        items = entry.items
+        let itemsSnapshotCopy = items
+        let historySnapshotCopy = recentShelves
+        let itemsCB = onItemsChanged
+        let historyCB = onRecentShelvesChanged
+        let itemsPersist = itemsPersistLocked()
+        let historyPersist = historyPersistLocked()
+        lock.unlock()
+
+        itemsCB?(itemsSnapshotCopy)
+        historyCB?(historySnapshotCopy)
+        if let json = encodeJSON(itemsSnapshotCopy) { itemsPersist?(json) }
+        if let json = ShelfRecentHistoryLogic.encodeJSON(historySnapshotCopy) { historyPersist?(json) }
+        return itemsSnapshotCopy
+    }
+
+    public func removeRecentShelf(id: UUID) {
+        lock.lock()
+        let before = recentShelves.count
+        recentShelves.removeAll { $0.id == id }
+        guard recentShelves.count != before else {
+            lock.unlock()
+            return
+        }
+        let snapshot = recentShelves
+        let cb = onRecentShelvesChanged
+        let persist = historyPersistLocked()
+        lock.unlock()
+
+        cb?(snapshot)
+        if let json = ShelfRecentHistoryLogic.encodeJSON(snapshot) { persist?(json) }
+    }
+
+    public func clearRecentShelves() {
+        lock.lock()
+        recentShelves.removeAll()
+        let cb = onRecentShelvesChanged
+        let persist = historyPersistLocked()
+        lock.unlock()
+
+        cb?([])
+        persist?("[]")
     }
 
     public func missingItems() -> [NotchShelfItem] {
@@ -859,13 +1008,32 @@ public final class NotchShelfBroker: @unchecked Sendable {
 
     public func clearItems() {
         lock.lock()
+        let shouldRecord = settings.keepRecentShelves && !items.isEmpty
+        var historyToNotify: [ShelfHistoryEntry]? = nil
+        var historyPersist: (@Sendable (String) -> Void)? = nil
+        if shouldRecord {
+            let updated = ShelfRecentHistoryLogic.record(
+                items: items,
+                reason: .cleared,
+                into: recentShelves,
+                enabled: true
+            )
+            recentShelves = updated
+            historyToNotify = updated
+            historyPersist = historyPersistLocked()
+        }
         items.removeAll()
         let cb = onItemsChanged
+        let historyCB = onRecentShelvesChanged
         let persist = itemsPersistLocked()
         lock.unlock()
 
         cb?([])
         persist?("[]")
+        if let historyToNotify {
+            historyCB?(historyToNotify)
+            if let json = ShelfRecentHistoryLogic.encodeJSON(historyToNotify) { historyPersist?(json) }
+        }
     }
 
     public func handleDragOutCompleted(itemID: UUID) {
@@ -1495,9 +1663,10 @@ public final class NotchShelfBroker: @unchecked Sendable {
     public func estimatedMemoryBytes() -> UInt64 {
         lock.lock()
         let count = items.count
+        let historyItemCount = recentShelves.reduce(0) { $0 + $1.items.count }
         let running = lanRunning
         lock.unlock()
-        return UInt64(count * 512) + (running ? 196_608 : 32_768)
+        return UInt64((count + historyItemCount) * 512) + (running ? 196_608 : 32_768)
     }
 
     public func teardown() {
@@ -1507,6 +1676,7 @@ public final class NotchShelfBroker: @unchecked Sendable {
         DemandDrivenScheduler.shared.unregister(owner: Self.ownerID)
         lock.lock()
         items.removeAll()
+        recentShelves.removeAll()
         lock.unlock()
     }
 

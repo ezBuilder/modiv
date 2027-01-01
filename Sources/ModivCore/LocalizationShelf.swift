@@ -168,7 +168,19 @@ public enum L10nShelfTables {
         "shelf.ice.hover_title": "Hover to Expand (Opt-in)",
         "shelf.ice.hover_sub": "Temporarily expands hidden icons after hovering over the menu bar (no Accessibility permission required)",
         "shelf.notch.ice_expanded_note": "Hidden icons expanded. macOS does not allow opening another app's menu directly.",
-        "shelf.notch.ice_item_a11y": "Expand hidden icons for %1$@"
+        "shelf.notch.ice_item_a11y": "Expand hidden icons for %1$@",
+        "shelf.recent.title": "Recently Closed or Cleared Shelves",
+        "shelf.recent.empty": "No recent shelves saved on this Mac yet.",
+        "shelf.recent.keep_title": "Keep Recent Shelves",
+        "shelf.recent.keep_sub": "Stores up to 10 reference-only shelf bundles on this Mac (never copies or deletes originals)",
+        "shelf.recent.clear_all": "Clear History",
+        "shelf.recent.restore": "Reopen",
+        "shelf.recent.restored_toast": "Restored %1$d shelf item(s) as references.",
+        "shelf.recent.reason_cleared": "Cleared",
+        "shelf.recent.reason_closed": "Closed",
+        "shelf.recent.entry_count": "%1$d items",
+        "shelf.recent.missing_count": "%1$d missing",
+        "shelf.recent.reopen_latest": "Reopen Recent Shelf"
     ]
 
     static let ko: [String: String] = [
@@ -322,7 +334,19 @@ public enum L10nShelfTables {
         "shelf.ice.hover_title": "마우스 올림 시 펼치기 (선택)",
         "shelf.ice.hover_sub": "메뉴바에 잠시 마우스를 올리면 숨긴 아이콘을 임시로 펼칩니다 (손쉬운 사용 권한 불필요)",
         "shelf.notch.ice_expanded_note": "숨긴 아이콘을 펼쳤습니다. macOS는 다른 앱 메뉴를 직접 열 수 없습니다.",
-        "shelf.notch.ice_item_a11y": "%1$@ 접근을 위해 숨긴 아이콘 펼치기"
+        "shelf.notch.ice_item_a11y": "%1$@ 접근을 위해 숨긴 아이콘 펼치기",
+        "shelf.recent.title": "최근 선반 다시 열기",
+        "shelf.recent.empty": "이 맥에 보관된 최근 선반이 아직 없습니다.",
+        "shelf.recent.keep_title": "최근 선반 보관",
+        "shelf.recent.keep_sub": "닫거나 비운 선반의 참조 묶음을 이 맥에만 최대 10개 보관합니다 (원본 복사·삭제 없음)",
+        "shelf.recent.clear_all": "기록 지우기",
+        "shelf.recent.restore": "다시 열기",
+        "shelf.recent.restored_toast": "참조 항목 %1$d개를 선반에 되살렸습니다.",
+        "shelf.recent.reason_cleared": "비움",
+        "shelf.recent.reason_closed": "닫음",
+        "shelf.recent.entry_count": "항목 %1$d개",
+        "shelf.recent.missing_count": "원본 없음 %1$d개",
+        "shelf.recent.reopen_latest": "최근 선반 다시 열기"
     ]
 
     static let ja: [String: String] = [
@@ -476,7 +500,19 @@ public enum L10nShelfTables {
         "shelf.ice.hover_title": "ホバーで展開（オプション）",
         "shelf.ice.hover_sub": "メニューバーにカーソルを置くと非表示アイコンを一時的に展開します（アクセシビリティ権限不要）",
         "shelf.notch.ice_expanded_note": "非表示アイコンを展開しました。macOSは他アプリのメニューを直接開けません。",
-        "shelf.notch.ice_item_a11y": "%1$@ のため非表示アイコンを展開"
+        "shelf.notch.ice_item_a11y": "%1$@ のため非表示アイコンを展開",
+        "shelf.recent.title": "最近のシェルフを開き直す",
+        "shelf.recent.empty": "このMacに保存された最近のシェルフはまだありません。",
+        "shelf.recent.keep_title": "最近のシェルフを保持",
+        "shelf.recent.keep_sub": "閉じたり消去したシェルフの参照セットをこのMacに最大10件保存します（元のファイルはコピー・削除しません）",
+        "shelf.recent.clear_all": "履歴を消去",
+        "shelf.recent.restore": "開き直す",
+        "shelf.recent.restored_toast": "%1$d件の参照項目をシェルフに復元しました。",
+        "shelf.recent.reason_cleared": "消去",
+        "shelf.recent.reason_closed": "終了",
+        "shelf.recent.entry_count": "%1$d件",
+        "shelf.recent.missing_count": "元ファイルなし %1$d件",
+        "shelf.recent.reopen_latest": "最近のシェルフを開き直す"
     ]
 
     static let zhHans: [String: String] = [
@@ -630,7 +666,19 @@ public enum L10nShelfTables {
         "shelf.ice.hover_title": "悬停展开（可选）",
         "shelf.ice.hover_sub": "将指针悬停在菜单栏上时临时展开隐藏图标（无需辅助功能权限）",
         "shelf.notch.ice_expanded_note": "已展开隐藏图标。macOS 不允许直接打开其他应用的菜单。",
-        "shelf.notch.ice_item_a11y": "展开隐藏图标以访问 %1$@"
+        "shelf.notch.ice_item_a11y": "展开隐藏图标以访问 %1$@",
+        "shelf.recent.title": "重新打开最近的暂存架",
+        "shelf.recent.empty": "此 Mac 上尚未保存最近的暂存架。",
+        "shelf.recent.keep_title": "保留最近的暂存架",
+        "shelf.recent.keep_sub": "仅在此 Mac 上最多保存 10 组引用（绝不复制或删除原文件）",
+        "shelf.recent.clear_all": "清除历史",
+        "shelf.recent.restore": "重新打开",
+        "shelf.recent.restored_toast": "已恢复 %1$d 个引用项目。",
+        "shelf.recent.reason_cleared": "已清空",
+        "shelf.recent.reason_closed": "已关闭",
+        "shelf.recent.entry_count": "%1$d 项",
+        "shelf.recent.missing_count": "缺失 %1$d 项",
+        "shelf.recent.reopen_latest": "重新打开最近的暂存架"
     ]
 
     static let zhHant: [String: String] = [
@@ -784,7 +832,19 @@ public enum L10nShelfTables {
         "shelf.ice.hover_title": "懸停展開（選用）",
         "shelf.ice.hover_sub": "將指標懸停在選單列上時暫時展開隱藏圖示（無需輔助使用權限）",
         "shelf.notch.ice_expanded_note": "已展開隱藏圖示。macOS 不允許直接開啟其他 App 的選單。",
-        "shelf.notch.ice_item_a11y": "展開隱藏圖示以存取 %1$@"
+        "shelf.notch.ice_item_a11y": "展開隱藏圖示以存取 %1$@",
+        "shelf.recent.title": "重新開啟最近的暫存架",
+        "shelf.recent.empty": "此 Mac 上尚未儲存最近的暫存架。",
+        "shelf.recent.keep_title": "保留最近的暫存架",
+        "shelf.recent.keep_sub": "僅在此 Mac 上最多儲存 10 組參照（絕不複製或刪除原檔案）",
+        "shelf.recent.clear_all": "清除記錄",
+        "shelf.recent.restore": "重新開啟",
+        "shelf.recent.restored_toast": "已還原 %1$d 個參照項目。",
+        "shelf.recent.reason_cleared": "已清空",
+        "shelf.recent.reason_closed": "已關閉",
+        "shelf.recent.entry_count": "%1$d 項",
+        "shelf.recent.missing_count": "遺失 %1$d 項",
+        "shelf.recent.reopen_latest": "重新開啟最近的暫存架"
     ]
 
     static let es: [String: String] = [
@@ -938,7 +998,19 @@ public enum L10nShelfTables {
         "shelf.ice.hover_title": "Expandir al pasar el cursor (opcional)",
         "shelf.ice.hover_sub": "Expande temporalmente los iconos ocultos al situar el cursor en la barra de menús (sin permiso de Accesibilidad)",
         "shelf.notch.ice_expanded_note": "Iconos ocultos expandidos. macOS no permite abrir directamente el menú de otra app.",
-        "shelf.notch.ice_item_a11y": "Expandir iconos ocultos para %1$@"
+        "shelf.notch.ice_item_a11y": "Expandir iconos ocultos para %1$@",
+        "shelf.recent.title": "Bandejas recientes",
+        "shelf.recent.empty": "Aún no hay bandejas recientes guardadas en este Mac.",
+        "shelf.recent.keep_title": "Conservar bandejas recientes",
+        "shelf.recent.keep_sub": "Guarda hasta 10 grupos solo por referencia en este Mac (nunca copia ni elimina originales)",
+        "shelf.recent.clear_all": "Borrar historial",
+        "shelf.recent.restore": "Reabrir",
+        "shelf.recent.restored_toast": "Se restauraron %1$d elementos por referencia.",
+        "shelf.recent.reason_cleared": "Vaciada",
+        "shelf.recent.reason_closed": "Cerrada",
+        "shelf.recent.entry_count": "%1$d elementos",
+        "shelf.recent.missing_count": "%1$d ausentes",
+        "shelf.recent.reopen_latest": "Reabrir bandeja reciente"
     ]
 
     static let de: [String: String] = [
@@ -1092,7 +1164,19 @@ public enum L10nShelfTables {
         "shelf.ice.hover_title": "Bei Hover ausklappen (optional)",
         "shelf.ice.hover_sub": "Klapp ausgeblendete Symbole beim Verweilen in der Menüleiste vorübergehend aus (keine Bedienungshilfen erforderlich)",
         "shelf.notch.ice_expanded_note": "Ausgeblendete Symbole wurden erweitert. macOS erlaubt das direkte Öffnen fremder App-Menüs nicht.",
-        "shelf.notch.ice_item_a11y": "Ausgeblendete Symbole für %1$@ erweitern"
+        "shelf.notch.ice_item_a11y": "Ausgeblendete Symbole für %1$@ erweitern",
+        "shelf.recent.title": "Letzte Ablagen wieder öffnen",
+        "shelf.recent.empty": "Auf diesem Mac sind noch keine letzten Ablagen gespeichert.",
+        "shelf.recent.keep_title": "Letzte Ablagen behalten",
+        "shelf.recent.keep_sub": "Speichert bis zu 10 Verweis-Gruppen nur auf diesem Mac (Originale werden nie kopiert oder gelöscht)",
+        "shelf.recent.clear_all": "Verlauf löschen",
+        "shelf.recent.restore": "Öffnen",
+        "shelf.recent.restored_toast": "%1$d Verweise wurden wiederhergestellt.",
+        "shelf.recent.reason_cleared": "Geleert",
+        "shelf.recent.reason_closed": "Geschlossen",
+        "shelf.recent.entry_count": "%1$d Einträge",
+        "shelf.recent.missing_count": "%1$d fehlen",
+        "shelf.recent.reopen_latest": "Letzte Ablage öffnen"
     ]
 
     static let fr: [String: String] = [
@@ -1246,7 +1330,19 @@ public enum L10nShelfTables {
         "shelf.ice.hover_title": "Déplier au survol (optionnel)",
         "shelf.ice.hover_sub": "Déplie temporairement les icônes masquées au survol de la barre des menus (aucune autorisation d'accessibilité requise)",
         "shelf.notch.ice_expanded_note": "Icônes masquées affichées. macOS ne permet pas d'ouvrir directement le menu d'une autre app.",
-        "shelf.notch.ice_item_a11y": "Afficher les icônes masquées pour %1$@"
+        "shelf.notch.ice_item_a11y": "Afficher les icônes masquées pour %1$@",
+        "shelf.recent.title": "Rouvrir les étagères récentes",
+        "shelf.recent.empty": "Aucune étagère récente enregistrée sur ce Mac.",
+        "shelf.recent.keep_title": "Conserver les étagères récentes",
+        "shelf.recent.keep_sub": "Enregistre jusqu'à 10 groupes par référence sur ce Mac (ne copie ni ne supprime les originaux)",
+        "shelf.recent.clear_all": "Effacer l'historique",
+        "shelf.recent.restore": "Rouvrir",
+        "shelf.recent.restored_toast": "%1$d élément(s) restauré(s) par référence.",
+        "shelf.recent.reason_cleared": "Vidée",
+        "shelf.recent.reason_closed": "Fermée",
+        "shelf.recent.entry_count": "%1$d éléments",
+        "shelf.recent.missing_count": "%1$d manquant(s)",
+        "shelf.recent.reopen_latest": "Rouvrir l'étagère récente"
     ]
 
     static let ptBR: [String: String] = [
@@ -1400,7 +1496,19 @@ public enum L10nShelfTables {
         "shelf.ice.hover_title": "Expandir ao passar o cursor (opcional)",
         "shelf.ice.hover_sub": "Expande temporariamente os ícones ocultos ao passar o cursor na barra de menus (sem permissão de Acessibilidade)",
         "shelf.notch.ice_expanded_note": "Ícones ocultos expandidos. O macOS não permite abrir diretamente o menu de outro app.",
-        "shelf.notch.ice_item_a11y": "Expandir ícones ocultos para %1$@"
+        "shelf.notch.ice_item_a11y": "Expandir ícones ocultos para %1$@",
+        "shelf.recent.title": "Reabrir prateleiras recentes",
+        "shelf.recent.empty": "Nenhuma prateleira recente salva neste Mac ainda.",
+        "shelf.recent.keep_title": "Manter prateleiras recentes",
+        "shelf.recent.keep_sub": "Salva até 10 grupos apenas por referência neste Mac (nunca copia nem apaga originais)",
+        "shelf.recent.clear_all": "Limpar histórico",
+        "shelf.recent.restore": "Reabrir",
+        "shelf.recent.restored_toast": "%1$d item(ns) restaurado(s) como referência.",
+        "shelf.recent.reason_cleared": "Limpa",
+        "shelf.recent.reason_closed": "Fechada",
+        "shelf.recent.entry_count": "%1$d itens",
+        "shelf.recent.missing_count": "%1$d ausentes",
+        "shelf.recent.reopen_latest": "Reabrir prateleira recente"
     ]
 
     static let it: [String: String] = [
@@ -1554,6 +1662,18 @@ public enum L10nShelfTables {
         "shelf.ice.hover_title": "Espandi al passaggio (opzionale)",
         "shelf.ice.hover_sub": "Espande temporaneamente le icone nascoste sostando sulla barra dei menu (nessun permesso di Accessibilità richiesto)",
         "shelf.notch.ice_expanded_note": "Icone nascoste espanse. macOS non consente di aprire direttamente il menu di un'altra app.",
-        "shelf.notch.ice_item_a11y": "Espandi icone nascoste per %1$@"
+        "shelf.notch.ice_item_a11y": "Espandi icone nascoste per %1$@",
+        "shelf.recent.title": "Riapri ripiani recenti",
+        "shelf.recent.empty": "Nessun ripiano recente salvato su questo Mac.",
+        "shelf.recent.keep_title": "Mantieni ripiani recenti",
+        "shelf.recent.keep_sub": "Salva fino a 10 gruppi solo come riferimento su questo Mac (non copia né elimina gli originali)",
+        "shelf.recent.clear_all": "Cancella cronologia",
+        "shelf.recent.restore": "Riapri",
+        "shelf.recent.restored_toast": "Ripristinati %1$d elementi come riferimento.",
+        "shelf.recent.reason_cleared": "Svuotato",
+        "shelf.recent.reason_closed": "Chiuso",
+        "shelf.recent.entry_count": "%1$d elementi",
+        "shelf.recent.missing_count": "%1$d mancanti",
+        "shelf.recent.reopen_latest": "Riapri ripiano recente"
     ]
 }
