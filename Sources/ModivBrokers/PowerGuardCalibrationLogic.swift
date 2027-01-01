@@ -768,3 +768,260 @@ public final class BatteryCalibrationCoordinator: @unchecked Sendable {
         pollTimer = nil
     }
 }
+
+// MARK: - Scheduled Calibration State Machine (Round 78)
+
+/// 주기적 배터리 예약 보정 설정.
+/// 기본 꺼짐(enabled = false), 기본 주기 30일.
+public struct ScheduledCalibrationConfig: Sendable, Codable, Equatable {
+    public var enabled: Bool
+    public var intervalDays: Int
+    public var nextRunAt: Date?
+    public var lastRunAt: Date?
+
+    public static let defaultIntervalDays = 30
+    public static let minIntervalDays = 7
+    public static let maxIntervalDays = 180
+
+    public init(
+        enabled: Bool = false,
+        intervalDays: Int = ScheduledCalibrationConfig.defaultIntervalDays,
+        nextRunAt: Date? = nil,
+        lastRunAt: Date? = nil
+    ) {
+        self.enabled = enabled
+        self.intervalDays = min(Self.maxIntervalDays, max(Self.minIntervalDays, intervalDays))
+        self.nextRunAt = nextRunAt
+        self.lastRunAt = lastRunAt
+    }
+
+    public static func computeNextRunDate(from reference: Date, intervalDays: Int) -> Date {
+        let clamped = min(maxIntervalDays, max(minIntervalDays, intervalDays))
+        return reference.addingTimeInterval(TimeInterval(clamped * 86_400))
+    }
+
+    public mutating func ensureNextRunDate(from now: Date = Date()) {
+        guard enabled else { return }
+        if nextRunAt == nil {
+            nextRunAt = Self.computeNextRunDate(from: now, intervalDays: intervalDays)
+        }
+    }
+}
+
+public enum ScheduledCalibrationDecision: Sendable, Equatable {
+    case disabled
+    case unsupported
+    case notDue(nextRunAt: Date)
+    case waitingForAC
+    case blocked(BatteryCalibrationBlockReason)
+    case shouldStart(nextScheduledAfter: Date)
+}
+
+/// 예약 보정 실행 시점을 판정하는 순수 상태 기계.
+/// 전원(AC) 연결 상태 및 SMC 쓰기 가능 환경에서만 기존 보정 상태머신을 시작한다.
+public enum ScheduledCalibrationMachine {
+    public static func evaluate(
+        schedule: ScheduledCalibrationConfig,
+        calibrationState: BatteryCalibrationState,
+        hasBattery: Bool,
+        isPluggedIn: Bool,
+        temperatureC: Double,
+        heatLimitCelsius: Double,
+        smcCapability: PrivateAPIGuards.SMCCapability,
+        at now: Date = Date()
+    ) -> ScheduledCalibrationDecision {
+        guard schedule.enabled else { return .disabled }
+        guard hasBattery && smcCapability.canRead && smcCapability.canWrite else {
+            return .unsupported
+        }
+        if calibrationState.phase.isActive {
+            return .blocked(.alreadyRunning)
+        }
+        guard let nextRun = schedule.nextRunAt else {
+            let scheduled = ScheduledCalibrationConfig.computeNextRunDate(
+                from: now,
+                intervalDays: schedule.intervalDays
+            )
+            return .notDue(nextRunAt: scheduled)
+        }
+        guard now >= nextRun else {
+            return .notDue(nextRunAt: nextRun)
+        }
+        guard isPluggedIn else {
+            return .waitingForAC
+        }
+        let eligibility = BatteryCalibrationMachine.canStart(
+            state: calibrationState,
+            hasBattery: hasBattery,
+            isPluggedIn: isPluggedIn,
+            temperatureC: temperatureC,
+            heatLimitCelsius: heatLimitCelsius,
+            smcCapability: smcCapability
+        )
+        guard eligibility.isAllowed else {
+            return .blocked(eligibility.blockReason ?? .smcUnsupported)
+        }
+        let nextAfter = ScheduledCalibrationConfig.computeNextRunDate(
+            from: now,
+            intervalDays: schedule.intervalDays
+        )
+        return .shouldStart(nextScheduledAfter: nextAfter)
+    }
+}
+
+// MARK: - Auto Discharge Above Charge Limit State Machine (Round 78)
+
+public enum AutoDischargePhase: String, Sendable, Codable, Equatable {
+    case idle
+    case discharging
+    case restored
+}
+
+public enum AutoDischargeStopReason: String, Sendable, Codable, Equatable {
+    case disabled
+    case reachedLimit
+    case acDisconnected
+    case overheated
+    case appTerminating
+    case hardwareUnsupported
+    case calibrationActive
+    case topUpActive
+    case writeFailed
+}
+
+/// 한도 초과 시 자동 방전 설정. 기본 꺼짐(enabled = false).
+public struct AutoDischargeConfig: Sendable, Codable, Equatable {
+    public var enabled: Bool
+
+    public init(enabled: Bool = false) {
+        self.enabled = enabled
+    }
+}
+
+public struct AutoDischargeState: Sendable, Codable, Equatable {
+    public var phase: AutoDischargePhase
+    public var lastStopReason: AutoDischargeStopReason?
+    public var targetLimitPercent: Int?
+    public var updatedAt: Date?
+
+    public static let idle = AutoDischargeState()
+
+    public init(
+        phase: AutoDischargePhase = .idle,
+        lastStopReason: AutoDischargeStopReason? = nil,
+        targetLimitPercent: Int? = nil,
+        updatedAt: Date? = nil
+    ) {
+        self.phase = phase
+        self.lastStopReason = lastStopReason
+        self.targetLimitPercent = targetLimitPercent
+        self.updatedAt = updatedAt
+    }
+
+    public var isDischarging: Bool {
+        phase == .discharging
+    }
+}
+
+public enum AutoDischargeCommand: Sendable, Equatable {
+    case none
+    /// 방전 유도 (기존 검증된 SMC CH0B 키로 충전 차단: 0x02)
+    case inhibitCharging
+    /// 충전 상태 안전 원복 (기존 검증된 SMC CH0B 키로 충전 허용: 0x00)
+    case restoreCharging
+}
+
+/// 잔량이 설정 한도보다 높을 때 한도까지 자동 방전(충전 차단)하고,
+/// 과열·어댑터 분리·앱 종료·한도 도달·하드웨어 미지원 시 충전 상태를 안전하게 원복하는 순수 상태 기계.
+public enum AutoDischargeMachine {
+    public static func evaluate(
+        state: AutoDischargeState,
+        autoDischargeEnabled: Bool,
+        chargeConfig: ChargeGuardConfig,
+        calibrationActive: Bool,
+        percentage: Int,
+        hasBattery: Bool,
+        isPluggedIn: Bool,
+        temperatureC: Double,
+        smcCapability: PrivateAPIGuards.SMCCapability,
+        smcWriteSucceeded: Bool = true,
+        at now: Date = Date()
+    ) -> (state: AutoDischargeState, command: AutoDischargeCommand) {
+        let wasActive = state.isDischarging
+
+        func stop(_ reason: AutoDischargeStopReason) -> (AutoDischargeState, AutoDischargeCommand) {
+            let next = AutoDischargeState(
+                phase: wasActive ? .restored : .idle,
+                lastStopReason: reason,
+                targetLimitPercent: chargeConfig.limitPercent,
+                updatedAt: now
+            )
+            return (next, wasActive ? .restoreCharging : .none)
+        }
+
+        // 1. 배터리 없음 또는 SMC 미지원/쓰기 불가 시 안전 비활성화
+        guard hasBattery && smcCapability.canRead && smcCapability.canWrite else {
+            return stop(.hardwareUnsupported)
+        }
+
+        // 2. SMC 쓰기 실패 시 안전 원복
+        guard smcWriteSucceeded else {
+            return stop(.writeFailed)
+        }
+
+        // 3. 자동 방전 꺼짐 또는 충전 상한 가드 꺼짐
+        guard autoDischargeEnabled && chargeConfig.enabled else {
+            return stop(.disabled)
+        }
+
+        // 4. 캘리브레이션 또는 Top Up 진행 중에는 자동 방전을 양보하고 원복
+        if calibrationActive {
+            return stop(.calibrationActive)
+        }
+        if chargeConfig.topUpActive {
+            return stop(.topUpActive)
+        }
+
+        // 5. 어댑터 분리 시 안전 원복
+        guard isPluggedIn else {
+            return stop(.acDisconnected)
+        }
+
+        // 6. 과열 시 안전 원복 (유효 온도 센서가 있을 때만 판정)
+        if chargeConfig.heatProtectionEnabled,
+           BatteryCalibrationMachine.isValidTemperature(temperatureC),
+           temperatureC >= chargeConfig.heatLimitCelsius {
+            return stop(.overheated)
+        }
+
+        // 7. 한도 초과 시 방전 유도, 한도 이하 도달 시 원복
+        if percentage > chargeConfig.limitPercent {
+            let next = AutoDischargeState(
+                phase: .discharging,
+                lastStopReason: nil,
+                targetLimitPercent: chargeConfig.limitPercent,
+                updatedAt: now
+            )
+            return (next, .inhibitCharging)
+        }
+
+        return stop(.reachedLimit)
+    }
+
+    /// 앱 종료(teardown/willTerminate) 시 진행 중인 자동 방전을 종료하고 충전 원복 명령을 반환한다.
+    public static func restoreOnTerminate(
+        state: AutoDischargeState,
+        at now: Date = Date()
+    ) -> (state: AutoDischargeState, command: AutoDischargeCommand) {
+        guard state.isDischarging else {
+            return (state, .none)
+        }
+        let next = AutoDischargeState(
+            phase: .restored,
+            lastStopReason: .appTerminating,
+            targetLimitPercent: state.targetLimitPercent,
+            updatedAt: now
+        )
+        return (next, .restoreCharging)
+    }
+}

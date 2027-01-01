@@ -339,6 +339,9 @@ public final class PowerBroker: @unchecked Sendable {
     private var chargeConfig = ChargeGuardConfig()
     private var isSailingHold = false
     private var isHeatPausedHold = false
+    private var autoDischargeConfig = AutoDischargeConfig()
+    private var autoDischargeState = AutoDischargeState.idle
+    private var calibrationActiveFlag = false
 
     // Conditional Trigger Rules & Workspace Observer
     private var triggerRules: [KeepAwakeTriggerRule] = []
@@ -733,6 +736,148 @@ public final class PowerBroker: @unchecked Sendable {
         }
     }
 
+    // MARK: - Auto Discharge Above Charge Limit (Round 78)
+
+    public func currentAutoDischargeConfig() -> AutoDischargeConfig {
+        lock.lock()
+        defer { lock.unlock() }
+        return autoDischargeConfig
+    }
+
+    public func currentAutoDischargeState() -> AutoDischargeState {
+        lock.lock()
+        defer { lock.unlock() }
+        return autoDischargeState
+    }
+
+    @discardableResult
+    public func updateAutoDischargeConfig(_ config: AutoDischargeConfig) -> AutoDischargeState {
+        lock.lock()
+        let previousEnabled = autoDischargeConfig.enabled
+        autoDischargeConfig = config
+        let wasActive = autoDischargeState.isDischarging
+        lock.unlock()
+
+        if !config.enabled && (previousEnabled || wasActive) {
+            _ = restoreAutoDischargeOnTerminate(reason: .disabled)
+        }
+        return currentAutoDischargeState()
+    }
+
+    public func setCalibrationActiveForAutoDischarge(_ active: Bool) {
+        lock.lock()
+        calibrationActiveFlag = active
+        lock.unlock()
+    }
+
+    /// 현재 텔레메트리를 기준으로 한도 초과 자동 방전 상태머신을 평가하고 SMC CH0B 명령을 실행한다.
+    @discardableResult
+    public func evaluateAndApplyAutoDischarge(
+        percentage: Int,
+        hasBattery: Bool,
+        isPluggedIn: Bool,
+        temperatureC: Double,
+        smcCapability: PrivateAPIGuards.SMCCapability,
+        smcWriter: ((String, [UInt8]) -> Bool)? = nil,
+        at now: Date = Date()
+    ) -> AutoDischargeState {
+        lock.lock()
+        let currentState = autoDischargeState
+        let cfg = chargeConfig
+        let autoEnabled = autoDischargeConfig.enabled
+        let calActive = calibrationActiveFlag
+        lock.unlock()
+
+        let step = AutoDischargeMachine.evaluate(
+            state: currentState,
+            autoDischargeEnabled: autoEnabled,
+            chargeConfig: cfg,
+            calibrationActive: calActive,
+            percentage: percentage,
+            hasBattery: hasBattery,
+            isPluggedIn: isPluggedIn,
+            temperatureC: temperatureC,
+            smcCapability: smcCapability,
+            at: now
+        )
+
+        let writeKey: (String, [UInt8]) -> Bool = smcWriter ?? { [privateGuards] key, bytes in
+            privateGuards.writeSMCKey(key, bytes: bytes)
+        }
+
+        var finalState = step.state
+        switch step.command {
+        case .none:
+            break
+        case .inhibitCharging:
+            let ok = smcCapability.canWrite && writeKey("CH0B", [0x02])
+            if !ok {
+                let fallback = AutoDischargeMachine.evaluate(
+                    state: step.state,
+                    autoDischargeEnabled: autoEnabled,
+                    chargeConfig: cfg,
+                    calibrationActive: calActive,
+                    percentage: percentage,
+                    hasBattery: hasBattery,
+                    isPluggedIn: isPluggedIn,
+                    temperatureC: temperatureC,
+                    smcCapability: smcCapability,
+                    smcWriteSucceeded: false,
+                    at: now
+                )
+                if smcCapability.canWrite && fallback.command == .restoreCharging {
+                    _ = writeKey("CH0B", [0x00])
+                }
+                finalState = fallback.state
+            }
+        case .restoreCharging:
+            if smcCapability.canWrite {
+                let ok = writeKey("CH0B", [0x00])
+                if !ok {
+                    finalState.lastStopReason = .writeFailed
+                }
+            }
+        }
+
+        lock.lock()
+        autoDischargeState = finalState
+        lock.unlock()
+        return finalState
+    }
+
+    /// 앱 종료(teardown) 또는 비활성화 시 진행 중이던 자동 방전을 안전 원복한다(CH0B=0x00).
+    @discardableResult
+    public func restoreAutoDischargeOnTerminate(
+        reason: AutoDischargeStopReason = .appTerminating,
+        smcCapability: PrivateAPIGuards.SMCCapability? = nil,
+        smcWriter: ((String, [UInt8]) -> Bool)? = nil,
+        at now: Date = Date()
+    ) -> Bool {
+        lock.lock()
+        let currentState = autoDischargeState
+        let result = AutoDischargeMachine.restoreOnTerminate(state: currentState, at: now)
+        var nextState = result.state
+        if result.command == .restoreCharging {
+            nextState.lastStopReason = reason
+        }
+        autoDischargeState = nextState
+        lock.unlock()
+
+        guard result.command == .restoreCharging else { return true }
+        let cap = smcCapability ?? privateGuards.smcCapability()
+        guard cap.canWrite else { return false }
+        let writeKey: (String, [UInt8]) -> Bool = smcWriter ?? { [privateGuards] key, bytes in
+            privateGuards.writeSMCKey(key, bytes: bytes)
+        }
+        let ok = writeKey("CH0B", [0x00])
+        if !ok {
+            lock.lock()
+            autoDischargeState.lastStopReason = .writeFailed
+            lock.unlock()
+        }
+        return ok
+    }
+
     // MARK: - Conditional Keep Awake Triggers (Amphetamine Engine)
 
     /// 조건부 잠자기 방지 트리거 규칙 목록을 설정하고 즉시 평가·감시를 동기화한다.
@@ -948,6 +1093,19 @@ public final class PowerBroker: @unchecked Sendable {
             hasBattery: basic.hasBattery || smart.found
         )
 
+        lock.lock()
+        let shouldRunAutoDischarge = autoDischargeConfig.enabled || autoDischargeState.isDischarging
+        lock.unlock()
+        if shouldRunAutoDischarge {
+            _ = evaluateAndApplyAutoDischarge(
+                percentage: basic.percentage,
+                hasBattery: basic.hasBattery || smart.found,
+                isPluggedIn: basic.isPluggedIn,
+                temperatureC: smart.temperatureC,
+                smcCapability: smcCap
+            )
+        }
+
         let signedBatteryW: Double
         if smart.voltageMv > 0 {
             signedBatteryW = (Double(smart.voltageMv) * Double(smart.amperageMa)) / 1_000_000.0
@@ -1113,6 +1271,7 @@ public final class PowerBroker: @unchecked Sendable {
 
     /// 모든 옵저버·타이머·Assertion 해제 (teardown용).
     public func teardownAll() {
+        _ = restoreAutoDischargeOnTerminate(reason: .appTerminating)
         stopWorkspaceObservers()
         stopDriveAliveTimer()
         disableKeepAwake()

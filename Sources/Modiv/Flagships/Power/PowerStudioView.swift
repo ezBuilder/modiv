@@ -28,6 +28,10 @@ final class PowerViewModel: ObservableObject {
     @Published var selectedTab: PowerStudioTab = .flowGuard
     @Published var chargeConfig: ChargeGuardConfig
     @Published var calibrationState: BatteryCalibrationState = .idle
+    @Published var scheduledCalibration: ScheduledCalibrationConfig = ScheduledCalibrationConfig()
+    @Published var scheduledCalibrationDecision: ScheduledCalibrationDecision = .disabled
+    @Published var autoDischargeEnabled: Bool = false
+    @Published var autoDischargeState: AutoDischargeState = .idle
     @Published var triggerRules: [KeepAwakeTriggerRule] = []
     @Published var allowDisplaySleepOnly: Bool = false
     @Published var mountedExternalVolumes: [String] = []
@@ -76,12 +80,14 @@ final class PowerViewModel: ObservableObject {
                     MainActor.assumeIsolated {
                         guard let self else { return }
                         self.calibrationState = nextState
+                        self.broker.setCalibrationActiveForAutoDischarge(nextState.phase.isActive)
                         self.persistCalibrationState(nextState)
                     }
                 } else {
                     Task { @MainActor [weak self] in
                         guard let self else { return }
                         self.calibrationState = nextState
+                        self.broker.setCalibrationActiveForAutoDischarge(nextState.phase.isActive)
                         self.persistCalibrationState(nextState)
                     }
                 }
@@ -201,6 +207,8 @@ final class PowerViewModel: ObservableObject {
             }
             self.cachedMenuBarSummary = Self.formatSummary(snap)
             self.advanceCalibrationIfActive(with: snap)
+            self.autoDischargeState = self.broker.currentAutoDischargeState()
+            self.evaluateScheduledCalibrationIfDue(with: snap)
         }
     }
 
@@ -329,6 +337,66 @@ final class PowerViewModel: ObservableObject {
         refreshSnapshotAsync()
     }
 
+    func applyAutoDischargeEnabled(_ enabled: Bool) {
+        let supported = snapshot.hasBattery && snapshot.smcCapability.canRead && snapshot.smcCapability.canWrite
+        let effective = supported ? enabled : false
+        autoDischargeEnabled = effective
+        autoDischargeState = broker.updateAutoDischargeConfig(AutoDischargeConfig(enabled: effective))
+        persistKV("auto_discharge_enabled", effective ? "true" : "false")
+        refreshSnapshotAsync()
+    }
+
+    func applyScheduledCalibration(_ updated: ScheduledCalibrationConfig) {
+        let supported = snapshot.hasBattery && snapshot.smcCapability.canRead && snapshot.smcCapability.canWrite
+        var next = updated
+        if !supported {
+            next.enabled = false
+            next.nextRunAt = nil
+        } else if next.enabled {
+            next.nextRunAt = ScheduledCalibrationConfig.computeNextRunDate(
+                from: Date(),
+                intervalDays: next.intervalDays
+            )
+        } else {
+            next.nextRunAt = nil
+        }
+        scheduledCalibration = next
+        persistScheduledCalibration(next)
+        evaluateScheduledCalibrationIfDue(with: snapshot)
+    }
+
+    private func evaluateScheduledCalibrationIfDue(with snap: PowerSnapshot, at now: Date = Date()) {
+        guard !previewMode else { return }
+        let decision = ScheduledCalibrationMachine.evaluate(
+            schedule: scheduledCalibration,
+            calibrationState: calibrationState,
+            hasBattery: snap.hasBattery,
+            isPluggedIn: snap.isPluggedIn,
+            temperatureC: snap.temperatureC,
+            heatLimitCelsius: chargeConfig.heatLimitCelsius,
+            smcCapability: snap.smcCapability,
+            at: now
+        )
+        scheduledCalibrationDecision = decision
+        if case let .shouldStart(nextScheduledAfter) = decision {
+            let eligibility = startCalibration()
+            if eligibility.isAllowed && calibrationState.phase.isActive {
+                var next = scheduledCalibration
+                next.lastRunAt = now
+                next.nextRunAt = nextScheduledAfter
+                scheduledCalibration = next
+                persistScheduledCalibration(next)
+            }
+        }
+    }
+
+    private func persistScheduledCalibration(_ config: ScheduledCalibrationConfig) {
+        guard !previewMode,
+              let data = try? JSONEncoder().encode(config),
+              let json = String(data: data, encoding: .utf8) else { return }
+        persistKV("calibration_schedule_json", json)
+    }
+
     func toggleTopUp() {
         var next = chargeConfig
         next.enabled = true
@@ -435,6 +503,24 @@ final class PowerViewModel: ObservableObject {
 
         chargeConfig = cfg
         _ = broker.updateChargeGuardConfig(cfg)
+
+        broker.setCalibrationActiveForAutoDischarge(calibrationState.phase.isActive)
+
+        if let rawAuto = try? host.vault.getKV(pluginID: Self.pluginID, key: "auto_discharge_enabled") {
+            autoDischargeEnabled = (rawAuto == "true" || rawAuto == "1")
+        } else {
+            autoDischargeEnabled = false
+        }
+        autoDischargeState = broker.updateAutoDischargeConfig(AutoDischargeConfig(enabled: autoDischargeEnabled))
+
+        if let rawSched = try? host.vault.getKV(pluginID: Self.pluginID, key: "calibration_schedule_json"),
+           let data = rawSched.data(using: .utf8),
+           var decodedSched = try? JSONDecoder().decode(ScheduledCalibrationConfig.self, from: data) {
+            decodedSched.ensureNextRunDate()
+            scheduledCalibration = decodedSched
+        } else {
+            scheduledCalibration = ScheduledCalibrationConfig()
+        }
 
         if let rawRules = try? host.vault.getKV(pluginID: Self.pluginID, key: "awake_triggers_json") {
             let res = ResilientListDecoder.decodeList(KeepAwakeTriggerRule.self, from: rawRules)
@@ -842,6 +928,36 @@ struct PowerStudioView: View {
 
                     Spacer()
                 }
+
+                let smcWritable = snap.hasBattery && snap.smcCapability.canRead && snap.smcCapability.canWrite
+                FlagshipToggleRow(
+                    icon: "bolt.slash.fill",
+                    tint: FlagshipPalette.amber,
+                    title: t("power.autodischarge.title"),
+                    subtitle: smcWritable ? t("power.autodischarge.subtitle") : t("power.autodischarge.unsupported"),
+                    isOn: Binding(
+                        get: { smcWritable && viewModel.autoDischargeEnabled },
+                        set: { viewModel.applyAutoDischargeEnabled($0) }
+                    )
+                )
+                .disabled(!smcWritable || !viewModel.chargeConfig.enabled)
+                .opacity((smcWritable && viewModel.chargeConfig.enabled) ? 1.0 : 0.5)
+
+                if let autoNotice = autoDischargeNoticeText(viewModel.autoDischargeState, smcWritable: smcWritable) {
+                    HStack(alignment: .top, spacing: 8) {
+                        Glyph(autoDischargeNoticeIcon(viewModel.autoDischargeState, smcWritable: smcWritable), 13)
+                            .foregroundStyle(autoDischargeNoticeTint(viewModel.autoDischargeState, smcWritable: smcWritable))
+                            .padding(.top, 1)
+                        Text(autoNotice)
+                            .font(M.Fonts.caption)
+                            .foregroundStyle(M.sub)
+                            .fixedSize(horizontal: false, vertical: true)
+                        Spacer(minLength: 0)
+                    }
+                    .padding(.horizontal, 11)
+                    .padding(.vertical, 8)
+                    .background(M.over, in: M.shape(10))
+                }
             }
 
             LazyVGrid(columns: twoCols, spacing: 12) {
@@ -1247,6 +1363,86 @@ struct PowerStudioView: View {
                         .background(M.over, in: M.shape(11))
                     }
                 }
+
+                let calSmcWritable = snap.hasBattery && snap.smcCapability.canRead && snap.smcCapability.canWrite
+                FlagshipToggleRow(
+                    icon: "calendar.badge.clock",
+                    tint: FlagshipPalette.secondary,
+                    title: t("power.cal.schedule.title"),
+                    subtitle: calSmcWritable ? t("power.cal.schedule.subtitle") : t("power.cal.schedule.unsupported"),
+                    isOn: Binding(
+                        get: { calSmcWritable && viewModel.scheduledCalibration.enabled },
+                        set: { next in
+                            var s = viewModel.scheduledCalibration
+                            s.enabled = next
+                            viewModel.applyScheduledCalibration(s)
+                        }
+                    )
+                )
+                .disabled(!calSmcWritable)
+                .opacity(calSmcWritable ? 1.0 : 0.5)
+
+                if calSmcWritable && viewModel.scheduledCalibration.enabled {
+                    HStack(spacing: 10) {
+                        Text(t("power.cal.schedule.interval"))
+                            .font(M.Fonts.label)
+                            .foregroundStyle(M.sub)
+                        Spacer()
+                        let intervals = [14, 30, 60, 90]
+                        FlagshipTabBar(
+                            items: intervals,
+                            selection: Binding(
+                                get: {
+                                    intervals.contains(viewModel.scheduledCalibration.intervalDays)
+                                        ? viewModel.scheduledCalibration.intervalDays
+                                        : ScheduledCalibrationConfig.defaultIntervalDays
+                                },
+                                set: { days in
+                                    var s = viewModel.scheduledCalibration
+                                    s.intervalDays = days
+                                    viewModel.applyScheduledCalibration(s)
+                                }
+                            )
+                        ) { d in
+                            tf("power.cal.schedule.interval_days_fmt", d)
+                        }
+                    }
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 8)
+                    .background(M.over, in: M.shape(11))
+
+                    HStack(spacing: 8) {
+                        Glyph("calendar", 13)
+                            .foregroundStyle(FlagshipPalette.secondary)
+                        Text(
+                            viewModel.scheduledCalibration.nextRunAt.map {
+                                tf("power.cal.schedule.next_run", formatShortDate($0))
+                            } ?? t("power.cal.schedule.not_scheduled")
+                        )
+                        .font(M.Fonts.caption)
+                        .foregroundStyle(M.sub)
+                        Spacer(minLength: 0)
+                    }
+                    .padding(.horizontal, 11)
+                    .padding(.vertical, 8)
+                    .background(M.over, in: M.shape(10))
+
+                    if case .waitingForAC = viewModel.scheduledCalibrationDecision {
+                        HStack(alignment: .top, spacing: 8) {
+                            Glyph("powerplug.fill", 13)
+                                .foregroundStyle(FlagshipPalette.amber)
+                                .padding(.top, 1)
+                            Text(t("power.cal.schedule.waiting_ac"))
+                                .font(M.Fonts.caption)
+                                .foregroundStyle(M.sub)
+                                .fixedSize(horizontal: false, vertical: true)
+                            Spacer(minLength: 0)
+                        }
+                        .padding(.horizontal, 11)
+                        .padding(.vertical, 8)
+                        .background(M.over, in: M.shape(10))
+                    }
+                }
             }
         }
     }
@@ -1407,6 +1603,55 @@ struct PowerStudioView: View {
         case .batteryAbove: return t("power.triggers.kind.battery")
         case .externalDisplayConnected: return t("power.triggers.kind.display")
         }
+    }
+
+    private func autoDischargeNoticeText(_ state: AutoDischargeState, smcWritable: Bool) -> String? {
+        guard smcWritable else { return nil }
+        if state.isDischarging {
+            return tf("power.autodischarge.status.discharging", state.targetLimitPercent ?? viewModel.chargeConfig.limitPercent)
+        }
+        guard let reason = state.lastStopReason else { return nil }
+        switch reason {
+        case .disabled, .calibrationActive, .topUpActive:
+            return nil
+        case .overheated:
+            return t("power.autodischarge.stop.overheated")
+        case .acDisconnected:
+            return t("power.autodischarge.stop.ac_disconnected")
+        case .reachedLimit:
+            return tf("power.autodischarge.stop.reached_limit", state.targetLimitPercent ?? viewModel.chargeConfig.limitPercent)
+        case .appTerminating:
+            return t("power.autodischarge.stop.app_terminating")
+        case .hardwareUnsupported:
+            return t("power.autodischarge.stop.hardware_unsupported")
+        case .writeFailed:
+            return t("power.autodischarge.stop.write_failed")
+        }
+    }
+
+    private func autoDischargeNoticeIcon(_ state: AutoDischargeState, smcWritable: Bool) -> String {
+        if !smcWritable { return "desktopcomputer" }
+        if state.isDischarging { return "bolt.slash.fill" }
+        if state.lastStopReason == .overheated || state.lastStopReason == .writeFailed {
+            return "exclamationmark.triangle.fill"
+        }
+        return "info.circle.fill"
+    }
+
+    private func autoDischargeNoticeTint(_ state: AutoDischargeState, smcWritable: Bool) -> Color {
+        if !smcWritable { return M.quiet }
+        if state.isDischarging { return FlagshipPalette.amber }
+        if state.lastStopReason == .overheated || state.lastStopReason == .writeFailed {
+            return M.danger
+        }
+        return FlagshipPalette.secondary
+    }
+
+    private func formatShortDate(_ date: Date) -> String {
+        let formatter = DateFormatter()
+        formatter.dateStyle = .medium
+        formatter.timeStyle = .none
+        return formatter.string(from: date)
     }
 
     private func formatMinutes(_ minutes: Int) -> String {
