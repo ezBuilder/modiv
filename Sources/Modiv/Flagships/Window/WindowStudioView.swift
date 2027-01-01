@@ -1055,7 +1055,7 @@ struct WindowStudioView: View {
         ) {
             StatusPill(
                 label: L10n.t(todoActive ? "window.todo.status_on" : "window.todo.status_off", lang: appState.lang),
-                tone: todoActive ? .good : .neutral
+                tone: todoActive ? .ok : .neutral
             )
         } content: {
             VStack(alignment: .leading, spacing: 10) {
