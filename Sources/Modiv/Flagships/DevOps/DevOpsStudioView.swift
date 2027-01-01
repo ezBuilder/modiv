@@ -517,7 +517,7 @@ struct DevOpsHubStudioView: View {
             }
         } trailing: {
             Field(hint: L10n.t("devops.search.placeholder", lang: lang), value: $store.searchQuery)
-                .frame(minWidth: 180, idealWidth: 200, maxWidth: 260)
+                .frame(width: 300)
             Tool("arrow.clockwise", L10n.t("devops.action.refresh", lang: lang), side: 30) {
                 store.refreshAll()
             }
@@ -599,7 +599,7 @@ struct DevOpsHubStudioView: View {
                 headerTrailing: {
                     HStack(spacing: 6) {
                         Field(hint: L10n.t("devops.git.add_placeholder", lang: lang), value: $newRepoPath, icon: "folder.badge.plus")
-                            .frame(width: 220)
+                            .frame(width: 290)
                             .onSubmit {
                                 store.addWatchedRepo(path: newRepoPath)
                                 newRepoPath = ""

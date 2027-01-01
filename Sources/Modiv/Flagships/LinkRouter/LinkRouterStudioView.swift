@@ -222,6 +222,23 @@ struct LinkRouterStudioView: View {
 
     // MARK: - Domain Routing Rules Builder & List
 
+    private var ruleNameField: some View {
+        TextField(L10n.t("linkrouter.rules.name_placeholder", lang: lang), text: $newRuleName)
+            .textFieldStyle(.roundedBorder)
+            .frame(width: 130)
+    }
+
+    private var rulePatternField: some View {
+        TextField(L10n.t("linkrouter.rules.pattern_placeholder", lang: lang), text: $newPattern)
+            .textFieldStyle(.roundedBorder)
+            .frame(minWidth: 240, idealWidth: 250, maxWidth: .infinity)
+    }
+
+    private var rulePathField: some View {
+        TextField(L10n.t("linkrouter.rules.path_placeholder", lang: lang), text: $newPathPrefix)
+            .textFieldStyle(.roundedBorder)
+    }
+
     private var routingRulesCard: some View {
         FlagshipSectionCard(
             title: L10n.t("linkrouter.rules.title", lang: lang),
@@ -234,51 +251,54 @@ struct LinkRouterStudioView: View {
                     .foregroundStyle(M.sub)
 
                 // Row 1: Name, Domain/Pattern, Optional Path Prefix
-                HStack(spacing: 8) {
-                    TextField(L10n.t("linkrouter.rules.name_placeholder", lang: lang), text: $newRuleName)
-                        .textFieldStyle(.roundedBorder)
-                        .frame(maxWidth: 130)
-                    TextField(L10n.t("linkrouter.rules.pattern_placeholder", lang: lang), text: $newPattern)
-                        .textFieldStyle(.roundedBorder)
-                    TextField(L10n.t("linkrouter.rules.path_placeholder", lang: lang), text: $newPathPrefix)
-                        .textFieldStyle(.roundedBorder)
-                        .frame(maxWidth: 170)
+                // 안내 글이 잘리지 않게, 한 줄에 다 들어가지 않으면 경로 칸을 아래 줄로 내린다.
+                ViewThatFits(in: .horizontal) {
+                    HStack(spacing: 8) {
+                        ruleNameField
+                        rulePatternField
+                        rulePathField.frame(width: 290)
+                    }
+                    VStack(alignment: .leading, spacing: 8) {
+                        HStack(spacing: 8) {
+                            ruleNameField
+                            rulePatternField
+                        }
+                        rulePathField
+                    }
                 }
 
                 // Row 2: Match kind, Action, Target browser, Add
-                HStack(spacing: 8) {
-                    Picker("", selection: $newMatchKind) {
-                        ForEach(LinkMatchKind.allCases) { k in
-                            Text(L10n.t("linkrouter.match.\(k.rawValue)", lang: lang)).tag(k)
-                        }
-                    }
-                    .labelsHidden()
-                    .frame(maxWidth: 120)
-
-                    Picker("", selection: $newAction) {
-                        ForEach(LinkRouteAction.allCases) { action in
-                            Text(L10n.t("linkrouter.action.\(action.rawValue)", lang: lang)).tag(action)
-                        }
-                    }
-                    .labelsHidden()
-                    .frame(maxWidth: 125)
-
-                    if newAction == .openBrowser {
-                        Picker("", selection: $newTargetBundleID) {
-                            ForEach(browsers) { b in Text(b.name).tag(b.bundleID) }
+                HStack(alignment: .top, spacing: 8) {
+                    FlowChipLayout(spacing: 8, rowSpacing: 8) {
+                        Picker("", selection: $newMatchKind) {
+                            ForEach(LinkMatchKind.allCases) { k in
+                                Text(L10n.t("linkrouter.match.\(k.rawValue)", lang: lang)).tag(k)
+                            }
                         }
                         .labelsHidden()
-                        .frame(maxWidth: 150)
-                        .onChange(of: newTargetBundleID) { _, _ in
-                            newProfileDirectory = ""
+
+                        Picker("", selection: $newAction) {
+                            ForEach(LinkRouteAction.allCases) { action in
+                                Text(L10n.t("linkrouter.action.\(action.rawValue)", lang: lang)).tag(action)
+                            }
+                        }
+                        .labelsHidden()
+
+                        if newAction == .openBrowser {
+                            Picker("", selection: $newTargetBundleID) {
+                                ForEach(browsers) { b in Text(b.name).tag(b.bundleID) }
+                            }
+                            .labelsHidden()
+                            .onChange(of: newTargetBundleID) { _, _ in
+                                newProfileDirectory = ""
+                            }
                         }
                     }
-
-                    Spacer(minLength: 4)
 
                     Action("plus", L10n.t("linkrouter.rules.add", lang: lang), kind: .primary) {
                         addNewRule()
                     }
+                    .fixedSize()
                 }
 
                 // Row 3: Profile selector or unsupported notice

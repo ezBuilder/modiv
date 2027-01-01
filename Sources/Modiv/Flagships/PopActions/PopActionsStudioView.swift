@@ -317,6 +317,24 @@ struct PopActionsStudioView: View {
         }
     }
 
+    private var customNameField: some View {
+        TextField(L10n.t("popactions.custom.name_placeholder", lang: lang), text: $newCustomName)
+            .textFieldStyle(.roundedBorder)
+    }
+
+    private var customTemplateField: some View {
+        TextField(L10n.t("popactions.custom.url_placeholder", lang: lang), text: $newCustomTemplate)
+            .textFieldStyle(.roundedBorder)
+            .frame(minWidth: 260, idealWidth: 270, maxWidth: .infinity)
+    }
+
+    private var addCustomButton: some View {
+        Action("plus", L10n.t("popactions.custom.add", lang: lang), kind: .soft) {
+            addCustomAction()
+        }
+        .fixedSize()
+    }
+
     // MARK: - Custom URL Actions
 
     private var customActionsSection: some View {
@@ -334,14 +352,19 @@ struct PopActionsStudioView: View {
                         .fixedSize(horizontal: false, vertical: true)
                 }
 
-                HStack(spacing: 8) {
-                    TextField(L10n.t("popactions.custom.name_placeholder", lang: lang), text: $newCustomName)
-                        .textFieldStyle(.roundedBorder)
-                        .frame(maxWidth: 180)
-                    TextField(L10n.t("popactions.custom.url_placeholder", lang: lang), text: $newCustomTemplate)
-                        .textFieldStyle(.roundedBorder)
-                    Action("plus", L10n.t("popactions.custom.add", lang: lang), kind: .soft) {
-                        addCustomAction()
+                // 안내 글이 잘리지 않게, 한 줄에 다 들어가지 않으면 이름 칸을 윗줄로 올린다.
+                ViewThatFits(in: .horizontal) {
+                    HStack(spacing: 8) {
+                        customNameField.frame(width: 240)
+                        customTemplateField
+                        addCustomButton
+                    }
+                    VStack(alignment: .leading, spacing: 8) {
+                        customNameField
+                        HStack(spacing: 8) {
+                            customTemplateField
+                            addCustomButton
+                        }
                     }
                 }
 
