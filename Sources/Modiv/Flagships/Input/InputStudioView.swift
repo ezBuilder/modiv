@@ -198,12 +198,14 @@ struct InputStudioView: View {
         host: PluginHost,
         appState: ModivAppState,
         availableWidth: CGFloat,
-        initialTab: InputStudioTab = .imeRules
+        initialTab: InputStudioTab = .imeRules,
+        initialEditingProfileID: UUID? = nil
     ) {
         self.host = host
         self.appState = appState
         self.availableWidth = availableWidth
         self._selectedTab = State(initialValue: initialTab)
+        self._editingProfileID = State(initialValue: initialEditingProfileID)
     }
 
     private func t(_ key: String) -> String { L10n.t(key, lang: appState.lang) }
@@ -1245,6 +1247,7 @@ struct InputStudioView: View {
                                 ModivSwitch(isOn: pointerSettings.clickThroughActions.contains(act))
                             }
                             .buttonStyle(.plain)
+                            .accessibilityLabel(t(act.l10nKey))
                         }
                         .padding(.horizontal, 11)
                         .padding(.vertical, 8)

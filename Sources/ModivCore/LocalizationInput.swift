@@ -130,7 +130,7 @@ public enum L10nInputTables {
         "input.drag.natural_title": "자연 방향 패닝",
         "input.drag.natural_sub": "켜면 마우스 이동 반대 방향으로 스크롤",
 
-        "input.click_through.card_title": "동작별 click-through",
+        "input.click_through.card_title": "동작별 클릭 통과",
         "input.click_through.desc": "선택한 동작 실행 시 원본 마우스 클릭도 앱에 전달합니다 (기본 꺼짐)",
         "input.click_through.enabled_count": "%d개 활성",
 

@@ -8,6 +8,15 @@ import SwiftUI
     func diagnosticPanels(lang: ResolvedLanguage) -> [(name: String, view: AnyView, size: CGSize)]
 }
 
+/// 스튜디오 내부의 보조 탭이나 토글 활성 상태를 진단 PNG에 포함하려는 모듈이 채택한다.
+@MainActor protocol DiagnosticStudioVariantProviding {
+    func diagnosticStudioVariants(
+        host: PluginHost,
+        appState: ModivAppState,
+        availableWidth: CGFloat
+    ) -> [(name: String, size: CGSize, prepare: () -> Void, makeView: () -> AnyView, cleanup: () -> Void)]
+}
+
 /// `--studio-screens <출력 폴더> <pluginID>...`: 기능 화면을 창 없이 PNG로 그린다.
 /// 임시 볼트에 해당 모듈만 설치하므로 사용자의 실제 설정을 읽거나 바꾸지 않는다.
 @MainActor enum DiagnosticsStudioScreens {
@@ -73,6 +82,24 @@ import SwiftUI
                 try save(router.popoverView(for: id, host: host, appState: state), "popover", popoverSize)
                 for panel in (module as? DiagnosticPanelProviding)?.diagnosticPanels(lang: state.lang) ?? [] {
                     try save(panel.view, panel.name, panel.size)
+                }
+                for variant in (module as? DiagnosticStudioVariantProviding)?.diagnosticStudioVariants(
+                    host: host,
+                    appState: state,
+                    availableWidth: studioSize.width - 40
+                ) ?? [] {
+                    variant.prepare()
+                    defer { variant.cleanup() }
+                    let inner = variant.size.width - 40
+                    try save(
+                        AnyView(
+                            variant.makeView()
+                                .frame(width: inner)
+                                .padding(20)
+                        ),
+                        variant.name,
+                        variant.size
+                    )
                 }
             }
         }
