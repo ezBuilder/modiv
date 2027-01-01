@@ -81,6 +81,9 @@ struct MediaArchiveStudioView: View {
     @State private var queueRunning: Bool = MediaConversionQueue.shared.isRunning
     @State private var isDropTargeted: Bool = false
     @State private var activeTaskLabel: String? = nil
+    @State private var activeTaskProgress: Double? = nil
+    @State private var activeCancelHandle: MediaExportCancellationToken? = nil
+    @State private var detectedFFmpeg: FFmpegInstallation? = MediaArchiveFFmpeg.detectInstallation()
 
     private var isBusy: Bool { activeTaskLabel != nil }
 
@@ -116,7 +119,20 @@ struct MediaArchiveStudioView: View {
                     Text(workingLabel)
                         .font(M.Fonts.label)
                         .foregroundStyle(M.accent)
+                    if let pct = activeTaskProgress {
+                        Text("\(Int((min(1, max(0, pct)) * 100).rounded()))%")
+                            .font(M.Fonts.mono(11))
+                            .foregroundStyle(M.accent)
+                    }
                     Spacer()
+                    if let cancelHandle = activeCancelHandle {
+                        Button(t("mediaconv.ffmpeg.cancel")) {
+                            cancelHandle.cancel()
+                        }
+                        .font(M.Fonts.caption)
+                        .foregroundStyle(M.inkSoft)
+                        .buttonStyle(.plain)
+                    }
                 }
                 .padding(.horizontal, 12)
                 .padding(.vertical, 8)
@@ -138,6 +154,7 @@ struct MediaArchiveStudioView: View {
         }
         .onAppear {
             tweaks = MediaArchiveBroker.shared.readCurrentTweaks()
+            detectedFFmpeg = MediaArchiveFFmpeg.detectInstallation()
             MediaConversionQueue.shared.setStateObserver { items, running in
                 DispatchQueue.main.async {
                     self.queueItems = items
@@ -447,6 +464,8 @@ struct MediaArchiveStudioView: View {
                         }
                         .disabled(isBusy)
                     }
+
+                    externalFFmpegSection
                 }
             }
 
@@ -454,6 +473,102 @@ struct MediaArchiveStudioView: View {
             mergeSection
             queueSection
         }
+    }
+
+    private var externalFFmpegSection: some View {
+        let extraFormats = FFmpegOutputFormat.visibleFormats(detectedExecutablePath: detectedFFmpeg?.executablePath)
+        return VStack(alignment: .leading, spacing: 6) {
+            if let ffmpeg = detectedFFmpeg, !extraFormats.isEmpty {
+                HStack(spacing: 6) {
+                    Glyph("bolt.horizontal.circle", 12)
+                        .foregroundStyle(M.accent)
+                    Text(t("mediaconv.ffmpeg.title"))
+                        .font(M.Fonts.caption)
+                        .fontWeight(.semibold)
+                        .foregroundStyle(M.ink)
+                    Spacer()
+                    Text(tf("mediaconv.ffmpeg.detected", URL(fileURLWithPath: ffmpeg.executablePath).lastPathComponent))
+                        .font(M.Fonts.mono(10.5))
+                        .foregroundStyle(M.inkSoft)
+                        .lineLimit(1)
+                }
+                HStack(spacing: 6) {
+                    ForEach(extraFormats) { fmt in
+                        Button {
+                            startExternalFFmpegExport(format: fmt, executablePath: ffmpeg.executablePath)
+                        } label: {
+                            Text(t(fmt.localizationKey))
+                                .font(M.Fonts.label)
+                                .fontWeight(.semibold)
+                                .foregroundStyle(M.ink)
+                                .lineLimit(1)
+                                .frame(maxWidth: .infinity)
+                                .frame(height: 28)
+                                .background(M.over, in: M.shape(8))
+                        }
+                        .buttonStyle(.plain)
+                        .disabled(isBusy)
+                    }
+                }
+            } else {
+                HStack(spacing: 6) {
+                    Glyph("info.circle", 12)
+                        .foregroundStyle(M.inkSoft)
+                    Text(t("mediaconv.ffmpeg.not_found_hint"))
+                        .font(M.Fonts.caption)
+                        .foregroundStyle(M.inkSoft)
+                }
+            }
+        }
+        .padding(.top, 2)
+    }
+
+    private func startExternalFFmpegExport(format: FFmpegOutputFormat, executablePath: String) {
+        guard !isBusy else { return }
+        let selectedURL: URL?
+        if let loaded = trackInventory?.url {
+            selectedURL = loaded
+        } else {
+            let panel = NSOpenPanel()
+            panel.allowedContentTypes = format.requiresVideo ? [.movie] : [.movie, .audio]
+            selectedURL = (panel.runModal() == .OK) ? panel.url : nil
+        }
+        guard let url = selectedURL else { return }
+        let out = MediaArchiveFFmpeg.defaultOutputURL(for: url, format: format)
+        let opts = currentVideoOptions()
+        activeTaskLabel = tf("mediaconv.ffmpeg.working", format.displayName)
+        activeTaskProgress = 0
+        let cancelHandle = MediaArchiveBroker.shared.exportWithExternalFFmpegDetailed(
+            executablePath: executablePath,
+            inputURL: url,
+            outputURL: out,
+            format: format,
+            options: opts,
+            progress: { fraction in
+                DispatchQueue.main.async {
+                    activeTaskProgress = fraction
+                }
+            },
+            completion: { result in
+                DispatchQueue.main.async {
+                    activeTaskLabel = nil
+                    activeTaskProgress = nil
+                    activeCancelHandle = nil
+                    switch result {
+                    case .success(let res):
+                        let base = tf("mediaconv.ffmpeg.done", format.displayName, M.formatBytes(res.outputBytes))
+                        if let warn = warningSummary(res.warnings) {
+                            setStatus("\(base) · \(warn)", tone: .warn)
+                        } else {
+                            setStatus(base, tone: .ok)
+                        }
+                    case .failure(let err):
+                        setStatus(t(err.localizationKey), tone: err == .cancelled ? .neutral : .danger)
+                    }
+                }
+            }
+        )
+        activeCancelHandle = cancelHandle
     }
 
     private var trackSelectionPanel: some View {

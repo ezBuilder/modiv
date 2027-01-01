@@ -1344,6 +1344,54 @@ public final class MediaArchiveBroker: @unchecked Sendable {
         return token
     }
 
+    // MARK: - 5. Optional External ffmpeg Export (WebM / AV1 / FLAC)
+
+    public func detectExternalFFmpeg() -> FFmpegInstallation? {
+        MediaArchiveFFmpeg.detectInstallation()
+    }
+
+    @discardableResult
+    public func exportWithExternalFFmpegDetailed(
+        executablePath: String? = nil,
+        inputURL: URL,
+        outputURL: URL,
+        format: FFmpegOutputFormat,
+        options: VideoExportOptions = VideoExportOptions(),
+        durationHintSeconds: Double? = nil,
+        progress: (@Sendable (Double) -> Void)? = nil,
+        completion: @escaping @Sendable (Result<MediaExportResult, MediaArchiveError>) -> Void
+    ) -> MediaExportCancellationToken {
+        let cancelHandle = MediaExportCancellationToken()
+        guard let resolvedExec = executablePath ?? MediaArchiveFFmpeg.detectExecutablePath() else {
+            completion(.failure(.exportFailed("ffmpeg executable not found")))
+            return cancelHandle
+        }
+
+        let resolvedDuration: Double?
+        if let durationHintSeconds, durationHintSeconds.isFinite, durationHintSeconds > 0 {
+            resolvedDuration = durationHintSeconds
+        } else {
+            let asset = AVURLAsset(url: inputURL.standardizedFileURL)
+            let secs = CMTimeGetSeconds(asset.duration)
+            resolvedDuration = (secs.isFinite && secs > 0) ? secs : nil
+        }
+
+        DispatchQueue.global(qos: .userInitiated).async {
+            let result = MediaArchiveFFmpeg.runExport(
+                executablePath: resolvedExec,
+                inputURL: inputURL,
+                outputURL: outputURL,
+                format: format,
+                options: options,
+                durationHintSeconds: resolvedDuration,
+                cancelHandle: cancelHandle,
+                progress: progress
+            )
+            completion(result)
+        }
+        return cancelHandle
+    }
+
     /// 화이트리스트 Mac 트윅 키만 Apple 기본값으로 안전 복원한다.
     public func resetAllTweaksToAppleDefaults() -> Bool {
         let targets: [(String, String)] = [

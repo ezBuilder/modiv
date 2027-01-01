@@ -153,7 +153,17 @@ public enum L10nMediaConvTables {
         "mediaconv.error.archive_wrong_password": "ZIP 비밀번호가 올바르지 않습니다",
         "mediaconv.error.archive_encryption_unsupported": "지원하지 않는 ZIP 암호화 방식입니다 (ZipCrypto만 지원)",
         "mediaconv.error.archive_password_format_unsupported": "비밀번호는 클린 ZIP 형식에서만 지원됩니다",
-        "mediaconv.error.archive_password_invalid": "비밀번호는 제어 문자 없이 79바이트(영문 79자, 한글 26자)까지 쓸 수 있습니다"
+        "mediaconv.error.archive_password_invalid": "비밀번호는 제어 문자 없이 79바이트(영문 79자, 한글 26자)까지 쓸 수 있습니다",
+        "mediaconv.ffmpeg.title": "외부 ffmpeg 출력",
+        "mediaconv.ffmpeg.not_found_hint": "맥에 ffmpeg가 설치되어 있으면 WebM, AV1, FLAC 출력이 자동으로 열립니다.",
+        "mediaconv.ffmpeg.detected": "감지됨: %@",
+        "mediaconv.ffmpeg.format.webm": "WebM (VP9)",
+        "mediaconv.ffmpeg.format.av1": "AV1 (MP4)",
+        "mediaconv.ffmpeg.format.flac": "FLAC 오디오",
+        "mediaconv.ffmpeg.working": "%@ 변환 중 (ffmpeg)...",
+        "mediaconv.ffmpeg.done": "%@ 변환 완료 (%@)",
+        "mediaconv.ffmpeg.cancel": "취소",
+        "mediaconv.ffmpeg.unavailable": "설치된 ffmpeg를 찾을 수 없습니다",
     ]
 
     public static let enTable: [String: String] = [
@@ -292,7 +302,17 @@ public enum L10nMediaConvTables {
         "mediaconv.error.archive_wrong_password": "Incorrect ZIP password",
         "mediaconv.error.archive_encryption_unsupported": "Unsupported ZIP encryption (ZipCrypto only)",
         "mediaconv.error.archive_password_format_unsupported": "Password protection is only supported for clean ZIP archives",
-        "mediaconv.error.archive_password_invalid": "Use a password of up to 79 bytes without control characters"
+        "mediaconv.error.archive_password_invalid": "Use a password of up to 79 bytes without control characters",
+        "mediaconv.ffmpeg.title": "External ffmpeg Outputs",
+        "mediaconv.ffmpeg.not_found_hint": "Install ffmpeg on your Mac to unlock WebM, AV1, and FLAC output.",
+        "mediaconv.ffmpeg.detected": "Detected: %@",
+        "mediaconv.ffmpeg.format.webm": "WebM (VP9)",
+        "mediaconv.ffmpeg.format.av1": "AV1 (MP4)",
+        "mediaconv.ffmpeg.format.flac": "FLAC Audio",
+        "mediaconv.ffmpeg.working": "Exporting %@ (ffmpeg)...",
+        "mediaconv.ffmpeg.done": "%@ export complete (%@)",
+        "mediaconv.ffmpeg.cancel": "Cancel",
+        "mediaconv.ffmpeg.unavailable": "No installed ffmpeg binary was found",
     ]
 
     public static let jaTable: [String: String] = [
@@ -431,7 +451,17 @@ public enum L10nMediaConvTables {
         "mediaconv.error.archive_wrong_password": "ZIP パスワードが正しくありません",
         "mediaconv.error.archive_encryption_unsupported": "非対応の ZIP 暗号化方式です（ZipCrypto のみ対応）",
         "mediaconv.error.archive_password_format_unsupported": "パスワードはクリーン ZIP 形式でのみ利用できます",
-        "mediaconv.error.archive_password_invalid": "パスワードは制御文字を含まず 79 バイト以内にしてください"
+        "mediaconv.error.archive_password_invalid": "パスワードは制御文字を含まず 79 バイト以内にしてください",
+        "mediaconv.ffmpeg.title": "外部 ffmpeg 出力",
+        "mediaconv.ffmpeg.not_found_hint": "Mac に ffmpeg をインストールすると WebM、AV1、FLAC 出力が表示されます。",
+        "mediaconv.ffmpeg.detected": "検出済み: %@",
+        "mediaconv.ffmpeg.format.webm": "WebM (VP9)",
+        "mediaconv.ffmpeg.format.av1": "AV1 (MP4)",
+        "mediaconv.ffmpeg.format.flac": "FLAC 音声",
+        "mediaconv.ffmpeg.working": "%@ を変換中 (ffmpeg)...",
+        "mediaconv.ffmpeg.done": "%@ の変換完了 (%@)",
+        "mediaconv.ffmpeg.cancel": "キャンセル",
+        "mediaconv.ffmpeg.unavailable": "インストール済みの ffmpeg が見つかりません",
     ]
 
     public static let zhHansTable: [String: String] = [
@@ -570,7 +600,17 @@ public enum L10nMediaConvTables {
         "mediaconv.error.archive_wrong_password": "ZIP 密码不正确",
         "mediaconv.error.archive_encryption_unsupported": "不支持的 ZIP 加密方式（仅支持 ZipCrypto）",
         "mediaconv.error.archive_password_format_unsupported": "仅纯净 ZIP 格式支持密码保护",
-        "mediaconv.error.archive_password_invalid": "密码最长 79 字节且不能包含控制字符"
+        "mediaconv.error.archive_password_invalid": "密码最长 79 字节且不能包含控制字符",
+        "mediaconv.ffmpeg.title": "外部 ffmpeg 输出",
+        "mediaconv.ffmpeg.not_found_hint": "在 Mac 上安装 ffmpeg 后即可显示 WebM、AV1 和 FLAC 输出。",
+        "mediaconv.ffmpeg.detected": "已检测到: %@",
+        "mediaconv.ffmpeg.format.webm": "WebM (VP9)",
+        "mediaconv.ffmpeg.format.av1": "AV1 (MP4)",
+        "mediaconv.ffmpeg.format.flac": "FLAC 音频",
+        "mediaconv.ffmpeg.working": "正在导出 %@ (ffmpeg)...",
+        "mediaconv.ffmpeg.done": "%@ 导出完成 (%@)",
+        "mediaconv.ffmpeg.cancel": "取消",
+        "mediaconv.ffmpeg.unavailable": "未找到已安装的 ffmpeg",
     ]
 
     public static let zhHantTable: [String: String] = [
@@ -709,7 +749,17 @@ public enum L10nMediaConvTables {
         "mediaconv.error.archive_wrong_password": "ZIP 密碼不正確",
         "mediaconv.error.archive_encryption_unsupported": "不支援的 ZIP 加密方式（僅支援 ZipCrypto）",
         "mediaconv.error.archive_password_format_unsupported": "僅純淨 ZIP 格式支援密碼保護",
-        "mediaconv.error.archive_password_invalid": "密碼最長 79 位元組且不能包含控制字元"
+        "mediaconv.error.archive_password_invalid": "密碼最長 79 位元組且不能包含控制字元",
+        "mediaconv.ffmpeg.title": "外部 ffmpeg 輸出",
+        "mediaconv.ffmpeg.not_found_hint": "在 Mac 上安裝 ffmpeg 後即可顯示 WebM、AV1 與 FLAC 輸出。",
+        "mediaconv.ffmpeg.detected": "已偵測: %@",
+        "mediaconv.ffmpeg.format.webm": "WebM (VP9)",
+        "mediaconv.ffmpeg.format.av1": "AV1 (MP4)",
+        "mediaconv.ffmpeg.format.flac": "FLAC 音訊",
+        "mediaconv.ffmpeg.working": "正在匯出 %@ (ffmpeg)...",
+        "mediaconv.ffmpeg.done": "%@ 匯出完成 (%@)",
+        "mediaconv.ffmpeg.cancel": "取消",
+        "mediaconv.ffmpeg.unavailable": "找不到已安裝的 ffmpeg",
     ]
 
     public static let esTable: [String: String] = [
@@ -848,7 +898,17 @@ public enum L10nMediaConvTables {
         "mediaconv.error.archive_wrong_password": "La contraseña ZIP es incorrecta",
         "mediaconv.error.archive_encryption_unsupported": "Cifrado ZIP no compatible (solo ZipCrypto)",
         "mediaconv.error.archive_password_format_unsupported": "La protección con contraseña solo se admite en ZIP limpio",
-        "mediaconv.error.archive_password_invalid": "Usa una contraseña de hasta 79 bytes sin caracteres de control"
+        "mediaconv.error.archive_password_invalid": "Usa una contraseña de hasta 79 bytes sin caracteres de control",
+        "mediaconv.ffmpeg.title": "Salidas externas de ffmpeg",
+        "mediaconv.ffmpeg.not_found_hint": "Instala ffmpeg en tu Mac para mostrar salidas WebM, AV1 y FLAC.",
+        "mediaconv.ffmpeg.detected": "Detectado: %@",
+        "mediaconv.ffmpeg.format.webm": "WebM (VP9)",
+        "mediaconv.ffmpeg.format.av1": "AV1 (MP4)",
+        "mediaconv.ffmpeg.format.flac": "Audio FLAC",
+        "mediaconv.ffmpeg.working": "Exportando %@ (ffmpeg)...",
+        "mediaconv.ffmpeg.done": "Exportación %@ completada (%@)",
+        "mediaconv.ffmpeg.cancel": "Cancelar",
+        "mediaconv.ffmpeg.unavailable": "No se encontró ffmpeg instalado",
     ]
 
     public static let deTable: [String: String] = [
@@ -987,7 +1047,17 @@ public enum L10nMediaConvTables {
         "mediaconv.error.archive_wrong_password": "Falsches ZIP-Passwort",
         "mediaconv.error.archive_encryption_unsupported": "Nicht unterstützte ZIP-Verschlüsselung (nur ZipCrypto)",
         "mediaconv.error.archive_password_format_unsupported": "Passwortschutz wird nur für sauberes ZIP unterstützt",
-        "mediaconv.error.archive_password_invalid": "Verwenden Sie ein Passwort mit höchstens 79 Byte ohne Steuerzeichen"
+        "mediaconv.error.archive_password_invalid": "Verwenden Sie ein Passwort mit höchstens 79 Byte ohne Steuerzeichen",
+        "mediaconv.ffmpeg.title": "Externe ffmpeg-Ausgaben",
+        "mediaconv.ffmpeg.not_found_hint": "Installiere ffmpeg auf deinem Mac, um WebM-, AV1- und FLAC-Ausgaben freizuschalten.",
+        "mediaconv.ffmpeg.detected": "Erkannt: %@",
+        "mediaconv.ffmpeg.format.webm": "WebM (VP9)",
+        "mediaconv.ffmpeg.format.av1": "AV1 (MP4)",
+        "mediaconv.ffmpeg.format.flac": "FLAC-Audio",
+        "mediaconv.ffmpeg.working": "Exportiere %@ (ffmpeg)...",
+        "mediaconv.ffmpeg.done": "%@-Export abgeschlossen (%@)",
+        "mediaconv.ffmpeg.cancel": "Abbrechen",
+        "mediaconv.ffmpeg.unavailable": "Kein installiertes ffmpeg gefunden",
     ]
 
     public static let frTable: [String: String] = [
@@ -1126,7 +1196,17 @@ public enum L10nMediaConvTables {
         "mediaconv.error.archive_wrong_password": "Mot de passe ZIP incorrect",
         "mediaconv.error.archive_encryption_unsupported": "Chiffrement ZIP non pris en charge (ZipCrypto uniquement)",
         "mediaconv.error.archive_password_format_unsupported": "La protection par mot de passe est réservée au format ZIP propre",
-        "mediaconv.error.archive_password_invalid": "Utilisez un mot de passe de 79 octets maximum sans caractères de contrôle"
+        "mediaconv.error.archive_password_invalid": "Utilisez un mot de passe de 79 octets maximum sans caractères de contrôle",
+        "mediaconv.ffmpeg.title": "Sorties ffmpeg externes",
+        "mediaconv.ffmpeg.not_found_hint": "Installez ffmpeg sur votre Mac pour afficher les sorties WebM, AV1 et FLAC.",
+        "mediaconv.ffmpeg.detected": "Détecté : %@",
+        "mediaconv.ffmpeg.format.webm": "WebM (VP9)",
+        "mediaconv.ffmpeg.format.av1": "AV1 (MP4)",
+        "mediaconv.ffmpeg.format.flac": "Audio FLAC",
+        "mediaconv.ffmpeg.working": "Export %@ en cours (ffmpeg)...",
+        "mediaconv.ffmpeg.done": "Export %@ terminé (%@)",
+        "mediaconv.ffmpeg.cancel": "Annuler",
+        "mediaconv.ffmpeg.unavailable": "Aucun ffmpeg installé détecté",
     ]
 
     public static let ptBRTable: [String: String] = [
@@ -1265,7 +1345,17 @@ public enum L10nMediaConvTables {
         "mediaconv.error.archive_wrong_password": "Senha ZIP incorreta",
         "mediaconv.error.archive_encryption_unsupported": "Criptografia ZIP não suportada (apenas ZipCrypto)",
         "mediaconv.error.archive_password_format_unsupported": "A proteção por senha é suportada apenas para ZIP limpo",
-        "mediaconv.error.archive_password_invalid": "Use uma senha de até 79 bytes sem caracteres de controle"
+        "mediaconv.error.archive_password_invalid": "Use uma senha de até 79 bytes sem caracteres de controle",
+        "mediaconv.ffmpeg.title": "Saídas externas do ffmpeg",
+        "mediaconv.ffmpeg.not_found_hint": "Instale o ffmpeg no seu Mac para exibir saídas WebM, AV1 e FLAC.",
+        "mediaconv.ffmpeg.detected": "Detectado: %@",
+        "mediaconv.ffmpeg.format.webm": "WebM (VP9)",
+        "mediaconv.ffmpeg.format.av1": "AV1 (MP4)",
+        "mediaconv.ffmpeg.format.flac": "Áudio FLAC",
+        "mediaconv.ffmpeg.working": "Exportando %@ (ffmpeg)...",
+        "mediaconv.ffmpeg.done": "Exportação %@ concluída (%@)",
+        "mediaconv.ffmpeg.cancel": "Cancelar",
+        "mediaconv.ffmpeg.unavailable": "Nenhum ffmpeg instalado foi encontrado",
     ]
 
     public static let itTable: [String: String] = [
@@ -1404,6 +1494,16 @@ public enum L10nMediaConvTables {
         "mediaconv.error.archive_wrong_password": "Password ZIP non corretta",
         "mediaconv.error.archive_encryption_unsupported": "Crittografia ZIP non supportata (solo ZipCrypto)",
         "mediaconv.error.archive_password_format_unsupported": "La protezione con password è supportata solo per ZIP pulito",
-        "mediaconv.error.archive_password_invalid": "Usa una password di massimo 79 byte senza caratteri di controllo"
+        "mediaconv.error.archive_password_invalid": "Usa una password di massimo 79 byte senza caratteri di controllo",
+        "mediaconv.ffmpeg.title": "Uscite ffmpeg esterne",
+        "mediaconv.ffmpeg.not_found_hint": "Installa ffmpeg sul Mac per abilitare le uscite WebM, AV1 e FLAC.",
+        "mediaconv.ffmpeg.detected": "Rilevato: %@",
+        "mediaconv.ffmpeg.format.webm": "WebM (VP9)",
+        "mediaconv.ffmpeg.format.av1": "AV1 (MP4)",
+        "mediaconv.ffmpeg.format.flac": "Audio FLAC",
+        "mediaconv.ffmpeg.working": "Esportazione %@ in corso (ffmpeg)...",
+        "mediaconv.ffmpeg.done": "Esportazione %@ completata (%@)",
+        "mediaconv.ffmpeg.cancel": "Annulla",
+        "mediaconv.ffmpeg.unavailable": "Nessun ffmpeg installato trovato",
     ]
 }
