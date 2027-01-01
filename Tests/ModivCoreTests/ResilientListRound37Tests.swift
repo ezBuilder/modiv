@@ -173,7 +173,7 @@ final class ResilientListRound37Tests: XCTestCase {
 
     func testLinkRouteRuleResilience() throws {
         let id = UUID()
-        let normal = [LinkRouteRule(id: id, name: "GitHub", pattern: "github.com")]
+        let normal = [LinkRouteRule(id: id, name: "GitHub", pattern: "github.com", targetBundleID: "com.apple.Safari")]
         let normalJSON = String(data: try JSONEncoder().encode(normal), encoding: .utf8)!
         XCTAssertEqual(ResilientListDecoder.decodeList(LinkRouteRule.self, from: normalJSON).items, normal)
 
