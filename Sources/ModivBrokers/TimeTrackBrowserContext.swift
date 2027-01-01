@@ -131,7 +131,7 @@ public enum TimeTrackBrowserContextEngine {
         guard var comps = URLComponents(string: candidate),
               let scheme = comps.scheme?.lowercased(), scheme == "http" || scheme == "https",
               let host = comps.host?.lowercased(), !host.isEmpty else { return nil }
-        comps.scheme = scheme; comps.host = host; comps.query = nil; comps.fragment = nil; comps.user = nil; comps.password =[REDACTED]
+        comps.scheme = scheme; comps.host = host; comps.query = nil; comps.fragment = nil; comps.user = nil; comps.password = nil
         guard var cleaned = comps.string, !cleaned.isEmpty else { return nil }
         if let q = cleaned.firstIndex(of: "?") { cleaned = String(cleaned[..<q]) }
         if let h = cleaned.firstIndex(of: "#") { cleaned = String(cleaned[..<h]) }
