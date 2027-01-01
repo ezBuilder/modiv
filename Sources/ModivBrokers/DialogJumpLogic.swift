@@ -93,19 +93,22 @@ public struct DialogJumpSettings: Codable, Sendable, Equatable {
     public var recentPaths: [String]
     public var rememberAppDefaultFolders: Bool
     public var appDefaultFolders: [String: String]
+    public var subfolderMenusEnabled: Bool
 
     public init(
         autoAttachEnabled: Bool = false,
         favorites: [FavoriteFolder] = DialogJumpMatcher.defaultFavorites(),
         recentPaths: [String] = [],
         rememberAppDefaultFolders: Bool = true,
-        appDefaultFolders: [String: String] = [:]
+        appDefaultFolders: [String: String] = [:],
+        subfolderMenusEnabled: Bool = false
     ) {
         self.autoAttachEnabled = autoAttachEnabled
         self.favorites = favorites
         self.recentPaths = recentPaths
         self.rememberAppDefaultFolders = rememberAppDefaultFolders
         self.appDefaultFolders = appDefaultFolders
+        self.subfolderMenusEnabled = subfolderMenusEnabled
     }
 
     private enum CodingKeys: String, CodingKey {
@@ -114,6 +117,7 @@ public struct DialogJumpSettings: Codable, Sendable, Equatable {
         case recentPaths
         case rememberAppDefaultFolders
         case appDefaultFolders
+        case subfolderMenusEnabled
     }
 
     public init(from decoder: Decoder) throws {
@@ -123,6 +127,7 @@ public struct DialogJumpSettings: Codable, Sendable, Equatable {
         self.recentPaths = try c.decodeIfPresent([String].self, forKey: .recentPaths) ?? []
         self.rememberAppDefaultFolders = try c.decodeIfPresent(Bool.self, forKey: .rememberAppDefaultFolders) ?? true
         self.appDefaultFolders = try c.decodeIfPresent([String: String].self, forKey: .appDefaultFolders) ?? [:]
+        self.subfolderMenusEnabled = try c.decodeIfPresent(Bool.self, forKey: .subfolderMenusEnabled) ?? false
     }
 }
 
@@ -251,6 +256,7 @@ public struct DialogAttachPanelState: Sendable, Equatable {
     public let permissions: DialogJumpPermissionStatus
     public let lastFeedback: String?
     public let lastFeedbackIsError: Bool
+    public let subfolderMenusEnabled: Bool
 
     public init(
         dialog: ActiveDialogInfo,
@@ -260,7 +266,8 @@ public struct DialogAttachPanelState: Sendable, Equatable {
         recentFolders: [DialogAttachPathItem],
         permissions: DialogJumpPermissionStatus,
         lastFeedback: String? = nil,
-        lastFeedbackIsError: Bool = false
+        lastFeedbackIsError: Bool = false,
+        subfolderMenusEnabled: Bool = false
     ) {
         self.dialog = dialog
         self.appDefaultFolder = appDefaultFolder
@@ -270,6 +277,7 @@ public struct DialogAttachPanelState: Sendable, Equatable {
         self.permissions = permissions
         self.lastFeedback = lastFeedback
         self.lastFeedbackIsError = lastFeedbackIsError
+        self.subfolderMenusEnabled = subfolderMenusEnabled
     }
 }
 

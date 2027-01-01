@@ -178,6 +178,16 @@ struct DialogJumpStudioView: View {
                     )
                 )
 
+                FlagshipToggleRow(
+                    icon: "list.bullet.indent",
+                    title: t("dialogjump.toggle.subfolder_menus_title"),
+                    subtitle: t("dialogjump.toggle.subfolder_menus_sub"),
+                    isOn: Binding(
+                        get: { settings.subfolderMenusEnabled },
+                        set: { v in update { $0.subfolderMenusEnabled = v } }
+                    )
+                )
+
                 favoritesSection
                 appDefaultsSection
                 finderAndRecentSection
@@ -357,6 +367,15 @@ struct DialogJumpStudioView: View {
                 }
             }
 
+            if settings.subfolderMenusEnabled && exists {
+                DialogJumpSubfolderMenuButton(
+                    rootPath: fav.path,
+                    rootName: displayName,
+                    lang: lang,
+                    onSelect: { target in runDialogJump(path: target) }
+                )
+            }
+
             Action("arrow.right.circle.fill", t("dialogjump.favorites.jump"), kind: .soft) {
                 runDialogJump(path: fav.path)
             }
@@ -493,6 +512,15 @@ struct DialogJumpStudioView: View {
                     .lineLimit(1)
             }
             Spacer()
+            if settings.subfolderMenusEnabled && exists {
+                DialogJumpSubfolderMenuButton(
+                    rootPath: path,
+                    rootName: title,
+                    lang: lang,
+                    onSelect: { target in runDialogJump(path: target) }
+                )
+            }
+
             Action("arrow.right", t("dialogjump.favorites.jump"), kind: .soft) {
                 runDialogJump(path: path)
             }
@@ -617,34 +645,36 @@ struct DialogJumpPopoverCompactView: View {
                 let displayName = DialogJumpMatcher.localizedDisplayName(for: fav) { key in
                     L10n.t(key, lang: lang)
                 }
-                Button {
-                    let targetPath = fav.path
-                    DispatchQueue.global(qos: .userInitiated).async {
-                        let result = DialogJumpBroker.shared.jumpToActiveDialog(path: targetPath)
-                        let msg = DialogJumpBroker.shared.feedbackMessage(for: result)
-                        DispatchQueue.main.async {
-                            feedbackMessage = msg
-                            feedbackIsError = !result.succeeded
-                            settings = DialogJumpBroker.shared.currentSettings()
+                HStack(spacing: 4) {
+                    Button {
+                        jumpFromCompact(path: fav.path)
+                    } label: {
+                        HStack {
+                            Glyph(fav.iconSymbol, 12).foregroundStyle(exists ? M.accent : M.warn)
+                            Text(displayName).font(M.Fonts.label).foregroundStyle(exists ? M.ink : M.sub)
+                            if !exists {
+                                Text(t("dialogjump.favorites.missing_badge"))
+                                    .font(M.Fonts.caption)
+                                    .foregroundStyle(M.warn)
+                            }
+                            Spacer()
+                            Text("⌘\(fav.hotkeyIndex)").font(M.Fonts.mono(10)).foregroundStyle(M.sub)
                         }
+                        .padding(.horizontal, 10)
+                        .frame(height: 30)
+                        .background(M.over, in: M.shape(8))
                     }
-                } label: {
-                    HStack {
-                        Glyph(fav.iconSymbol, 12).foregroundStyle(exists ? M.accent : M.warn)
-                        Text(displayName).font(M.Fonts.label).foregroundStyle(exists ? M.ink : M.sub)
-                        if !exists {
-                            Text(t("dialogjump.favorites.missing_badge"))
-                                .font(M.Fonts.caption)
-                                .foregroundStyle(M.warn)
-                        }
-                        Spacer()
-                        Text("⌘\(fav.hotkeyIndex)").font(M.Fonts.mono(10)).foregroundStyle(M.sub)
+                    .buttonStyle(.plain)
+
+                    if settings.subfolderMenusEnabled && exists {
+                        DialogJumpSubfolderMenuButton(
+                            rootPath: fav.path,
+                            rootName: displayName,
+                            lang: lang,
+                            onSelect: { target in jumpFromCompact(path: target) }
+                        )
                     }
-                    .padding(.horizontal, 10)
-                    .frame(height: 30)
-                    .background(M.over, in: M.shape(8))
                 }
-                .buttonStyle(.plain)
             }
         }
         .padding(14)
@@ -653,6 +683,18 @@ struct DialogJumpPopoverCompactView: View {
             if let fb = DialogJumpBroker.shared.lastFeedbackSnapshot() {
                 feedbackMessage = fb.message
                 feedbackIsError = fb.isError
+            }
+        }
+    }
+
+    private func jumpFromCompact(path: String) {
+        DispatchQueue.global(qos: .userInitiated).async {
+            let result = DialogJumpBroker.shared.jumpToActiveDialog(path: path)
+            let msg = DialogJumpBroker.shared.feedbackMessage(for: result)
+            DispatchQueue.main.async {
+                feedbackMessage = msg
+                feedbackIsError = !result.succeeded
+                settings = DialogJumpBroker.shared.currentSettings()
             }
         }
     }
@@ -710,13 +752,23 @@ struct DialogJumpAttachPanelView: View {
                     if !state.favorites.isEmpty {
                         sectionHeader(t("dialogjump.attach.favorites"))
                         ForEach(state.favorites.prefix(5)) { fav in
-                            panelRow(
-                                title: fav.displayName,
-                                icon: fav.iconSymbol,
-                                badge: "⌘\(fav.hotkeyIndex)",
-                                exists: fav.exists
-                            ) {
-                                onJump(fav.path)
+                            HStack(spacing: 4) {
+                                panelRow(
+                                    title: fav.displayName,
+                                    icon: fav.iconSymbol,
+                                    badge: "⌘\(fav.hotkeyIndex)",
+                                    exists: fav.exists
+                                ) {
+                                    onJump(fav.path)
+                                }
+                                if state.subfolderMenusEnabled && fav.exists {
+                                    DialogJumpSubfolderMenuButton(
+                                        rootPath: fav.path,
+                                        rootName: fav.displayName,
+                                        lang: lang,
+                                        onSelect: { target in onJump(target) }
+                                    )
+                                }
                             }
                         }
                     }
@@ -733,8 +785,18 @@ struct DialogJumpAttachPanelView: View {
                     if !state.recentFolders.isEmpty {
                         sectionHeader(t("dialogjump.attach.recent"))
                         ForEach(state.recentFolders.prefix(3)) { item in
-                            panelRow(title: item.title, icon: "clock", badge: nil, exists: item.exists) {
-                                onJump(item.path)
+                            HStack(spacing: 4) {
+                                panelRow(title: item.title, icon: "clock", badge: nil, exists: item.exists) {
+                                    onJump(item.path)
+                                }
+                                if state.subfolderMenusEnabled && item.exists {
+                                    DialogJumpSubfolderMenuButton(
+                                        rootPath: item.path,
+                                        rootName: item.title,
+                                        lang: lang,
+                                        onSelect: { target in onJump(target) }
+                                    )
+                                }
                             }
                         }
                     }
@@ -793,5 +855,147 @@ struct DialogJumpAttachPanelView: View {
         }
         .buttonStyle(.plain)
         .disabled(!exists)
+    }
+}
+
+
+// MARK: - DialogJumpSubfolderMenuButton (Cascading Subfolder Hierarchy Menu)
+
+struct DialogJumpSubfolderMenuButton: View {
+    let rootPath: String
+    let rootName: String
+    let lang: ResolvedLanguage
+    let onSelect: (String) -> Void
+
+    @State private var loadedTree: DialogSubfolderNode?
+
+    private func t(_ key: String) -> String {
+        L10n.t(key, lang: lang)
+    }
+
+    private func tf(_ key: String, _ arg: CVarArg) -> String {
+        String(format: L10n.t(key, lang: lang), locale: Locale.current, arg)
+    }
+
+    var body: some View {
+        Menu {
+            Button(t("dialogjump.subfolder.jump_here")) {
+                onSelect(rootPath)
+            }
+            Divider()
+            if let tree = loadedTree {
+                menuBody(for: tree)
+            } else {
+                Button(t("dialogjump.subfolder.loading")) {}
+                    .disabled(true)
+            }
+        } label: {
+            Glyph("chevron.right.circle", 12)
+                .foregroundStyle(M.sub)
+                .frame(width: 24, height: 24)
+                .background(M.over, in: M.shape(6))
+        }
+        .menuStyle(.borderlessButton)
+        .menuIndicator(.hidden)
+        .fixedSize()
+        .help(t("dialogjump.subfolder.menu_label"))
+        .task(id: rootPath) {
+            if let cached = DialogJumpBroker.shared.cachedSubfolderTree(for: rootPath) {
+                loadedTree = cached
+                return
+            }
+            DialogJumpBroker.shared.loadSubfolderTreeAsync(for: rootPath, rootName: rootName) { node in
+                DispatchQueue.main.async {
+                    loadedTree = node
+                }
+            }
+        }
+    }
+
+    private func menuBody(for node: DialogSubfolderNode) -> AnyView {
+        switch node.status {
+        case .permissionDenied:
+            return AnyView(
+                Button(t("dialogjump.subfolder.permission_denied")) {}
+                    .disabled(true)
+            )
+        case .missing:
+            return AnyView(
+                Button(t("dialogjump.favorites.missing_badge")) {}
+                    .disabled(true)
+            )
+        case .symlinkCycle:
+            return AnyView(
+                Button(t("dialogjump.subfolder.symlink_cycle")) {}
+                    .disabled(true)
+            )
+        case .depthLimitReached:
+            return AnyView(
+                Button(t("dialogjump.subfolder.depth_limit")) {}
+                    .disabled(true)
+            )
+        case .loaded:
+            if node.children.isEmpty {
+                return AnyView(
+                    Button(t("dialogjump.subfolder.empty")) {}
+                        .disabled(true)
+                )
+            }
+            return AnyView(
+                Group {
+                    ForEach(node.children) { child in
+                        childMenuItem(child)
+                    }
+                    if node.truncatedCount > 0 {
+                        Divider()
+                        Button(tf("dialogjump.subfolder.truncated_fmt", node.truncatedCount)) {}
+                            .disabled(true)
+                    }
+                }
+            )
+        }
+    }
+
+    private func childMenuItem(_ child: DialogSubfolderNode) -> AnyView {
+        switch child.status {
+        case .permissionDenied:
+            return AnyView(
+                Button("\(child.name) · \(t("dialogjump.subfolder.permission_denied"))") {}
+                    .disabled(true)
+            )
+        case .symlinkCycle:
+            return AnyView(
+                Button("\(child.name) · \(t("dialogjump.subfolder.symlink_cycle"))") {}
+                    .disabled(true)
+            )
+        case .missing:
+            return AnyView(
+                Button("\(child.name) · \(t("dialogjump.favorites.missing_badge"))") {}
+                    .disabled(true)
+            )
+        case .depthLimitReached:
+            return AnyView(
+                Button(child.name) {
+                    onSelect(child.path)
+                }
+            )
+        case .loaded:
+            if child.children.isEmpty && child.truncatedCount == 0 {
+                return AnyView(
+                    Button(child.name) {
+                        onSelect(child.path)
+                    }
+                )
+            }
+            return AnyView(
+                Menu(child.name) {
+                    Button(t("dialogjump.subfolder.jump_here")) {
+                        onSelect(child.path)
+                    }
+                    Divider()
+                    menuBody(for: child)
+                }
+            )
+        }
     }
 }

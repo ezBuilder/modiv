@@ -30,6 +30,7 @@ public final class DialogJumpBroker: @unchecked Sendable {
     private let lock = NSLock()
     private let axQueue: DispatchQueue
     private let finderQueue = DispatchQueue(label: "com.modiv.dialogjump.finder", qos: .utility)
+    private let subfolderQueue = DispatchQueue(label: "com.modiv.dialogjump.subfolders", qos: .utility)
 
     private var settings = DialogJumpSettings()
     private var attachPanel: NSPanel?
@@ -41,6 +42,8 @@ public final class DialogJumpBroker: @unchecked Sendable {
     private var lastJumpFeedback: (message: String, isError: Bool)?
     private var isAutoAttachRunning: Bool = false
     private var dismissedDialogSignature: String?
+    private var subfolderCache: [String: (node: DialogSubfolderNode, loadedAt: CFAbsoluteTime)] = [:]
+    private static let subfolderCacheTTLSeconds: TimeInterval = 10.0
 
     // MARK: - Callbacks & Injectable Boundaries (Headless Testable)
 
@@ -60,6 +63,10 @@ public final class DialogJumpBroker: @unchecked Sendable {
         var isDir: ObjCBool = false
         return FileManager.default.fileExists(atPath: path, isDirectory: &isDir) && isDir.boolValue
     }
+
+    public var subfolderReader: DialogSubfolderTreeBuilder.DirectoryReader = DialogSubfolderTreeBuilder.systemDirectoryReader
+    public var subfolderCanonicalResolver: DialogSubfolderTreeBuilder.CanonicalPathResolver = DialogSubfolderTreeBuilder.defaultCanonicalPathResolver
+    public var subfolderLimits: DialogSubfolderLimits = .standard
 
     public var finderOpener: @Sendable (String) -> Bool = { path in
         NSWorkspace.shared.selectFile(nil, inFileViewerRootedAtPath: path)
@@ -167,6 +174,60 @@ public final class DialogJumpBroker: @unchecked Sendable {
         let norm = DialogJumpMatcher.normalizePath(path)
         guard !norm.isEmpty else { return false }
         return directoryExistsProvider(norm)
+    }
+
+    // MARK: - Hierarchical Subfolder Menu Loading (Off-Main, Cached, Bounded)
+
+    public func cachedSubfolderTree(for rootPath: String) -> DialogSubfolderNode? {
+        let norm = DialogJumpMatcher.normalizePath(rootPath)
+        guard !norm.isEmpty else { return nil }
+        let now = CFAbsoluteTimeGetCurrent()
+        return lock.withLock {
+            guard let entry = subfolderCache[norm],
+                  now - entry.loadedAt <= Self.subfolderCacheTTLSeconds else {
+                return nil
+            }
+            return entry.node
+        }
+    }
+
+    public func clearSubfolderCache() {
+        lock.withLock {
+            subfolderCache.removeAll()
+        }
+    }
+
+    public func loadSubfolderTreeAsync(
+        for rootPath: String,
+        rootName: String? = nil,
+        forceRefresh: Bool = false,
+        completion: @escaping @Sendable (DialogSubfolderNode) -> Void
+    ) {
+        let norm = DialogJumpMatcher.normalizePath(rootPath)
+        if !forceRefresh, let cached = cachedSubfolderTree(for: norm) {
+            completion(cached)
+            return
+        }
+
+        let reader = subfolderReader
+        let resolver = subfolderCanonicalResolver
+        let limits = subfolderLimits
+
+        subfolderQueue.async { [weak self] in
+            let tree = DialogSubfolderTreeBuilder.buildTree(
+                rootPath: norm,
+                rootName: rootName,
+                limits: limits,
+                canonicalResolver: resolver,
+                reader: reader
+            )
+            if let self {
+                self.lock.withLock {
+                    self.subfolderCache[norm] = (node: tree, loadedAt: CFAbsoluteTimeGetCurrent())
+                }
+            }
+            completion(tree)
+        }
     }
 
     // MARK: - Permissions
@@ -918,6 +979,7 @@ public final class DialogJumpBroker: @unchecked Sendable {
             dismissedDialogSignature = nil
             cachedFinderWindows = []
             lastFinderRefreshTime = 0
+            subfolderCache.removeAll()
         }
     }
 
@@ -936,6 +998,7 @@ public final class DialogJumpBroker: @unchecked Sendable {
                 "favorites_count": st.favorites.count,
                 "remember_app_defaults": st.rememberAppDefaultFolders,
                 "app_defaults_count": st.appDefaultFolders.count,
+                "subfolder_menus": st.subfolderMenusEnabled,
                 "accessibility_granted": perms.accessibilityGranted,
                 "finder_automation": perms.finderAutomation.rawValue
             ]
@@ -1063,7 +1126,8 @@ public final class DialogJumpBroker: @unchecked Sendable {
             recentFolders: recentItems,
             permissions: perms,
             lastFeedback: feedback?.message,
-            lastFeedbackIsError: feedback?.isError ?? false
+            lastFeedbackIsError: feedback?.isError ?? false,
+            subfolderMenusEnabled: st.subfolderMenusEnabled
         )
     }
 

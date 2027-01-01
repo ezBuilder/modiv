@@ -86,7 +86,17 @@ public enum L10nDialogJumpTables {
         "dialogjump.error.ax_timeout": "손쉬운 사용 응답 시간이 초과되었습니다",
         "dialogjump.error.confirm_failed": "폴더 이동을 확정하지 못했습니다",
         "dialogjump.error.finder_open_failed": "Finder에서 폴더를 열지 못했습니다",
-        "dialogjump.error.clipboard_invalid": "클립보드에 유효한 폴더 경로가 없습니다"
+        "dialogjump.error.clipboard_invalid": "클립보드에 유효한 폴더 경로가 없습니다",
+        "dialogjump.toggle.subfolder_menus_title": "하위 폴더 계층 메뉴 표시",
+        "dialogjump.toggle.subfolder_menus_sub": "즐겨찾기와 최근 폴더에서 하위 폴더를 계층 메뉴로 펼쳐 바로 이동합니다 (깊이·항목 수 제한)",
+        "dialogjump.subfolder.menu_label": "하위 폴더",
+        "dialogjump.subfolder.jump_here": "이 폴더로 이동",
+        "dialogjump.subfolder.loading": "불러오는 중...",
+        "dialogjump.subfolder.empty": "하위 폴더 없음",
+        "dialogjump.subfolder.permission_denied": "접근 권한 없음",
+        "dialogjump.subfolder.symlink_cycle": "순환 심볼릭 링크",
+        "dialogjump.subfolder.truncated_fmt": "외 %d개 항목 생략됨",
+        "dialogjump.subfolder.depth_limit": "최대 깊이 도달"
     ]
 
     public static let enTable: [String: String] = [
@@ -158,7 +168,17 @@ public enum L10nDialogJumpTables {
         "dialogjump.error.ax_timeout": "Accessibility request timed out",
         "dialogjump.error.confirm_failed": "Could not confirm Go to Folder navigation",
         "dialogjump.error.finder_open_failed": "Could not open folder in Finder",
-        "dialogjump.error.clipboard_invalid": "No valid folder path in clipboard"
+        "dialogjump.error.clipboard_invalid": "No valid folder path in clipboard",
+        "dialogjump.toggle.subfolder_menus_title": "Show Subfolder Hierarchy Menus",
+        "dialogjump.toggle.subfolder_menus_sub": "Browse and jump into subfolders of favorites and recent folders as nested menus (depth and item capped)",
+        "dialogjump.subfolder.menu_label": "Subfolders",
+        "dialogjump.subfolder.jump_here": "Jump to This Folder",
+        "dialogjump.subfolder.loading": "Loading...",
+        "dialogjump.subfolder.empty": "No subfolders",
+        "dialogjump.subfolder.permission_denied": "Permission denied",
+        "dialogjump.subfolder.symlink_cycle": "Circular symlink skipped",
+        "dialogjump.subfolder.truncated_fmt": "%d more folders omitted",
+        "dialogjump.subfolder.depth_limit": "Depth limit reached"
     ]
 
     public static let jaTable: [String: String] = [
@@ -230,7 +250,17 @@ public enum L10nDialogJumpTables {
         "dialogjump.error.ax_timeout": "アクセシビリティ応答がタイムアウトしました",
         "dialogjump.error.confirm_failed": "フォルダ移動を確定できませんでした",
         "dialogjump.error.finder_open_failed": "Finderでフォルダを開けませんでした",
-        "dialogjump.error.clipboard_invalid": "クリップボードに有効なフォルダパスがありません"
+        "dialogjump.error.clipboard_invalid": "クリップボードに有効なフォルダパスがありません",
+        "dialogjump.toggle.subfolder_menus_title": "サブフォルダ階層メニューを表示",
+        "dialogjump.toggle.subfolder_menus_sub": "お気に入り・最近のフォルダのサブフォルダを階層メニューで展開して移動します（深さ・件数上限あり）",
+        "dialogjump.subfolder.menu_label": "サブフォルダ",
+        "dialogjump.subfolder.jump_here": "このフォルダへ移動",
+        "dialogjump.subfolder.loading": "読み込み中...",
+        "dialogjump.subfolder.empty": "サブフォルダなし",
+        "dialogjump.subfolder.permission_denied": "アクセス権限がありません",
+        "dialogjump.subfolder.symlink_cycle": "循環シンボリックリンク",
+        "dialogjump.subfolder.truncated_fmt": "ほか %d 件を省略",
+        "dialogjump.subfolder.depth_limit": "最大階層に達しました"
     ]
 
     public static let zhHansTable: [String: String] = [
@@ -302,7 +332,17 @@ public enum L10nDialogJumpTables {
         "dialogjump.error.ax_timeout": "辅助功能请求超时",
         "dialogjump.error.confirm_failed": "无法确认文件夹跳转",
         "dialogjump.error.finder_open_failed": "无法在访达中打开文件夹",
-        "dialogjump.error.clipboard_invalid": "剪贴板中没有有效的文件夹路径"
+        "dialogjump.error.clipboard_invalid": "剪贴板中没有有效的文件夹路径",
+        "dialogjump.toggle.subfolder_menus_title": "显示子文件夹层级菜单",
+        "dialogjump.toggle.subfolder_menus_sub": "将收藏和最近文件夹的子文件夹展开为多级菜单以快速跳转（限制深度与数量）",
+        "dialogjump.subfolder.menu_label": "子文件夹",
+        "dialogjump.subfolder.jump_here": "跳转到此文件夹",
+        "dialogjump.subfolder.loading": "正在加载...",
+        "dialogjump.subfolder.empty": "无子文件夹",
+        "dialogjump.subfolder.permission_denied": "无访问权限",
+        "dialogjump.subfolder.symlink_cycle": "循环符号链接已跳过",
+        "dialogjump.subfolder.truncated_fmt": "其余 %d 项已省略",
+        "dialogjump.subfolder.depth_limit": "已达最大深度"
     ]
 
     public static let zhHantTable: [String: String] = [
@@ -374,7 +414,17 @@ public enum L10nDialogJumpTables {
         "dialogjump.error.ax_timeout": "輔助使用請求逾時",
         "dialogjump.error.confirm_failed": "無法確認資料夾跳轉",
         "dialogjump.error.finder_open_failed": "無法在 Finder 中開啟資料夾",
-        "dialogjump.error.clipboard_invalid": "剪貼簿中沒有有效的資料夾路徑"
+        "dialogjump.error.clipboard_invalid": "剪貼簿中沒有有效的資料夾路徑",
+        "dialogjump.toggle.subfolder_menus_title": "顯示子資料夾階層選單",
+        "dialogjump.toggle.subfolder_menus_sub": "將收藏與最近資料夾的子資料夾展開為階層選單以快速跳轉（限制深度與數量）",
+        "dialogjump.subfolder.menu_label": "子資料夾",
+        "dialogjump.subfolder.jump_here": "跳轉至此資料夾",
+        "dialogjump.subfolder.loading": "載入中...",
+        "dialogjump.subfolder.empty": "沒有子資料夾",
+        "dialogjump.subfolder.permission_denied": "沒有存取權限",
+        "dialogjump.subfolder.symlink_cycle": "已略過循環符號連結",
+        "dialogjump.subfolder.truncated_fmt": "其餘 %d 項已省略",
+        "dialogjump.subfolder.depth_limit": "已達最大深度"
     ]
 
     public static let esTable: [String: String] = [
@@ -446,7 +496,17 @@ public enum L10nDialogJumpTables {
         "dialogjump.error.ax_timeout": "Tiempo de espera agotado en Accesibilidad",
         "dialogjump.error.confirm_failed": "No se pudo confirmar el cambio de carpeta",
         "dialogjump.error.finder_open_failed": "No se pudo abrir la carpeta en Finder",
-        "dialogjump.error.clipboard_invalid": "No hay una ruta de carpeta válida en el portapapeles"
+        "dialogjump.error.clipboard_invalid": "No hay una ruta de carpeta válida en el portapapeles",
+        "dialogjump.toggle.subfolder_menus_title": "Mostrar menús jerárquicos de subcarpetas",
+        "dialogjump.toggle.subfolder_menus_sub": "Explora subcarpetas de favoritos y recientes en menús anidados (con límite de profundidad y elementos)",
+        "dialogjump.subfolder.menu_label": "Subcarpetas",
+        "dialogjump.subfolder.jump_here": "Ir a esta carpeta",
+        "dialogjump.subfolder.loading": "Cargando...",
+        "dialogjump.subfolder.empty": "Sin subcarpetas",
+        "dialogjump.subfolder.permission_denied": "Permiso denegado",
+        "dialogjump.subfolder.symlink_cycle": "Enlace simbólico circular omitido",
+        "dialogjump.subfolder.truncated_fmt": "%d carpetas más omitidas",
+        "dialogjump.subfolder.depth_limit": "Límite de profundidad alcanzado"
     ]
 
     public static let deTable: [String: String] = [
@@ -518,7 +578,17 @@ public enum L10nDialogJumpTables {
         "dialogjump.error.ax_timeout": "Zeitüberschreitung bei Bedienungshilfen",
         "dialogjump.error.confirm_failed": "Ordnerwechsel konnte nicht bestätigt werden",
         "dialogjump.error.finder_open_failed": "Ordner konnte im Finder nicht geöffnet werden",
-        "dialogjump.error.clipboard_invalid": "Kein gültiger Ordnerpfad in der Zwischenablage"
+        "dialogjump.error.clipboard_invalid": "Kein gültiger Ordnerpfad in der Zwischenablage",
+        "dialogjump.toggle.subfolder_menus_title": "Unterordner-Menüs anzeigen",
+        "dialogjump.toggle.subfolder_menus_sub": "Unterordner von Favoriten und letzten Ordnern als verschachtelte Menüs öffnen (Tiefe und Anzahl begrenzt)",
+        "dialogjump.subfolder.menu_label": "Unterordner",
+        "dialogjump.subfolder.jump_here": "Zu diesem Ordner wechseln",
+        "dialogjump.subfolder.loading": "Wird geladen...",
+        "dialogjump.subfolder.empty": "Keine Unterordner",
+        "dialogjump.subfolder.permission_denied": "Keine Berechtigung",
+        "dialogjump.subfolder.symlink_cycle": "Zyklischer Symlink übersprungen",
+        "dialogjump.subfolder.truncated_fmt": "%d weitere Ordner ausgeblendet",
+        "dialogjump.subfolder.depth_limit": "Maximale Tiefe erreicht"
     ]
 
     public static let frTable: [String: String] = [
@@ -590,7 +660,17 @@ public enum L10nDialogJumpTables {
         "dialogjump.error.ax_timeout": "Délai d'attente Accessibilité dépassé",
         "dialogjump.error.confirm_failed": "Impossible de confirmer le changement de dossier",
         "dialogjump.error.finder_open_failed": "Impossible d'ouvrir le dossier dans le Finder",
-        "dialogjump.error.clipboard_invalid": "Aucun chemin de dossier valide dans le presse-papiers"
+        "dialogjump.error.clipboard_invalid": "Aucun chemin de dossier valide dans le presse-papiers",
+        "dialogjump.toggle.subfolder_menus_title": "Afficher les sous-menus de dossiers",
+        "dialogjump.toggle.subfolder_menus_sub": "Parcourt les sous-dossiers des favoris et récents en menus hiérarchiques (profondeur et nombre limités)",
+        "dialogjump.subfolder.menu_label": "Sous-dossiers",
+        "dialogjump.subfolder.jump_here": "Aller à ce dossier",
+        "dialogjump.subfolder.loading": "Chargement...",
+        "dialogjump.subfolder.empty": "Aucun sous-dossier",
+        "dialogjump.subfolder.permission_denied": "Accès refusé",
+        "dialogjump.subfolder.symlink_cycle": "Lien symbolique circulaire ignoré",
+        "dialogjump.subfolder.truncated_fmt": "%d autres dossiers omis",
+        "dialogjump.subfolder.depth_limit": "Profondeur maximale atteinte"
     ]
 
     public static let ptBRTable: [String: String] = [
@@ -662,7 +742,17 @@ public enum L10nDialogJumpTables {
         "dialogjump.error.ax_timeout": "Tempo limite de Acessibilidade excedido",
         "dialogjump.error.confirm_failed": "Não foi possível confirmar a navegação",
         "dialogjump.error.finder_open_failed": "Não foi possível abrir a pasta no Finder",
-        "dialogjump.error.clipboard_invalid": "Nenhum caminho de pasta válido na área de transferência"
+        "dialogjump.error.clipboard_invalid": "Nenhum caminho de pasta válido na área de transferência",
+        "dialogjump.toggle.subfolder_menus_title": "Mostrar menus hierárquicos de subpastas",
+        "dialogjump.toggle.subfolder_menus_sub": "Navegue pelas subpastas de favoritos e recentes em menus aninhados (limite de profundidade e itens)",
+        "dialogjump.subfolder.menu_label": "Subpastas",
+        "dialogjump.subfolder.jump_here": "Ir para esta pasta",
+        "dialogjump.subfolder.loading": "Carregando...",
+        "dialogjump.subfolder.empty": "Sem subpastas",
+        "dialogjump.subfolder.permission_denied": "Permissão negada",
+        "dialogjump.subfolder.symlink_cycle": "Link simbólico circular ignorado",
+        "dialogjump.subfolder.truncated_fmt": "Mais %d pastas omitidas",
+        "dialogjump.subfolder.depth_limit": "Limite de profundidade atingido"
     ]
 
     public static let itTable: [String: String] = [
@@ -734,6 +824,16 @@ public enum L10nDialogJumpTables {
         "dialogjump.error.ax_timeout": "Timeout richiesta Accessibilità",
         "dialogjump.error.confirm_failed": "Impossibile confermare il cambio cartella",
         "dialogjump.error.finder_open_failed": "Impossibile aprire la cartella nel Finder",
-        "dialogjump.error.clipboard_invalid": "Nessun percorso cartella valido negli appunti"
+        "dialogjump.error.clipboard_invalid": "Nessun percorso cartella valido negli appunti",
+        "dialogjump.toggle.subfolder_menus_title": "Mostra menu gerarchici sottocartelle",
+        "dialogjump.toggle.subfolder_menus_sub": "Esplora le sottocartelle di preferiti e recenti in menu annidati (profondità e numero limitati)",
+        "dialogjump.subfolder.menu_label": "Sottocartelle",
+        "dialogjump.subfolder.jump_here": "Vai a questa cartella",
+        "dialogjump.subfolder.loading": "Caricamento...",
+        "dialogjump.subfolder.empty": "Nessuna sottocartella",
+        "dialogjump.subfolder.permission_denied": "Autorizzazione negata",
+        "dialogjump.subfolder.symlink_cycle": "Link simbolico circolare ignorato",
+        "dialogjump.subfolder.truncated_fmt": "Altre %d cartelle omesse",
+        "dialogjump.subfolder.depth_limit": "Profondità massima raggiunta"
     ]
 }
