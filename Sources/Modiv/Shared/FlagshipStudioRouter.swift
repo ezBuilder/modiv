@@ -224,8 +224,6 @@ private struct FlagshipFallbackStudioView: View {
     @ObservedObject var appState: ModivAppState
     let availableWidth: CGFloat
 
-    private var isKo: Bool { appState.lang == .ko }
-
     var body: some View {
         let manifest = host.installedPlugins[pluginID]?.manifest ?? FlagshipCatalog.manifest(for: pluginID)
         let meta = L10n.localizedModuleMeta(id: pluginID, lang: appState.lang, fallback: manifest)
@@ -234,7 +232,7 @@ private struct FlagshipFallbackStudioView: View {
         FlagshipEmptyState(
             icon: manifest?.iconSymbol ?? "square.grid.2x2",
             title: meta.name,
-            subtitle: isKo ? "스튜디오 모듈이 등록되지 않았습니다 (\(pluginID))" : "Studio module not registered (\(pluginID))"
+            subtitle: L10n.tf("store.router.module_not_registered", lang: appState.lang, pluginID)
         )
         .tint(tint)
     }

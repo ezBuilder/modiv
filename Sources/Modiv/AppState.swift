@@ -234,8 +234,8 @@ public enum ToolbarTier: Equatable {
                 updateState = .updateAvailable(release)
                 if userInitiated {
                     showToast(
-                        lang == .ko ? "새 버전 Modiv v\(release.version) 사용 가능" : "Modiv v\(release.version) available",
-                        actionLabel: lang == .ko ? "설정에서 업데이트" : "Open Settings"
+                        L10n.tf("store.app_update.available", lang: lang, release.version),
+                        actionLabel: t("store.app_update.open_settings")
                     ) { [weak self] in
                         self?.selectedTab = .settings
                     }
@@ -243,13 +243,13 @@ public enum ToolbarTier: Equatable {
             } else {
                 updateState = .upToDate(current: current)
                 if userInitiated {
-                    showToast(lang == .ko ? "현재 최신 버전(v\(current))을 사용 중입니다" : "You are on the latest version (v\(current))")
+                    showToast(L10n.tf("store.app_update.up_to_date", lang: lang, current))
                 }
             }
         case .failure(let err):
             updateState = .failed(err.localizedDescription)
             if userInitiated {
-                showToast(lang == .ko ? "업데이트 확인 실패 (오프라인 또는 GitHub 미연결)" : "Update check failed")
+                showToast(t("store.app_update.check_failed"))
             }
         }
     }
@@ -283,9 +283,7 @@ public enum ToolbarTier: Equatable {
                         self.persistHostKV("last_updated_from_version", receipt.previousVersion ?? ModivCommunityConfig.currentAppVersion)
                         CoreDaemonController.shared.stopDaemonForAppUpgrade()
                         self.showToast(
-                            self.lang == .ko
-                                ? "Modiv v\(receipt.installedVersion) 설치 완료 · 자동 재실행합니다"
-                                : "Installed Modiv v\(receipt.installedVersion) · Relaunching..."
+                            L10n.tf("store.app_update.installed_relaunch", lang: self.lang, receipt.installedVersion)
                         )
                         try? await Task.sleep(for: .milliseconds(450))
                         PermissionOnboardingView.relaunchModivApp()
@@ -296,9 +294,7 @@ public enum ToolbarTier: Equatable {
                             self.updateState = .downloaded(localFileURL: res.localURL, sha256Verified: res.sha256Verified)
                             NSWorkspace.shared.open(res.localURL)
                             self.showToast(
-                                self.lang == .ko
-                                    ? "쓰기 권한이 필요해 검증된 Modiv v\(release.version) 설치 파일을 열었습니다"
-                                    : "Opened verified Modiv v\(release.version) installer"
+                                L10n.tf("store.app_update.opened_installer_perm", lang: self.lang, release.version)
                             )
                             return
                         }
@@ -309,16 +305,12 @@ public enum ToolbarTier: Equatable {
                 self.updateState = .downloaded(localFileURL: res.localURL, sha256Verified: res.sha256Verified)
                 NSWorkspace.shared.open(res.localURL)
                 self.showToast(
-                    self.lang == .ko
-                        ? "Modiv v\(release.version) 설치 파일을 열었습니다"
-                        : "Opened Modiv v\(release.version) installer"
+                    L10n.tf("store.app_update.opened_installer", lang: self.lang, release.version)
                 )
             } catch {
                 self.updateState = .failed(error.localizedDescription)
                 self.showToast(
-                    self.lang == .ko
-                        ? "업데이트 적용 실패: \(error.localizedDescription)"
-                        : "Update failed: \(error.localizedDescription)"
+                    L10n.tf("store.app_update.apply_failed", lang: self.lang, error.localizedDescription)
                 )
             }
         }
@@ -348,11 +340,7 @@ public enum ToolbarTier: Equatable {
             isKorean: lang == .ko
         )
         NSWorkspace.shared.open(url)
-        showToast(
-            lang == .ko
-                ? "템플릿과 환경 정보가 자동 입력된 GitHub 접수 창을 열었습니다"
-                : "Opened pre-filled GitHub issue form with template"
-        )
+        showToast(t("store.feedback.opened_github"))
     }
 
     private func persistHostKV(_ key: String, _ value: String) {

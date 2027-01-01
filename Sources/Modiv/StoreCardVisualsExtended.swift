@@ -5,7 +5,7 @@ import SwiftUI
 
 struct ExtendedStoreStageArtwork: View {
     let pluginID: String
-    let isKo: Bool
+    let lang: ResolvedLanguage
     @Environment(\.colorScheme) private var scheme
 
     private var cardSurface: Color {
@@ -43,7 +43,7 @@ struct ExtendedStoreStageArtwork: View {
             }
         case FlagshipCatalog.timeTrackID:
             VStack(spacing: 6) {
-                pillRow(isKo ? "집중 점수" : "Focus Score", "88점", icon: "chart.pie.fill")
+                pillRow(L10n.t("store.visual.focus_score", lang: lang), L10n.tf("store.visual.score_points", lang: lang, 88), icon: "chart.pie.fill")
                 HStack(spacing: 4) {
                     ForEach([0.7, 0.9, 0.5, 0.85, 0.65, 0.95], id: \.self) { h in
                         Capsule().fill(M.accent.opacity(0.82)).frame(width: 12, height: CGFloat(h * 22))
@@ -53,7 +53,7 @@ struct ExtendedStoreStageArtwork: View {
         case FlagshipCatalog.netGuardID:
             VStack(spacing: 6) {
                 pillRow("WPA3 · 5GHz", "SNR 40dB", icon: "shield.lefthalf.filled")
-                pillRow("LaunchAgents", isKo ? "서명 검증" : "Signed", icon: "checkmark.shield")
+                pillRow("LaunchAgents", L10n.t("store.visual.signed", lang: lang), icon: "checkmark.shield")
             }
         case FlagshipCatalog.linkRouterID:
             HStack(spacing: 6) {
@@ -73,14 +73,14 @@ struct ExtendedStoreStageArtwork: View {
             }
         case FlagshipCatalog.popActionsID:
             HStack(spacing: 6) {
-                chip(isKo ? "복사" : "Copy", solid: true)
-                chip(isKo ? "계산" : "Calc", solid: false)
+                chip(L10n.t("common.copy", lang: lang), solid: true)
+                chip(L10n.t("store.visual.calc", lang: lang), solid: false)
                 chip("TTS", solid: false)
             }
         case FlagshipCatalog.voiceNoteID:
             VStack(spacing: 6) {
                 pillRow("00:01 -> 00:04", "SRT · VTT", icon: "waveform.and.mic")
-                pillRow("Apple Speech", isKo ? "오프라인" : "On-Device", icon: "captions.bubble.fill")
+                pillRow("Apple Speech", L10n.t("store.visual.on_device", lang: lang), icon: "captions.bubble.fill")
             }
         case FlagshipCatalog.dialogJumpID:
             VStack(spacing: 6) {

@@ -191,7 +191,17 @@ struct FlagshipPermissionBanner: View {
     let lang: ResolvedLanguage
     var onRefresh: (() -> Void)? = nil
 
-    private var isKo: Bool { lang == .ko }
+    private var permissionTitle: String {
+        let key = "shell.perm.\(kind.rawValue).title"
+        let resolved = L10n.t(key, lang: lang)
+        return resolved == key ? (lang == .ko ? kind.titleKo : kind.titleEn) : resolved
+    }
+
+    private var permissionDetail: String {
+        let key = "shell.perm.\(kind.rawValue).detail"
+        let resolved = L10n.t(key, lang: lang)
+        return resolved == key ? (lang == .ko ? kind.detailKo : kind.detailEn) : resolved
+    }
 
     var body: some View {
         HStack(spacing: 12) {
@@ -201,14 +211,16 @@ struct FlagshipPermissionBanner: View {
                 .background(M.warn.opacity(0.14), in: M.shape(10))
 
             VStack(alignment: .leading, spacing: 2) {
-                Text(isKo ? "\(kind.titleKo) 권한 안내" : "\(kind.titleEn) Permission")
+                Text(L10n.tf("store.perm.banner_title", lang: lang, permissionTitle))
                     .font(M.Fonts.title)
                     .foregroundStyle(M.ink)
-                    .lineLimit(1)
-                Text(isKo ? kind.detailKo : kind.detailEn)
+                    .lineLimit(2)
+                    .fixedSize(horizontal: false, vertical: true)
+                Text(permissionDetail)
                     .font(M.Fonts.caption)
                     .foregroundStyle(M.sub)
-                    .lineLimit(2)
+                    .lineLimit(3)
+                    .fixedSize(horizontal: false, vertical: true)
             }
 
             Spacer(minLength: 6)
@@ -431,7 +443,7 @@ struct FlagshipReplacesStrip: View {
             }
             if let usd = annualSavingsUSD, usd > 0 {
                 StatusPill(
-                    label: lang == .ko ? "연 $\(usd) 절감" : "Save $\(usd)/yr",
+                    label: L10n.tf("store.saves_yr", lang: lang, usd),
                     icon: "sparkles",
                     tone: .ok
                 )

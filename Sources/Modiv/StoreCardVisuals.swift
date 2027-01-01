@@ -27,7 +27,7 @@ enum StoreCardCopy {
 /// 각 모듈이 무슨 기능인지 0.3초 만에 직관적으로 보여주는 전용 비주얼 프리뷰 스테이지.
 struct StoreCardVisualStage: View {
     let manifest: ModivManifest
-    let isKo: Bool
+    let lang: ResolvedLanguage
     var height: CGFloat = 116
 
     @Environment(\.colorScheme) private var scheme
@@ -90,7 +90,7 @@ struct StoreCardVisualStage: View {
              FlagshipCatalog.netGuardID, FlagshipCatalog.linkRouterID, FlagshipCatalog.pdfStudioID,
              FlagshipCatalog.mediaConvID, FlagshipCatalog.popActionsID, FlagshipCatalog.voiceNoteID,
              FlagshipCatalog.dialogJumpID:
-            ExtendedStoreStageArtwork(pluginID: manifest.id, isKo: isKo)
+            ExtendedStoreStageArtwork(pluginID: manifest.id, lang: lang)
         default:
             customStage
         }
@@ -115,7 +115,7 @@ struct StoreCardVisualStage: View {
             VStack(alignment: .leading, spacing: 5) {
                 miniChip("1500 DPI · 65%", tint: M.accent, solid: true)
                 miniChip("MagSpeed · HID++", tint: M.ok, solid: false)
-                miniChip(isKo ? "0.1 MB 초경량" : "0.1 MB Native", tint: M.sub, solid: false)
+                miniChip(L10n.t("store.visual.mx_native_chip", lang: lang), tint: M.sub, solid: false)
             }
         }
     }
@@ -374,7 +374,7 @@ struct StoreCardVisualStage: View {
             }
             HStack(spacing: 8) {
                 miniChip("18W Sailing", tint: M.ok, solid: false)
-                miniChip(isKo ? "잠자기 방지" : "Keep Awake", tint: M.accent, solid: false)
+                miniChip(L10n.t("store.visual.keep_awake", lang: lang), tint: M.accent, solid: false)
             }
         }
     }
@@ -428,7 +428,7 @@ struct StoreCardVisualStage: View {
                     .foregroundStyle(M.ink)
             }
             VStack(alignment: .leading, spacing: 6) {
-                miniChip(isKo ? "5분 후 미팅" : "Meeting in 5m", tint: FlagshipPalette.indigo, solid: true)
+                miniChip(L10n.t("store.visual.meeting_in_5m", lang: lang), tint: FlagshipPalette.indigo, solid: true)
                 miniChip("Zoom · Meet", tint: M.sub, solid: false)
             }
         }
@@ -483,7 +483,7 @@ struct StoreCardVisualStage: View {
                 .frame(width: 54, height: 54)
                 .background(cardSurface, in: M.shape(16))
                 .shadow(color: Color.black.opacity(scheme == .dark ? 0.25 : 0.06), radius: 8, y: 3)
-            miniChip(isKo ? "커스텀 모듈" : "Custom Plugin", tint: accent, solid: false)
+            miniChip(L10n.t("store.visual.custom_plugin", lang: lang), tint: accent, solid: false)
         }
     }
 
@@ -535,7 +535,7 @@ struct StoreSpotlightHero: View {
     let entry: MarketplaceEntry
     let meta: LocalizedModuleMeta
     let installed: Bool
-    let isKo: Bool
+    let lang: ResolvedLanguage
     let onOpen: () -> Void
     let onInstall: () -> Void
     let onInspect: () -> Void
@@ -546,14 +546,14 @@ struct StoreSpotlightHero: View {
         HStack(spacing: 18) {
             VStack(alignment: .leading, spacing: 8) {
                 HStack(spacing: 7) {
-                    Text(isKo ? "추천 플래그십" : "FEATURED")
+                    Text(L10n.t("store.hero.featured", lang: lang))
                         .font(.system(size: 10.5, weight: .bold))
                         .foregroundStyle(M.accent)
                         .padding(.horizontal, 8)
                         .padding(.vertical, 3)
                         .background(M.accent.opacity(0.15), in: Capsule())
 
-                    if let rep = StoreCardCopy.replacesShort(for: entry.manifest, isKo: isKo) {
+                    if let rep = StoreCardCopy.replacesShort(for: entry.manifest, lang: lang) {
                         Text(rep)
                             .font(.system(size: 11, weight: .medium))
                             .foregroundStyle(M.sub)
@@ -566,24 +566,24 @@ struct StoreSpotlightHero: View {
                     .foregroundStyle(M.ink)
                     .lineLimit(1)
 
-                Text(StoreCardCopy.tagline(for: entry.id, isKo: isKo, fallback: meta.subtitle))
+                Text(StoreCardCopy.tagline(for: entry.id, lang: lang, fallback: meta.subtitle))
                     .font(.system(size: 13))
                     .foregroundStyle(M.sub)
                     .lineLimit(1)
 
                 HStack(spacing: 8) {
                     if installed {
-                        Action("arrow.up.right", isKo ? "열기" : "Open", kind: .primary, action: onOpen)
+                        Action("arrow.up.right", L10n.t("common.open", lang: lang), kind: .primary, action: onOpen)
                     } else {
-                        Action("arrow.down.circle", isKo ? "무료 설치" : "Install", kind: .primary, action: onInstall)
+                        Action("arrow.down.circle", L10n.t("store.hero.install_free", lang: lang), kind: .primary, action: onInstall)
                     }
-                    Action("info.circle", isKo ? "상세 보기" : "Details", kind: .soft, action: onInspect)
+                    Action("info.circle", L10n.t("common.details", lang: lang), kind: .soft, action: onInspect)
                 }
                 .padding(.top, 2)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
 
-            StoreCardVisualStage(manifest: entry.manifest, isKo: isKo, height: 122)
+            StoreCardVisualStage(manifest: entry.manifest, lang: lang, height: 122)
                 .frame(width: 260)
                 .clipShape(M.shape(14))
         }
