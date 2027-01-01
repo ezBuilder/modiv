@@ -65,7 +65,9 @@ public enum L10nSoulverTables {
         "soulver.error.syntaxError": "수식 구문 오류",
         "soulver.error.overflow": "숫자 범위 초과",
         "soulver.error.domainError": "정의역 오류",
-        "soulver.error.incompatibleUnits": "호환되지 않는 단위"
+        "soulver.error.incompatibleUnits": "호환되지 않는 단위",
+        "soulver.scrubber.hint": "Shift+드래그로 숫자 조절",
+        "soulver.scrubber.undo_action": "숫자 스크럽"
     ]
 
     public static let enTable: [String: String] = [
@@ -116,7 +118,9 @@ public enum L10nSoulverTables {
         "soulver.error.syntaxError": "Syntax error",
         "soulver.error.overflow": "Number overflow",
         "soulver.error.domainError": "Domain error",
-        "soulver.error.incompatibleUnits": "Incompatible units"
+        "soulver.error.incompatibleUnits": "Incompatible units",
+        "soulver.scrubber.hint": "Shift-drag numbers to scrub",
+        "soulver.scrubber.undo_action": "Scrub Number"
     ]
 
     public static let jaTable: [String: String] = [
@@ -167,7 +171,9 @@ public enum L10nSoulverTables {
         "soulver.error.syntaxError": "構文エラー",
         "soulver.error.overflow": "数値オーバーフロー",
         "soulver.error.domainError": "定義域エラー",
-        "soulver.error.incompatibleUnits": "互換性のない単位"
+        "soulver.error.incompatibleUnits": "互換性のない単位",
+        "soulver.scrubber.hint": "Shift+ドラッグで数値を調整",
+        "soulver.scrubber.undo_action": "数値スクラブ"
     ]
 
     public static let zhHansTable: [String: String] = [
@@ -218,7 +224,9 @@ public enum L10nSoulverTables {
         "soulver.error.syntaxError": "语法错误",
         "soulver.error.overflow": "数值溢出",
         "soulver.error.domainError": "定义域错误",
-        "soulver.error.incompatibleUnits": "单位不兼容"
+        "soulver.error.incompatibleUnits": "单位不兼容",
+        "soulver.scrubber.hint": "按住 Shift 拖动数字调整",
+        "soulver.scrubber.undo_action": "拖动调整数字"
     ]
 
     public static let zhHantTable: [String: String] = [
@@ -269,7 +277,9 @@ public enum L10nSoulverTables {
         "soulver.error.syntaxError": "語法錯誤",
         "soulver.error.overflow": "數值溢位",
         "soulver.error.domainError": "定義域錯誤",
-        "soulver.error.incompatibleUnits": "單位不相容"
+        "soulver.error.incompatibleUnits": "單位不相容",
+        "soulver.scrubber.hint": "按住 Shift 拖曳數字調整",
+        "soulver.scrubber.undo_action": "拖曳調整數字"
     ]
 
     public static let esTable: [String: String] = [
@@ -320,7 +330,9 @@ public enum L10nSoulverTables {
         "soulver.error.syntaxError": "Error de sintaxis",
         "soulver.error.overflow": "Desbordamiento numérico",
         "soulver.error.domainError": "Error de dominio",
-        "soulver.error.incompatibleUnits": "Unidades incompatibles"
+        "soulver.error.incompatibleUnits": "Unidades incompatibles",
+        "soulver.scrubber.hint": "Shift + arrastrar para ajustar números",
+        "soulver.scrubber.undo_action": "Ajustar número"
     ]
 
     public static let deTable: [String: String] = [
@@ -371,7 +383,9 @@ public enum L10nSoulverTables {
         "soulver.error.syntaxError": "Syntaxfehler",
         "soulver.error.overflow": "Zahlenüberlauf",
         "soulver.error.domainError": "Definitionsfehler",
-        "soulver.error.incompatibleUnits": "Inkompatible Einheiten"
+        "soulver.error.incompatibleUnits": "Inkompatible Einheiten",
+        "soulver.scrubber.hint": "Shift + Ziehen zum Anpassen von Zahlen",
+        "soulver.scrubber.undo_action": "Zahl anpassen"
     ]
 
     public static let frTable: [String: String] = [
@@ -422,7 +436,9 @@ public enum L10nSoulverTables {
         "soulver.error.syntaxError": "Erreur de syntaxe",
         "soulver.error.overflow": "Dépassement numérique",
         "soulver.error.domainError": "Erreur de domaine",
-        "soulver.error.incompatibleUnits": "Unités incompatibles"
+        "soulver.error.incompatibleUnits": "Unités incompatibles",
+        "soulver.scrubber.hint": "Maj + glisser pour ajuster les nombres",
+        "soulver.scrubber.undo_action": "Ajuster le nombre"
     ]
 
     public static let ptBRTable: [String: String] = [
@@ -473,7 +489,9 @@ public enum L10nSoulverTables {
         "soulver.error.syntaxError": "Erro de sintaxe",
         "soulver.error.overflow": "Estouro numérico",
         "soulver.error.domainError": "Erro de domínio",
-        "soulver.error.incompatibleUnits": "Unidades incompatíveis"
+        "soulver.error.incompatibleUnits": "Unidades incompatíveis",
+        "soulver.scrubber.hint": "Shift + arrastar para ajustar números",
+        "soulver.scrubber.undo_action": "Ajustar número"
     ]
 
     public static let itTable: [String: String] = [
@@ -524,6 +542,8 @@ public enum L10nSoulverTables {
         "soulver.error.syntaxError": "Errore di sintassi",
         "soulver.error.overflow": "Overflow numerico",
         "soulver.error.domainError": "Errore di dominio",
-        "soulver.error.incompatibleUnits": "Unità incompatibili"
+        "soulver.error.incompatibleUnits": "Unità incompatibili",
+        "soulver.scrubber.hint": "Shift + trascina per regolare i numeri",
+        "soulver.scrubber.undo_action": "Regola numero"
     ]
 }

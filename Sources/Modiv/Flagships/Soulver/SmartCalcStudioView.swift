@@ -84,6 +84,7 @@ struct SmartCalcStudioView: View {
     @State private var ratesVersion: Int = 0
     @State private var canUndoDelete: Bool = SmartMathEngine.shared.canUndoDelete()
     @State private var lastDeletedTitle: String? = SmartMathEngine.shared.lastDeletedSheetTitle()
+    @State private var isScrubbingNumber: Bool = false
 
     private var lang: ResolvedLanguage { appState.lang }
 
@@ -349,24 +350,37 @@ struct SmartCalcStudioView: View {
             // 2-Column Live Calculation Note
             HStack(alignment: .top, spacing: 12) {
                 VStack(alignment: .leading, spacing: 6) {
-                    Text(L10n.t("soulver.editor.header", lang: lang))
-                        .font(M.Fonts.caption)
-                        .foregroundStyle(M.sub)
-                        .lineLimit(1)
-                    SoulverNoteEditor(text: Binding(
-                        get: { sheet.content },
-                        set: { newVal in
-                            let adjusted = SmartMathEngine.shared.updateSheetContent(
-                                id: sheet.id,
-                                newContent: newVal,
-                                adjustLineRefs: true
-                            )
-                            if let idx = sheets.firstIndex(where: { $0.id == sheet.id }) {
-                                sheets[idx].content = adjusted
-                                sheets[idx].updatedAt = Date()
+                    HStack(spacing: 8) {
+                        Text(L10n.t("soulver.editor.header", lang: lang))
+                            .font(M.Fonts.caption)
+                            .foregroundStyle(M.sub)
+                            .lineLimit(1)
+                        Spacer(minLength: 4)
+                        Text(L10n.t("soulver.scrubber.hint", lang: lang))
+                            .font(M.Fonts.caption)
+                            .foregroundStyle(isScrubbingNumber ? M.accent : M.sub.opacity(0.75))
+                            .lineLimit(1)
+                    }
+                    SoulverNoteEditor(
+                        text: Binding(
+                            get: { sheet.content },
+                            set: { newVal in
+                                let adjusted = SmartMathEngine.shared.updateSheetContent(
+                                    id: sheet.id,
+                                    newContent: newVal,
+                                    adjustLineRefs: true
+                                )
+                                if let idx = sheets.firstIndex(where: { $0.id == sheet.id }) {
+                                    sheets[idx].content = adjusted
+                                    sheets[idx].updatedAt = Date()
+                                }
                             }
+                        ),
+                        undoActionName: L10n.t("soulver.scrubber.undo_action", lang: lang),
+                        onScrubStateChanged: { scrubbing in
+                            isScrubbingNumber = scrubbing
                         }
-                    ))
+                    )
                     .frame(minHeight: 300, maxHeight: .infinity)
                     .padding(6)
                     .background(M.over, in: M.shape(12))
@@ -599,10 +613,12 @@ struct SmartCalcStudioView: View {
     }
 }
 
-// MARK: - SoulverNoteEditor (Borderless, Transparent, No-Scrollbar-Strip NSTextView)
+// MARK: - SoulverNoteEditor (Borderless, Transparent, No-Scrollbar-Strip NSTextView + Number Scrubber)
 
 private struct SoulverNoteEditor: NSViewRepresentable {
     @Binding var text: String
+    var undoActionName: String = "Scrub Number"
+    var onScrubStateChanged: ((Bool) -> Void)? = nil
 
     func makeCoordinator() -> Coordinator {
         Coordinator(self)
@@ -617,8 +633,12 @@ private struct SoulverNoteEditor: NSViewRepresentable {
         scrollView.hasHorizontalScroller = false
         scrollView.autohidesScrollers = true
 
-        let textView = NSTextView()
+        let textView = ScrubbableNoteTextView()
         textView.delegate = context.coordinator
+        textView.undoActionName = undoActionName
+        textView.onScrubStateChanged = { scrubbing in
+            onScrubStateChanged?(scrubbing)
+        }
         textView.drawsBackground = false
         textView.backgroundColor = .clear
         textView.isRichText = false
@@ -655,9 +675,13 @@ private struct SoulverNoteEditor: NSViewRepresentable {
     }
 
     func updateNSView(_ scrollView: NSScrollView, context: Context) {
-        guard let textView = scrollView.documentView as? NSTextView else { return }
+        guard let textView = scrollView.documentView as? ScrubbableNoteTextView else { return }
         context.coordinator.parent = self
-        if textView.string != text {
+        textView.undoActionName = undoActionName
+        textView.onScrubStateChanged = { scrubbing in
+            onScrubStateChanged?(scrubbing)
+        }
+        if !textView.isScrubbing && textView.string != text {
             let selected = textView.selectedRange()
             textView.string = text
             let clamped = NSRange(location: min(selected.location, text.utf16.count), length: 0)
@@ -685,6 +709,246 @@ private struct SoulverNoteEditor: NSViewRepresentable {
                 parent.text = tv.string
             }
         }
+    }
+}
+
+private final class ScrubbableNoteTextView: NSTextView {
+    struct ScrubSession {
+        let originalMatch: SmartMathNumberMatch
+        var currentRange: NSRange
+        let startX: CGFloat
+        var lastFormatted: String
+        let originalText: String
+        var didMutate: Bool
+    }
+
+    var undoActionName: String = "Scrub Number"
+    var onScrubStateChanged: ((Bool) -> Void)?
+
+    private var hoverMatch: SmartMathNumberMatch?
+    private var activeSession: ScrubSession?
+    private var hoverTrackingArea: NSTrackingArea?
+
+    var isScrubbing: Bool { activeSession != nil }
+
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        if let existing = hoverTrackingArea {
+            removeTrackingArea(existing)
+        }
+        let area = NSTrackingArea(
+            rect: .zero,
+            options: [.mouseMoved, .mouseEnteredAndExited, .activeInKeyWindow, .inVisibleRect],
+            owner: self,
+            userInfo: nil
+        )
+        addTrackingArea(area)
+        hoverTrackingArea = area
+    }
+
+    override func flagsChanged(with event: NSEvent) {
+        super.flagsChanged(with: event)
+        guard activeSession == nil else { return }
+        if event.modifierFlags.contains(.shift), let window {
+            updateHover(at: window.mouseLocationOutsideOfEventStream, shiftHeld: true)
+        } else {
+            clearHover()
+            NSCursor.iBeam.set()
+        }
+    }
+
+    override func mouseMoved(with event: NSEvent) {
+        if activeSession == nil {
+            let shiftHeld = event.modifierFlags.contains(.shift)
+            if updateHover(at: event.locationInWindow, shiftHeld: shiftHeld) {
+                NSCursor.resizeLeftRight.set()
+                return
+            }
+        }
+        super.mouseMoved(with: event)
+    }
+
+    override func mouseExited(with event: NSEvent) {
+        if activeSession == nil {
+            clearHover()
+        }
+        super.mouseExited(with: event)
+    }
+
+    override func mouseDown(with event: NSEvent) {
+        if event.modifierFlags.contains(.shift),
+           let charIndex = characterIndexForHover(at: event.locationInWindow),
+           let match = SmartMathNumberScrubber.findNumber(in: string, atUTF16Index: charIndex) {
+            window?.makeFirstResponder(self)
+            let localX = convert(event.locationInWindow, from: nil).x
+            activeSession = ScrubSession(
+                originalMatch: match,
+                currentRange: match.range,
+                startX: localX,
+                lastFormatted: match.rawText,
+                originalText: string,
+                didMutate: false
+            )
+            applyHighlight(range: match.range)
+            NSCursor.resizeLeftRight.set()
+            onScrubStateChanged?(true)
+            return
+        }
+        clearHover()
+        super.mouseDown(with: event)
+    }
+
+    override func mouseDragged(with event: NSEvent) {
+        guard var session = activeSession else {
+            super.mouseDragged(with: event)
+            return
+        }
+        let localX = convert(event.locationInWindow, from: nil).x
+        let deltaX = Double(localX - session.startX)
+        let nextValue = SmartMathNumberScrubber.computeValue(
+            baseValue: session.originalMatch.value,
+            deltaX: deltaX,
+            decimalPlaces: session.originalMatch.decimalPlaces
+        )
+        let formatted = SmartMathNumberScrubber.formatValue(
+            nextValue,
+            decimalPlaces: session.originalMatch.decimalPlaces,
+            usesGrouping: session.originalMatch.usesGrouping
+        )
+
+        if formatted != session.lastFormatted, let storage = textStorage {
+            let nsLen = (string as NSString).length
+            if NSMaxRange(session.currentRange) <= nsLen {
+                clearHighlight(range: session.currentRange)
+                undoManager?.disableUndoRegistration()
+                storage.beginEditing()
+                storage.replaceCharacters(in: session.currentRange, with: formatted)
+                storage.endEditing()
+                undoManager?.enableUndoRegistration()
+
+                let updatedRange = NSRange(location: session.currentRange.location, length: (formatted as NSString).length)
+                session.currentRange = updatedRange
+                session.lastFormatted = formatted
+                session.didMutate = true
+                activeSession = session
+
+                applyHighlight(range: updatedRange)
+                delegate?.textDidChange?(Notification(name: NSText.didChangeNotification, object: self))
+            }
+        }
+        NSCursor.resizeLeftRight.set()
+    }
+
+    override func mouseUp(with event: NSEvent) {
+        guard let session = activeSession else {
+            super.mouseUp(with: event)
+            return
+        }
+        clearHighlight(range: session.currentRange)
+        activeSession = nil
+        onScrubStateChanged?(false)
+
+        if session.didMutate, string != session.originalText {
+            let finalText = string
+            let originalText = session.originalText
+            undoManager?.registerUndo(withTarget: self) { target in
+                target.applyUndoableText(originalText, replacingWith: finalText)
+            }
+            undoManager?.setActionName(undoActionName)
+        }
+
+        if event.modifierFlags.contains(.shift) {
+            if updateHover(at: event.locationInWindow, shiftHeld: true) {
+                NSCursor.resizeLeftRight.set()
+            } else {
+                NSCursor.iBeam.set()
+            }
+        } else {
+            clearHover()
+            NSCursor.iBeam.set()
+        }
+    }
+
+    private func applyUndoableText(_ targetText: String, replacingWith currentText: String) {
+        guard let storage = textStorage else { return }
+        clearHover()
+        let fullRange = NSRange(location: 0, length: (string as NSString).length)
+        undoManager?.disableUndoRegistration()
+        storage.beginEditing()
+        storage.replaceCharacters(in: fullRange, with: targetText)
+        storage.endEditing()
+        undoManager?.enableUndoRegistration()
+
+        let clampedSel = NSRange(location: min(selectedRange().location, (targetText as NSString).length), length: 0)
+        setSelectedRange(clampedSel)
+
+        undoManager?.registerUndo(withTarget: self) { target in
+            target.applyUndoableText(currentText, replacingWith: targetText)
+        }
+        undoManager?.setActionName(undoActionName)
+        delegate?.textDidChange?(Notification(name: NSText.didChangeNotification, object: self))
+    }
+
+    @discardableResult
+    private func updateHover(at windowPoint: NSPoint, shiftHeld: Bool) -> Bool {
+        guard shiftHeld,
+              let charIndex = characterIndexForHover(at: windowPoint),
+              let match = SmartMathNumberScrubber.findNumber(in: string, atUTF16Index: charIndex) else {
+            clearHover()
+            return false
+        }
+        if hoverMatch?.range != match.range {
+            clearHover()
+            hoverMatch = match
+            applyHighlight(range: match.range)
+        }
+        return true
+    }
+
+    private func clearHover() {
+        if let existing = hoverMatch {
+            clearHighlight(range: existing.range)
+            hoverMatch = nil
+        }
+    }
+
+    private func applyHighlight(range: NSRange) {
+        guard let lm = layoutManager, NSMaxRange(range) <= (string as NSString).length else { return }
+        lm.addTemporaryAttributes([
+            .foregroundColor: NSColor.controlAccentColor,
+            .underlineStyle: NSUnderlineStyle.single.rawValue,
+            .underlineColor: NSColor.controlAccentColor.withAlphaComponent(0.65)
+        ], forCharacterRange: range)
+    }
+
+    private func clearHighlight(range: NSRange) {
+        guard let lm = layoutManager else { return }
+        let safeRange = NSIntersectionRange(range, NSRange(location: 0, length: (string as NSString).length))
+        guard safeRange.length > 0 else { return }
+        lm.removeTemporaryAttribute(.foregroundColor, forCharacterRange: safeRange)
+        lm.removeTemporaryAttribute(.underlineStyle, forCharacterRange: safeRange)
+        lm.removeTemporaryAttribute(.underlineColor, forCharacterRange: safeRange)
+    }
+
+    private func characterIndexForHover(at windowPoint: NSPoint) -> Int? {
+        guard let lm = layoutManager, let tc = textContainer else { return nil }
+        let localPoint = convert(windowPoint, from: nil)
+        let origin = textContainerOrigin
+        let containerPoint = NSPoint(x: localPoint.x - origin.x, y: localPoint.y - origin.y)
+        let glyphRange = lm.glyphRange(for: tc)
+        guard glyphRange.length > 0 else { return nil }
+        let usedRect = lm.usedRect(for: tc)
+        guard containerPoint.x >= 0, containerPoint.y >= 0,
+              containerPoint.x <= usedRect.maxX + 6,
+              containerPoint.y <= usedRect.maxY + 4 else { return nil }
+        var fraction: CGFloat = 0
+        let glyphIndex = lm.glyphIndex(for: containerPoint, in: tc, fractionOfDistanceThroughGlyph: &fraction)
+        guard glyphIndex < glyphRange.upperBound else { return nil }
+        let glyphRect = lm.boundingRect(forGlyphRange: NSRange(location: glyphIndex, length: 1), in: tc)
+        guard glyphRect.insetBy(dx: -2, dy: -2).contains(containerPoint) else { return nil }
+        let charIndex = lm.characterIndexForGlyph(at: glyphIndex)
+        guard charIndex < (string as NSString).length else { return nil }
+        return charIndex
     }
 }
 
