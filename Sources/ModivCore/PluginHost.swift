@@ -842,25 +842,57 @@ public final class PluginHost: ObservableObject {
     }
 
     @discardableResult
-    public func purgePlugin(pluginID: String, backupBeforeDelete: Bool = false, backupDestinationDir: URL? = nil) throws -> PurgeAuditReport {
-        flushPendingStateWrites(for: pluginID)
-        let report = try purgeEngine.purge(
-            pluginID: pluginID,
-            backupBeforeDelete: backupBeforeDelete,
-            backupDestinationDir: backupDestinationDir,
-            terminateWorker: { [weak self] in
-                self?.onFlagshipLifecycle?(pluginID, .teardown)
-                GlobalEventTapHub.shared.unregister(owner: pluginID)
-                DemandDrivenScheduler.shared.unregister(owner: pluginID)
-                try? self?.bridge.unloadPlugin(pluginID: pluginID)
-                self?.scriptSources.removeValue(forKey: pluginID)
-                self?.scriptStates.removeValue(forKey: pluginID)
-                self?.scriptSandbox.evictCache(pluginID: pluginID)
-            },
-            unbindMultiplexer: { [weak self] in
-                self?.multiplexer.unbindAll(for: pluginID)
+    public func purgePlugin(
+        pluginID: String,
+        backupBeforeDelete: Bool = false,
+        backupDestinationDir: URL? = nil,
+        waitForDaemonPause: ((String) throws -> Void)? = nil
+    ) throws -> PurgeAuditReport {
+        if !backupBeforeDelete { flushPendingStateWrites(for: pluginID) }
+        var resumeOnFailure = false
+        let report: PurgeAuditReport
+        do {
+            report = try purgeEngine.purge(
+                pluginID: pluginID,
+                backupBeforeDelete: backupBeforeDelete,
+                backupDestinationDir: backupDestinationDir,
+                prepareBackup: {
+                    try flushStateWrite(for: pluginID)
+                    guard let record = installedPlugins[pluginID], record.manifest.runtimeKind == .nativeFlagship else { return }
+                    if record.state == .active {
+                        try vault.setKV(pluginID: pluginID, key: "state", value: PluginState.restricted.rawValue)
+                        resumeOnFailure = true
+                        onFlagshipLifecycle?(pluginID, .suspend)
+                    }
+                    try waitForDaemonPause?(pluginID)
+                },
+                terminateWorker: { [weak self] in
+                    resumeOnFailure = false
+                    self?.onFlagshipLifecycle?(pluginID, .teardown)
+                    GlobalEventTapHub.shared.unregister(owner: pluginID)
+                    DemandDrivenScheduler.shared.unregister(owner: pluginID)
+                    try? self?.bridge.unloadPlugin(pluginID: pluginID)
+                    self?.scriptSources.removeValue(forKey: pluginID)
+                    self?.scriptStates.removeValue(forKey: pluginID)
+                    self?.scriptSandbox.evictCache(pluginID: pluginID)
+                },
+                unbindMultiplexer: { [weak self] in
+                    self?.multiplexer.unbindAll(for: pluginID)
+                }
+            )
+        } catch {
+            if resumeOnFailure {
+                do {
+                    try vault.setKV(pluginID: pluginID, key: "state", value: PluginState.active.rawValue)
+                } catch {
+                    installedPlugins[pluginID]?.state = .restricted
+                    multiplexer.unbindAll(for: pluginID)
+                    throw error
+                }
+                onFlagshipLifecycle?(pluginID, .activate)
             }
-        )
+            throw error
+        }
         installedPlugins.removeValue(forKey: pluginID)
         activeTrees.removeValue(forKey: pluginID)
         availableUpdates.removeValue(forKey: pluginID)
@@ -1027,13 +1059,17 @@ public final class PluginHost: ObservableObject {
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.25, execute: work)
     }
 
+    private func flushStateWrite(for pluginID: String) throws {
+        guard let json = pendingStateWrites[pluginID] else { return }
+        _ = try vault.writeVaultData(Data(json.utf8), pluginID: pluginID, bucket: "data", relativePath: "state.json")
+        pendingStateWrites.removeValue(forKey: pluginID)
+    }
+
     public func flushPendingStateWrites(for targetPluginID: String? = nil) {
         stateFlushWorkItem?.cancel()
         stateFlushWorkItem = nil
         if let targetPluginID {
-            if let json = pendingStateWrites.removeValue(forKey: targetPluginID) {
-                _ = try? vault.writeVaultData(Data(json.utf8), pluginID: targetPluginID, bucket: "data", relativePath: "state.json")
-            }
+            try? flushStateWrite(for: targetPluginID)
             return
         }
         let batch = pendingStateWrites

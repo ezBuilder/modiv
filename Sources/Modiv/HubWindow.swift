@@ -913,9 +913,23 @@ struct HubView: View {
     }
 
     private func purgePlugin(_ pluginID: String, backup: Bool) {
+        var destination: URL?
+        if backup {
+            let panel = NSOpenPanel()
+            panel.canChooseFiles = false
+            panel.canChooseDirectories = true
+            panel.canCreateDirectories = true
+            panel.message = appState.t("shell.hub.backup_warning")
+            panel.prompt = appState.t("hub.backup_and_purge")
+            guard panel.runModal() == .OK, let folder = panel.url else { return }
+            destination = folder
+        }
         do {
-            let report = try host.purgePlugin(pluginID: pluginID, backupBeforeDelete: backup)
-            appState.showToast("\(appState.t("common.zero_byte")): \(report.totalRemainingBytes) Bytes")
+            let report = try host.purgePlugin(
+                pluginID: pluginID, backupBeforeDelete: backup, backupDestinationDir: destination,
+                waitForDaemonPause: CoreDaemonIPC.waitForBackupPause
+            )
+            appState.showToast(report.backupArchivePath ?? "\(appState.t("common.zero_byte")): \(report.totalRemainingBytes) Bytes")
             if host.installedPlugins.isEmpty {
                 appState.selectedTab = .home
             }

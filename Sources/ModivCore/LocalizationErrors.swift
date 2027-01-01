@@ -84,6 +84,8 @@ public enum L10nErrorTables {
     }
 
     private static let koTable: [String: String] = [
+        "error.plugin.backup_folder": "Modiv 저장소와 임시 폴더, 휴지통 밖의 폴더를 선택하세요.",
+        "error.plugin.backup_verify": "백업 검증에 실패했습니다. 모듈은 유지되었습니다.",
         "error.vault.symlink": "심볼릭 링크 볼트 탈출이 차단되었습니다: %@",
         "error.vault.path": "볼트 외부 경로 접근이 차단되었습니다: %@",
         "error.vault.plugin_id": "유효하지 않은 플러그인 ID입니다: %@",
@@ -185,6 +187,8 @@ public enum L10nErrorTables {
     ]
 
     private static let enTable: [String: String] = [
+        "error.plugin.backup_folder": "Choose a folder outside Modiv’s storage, temporary folders and the Trash.",
+        "error.plugin.backup_verify": "Backup verification failed. The module was kept.",
         "error.vault.symlink": "Blocked a symbolic link leading outside the vault: %@",
         "error.vault.path": "Blocked access to a path outside the vault: %@",
         "error.vault.plugin_id": "Invalid plugin ID: %@",
@@ -286,6 +290,8 @@ public enum L10nErrorTables {
     ]
 
     private static let jaTable: [String: String] = [
+        "error.plugin.backup_folder": "Modivの保存領域、テンポラリフォルダ、ゴミ箱以外のフォルダを選択してください。",
+        "error.plugin.backup_verify": "バックアップの検証に失敗しました。モジュールは保持されました。",
         "error.vault.symlink": "保管領域の外を指すシンボリックリンクをブロックしました: %@",
         "error.vault.path": "保管領域の外のパスへのアクセスをブロックしました: %@",
         "error.vault.plugin_id": "無効なプラグインIDです: %@",
@@ -387,6 +393,8 @@ public enum L10nErrorTables {
     ]
 
     private static let zhHansTable: [String: String] = [
+        "error.plugin.backup_folder": "请选择 Modiv 存储目录、临时文件夹和废纸篓之外的文件夹。",
+        "error.plugin.backup_verify": "备份验证失败。模块已保留。",
         "error.vault.symlink": "已阻止指向保管库外部的符号链接：%@",
         "error.vault.path": "已阻止访问保管库外部的路径：%@",
         "error.vault.plugin_id": "插件 ID 无效：%@",
@@ -488,6 +496,8 @@ public enum L10nErrorTables {
     ]
 
     private static let zhHantTable: [String: String] = [
+        "error.plugin.backup_folder": "請選擇 Modiv 儲存空間、暫存資料夾和垃圾桶以外的資料夾。",
+        "error.plugin.backup_verify": "備份驗證失敗。模組已保留。",
         "error.vault.symlink": "已阻擋指向保管庫外部的符號連結：%@",
         "error.vault.path": "已阻擋存取保管庫外部的路徑：%@",
         "error.vault.plugin_id": "外掛 ID 無效：%@",
@@ -589,6 +599,8 @@ public enum L10nErrorTables {
     ]
 
     private static let esTable: [String: String] = [
+        "error.plugin.backup_folder": "Elige una carpeta fuera del almacenamiento de Modiv, las carpetas temporales y la Papelera.",
+        "error.plugin.backup_verify": "Falló la verificación de la copia de seguridad. Se conservó el módulo.",
         "error.vault.symlink": "Se bloqueó un enlace simbólico que sale del almacén: %@",
         "error.vault.path": "Se bloqueó el acceso a una ruta fuera del almacén: %@",
         "error.vault.plugin_id": "ID de complemento no válido: %@",
@@ -690,6 +702,8 @@ public enum L10nErrorTables {
     ]
 
     private static let deTable: [String: String] = [
+        "error.plugin.backup_folder": "Wähle einen Ordner außerhalb des Modiv-Speichers, der temporären Ordner und des Papierkorbs.",
+        "error.plugin.backup_verify": "Die Sicherung konnte nicht überprüft werden. Das Modul wurde beibehalten.",
         "error.vault.symlink": "Symbolischer Link aus dem Tresor heraus blockiert: %@",
         "error.vault.path": "Zugriff auf einen Pfad außerhalb des Tresors blockiert: %@",
         "error.vault.plugin_id": "Ungültige Plugin-ID: %@",
@@ -791,6 +805,8 @@ public enum L10nErrorTables {
     ]
 
     private static let frTable: [String: String] = [
+        "error.plugin.backup_folder": "Choisissez un dossier hors du stockage de Modiv, des dossiers temporaires et de la Corbeille.",
+        "error.plugin.backup_verify": "La vérification de la sauvegarde a échoué. Le module a été conservé.",
         "error.vault.symlink": "Lien symbolique sortant du coffre bloqué : %@",
         "error.vault.path": "Accès à un chemin hors du coffre bloqué : %@",
         "error.vault.plugin_id": "Identifiant de module invalide : %@",
@@ -892,6 +908,8 @@ public enum L10nErrorTables {
     ]
 
     private static let ptBRTable: [String: String] = [
+        "error.plugin.backup_folder": "Escolha uma pasta fora do armazenamento do Modiv, das pastas temporárias e do Lixo.",
+        "error.plugin.backup_verify": "Falha na verificação do backup. O módulo foi mantido.",
         "error.vault.symlink": "Link simbólico para fora do cofre bloqueado: %@",
         "error.vault.path": "Acesso a um caminho fora do cofre bloqueado: %@",
         "error.vault.plugin_id": "ID de plugin inválido: %@",
@@ -993,6 +1011,8 @@ public enum L10nErrorTables {
     ]
 
     private static let itTable: [String: String] = [
+        "error.plugin.backup_folder": "Scegli una cartella esterna allo spazio di archiviazione di Modiv, alle cartelle temporanee e al Cestino.",
+        "error.plugin.backup_verify": "Verifica del backup non riuscita. Il modulo è stato conservato.",
         "error.vault.symlink": "Bloccato un link simbolico che esce dall'archivio: %@",
         "error.vault.path": "Bloccato l'accesso a un percorso esterno all'archivio: %@",
         "error.vault.plugin_id": "ID plugin non valido: %@",

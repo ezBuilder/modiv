@@ -312,12 +312,14 @@ public final class VaultStorage: @unchecked Sendable {
         let transient = unsafeBitCast(-1, to: sqlite3_destructor_type.self)
         sqlite3_bind_text(stmt, 1, pluginID, -1, transient)
         var result: [String: String] = [:]
-        while sqlite3_step(stmt) == SQLITE_ROW {
-            if let k = sqlite3_column_text(stmt, 0), let v = sqlite3_column_text(stmt, 1) {
-                result[String(cString: k)] = String(cString: v)
+        while true {
+            let status = sqlite3_step(stmt)
+            if status == SQLITE_DONE { return result }
+            guard status == SQLITE_ROW, let k = sqlite3_column_text(stmt, 0), let v = sqlite3_column_text(stmt, 1) else {
+                throw VaultError.sqliteError(String(cString: sqlite3_errmsg(db)))
             }
+            result[String(cString: k)] = String(cString: v)
         }
-        return result
     }
 
     public func kvCount(for pluginID: String) throws -> Int {

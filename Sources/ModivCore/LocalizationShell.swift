@@ -18,6 +18,7 @@ public enum L10nShellTables {
     }
 
     public static let koTable: [String: String] = [
+        "shell.hub.backup_warning": "비공개 폴더를 선택하세요. ZIP은 암호화되지 않으며 클립보드 기록이 포함될 수 있는 모듈 데이터와 설정이 담깁니다. 키체인 자격 증명은 제외됩니다.",
         "shell.menubar.quit": "Modiv 종료",
         "shell.field.clear": "입력 지우기",
         "shell.module.empty": "기록된 항목이 없습니다",
@@ -178,6 +179,7 @@ public enum L10nShellTables {
     ]
 
     public static let enTable: [String: String] = [
+        "shell.hub.backup_warning": "Choose a private folder. The ZIP is unencrypted and includes module data and settings, which may contain clipboard history. Keychain credentials are excluded.",
         "shell.menubar.quit": "Quit Modiv",
         "shell.field.clear": "Clear text",
         "shell.module.empty": "Nothing here yet",
@@ -338,6 +340,7 @@ public enum L10nShellTables {
     ]
 
     public static let jaTable: [String: String] = [
+        "shell.hub.backup_warning": "非公開のフォルダを選択してください。ZIPは暗号化されず、クリップボード履歴を含む場合があるモジュールのデータと設定が保存されます。キーチェーンの認証情報は含まれません。",
         "shell.menubar.quit": "Modiv を終了",
         "shell.field.clear": "入力を消去",
         "shell.module.empty": "項目はまだありません",
@@ -498,6 +501,7 @@ public enum L10nShellTables {
     ]
 
     public static let zhHansTable: [String: String] = [
+        "shell.hub.backup_warning": "请选择私密文件夹。ZIP 未加密，包含模块数据和设置，其中可能有剪贴板历史记录。钥匙串凭据不包含在内。",
         "shell.menubar.quit": "退出 Modiv",
         "shell.field.clear": "清除输入",
         "shell.module.empty": "暂无记录",
@@ -658,6 +662,7 @@ public enum L10nShellTables {
     ]
 
     public static let zhHantTable: [String: String] = [
+        "shell.hub.backup_warning": "請選擇私人資料夾。ZIP 未加密，包含模組資料和設定，其中可能有剪貼簿記錄。鑰匙圈憑證不會包含在內。",
         "shell.menubar.quit": "結束 Modiv",
         "shell.field.clear": "清除輸入",
         "shell.module.empty": "尚無記錄",
@@ -818,6 +823,7 @@ public enum L10nShellTables {
     ]
 
     public static let esTable: [String: String] = [
+        "shell.hub.backup_warning": "Elige una carpeta privada. El ZIP no está cifrado e incluye datos y ajustes del módulo que pueden contener el historial del portapapeles. Las credenciales del llavero se excluyen.",
         "shell.menubar.quit": "Salir de Modiv",
         "shell.field.clear": "Borrar texto",
         "shell.module.empty": "Aún no hay elementos",
@@ -978,6 +984,7 @@ public enum L10nShellTables {
     ]
 
     public static let deTable: [String: String] = [
+        "shell.hub.backup_warning": "Wähle einen privaten Ordner. Die ZIP-Datei ist unverschlüsselt und enthält Moduldaten und Einstellungen, darunter möglicherweise den Zwischenablageverlauf. Schlüsselbund-Zugangsdaten sind ausgeschlossen.",
         "shell.menubar.quit": "Modiv beenden",
         "shell.field.clear": "Text löschen",
         "shell.module.empty": "Noch keine Einträge",
@@ -1138,6 +1145,7 @@ public enum L10nShellTables {
     ]
 
     public static let frTable: [String: String] = [
+        "shell.hub.backup_warning": "Choisissez un dossier privé. Le ZIP n’est pas chiffré et contient les données et réglages du module, qui peuvent inclure l’historique du presse-papiers. Les identifiants du trousseau sont exclus.",
         "shell.menubar.quit": "Quitter Modiv",
         "shell.field.clear": "Effacer le texte",
         "shell.module.empty": "Aucun élément pour le moment",
@@ -1298,6 +1306,7 @@ public enum L10nShellTables {
     ]
 
     public static let ptBRTable: [String: String] = [
+        "shell.hub.backup_warning": "Escolha uma pasta privada. O ZIP não é criptografado e inclui dados e configurações do módulo que podem conter o histórico da área de transferência. As credenciais das Chaves são excluídas.",
         "shell.menubar.quit": "Encerrar Modiv",
         "shell.field.clear": "Limpar texto",
         "shell.module.empty": "Nenhum item ainda",
@@ -1458,6 +1467,7 @@ public enum L10nShellTables {
     ]
 
     public static let itTable: [String: String] = [
+        "shell.hub.backup_warning": "Scegli una cartella privata. Lo ZIP non è cifrato e include dati e impostazioni del modulo che possono contenere la cronologia degli appunti. Le credenziali del Portachiavi sono escluse.",
         "shell.menubar.quit": "Esci da Modiv",
         "shell.field.clear": "Cancella testo",
         "shell.module.empty": "Ancora nessun elemento",
