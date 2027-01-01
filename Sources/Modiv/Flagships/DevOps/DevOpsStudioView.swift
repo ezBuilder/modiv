@@ -101,6 +101,8 @@ final class DevOpsStudioStore: ObservableObject {
     @Published var listeningPorts: [ListeningPortEntry] = []
     @Published var openSockets: [ProcessSocketConnection] = []
     @Published var dockerSnapshot: DockerSnapshot = .offline()
+    @Published var activeComposeActions: Set<String> = []
+    @Published var composeActionResults: [String: DockerComposeActionResult] = [:]
     @Published var brewSnapshot: HomebrewServicesSnapshot = HomebrewServicesSnapshot(brewAvailable: false, brewPath: nil, services: [], error: nil)
     @Published var favoriteRepos: [GitRepoStatus] = []
     @Published var watchedRepoPaths: [String] = []
@@ -179,6 +181,8 @@ final class DevOpsStudioStore: ObservableObject {
         listeningPorts = []
         openSockets = []
         dockerSnapshot = .offline()
+        activeComposeActions.removeAll()
+        composeActionResults.removeAll()
         brewSnapshot = HomebrewServicesSnapshot(brewAvailable: false, brewPath: nil, services: [], error: nil)
         favoriteRepos = []
         activeLogContainer = nil
@@ -298,6 +302,47 @@ final class DevOpsStudioStore: ObservableObject {
                         : L10n.tf("devops.docker.error", lang: lang, res.message)
                 )
             }
+        }
+    }
+
+    func composeProjectAction(_ projectName: String, action: DockerComposeAction, appState: ModivAppState) {
+        guard !projectName.isEmpty, !activeComposeActions.contains(projectName) else { return }
+        let lang = appState.lang
+        activeComposeActions.insert(projectName)
+        Task.detached(priority: .userInitiated) {
+            let result = DockerSocketClient.shared.performComposeProjectAction(
+                projectName: projectName,
+                action: action
+            )
+            let nextSnap = DockerSocketClient.shared.snapshot()
+            await MainActor.run { [weak self] in
+                guard let self else { return }
+                self.activeComposeActions.remove(projectName)
+                self.dockerSnapshot = nextSnap
+                self.composeActionResults[projectName] = result
+                let actionLabel = Self.composeActionLabel(action, lang: lang)
+                if let err = result.errorMessage {
+                    appState.showToast(L10n.tf("devops.docker.error", lang: lang, err))
+                } else if result.allSucceeded {
+                    appState.showToast(L10n.tf("devops.compose.result_all_ok", lang: lang, projectName, actionLabel, result.succeededCount, result.totalCount))
+                } else if result.isPartialFailure {
+                    appState.showToast(L10n.tf("devops.compose.result_partial", lang: lang, projectName, actionLabel, result.succeededCount, result.totalCount))
+                } else {
+                    appState.showToast(L10n.tf("devops.compose.result_failed", lang: lang, projectName, actionLabel, result.failedCount, result.totalCount))
+                }
+            }
+        }
+    }
+
+    func clearComposeActionResult(for projectName: String) {
+        composeActionResults.removeValue(forKey: projectName)
+    }
+
+    static func composeActionLabel(_ action: DockerComposeAction, lang: ResolvedLanguage) -> String {
+        switch action {
+        case .start: return L10n.t("devops.action.start", lang: lang)
+        case .stop: return L10n.t("devops.action.container_stop", lang: lang)
+        case .restart: return L10n.t("devops.action.restart", lang: lang)
         }
     }
 
@@ -429,7 +474,15 @@ struct DevOpsHubStudioView: View {
     @ObservedObject var appState: ModivAppState
     let availableWidth: CGFloat
 
+    private struct PendingComposeConfirmation: Identifiable {
+        var id: String { "\(projectName):\(action.rawValue)" }
+        let projectName: String
+        let action: DockerComposeAction
+        let containers: [DockerContainerInfo]
+    }
+
     @State private var newRepoPath: String = ""
+    @State private var pendingComposeConfirmation: PendingComposeConfirmation? = nil
 
     private var lang: ResolvedLanguage { appState.lang }
 
@@ -846,6 +899,11 @@ struct DevOpsHubStudioView: View {
                         q.isEmpty || c.name.lowercased().contains(q) || c.image.lowercased().contains(q)
                     }
                     if !members.isEmpty {
+                        let isBusy = store.activeComposeActions.contains(group.projectName)
+                        let projectTargets = DockerSocketClient.containers(
+                            inComposeProject: group.projectName,
+                            from: snap.containers
+                        )
                         FlagshipSectionCard(
                             title: group.isStandalone
                                 ? L10n.t("devops.docker.standalone", lang: lang)
@@ -853,10 +911,42 @@ struct DevOpsHubStudioView: View {
                             icon: group.isStandalone ? "cube" : "square.stack.3d.up.fill",
                             tint: FlagshipPalette.cyan,
                             headerTrailing: {
-                                StatusPill(label: "\(group.runningCount)/\(group.containers.count)", tone: group.runningCount > 0 ? .ok : .neutral)
+                                HStack(spacing: 6) {
+                                    StatusPill(label: "\(group.runningCount)/\(group.containers.count)", tone: group.runningCount > 0 ? .ok : .neutral)
+                                    if !group.isStandalone && !projectTargets.isEmpty {
+                                        if isBusy {
+                                            StatusPill(label: L10n.t("devops.compose.busy", lang: lang), tone: .accent)
+                                        } else {
+                                            if group.runningCount < group.containers.count {
+                                                Action("play.fill", L10n.t("devops.action.start", lang: lang), kind: .selected) {
+                                                    store.composeProjectAction(group.projectName, action: .start, appState: appState)
+                                                }
+                                            }
+                                            if group.runningCount > 0 {
+                                                Action("stop.fill", L10n.t("devops.action.container_stop", lang: lang), kind: .destructive) {
+                                                    pendingComposeConfirmation = PendingComposeConfirmation(
+                                                        projectName: group.projectName,
+                                                        action: .stop,
+                                                        containers: projectTargets
+                                                    )
+                                                }
+                                            }
+                                            Tool("arrow.clockwise", L10n.t("devops.action.restart", lang: lang), side: 28) {
+                                                pendingComposeConfirmation = PendingComposeConfirmation(
+                                                    projectName: group.projectName,
+                                                    action: .restart,
+                                                    containers: projectTargets
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
                             }
                         ) {
                             VStack(spacing: 7) {
+                                if !group.isStandalone, let result = store.composeActionResults[group.projectName] {
+                                    composeActionResultBanner(result)
+                                }
                                 ForEach(members) { c in
                                     containerRow(c)
                                 }
@@ -871,6 +961,103 @@ struct DevOpsHubStudioView: View {
             }
         }
         .padding(.bottom, 16)
+        .confirmationDialog(
+            pendingComposeConfirmation.map { pending in
+                L10n.tf(
+                    pending.action == .stop
+                        ? "devops.compose.confirm_stop_title"
+                        : "devops.compose.confirm_restart_title",
+                    lang: lang,
+                    pending.projectName
+                )
+            } ?? "",
+            isPresented: Binding(
+                get: { pendingComposeConfirmation != nil },
+                set: { if !$0 { pendingComposeConfirmation = nil } }
+            ),
+            titleVisibility: .visible
+        ) {
+            if let pending = pendingComposeConfirmation {
+                Button(
+                    DevOpsStudioStore.composeActionLabel(pending.action, lang: lang),
+                    role: pending.action == .stop ? .destructive : nil
+                ) {
+                    let projectName = pending.projectName
+                    let action = pending.action
+                    pendingComposeConfirmation = nil
+                    store.composeProjectAction(projectName, action: action, appState: appState)
+                }
+            }
+            Button(L10n.t("devops.compose.confirm_cancel", lang: lang), role: .cancel) {
+                pendingComposeConfirmation = nil
+            }
+        } message: {
+            if let pending = pendingComposeConfirmation {
+                let listText = pending.containers
+                    .map { "- \($0.name) (\($0.state))" }
+                    .joined(separator: "\n")
+                Text(L10n.tf("devops.compose.confirm_message", lang: lang, pending.containers.count, listText))
+            }
+        }
+    }
+
+    private func composeActionResultBanner(_ result: DockerComposeActionResult) -> some View {
+        let actionLabel = DevOpsStudioStore.composeActionLabel(result.action, lang: lang)
+        let summaryTone: StatusPill.Tone = result.allSucceeded ? .ok : (result.isPartialFailure ? .warn : .danger)
+        return VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 8) {
+                StatusPill(
+                    label: L10n.tf(
+                        "devops.compose.result_header",
+                        lang: lang,
+                        result.projectName,
+                        actionLabel,
+                        result.succeededCount,
+                        result.totalCount
+                    ),
+                    tone: summaryTone
+                )
+                Spacer(minLength: 4)
+                Tool("xmark", L10n.t("devops.action.close", lang: lang), side: 22) {
+                    store.clearComposeActionResult(for: result.projectName)
+                }
+            }
+            if let err = result.errorMessage {
+                Text(L10n.tf("devops.docker.error", lang: lang, err))
+                    .font(M.Fonts.caption)
+                    .foregroundStyle(M.danger)
+            } else {
+                ForEach(result.outcomes) { outcome in
+                    HStack(spacing: 8) {
+                        Circle()
+                            .fill(outcome.result.ok ? M.ok : M.danger)
+                            .frame(width: 6, height: 6)
+                        Text(verbatim: outcome.containerName)
+                            .font(M.Fonts.caption)
+                            .foregroundStyle(M.ink)
+                            .lineLimit(1)
+                        StatusPill(
+                            label: L10n.t(
+                                outcome.result.ok ? "devops.compose.result_ok_label" : "devops.compose.result_err_label",
+                                lang: lang
+                            ),
+                            tone: outcome.result.ok ? .ok : .danger
+                        )
+                        if !outcome.result.ok && !outcome.result.message.isEmpty {
+                            Text(verbatim: outcome.result.message)
+                                .font(M.Fonts.mono(10))
+                                .foregroundStyle(M.danger)
+                                .lineLimit(1)
+                                .truncationMode(.tail)
+                        }
+                        Spacer(minLength: 0)
+                    }
+                }
+            }
+        }
+        .padding(.horizontal, 11)
+        .padding(.vertical, 8)
+        .background(M.over, in: M.shape(10))
     }
 
     private func containerRow(_ c: DockerContainerInfo) -> some View {

@@ -112,6 +112,59 @@ public struct DockerActionResult: Sendable, Equatable {
     public let ok: Bool
     public let statusCode: Int
     public let message: String
+
+    public init(ok: Bool, statusCode: Int, message: String) {
+        self.ok = ok
+        self.statusCode = statusCode
+        self.message = message
+    }
+}
+
+/// Supported Docker Compose project-level lifecycle actions.
+/// Destructive teardown (`down`, container/network/volume deletion) is intentionally excluded.
+public enum DockerComposeAction: String, Codable, Sendable, Equatable, CaseIterable {
+    case start
+    case stop
+    case restart
+}
+
+public struct DockerComposeContainerOutcome: Sendable, Equatable, Identifiable {
+    public var id: String { containerID }
+    public let containerID: String
+    public let containerName: String
+    public let result: DockerActionResult
+
+    public init(containerID: String, containerName: String, result: DockerActionResult) {
+        self.containerID = containerID
+        self.containerName = containerName
+        self.result = result
+    }
+}
+
+public struct DockerComposeActionResult: Sendable, Equatable {
+    public let projectName: String
+    public let action: DockerComposeAction
+    public let outcomes: [DockerComposeContainerOutcome]
+    public let errorMessage: String?
+
+    public init(
+        projectName: String,
+        action: DockerComposeAction,
+        outcomes: [DockerComposeContainerOutcome],
+        errorMessage: String? = nil
+    ) {
+        self.projectName = projectName
+        self.action = action
+        self.outcomes = outcomes
+        self.errorMessage = errorMessage
+    }
+
+    public var totalCount: Int { outcomes.count }
+    public var succeededCount: Int { outcomes.filter { $0.result.ok }.count }
+    public var failedCount: Int { outcomes.filter { !$0.result.ok }.count }
+    public var allSucceeded: Bool { errorMessage == nil && !outcomes.isEmpty && failedCount == 0 }
+    public var isPartialFailure: Bool { succeededCount > 0 && failedCount > 0 }
+    public var failedOutcomes: [DockerComposeContainerOutcome] { outcomes.filter { !$0.result.ok } }
 }
 
 /// Cancellable handle for a live local Unix-socket Docker container log stream.
@@ -277,6 +330,74 @@ public final class DockerSocketClient: @unchecked Sendable {
 
     public func restartContainer(id: String) -> DockerActionResult {
         performContainerAction(id: id, action: "restart")
+    }
+
+    public func startComposeProject(_ projectName: String) -> DockerComposeActionResult {
+        performComposeProjectAction(projectName: projectName, action: .start)
+    }
+
+    public func stopComposeProject(_ projectName: String) -> DockerComposeActionResult {
+        performComposeProjectAction(projectName: projectName, action: .stop)
+    }
+
+    public func restartComposeProject(_ projectName: String) -> DockerComposeActionResult {
+        performComposeProjectAction(projectName: projectName, action: .restart)
+    }
+
+    /// Performs start, stop, or restart on every container matching `com.docker.compose.project == projectName`.
+    /// Re-queries `/containers/json?all=1` live over UDS before issuing per-container POST requests so other
+    /// projects and standalone containers are never touched. Never performs `compose down` or deletion.
+    public func performComposeProjectAction(
+        projectName: String,
+        action: DockerComposeAction
+    ) -> DockerComposeActionResult {
+        let trimmed = projectName.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else {
+            return DockerComposeActionResult(
+                projectName: projectName,
+                action: action,
+                outcomes: [],
+                errorMessage: "invalid_project_name"
+            )
+        }
+
+        let snap = snapshot()
+        guard snap.isReachable else {
+            return DockerComposeActionResult(
+                projectName: trimmed,
+                action: action,
+                outcomes: [],
+                errorMessage: snap.errorMessage ?? "daemon_unreachable"
+            )
+        }
+
+        let targets = Self.containers(inComposeProject: trimmed, from: snap.containers)
+        guard !targets.isEmpty else {
+            return DockerComposeActionResult(
+                projectName: trimmed,
+                action: action,
+                outcomes: [],
+                errorMessage: "project_not_found"
+            )
+        }
+
+        var outcomes: [DockerComposeContainerOutcome] = []
+        outcomes.reserveCapacity(targets.count)
+        for container in targets {
+            let res = performContainerAction(id: container.id, action: action.rawValue)
+            outcomes.append(DockerComposeContainerOutcome(
+                containerID: container.id,
+                containerName: container.name,
+                result: res
+            ))
+        }
+
+        return DockerComposeActionResult(
+            projectName: trimmed,
+            action: action,
+            outcomes: outcomes,
+            errorMessage: nil
+        )
     }
 
     /// Fetches recent stdout/stderr logs for a container and demultiplexes Docker's 8-byte stream framing.
@@ -732,6 +853,20 @@ public final class DockerSocketClient: @unchecked Sendable {
             if lhs.isRunning != rhs.isRunning { return lhs.isRunning }
             return lhs.name.localizedCaseInsensitiveCompare(rhs.name) == .orderedAscending
         }
+    }
+
+    /// Returns containers strictly matching the given `com.docker.compose.project` label, sorted by name.
+    /// Standalone containers and containers belonging to other projects are excluded.
+    public static func containers(
+        inComposeProject projectName: String,
+        from containers: [DockerContainerInfo]
+    ) -> [DockerContainerInfo] {
+        guard !projectName.isEmpty else { return [] }
+        return containers
+            .filter { $0.composeProject == projectName }
+            .sorted { lhs, rhs in
+                lhs.name.localizedCaseInsensitiveCompare(rhs.name) == .orderedAscending
+            }
     }
 
     public static func groupByCompose(_ containers: [DockerContainerInfo]) -> [DockerComposeGroup] {
