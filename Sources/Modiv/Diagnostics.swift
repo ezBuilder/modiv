@@ -67,6 +67,9 @@ import SwiftUI
         case "--screens":
             let outDir = args.count >= 3 ? args[2] : ".ai/tmp/modiv-screens"
             try renderAllScreens(to: outDir)
+        case "--studio-screens":
+            guard args.count >= 4 else { throw Failure.invalidPath }
+            try DiagnosticsStudioScreens.render(to: args[2], pluginIDs: Array(args.dropFirst(3)))
         case "--live-capture":
             let outDir = args.count >= 3 ? args[2] : ".ai/tmp/modiv-live"
             try renderLiveCapture(to: outDir)
