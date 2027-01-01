@@ -244,6 +244,7 @@ public struct PopActionsSettings: Codable, Sendable, Equatable {
     public var enabled: Bool
     public var enabledActions: [PopActionKind]
     public var excludedBundleIDs: [String]
+    public var excludedDomains: [String]
     public var autoHideSeconds: Double
     public var replaceInPlaceWhenEditable: Bool
     public var appOverrides: [PopAppOverride]
@@ -253,6 +254,7 @@ public struct PopActionsSettings: Codable, Sendable, Equatable {
         enabled: Bool = false,
         enabledActions: [PopActionKind] = PopActionKind.allCases,
         excludedBundleIDs: [String] = PopActionsSettings.defaultExcludedBundleIDs,
+        excludedDomains: [String] = [],
         autoHideSeconds: Double = 4.5,
         replaceInPlaceWhenEditable: Bool = true,
         appOverrides: [PopAppOverride] = [],
@@ -261,6 +263,7 @@ public struct PopActionsSettings: Codable, Sendable, Equatable {
         self.enabled = enabled
         self.enabledActions = enabledActions
         self.excludedBundleIDs = excludedBundleIDs
+        self.excludedDomains = excludedDomains
         self.autoHideSeconds = autoHideSeconds
         self.replaceInPlaceWhenEditable = replaceInPlaceWhenEditable
         self.appOverrides = appOverrides
@@ -271,6 +274,7 @@ public struct PopActionsSettings: Codable, Sendable, Equatable {
         case enabled
         case enabledActions
         case excludedBundleIDs
+        case excludedDomains
         case autoHideSeconds
         case replaceInPlaceWhenEditable
         case appOverrides
@@ -294,6 +298,13 @@ public struct PopActionsSettings: Codable, Sendable, Equatable {
 
         self.excludedBundleIDs = try c.decodeIfPresent([String].self, forKey: .excludedBundleIDs)
             ?? Self.defaultExcludedBundleIDs
+        let rawDomains = try c.decodeIfPresent([String].self, forKey: .excludedDomains) ?? []
+        var seenDomains: Set<String> = []
+        self.excludedDomains = rawDomains.compactMap { raw in
+            guard let normalized = PopDomainMatcher.normalizePattern(raw),
+                  seenDomains.insert(normalized).inserted else { return nil }
+            return normalized
+        }
         self.autoHideSeconds = try c.decodeIfPresent(Double.self, forKey: .autoHideSeconds) ?? 4.5
         self.replaceInPlaceWhenEditable = try c.decodeIfPresent(Bool.self, forKey: .replaceInPlaceWhenEditable) ?? true
         self.appOverrides = try c.decodeIfPresent([PopAppOverride].self, forKey: .appOverrides) ?? []
@@ -306,9 +317,16 @@ public struct PopActionsSettings: Codable, Sendable, Equatable {
         }
     }
 
-    public func effectiveActions(for bundleID: String?) -> [PopActionKind]? {
+    public func isDomainExcluded(url: String?) -> Bool {
+        PopDomainMatcher.isExcluded(url: url, excludedDomains: excludedDomains)
+    }
+
+    public func effectiveActions(for bundleID: String?, activeURL: String? = nil) -> [PopActionKind]? {
         if let bundleID, !bundleID.isEmpty {
             if excludedBundleIDs.contains(where: { $0.caseInsensitiveCompare(bundleID) == .orderedSame }) {
+                return nil
+            }
+            if isDomainExcluded(url: activeURL) {
                 return nil
             }
             if let override = appOverrides.first(where: { $0.bundleID.caseInsensitiveCompare(bundleID) == .orderedSame }) {
@@ -317,6 +335,9 @@ public struct PopActionsSettings: Codable, Sendable, Equatable {
                     return custom
                 }
             }
+        }
+        if isDomainExcluded(url: activeURL) {
+            return nil
         }
         return enabledActions
     }
@@ -327,6 +348,107 @@ public struct PopActionsSettings: Codable, Sendable, Equatable {
         guard target != idx else { return }
         let item = enabledActions.remove(at: idx)
         enabledActions.insert(item, at: target)
+    }
+}
+
+// MARK: - Browser Domain Exclusion Matcher (Subdomain-Aware, Pure & Headless)
+
+public enum PopDomainMatcher {
+    public static let knownBrowserBundleIDs: Set<String> = [
+        "com.apple.safari",
+        "com.google.chrome",
+        "company.thebrowser.browser",
+        "com.brave.browser",
+        "com.microsoft.edgemac",
+        "org.mozilla.firefox",
+        "org.chromium.chromium",
+        "com.kagi.kagimacos",
+        "com.vivaldi.vivaldi"
+    ]
+
+    public static func isKnownBrowser(bundleID: String?) -> Bool {
+        guard let bundleID, !bundleID.isEmpty else { return false }
+        return knownBrowserBundleIDs.contains(bundleID.lowercased())
+    }
+
+    /// Normalizes a user-supplied domain rule (e.g. "*.Example.COM", "https://docs.example.com/path").
+    /// Returns nil for empty, malformed, whitespace-containing, or non-http(s) inputs.
+    public static func normalizePattern(_ raw: String) -> String? {
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return nil }
+        if trimmed.rangeOfCharacter(from: .whitespacesAndNewlines) != nil { return nil }
+
+        var candidate = trimmed
+        if candidate.hasPrefix("*.") {
+            candidate = String(candidate.dropFirst(2))
+        }
+
+        guard let host = extractHost(from: candidate) else { return nil }
+        let cleaned = host
+            .lowercased()
+            .trimmingCharacters(in: CharacterSet(charactersIn: "."))
+        guard !cleaned.isEmpty,
+              !cleaned.contains(".."),
+              cleaned.rangeOfCharacter(from: .whitespacesAndNewlines) == nil else {
+            return nil
+        }
+        let labels = cleaned.split(separator: ".", omittingEmptySubsequences: false)
+        guard labels.count >= 2 || cleaned == "localhost" else { return nil }
+        for label in labels {
+            guard !label.isEmpty,
+                  !label.hasPrefix("-"),
+                  !label.hasSuffix("-"),
+                  label.allSatisfy({ $0.isASCII && ($0.isLetter || $0.isNumber || $0 == "-") }) else {
+                return nil
+            }
+        }
+        return cleaned
+    }
+
+    /// Extracts a lowercase host from an http(s) URL or bare host string.
+    /// Non-http(s) schemes (file, about, chrome, data, javascript, etc.) return nil.
+    public static func extractHost(from rawURL: String) -> String? {
+        let trimmed = rawURL.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return nil }
+        if trimmed.contains("://") {
+            guard let url = URL(string: trimmed),
+                  let scheme = url.scheme?.lowercased(),
+                  (scheme == "http" || scheme == "https"),
+                  let host = url.host, !host.isEmpty else {
+                return nil
+            }
+            return host.lowercased()
+        }
+        if let colonIdx = trimmed.firstIndex(of: ":") {
+            let prefix = trimmed[..<colonIdx].lowercased()
+            if prefix == "about" || prefix == "file" || prefix == "data" || prefix == "javascript" || prefix == "chrome" {
+                return nil
+            }
+        }
+        guard let url = URL(string: "https://\(trimmed)"),
+              let host = url.host, !host.isEmpty else {
+            return nil
+        }
+        return host.lowercased()
+    }
+
+    /// Matches exact domain or any subdomain boundary (prevents substring false positives like notexample.com vs example.com).
+    public static func matches(host: String, pattern: String) -> Bool {
+        guard let cleanHost = extractHost(from: host)?
+            .trimmingCharacters(in: CharacterSet(charactersIn: ".")),
+              let cleanPattern = normalizePattern(pattern) else {
+            return false
+        }
+        return cleanHost == cleanPattern || cleanHost.hasSuffix(".\(cleanPattern)")
+    }
+
+    /// Returns true only when `url` parses to an http(s) host matching an excluded domain.
+    /// When `url` is nil or unreadable (e.g. missing permission or non-http tab), returns false (fail-open to app rules).
+    public static func isExcluded(url: String?, excludedDomains: [String]) -> Bool {
+        guard !excludedDomains.isEmpty, let url, let host = extractHost(from: url) else {
+            return false
+        }
+        return excludedDomains.contains { matches(host: host, pattern: $0) }
     }
 }
 

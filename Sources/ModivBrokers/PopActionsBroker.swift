@@ -95,6 +95,9 @@ public final class PopActionsBroker: @unchecked Sendable {
     public var frontmostBundleIDProvider: @Sendable () -> String? = {
         NSWorkspace.shared.frontmostApplication?.bundleIdentifier
     }
+    /// Optional injectable browser tab URL provider for headless testing.
+    /// The returned URL is used strictly in memory for domain exclusion checks and is never persisted or transmitted.
+    public var browserURLProvider: (@Sendable (_ bundleID: String) -> String?)?
     public var axSnapshotProvider: (@Sendable () -> PopAXSelectionSnapshot?)?
     /// Low-level reader that runs on the AX queue. Unlike `axSnapshotProvider`, replacing it keeps the real queueing.
     var axReader: @Sendable (_ frontmostBundleID: String?, _ messagingTimeout: Float) -> PopAXSelectionSnapshot? = {
@@ -144,6 +147,16 @@ public final class PopActionsBroker: @unchecked Sendable {
 
     public func isExcludedApp(bundleID: String) -> Bool {
         currentSettings().effectiveActions(for: bundleID) == nil
+    }
+
+    public func isExcludedDomain(url: String?) -> Bool {
+        currentSettings().isDomainExcluded(url: url)
+    }
+
+    /// Resolves allowed actions for the given app and optional active browser tab URL.
+    /// If URL cannot be read or permission is unavailable (`nil`), domain exclusion is skipped and app-level rules apply.
+    public func resolveAllowedActions(bundleID: String?, activeURL: String? = nil) -> [PopActionKind]? {
+        currentSettings().effectiveActions(for: bundleID, activeURL: activeURL)
     }
 
     public func runtimeStatus() -> PopActionsRuntimeStatus {
@@ -379,6 +392,44 @@ public final class PopActionsBroker: @unchecked Sendable {
         return element
     }
 
+    /// Reads the focused browser window document URL via AX only when Accessibility permission is granted.
+    /// Never persisted, logged, or transmitted. Returns nil on permission denial, timeout, or unsupported browser.
+    private static func performSafeBrowserURLRead(messagingTimeout: Float) -> String? {
+        guard AXIsProcessTrusted(),
+              let app = NSWorkspace.shared.frontmostApplication else {
+            return nil
+        }
+        let appElem = AXUIElementCreateApplication(app.processIdentifier)
+        AXUIElementSetMessagingTimeout(appElem, messagingTimeout)
+        var winRef: CFTypeRef?
+        guard AXUIElementCopyAttributeValue(appElem, kAXFocusedWindowAttribute as CFString, &winRef) == .success,
+              let winObj = winRef,
+              CFGetTypeID(winObj) == AXUIElementGetTypeID() else {
+            return nil
+        }
+        let winElem = unsafeBitCast(winObj, to: AXUIElement.self)
+        AXUIElementSetMessagingTimeout(winElem, messagingTimeout)
+        var docRef: CFTypeRef?
+        guard AXUIElementCopyAttributeValue(winElem, kAXDocumentAttribute as CFString, &docRef) == .success,
+              let urlStr = docRef as? String, !urlStr.isEmpty else {
+            return nil
+        }
+        return urlStr
+    }
+
+    private func resolveActiveBrowserURLIfNeeded(bundleID: String?, cfg: PopActionsSettings) -> String? {
+        guard !cfg.excludedDomains.isEmpty,
+              let bundleID,
+              PopDomainMatcher.isKnownBrowser(bundleID: bundleID) else {
+            return nil
+        }
+        if let injected = browserURLProvider {
+            return injected(bundleID)
+        }
+        guard accessibilityCheckProvider() else { return nil }
+        return Self.performSafeBrowserURLRead(messagingTimeout: 0.15)
+    }
+
     private static func isAXElementEditable(_ element: AXUIElement) -> Bool {
         var settable: DarwinBoolean = false
         let err = AXUIElementIsAttributeSettable(element, kAXSelectedTextAttribute as CFString, &settable)
@@ -506,7 +557,8 @@ public final class PopActionsBroker: @unchecked Sendable {
                 "accessibility_granted": accessibilityCheckProvider(),
                 "event_tap_active": eventTapActiveProvider(),
                 "actions_count": st.enabledActions.count,
-                "custom_actions_count": st.customActions.count
+                "custom_actions_count": st.customActions.count,
+                "excluded_domains_count": st.excludedDomains.count
             ]
         default:
             return ["ok": false, "error": "unknown_popactions_command", "command": command]
@@ -589,11 +641,17 @@ public final class PopActionsBroker: @unchecked Sendable {
             }
             let frontID = self.frontmostBundleIDProvider()
             let cfg = self.currentSettings()
-            guard let allowedActions = cfg.effectiveActions(for: frontID) else {
+            guard cfg.effectiveActions(for: frontID) != nil else {
                 return
             }
 
             self.requestSelectionSnapshot(frontmostBundleID: frontID) { [weak self] snapshot in
+                guard let self else { return }
+                // Domain check runs off the main thread in memory only; URL is never saved or transmitted.
+                let activeURL = self.resolveActiveBrowserURLIfNeeded(bundleID: frontID, cfg: cfg)
+                guard let allowedActions = cfg.effectiveActions(for: frontID, activeURL: activeURL) else {
+                    return
+                }
                 let items = PopTextTransformEngine.availableBarItems(
                     for: snapshot.selectedText,
                     enabledActions: allowedActions,

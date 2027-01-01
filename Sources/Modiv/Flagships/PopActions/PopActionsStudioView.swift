@@ -67,6 +67,8 @@ struct PopActionsStudioView: View {
     @State private var lastResult: PopActionExecutionResult?
     @State private var newBundleID: String = ""
     @State private var runningApps: [PopRunningAppInfo] = []
+    @State private var newExcludedDomain: String = ""
+    @State private var domainValidationError: String = ""
 
     @State private var newCustomName: String = ""
     @State private var newCustomTemplate: String = ""
@@ -90,6 +92,7 @@ struct PopActionsStudioView: View {
                 actionOrderSection
                 customActionsSection
                 perAppAndExcludedSection
+                excludedDomainsSection
             }
             .padding(.bottom, 16)
         }
@@ -553,7 +556,81 @@ struct PopActionsStudioView: View {
         }
     }
 
+    // MARK: - Excluded Browser Domains
+
+    private var excludedDomainsSection: some View {
+        FlagshipSectionCard(
+            title: L10n.t("popactions.domains.title", lang: lang),
+            icon: "globe.badge.chevron.backward",
+            tint: FlagshipPalette.amber
+        ) {
+            VStack(alignment: .leading, spacing: 8) {
+                HStack(spacing: 6) {
+                    Glyph("lock.shield", 12).foregroundStyle(M.sub)
+                    Text(L10n.t("popactions.domains.privacy_notice", lang: lang))
+                        .font(M.Fonts.caption)
+                        .foregroundStyle(M.sub)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+
+                HStack(spacing: 8) {
+                    TextField(L10n.t("popactions.domains.placeholder", lang: lang), text: $newExcludedDomain)
+                        .textFieldStyle(.plain)
+                        .font(M.Fonts.mono(11.5))
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 6)
+                        .background(M.over, in: M.shape(8))
+                        .onSubmit { addExcludedDomain() }
+                    Action("plus", L10n.t("popactions.domains.add", lang: lang), kind: .soft) {
+                        addExcludedDomain()
+                    }
+                    .fixedSize()
+                }
+
+                if !domainValidationError.isEmpty {
+                    Text(domainValidationError)
+                        .font(M.Fonts.caption)
+                        .foregroundStyle(M.danger)
+                }
+
+                if settings.excludedDomains.isEmpty {
+                    Text(L10n.t("popactions.domains.empty", lang: lang))
+                        .font(M.Fonts.caption)
+                        .foregroundStyle(M.sub)
+                        .padding(.vertical, 4)
+                } else {
+                    ForEach(settings.excludedDomains, id: \.self) { domain in
+                        HStack {
+                            Text(domain).font(M.Fonts.mono(11)).foregroundStyle(M.ink)
+                            Spacer()
+                            Tool("trash", L10n.t("popactions.domains.remove", lang: lang), side: 24) {
+                                update { $0.excludedDomains.removeAll { $0 == domain } }
+                            }
+                        }
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 6)
+                        .background(M.over, in: M.shape(8))
+                    }
+                }
+            }
+        }
+    }
+
     // MARK: - Helpers
+
+    private func addExcludedDomain() {
+        guard let normalized = PopDomainMatcher.normalizePattern(newExcludedDomain) else {
+            domainValidationError = L10n.t("popactions.domains.err_invalid", lang: lang)
+            return
+        }
+        domainValidationError = ""
+        update { st in
+            if !st.excludedDomains.contains(normalized) {
+                st.excludedDomains.append(normalized)
+            }
+        }
+        newExcludedDomain = ""
+    }
 
     private func addCustomAction() {
         let name = newCustomName.trimmingCharacters(in: .whitespacesAndNewlines)

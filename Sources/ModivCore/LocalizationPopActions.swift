@@ -95,7 +95,14 @@ public enum L10nPopActionsTables {
         "popactions.apps.override_remove": "앱별 설정 삭제",
         "popactions.compact.title": "선택 텍스트 팝업 액션",
         "popactions.compact.toggle_title": "드래그 팝업 바",
-        "popactions.compact.active_count_fmt": "%d종 활성"
+        "popactions.compact.active_count_fmt": "%d종 활성",
+        "popactions.domains.title": "브라우저 도메인 제외 규칙",
+        "popactions.domains.privacy_notice": "지정한 도메인(하위 도메인 포함) 탭에서는 팝업을 띄우지 않습니다. 현재 탭 주소는 메모리에서만 확인하며 저장하거나 전송하지 않습니다. 주소를 읽을 수 없거나 권한이 없으면 앱별 규칙이 적용됩니다.",
+        "popactions.domains.placeholder": "example.com",
+        "popactions.domains.add": "제외 추가",
+        "popactions.domains.remove": "제외 도메인 삭제",
+        "popactions.domains.empty": "등록된 제외 도메인이 없습니다.",
+        "popactions.domains.err_invalid": "올바른 도메인 형식을 입력해 주세요 (예: example.com)."
     ]
 
     public static let enTable: [String: String] = [
@@ -176,7 +183,14 @@ public enum L10nPopActionsTables {
         "popactions.apps.override_remove": "Remove App Rule",
         "popactions.compact.title": "Pop Actions",
         "popactions.compact.toggle_title": "Selection Bar",
-        "popactions.compact.active_count_fmt": "%d active"
+        "popactions.compact.active_count_fmt": "%d active",
+        "popactions.domains.title": "Excluded Browser Domains",
+        "popactions.domains.privacy_notice": "Hides the popup bar on tabs matching these domains (including subdomains). Tab URLs are checked in memory only and are never saved or sent. If a URL cannot be read or permission is missing, app rules apply.",
+        "popactions.domains.placeholder": "example.com",
+        "popactions.domains.add": "Exclude",
+        "popactions.domains.remove": "Remove Excluded Domain",
+        "popactions.domains.empty": "No excluded domains configured.",
+        "popactions.domains.err_invalid": "Enter a valid domain (e.g. example.com)."
     ]
 
     public static let jaTable: [String: String] = [
@@ -257,7 +271,14 @@ public enum L10nPopActionsTables {
         "popactions.apps.override_remove": "ルール削除",
         "popactions.compact.title": "ポップアクション",
         "popactions.compact.toggle_title": "選択ポップアップバー",
-        "popactions.compact.active_count_fmt": "%d件有効"
+        "popactions.compact.active_count_fmt": "%d件有効",
+        "popactions.domains.title": "ブラウザのドメイン除外ルール",
+        "popactions.domains.privacy_notice": "指定したドメイン（サブドメインを含む）のタブではポップアップを表示しません。URLはメモリ上でのみ確認し、保存・送信しません。URLを取得できない場合や権限がない場合はアプリ別ルールが適用されます。",
+        "popactions.domains.placeholder": "example.com",
+        "popactions.domains.add": "除外に追加",
+        "popactions.domains.remove": "除外ドメインを削除",
+        "popactions.domains.empty": "登録された除外ドメインはありません。",
+        "popactions.domains.err_invalid": "有効なドメインを入力してください（例: example.com）。"
     ]
 
     public static let zhHansTable: [String: String] = [
@@ -338,7 +359,14 @@ public enum L10nPopActionsTables {
         "popactions.apps.override_remove": "删除规则",
         "popactions.compact.title": "划词操作",
         "popactions.compact.toggle_title": "划词浮动栏",
-        "popactions.compact.active_count_fmt": "已启用 %d项"
+        "popactions.compact.active_count_fmt": "已启用 %d项",
+        "popactions.domains.title": "浏览器域名排除规则",
+        "popactions.domains.privacy_notice": "在匹配指定域名（含子域名）的标签页中不显示弹窗。网址仅在内存中检查，不会保存或发送。若无法读取网址或缺少权限，则回退为按应用规则。",
+        "popactions.domains.placeholder": "example.com",
+        "popactions.domains.add": "加入排除",
+        "popactions.domains.remove": "移除排除域名",
+        "popactions.domains.empty": "尚未添加排除域名。",
+        "popactions.domains.err_invalid": "请输入有效的域名（如：example.com）。"
     ]
 
     public static let zhHantTable: [String: String] = [
@@ -419,7 +447,14 @@ public enum L10nPopActionsTables {
         "popactions.apps.override_remove": "刪除規則",
         "popactions.compact.title": "選字動作",
         "popactions.compact.toggle_title": "選字浮動列",
-        "popactions.compact.active_count_fmt": "已啟用 %d項"
+        "popactions.compact.active_count_fmt": "已啟用 %d項",
+        "popactions.domains.title": "瀏覽器網域排除規則",
+        "popactions.domains.privacy_notice": "在符合指定網域（含子網域）的分頁中不顯示彈出列。網址僅於記憶體中檢查，不會儲存或傳送。若無法讀取網址或缺少權限，則套用應用程式規則。",
+        "popactions.domains.placeholder": "example.com",
+        "popactions.domains.add": "加入排除",
+        "popactions.domains.remove": "移除排除網域",
+        "popactions.domains.empty": "尚未新增排除網域。",
+        "popactions.domains.err_invalid": "請輸入有效的網域（例：example.com）。"
     ]
 
     public static let esTable: [String: String] = [
@@ -500,7 +535,14 @@ public enum L10nPopActionsTables {
         "popactions.apps.override_remove": "Eliminar regla",
         "popactions.compact.title": "Acciones Pop",
         "popactions.compact.toggle_title": "Barra de selección",
-        "popactions.compact.active_count_fmt": "%d activas"
+        "popactions.compact.active_count_fmt": "%d activas",
+        "popactions.domains.title": "Dominios de navegador excluidos",
+        "popactions.domains.privacy_notice": "Oculta la barra en pestañas de estos dominios (subdominios incluidos). La URL solo se comprueba en memoria y nunca se guarda ni se envía. Si no se puede leer o falta permiso, se aplican las reglas de la app.",
+        "popactions.domains.placeholder": "example.com",
+        "popactions.domains.add": "Excluir",
+        "popactions.domains.remove": "Quitar dominio excluido",
+        "popactions.domains.empty": "No hay dominios excluidos.",
+        "popactions.domains.err_invalid": "Introduce un dominio válido (ej. example.com)."
     ]
 
     public static let deTable: [String: String] = [
@@ -581,7 +623,14 @@ public enum L10nPopActionsTables {
         "popactions.apps.override_remove": "Regel entfernen",
         "popactions.compact.title": "Pop-Aktionen",
         "popactions.compact.toggle_title": "Auswahlleiste",
-        "popactions.compact.active_count_fmt": "%d aktiv"
+        "popactions.compact.active_count_fmt": "%d aktiv",
+        "popactions.domains.title": "Ausgeschlossene Browser-Domains",
+        "popactions.domains.privacy_notice": "Blendet die Leiste auf Tabs dieser Domains (inkl. Subdomains) aus. URLs werden nur im Arbeitsspeicher geprüft und niemals gespeichert oder gesendet. Ohne Leserecht oder URL gelten App-Regeln.",
+        "popactions.domains.placeholder": "example.com",
+        "popactions.domains.add": "Ausschließen",
+        "popactions.domains.remove": "Domain entfernen",
+        "popactions.domains.empty": "Keine ausgeschlossenen Domains.",
+        "popactions.domains.err_invalid": "Gültige Domain eingeben (z. B. example.com)."
     ]
 
     public static let frTable: [String: String] = [
@@ -662,7 +711,14 @@ public enum L10nPopActionsTables {
         "popactions.apps.override_remove": "Supprimer la règle",
         "popactions.compact.title": "Actions Pop",
         "popactions.compact.toggle_title": "Barre de sélection",
-        "popactions.compact.active_count_fmt": "%d actives"
+        "popactions.compact.active_count_fmt": "%d actives",
+        "popactions.domains.title": "Domaines de navigateur exclus",
+        "popactions.domains.privacy_notice": "Masque la barre sur les onglets de ces domaines (sous-domaines inclus). Les URL sont vérifiées uniquement en mémoire et jamais enregistrées ni envoyées. Si la lecture échoue ou manque d'autorisation, les règles par app s'appliquent.",
+        "popactions.domains.placeholder": "example.com",
+        "popactions.domains.add": "Exclure",
+        "popactions.domains.remove": "Retirer le domaine exclu",
+        "popactions.domains.empty": "Aucun domaine exclu.",
+        "popactions.domains.err_invalid": "Entrez un domaine valide (ex. example.com)."
     ]
 
     public static let ptBRTable: [String: String] = [
@@ -743,7 +799,14 @@ public enum L10nPopActionsTables {
         "popactions.apps.override_remove": "Remover regra",
         "popactions.compact.title": "Ações Pop",
         "popactions.compact.toggle_title": "Barra de seleção",
-        "popactions.compact.active_count_fmt": "%d ativas"
+        "popactions.compact.active_count_fmt": "%d ativas",
+        "popactions.domains.title": "Domínios de navegador excluídos",
+        "popactions.domains.privacy_notice": "Oculta a barra em abas desses domínios (subdomínios incluídos). As URLs são verificadas apenas na memória e nunca salvas ou enviadas. Se não for possível ler ou faltar permissão, valem as regras do app.",
+        "popactions.domains.placeholder": "example.com",
+        "popactions.domains.add": "Excluir",
+        "popactions.domains.remove": "Remover domínio excluído",
+        "popactions.domains.empty": "Nenhum domínio excluído.",
+        "popactions.domains.err_invalid": "Digite um domínio válido (ex. example.com)."
     ]
 
     public static let itTable: [String: String] = [
@@ -824,6 +887,13 @@ public enum L10nPopActionsTables {
         "popactions.apps.override_remove": "Rimuovi regola",
         "popactions.compact.title": "Azioni Pop",
         "popactions.compact.toggle_title": "Barra di selezione",
-        "popactions.compact.active_count_fmt": "%d attive"
+        "popactions.compact.active_count_fmt": "%d attive",
+        "popactions.domains.title": "Domini del browser esclusi",
+        "popactions.domains.privacy_notice": "Nasconde la barra nelle schede di questi domini (sottodomini inclusi). Gli URL sono controllati solo in memoria e mai salvati o inviati. Se non leggibili o senza permesso, valgono le regole per app.",
+        "popactions.domains.placeholder": "example.com",
+        "popactions.domains.add": "Escludi",
+        "popactions.domains.remove": "Rimuovi dominio escluso",
+        "popactions.domains.empty": "Nessun dominio escluso.",
+        "popactions.domains.err_invalid": "Inserisci un dominio valido (es. example.com)."
     ]
 }

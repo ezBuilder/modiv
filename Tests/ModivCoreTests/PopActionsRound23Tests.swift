@@ -421,4 +421,78 @@ final class PopActionsRound23Tests: XCTestCase {
         broker.teardown()
         XCTAssertTrue(broker.recentExecutions().isEmpty)
     }
+
+    // MARK: - B6 Browser Domain Exclusions (r59)
+
+    func testDomainMatcherNormalizesAndGuardsSubdomainBoundaries() {
+        XCTAssertEqual(PopDomainMatcher.normalizePattern("  *.GitHub.COM  "), "github.com")
+        XCTAssertEqual(PopDomainMatcher.normalizePattern("https://docs.github.com/en/actions"), "docs.github.com")
+        XCTAssertEqual(PopDomainMatcher.normalizePattern("example.com."), "example.com")
+        XCTAssertEqual(PopDomainMatcher.normalizePattern("localhost"), "localhost")
+        XCTAssertNil(PopDomainMatcher.normalizePattern(""))
+        XCTAssertNil(PopDomainMatcher.normalizePattern("not a domain"))
+        XCTAssertNil(PopDomainMatcher.normalizePattern("file:///etc/passwd"))
+        XCTAssertNil(PopDomainMatcher.normalizePattern("about:blank"))
+        XCTAssertNil(PopDomainMatcher.normalizePattern("javascript:alert(1)"))
+
+        // Exact & subdomain match
+        XCTAssertTrue(PopDomainMatcher.matches(host: "https://github.com/ezBuilder/modiv", pattern: "github.com"))
+        XCTAssertTrue(PopDomainMatcher.matches(host: "https://gist.github.com/abc", pattern: "github.com"))
+        XCTAssertTrue(PopDomainMatcher.matches(host: "https://a.b.example.com/path", pattern: "*.example.com"))
+
+        // Substring false-positive protection
+        XCTAssertFalse(PopDomainMatcher.matches(host: "https://notgithub.com/foo", pattern: "github.com"))
+        XCTAssertFalse(PopDomainMatcher.matches(host: "https://github.com.evil.org", pattern: "github.com"))
+
+        // Non-http(s) tabs are not excluded
+        XCTAssertFalse(PopDomainMatcher.isExcluded(url: "about:blank", excludedDomains: ["blank"]))
+        XCTAssertFalse(PopDomainMatcher.isExcluded(url: "file:///tmp/example.com/index.html", excludedDomains: ["example.com"]))
+        XCTAssertFalse(PopDomainMatcher.isExcluded(url: nil, excludedDomains: ["example.com"]))
+    }
+
+    func testExcludedDomainsEffectiveActionsFailOpenAndPreserveLegacyCodable() throws {
+        // Legacy JSON without excludedDomains defaults to []
+        let legacyJSON = """
+        {
+            "enabled": true,
+            "enabledActions": ["copy"],
+            "excludedBundleIDs": ["com.apple.Terminal"]
+        }
+        """
+        let legacyData = try XCTUnwrap(legacyJSON.data(using: .utf8))
+        let legacyDecoded = try JSONDecoder().decode(PopActionsSettings.self, from: legacyData)
+        XCTAssertTrue(legacyDecoded.excludedDomains.isEmpty)
+
+        // Normalization & deduplication on decode
+        let domainJSON = """
+        {
+            "enabled": true,
+            "excludedDomains": ["*.BANK.example", "https://bank.example/login", "invalid domain", ""]
+        }
+        """
+        let domainData = try XCTUnwrap(domainJSON.data(using: .utf8))
+        let settings = try JSONDecoder().decode(PopActionsSettings.self, from: domainData)
+        XCTAssertEqual(settings.excludedDomains, ["bank.example"])
+
+        // Excluded domain blocks popup on exact and subdomain tabs
+        XCTAssertNil(settings.effectiveActions(for: "com.apple.Safari", activeURL: "https://bank.example/account"))
+        XCTAssertNil(settings.effectiveActions(for: "com.google.Chrome", activeURL: "https://secure.bank.example/"))
+        // Allowed domain keeps popup active
+        XCTAssertEqual(settings.effectiveActions(for: "com.apple.Safari", activeURL: "https://docs.swift.org"), settings.enabledActions)
+        // Missing/unreadable URL fails open to app-level rules
+        XCTAssertEqual(settings.effectiveActions(for: "com.apple.Safari", activeURL: nil), settings.enabledActions)
+        // App exclusion still takes precedence over allowed URL
+        XCTAssertNil(settings.effectiveActions(for: "com.1password.1password", activeURL: "https://docs.swift.org"))
+
+        // Broker status exposes count only (never URLs or domain strings)
+        let broker = PopActionsBroker()
+        broker.updateSettings { $0.excludedDomains = ["bank.example"] }
+        XCTAssertTrue(broker.isExcludedDomain(url: "https://sub.bank.example/page"))
+        XCTAssertFalse(broker.isExcludedDomain(url: nil))
+        let status = broker.execute(command: "popactions.status", arguments: [:])
+        XCTAssertEqual(status["excluded_domains_count"] as? Int, 1)
+        XCTAssertNil(status["excluded_domains"])
+        XCTAssertNil(status["active_url"])
+        broker.teardown()
+    }
 }
