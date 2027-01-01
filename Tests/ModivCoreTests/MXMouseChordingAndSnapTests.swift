@@ -219,7 +219,7 @@ final class MXMouseChordingAndSnapTests: XCTestCase {
         let zeroFrame = MXCursorSnapCandidate(pid: 1, isDialogOrSheet: true, buttonFrameQuartz: CGRect(x: 100, y: 100, width: 0, height: 30), screenBoundsQuartz: screen)
         XCTAssertEqual(policy.evaluate(candidate: zeroFrame, currentCursorQuartz: .zero, enabled: true, cooldownMs: 400, at: 1.0), .skip(reason: .invalidFrame))
 
-        let nanFrame = MXCursorSnapCandidate(pid: 1, isDialogOrSheet: true, buttonFrameQuartz: CGRect(x: .nan, y: 100, width: 80, height: 30), screenBoundsQuartz: screen)
+        let nanFrame = MXCursorSnapCandidate(pid: 1, isDialogOrSheet: true, buttonFrameQuartz: CGRect(x: CGFloat.nan, y: 100, width: 80, height: 30), screenBoundsQuartz: screen)
         XCTAssertEqual(policy.evaluate(candidate: nanFrame, currentCursorQuartz: .zero, enabled: true, cooldownMs: 400, at: 1.0), .skip(reason: .invalidFrame))
 
         let offScreen = MXCursorSnapCandidate(pid: 1, isDialogOrSheet: true, buttonFrameQuartz: CGRect(x: 3000, y: 100, width: 80, height: 30), screenBoundsQuartz: screen)
