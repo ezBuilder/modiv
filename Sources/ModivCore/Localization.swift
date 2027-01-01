@@ -685,6 +685,7 @@ public enum L10n {
             .merging(L10nStatsTables.table(for: lang)) { _, statsValue in statsValue }
             .merging(L10nAudioTables.table(for: lang)) { _, audioValue in audioValue }
             .merging(L10nPowerTables.table(for: lang)) { _, powerValue in powerValue }
+            .merging(L10nPowerAutomationTables.table(for: lang)) { _, powerAutoValue in powerAutoValue }
             .merging(L10nDisplayTables.table(for: lang)) { _, displayValue in displayValue }
             .merging(L10nMeetingTables.table(for: lang)) { _, meetingValue in meetingValue }
             .merging(L10nDevOpsTables.table(for: lang)) { _, devOpsValue in devOpsValue }
@@ -728,6 +729,7 @@ public enum L10n {
         if let hit = L10nInputTables.table(for: lang)[key] { return hit }
         if let hit = L10nDisplayTables.table(for: lang)[key] { return hit }
         if let hit = L10nPowerTables.table(for: lang)[key] { return hit }
+        if let hit = L10nPowerAutomationTables.table(for: lang)[key] { return hit }
         if let hit = L10nAudioTables.table(for: lang)[key] { return hit }
         if let hit = L10nMXMouseTables.table(for: lang)[key] { return hit }
         if let hit = L10nMXMouseChordingTables.table(for: lang)[key] { return hit }

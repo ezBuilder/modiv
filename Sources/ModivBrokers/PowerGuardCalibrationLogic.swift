@@ -768,3 +768,181 @@ public final class BatteryCalibrationCoordinator: @unchecked Sendable {
         pollTimer = nil
     }
 }
+
+// MARK: - Scheduled Calibration State Machine (Round 78)
+
+/// 주기적 배터리 예약 보정 설정.
+/// 기본 꺼짐(enabled = false), 기본 주기 30일.
+public struct ScheduledCalibrationConfig: Sendable, Codable, Equatable {
+    public var enabled: Bool
+    public var intervalDays: Int
+    public var nextRunAt: Date?
+    public var lastRunAt: Date?
+
+    public static let defaultIntervalDays = 30
+    public static let minIntervalDays = 7
+    public static let maxIntervalDays = 180
+
+    private enum CodingKeys: String, CodingKey {
+        case enabled
+        case intervalDays
+        case nextRunAt
+        case lastRunAt
+    }
+
+    public init(
+        enabled: Bool = false,
+        intervalDays: Int = ScheduledCalibrationConfig.defaultIntervalDays,
+        nextRunAt: Date? = nil,
+        lastRunAt: Date? = nil
+    ) {
+        self.enabled = enabled
+        self.intervalDays = Self.clampIntervalDays(intervalDays)
+        self.nextRunAt = nextRunAt
+        self.lastRunAt = lastRunAt
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.enabled = try c.decodeIfPresent(Bool.self, forKey: .enabled) ?? false
+        let rawInterval = try c.decodeIfPresent(Int.self, forKey: .intervalDays) ?? Self.defaultIntervalDays
+        self.intervalDays = Self.clampIntervalDays(rawInterval)
+        self.nextRunAt = try c.decodeIfPresent(Date.self, forKey: .nextRunAt)
+        self.lastRunAt = try c.decodeIfPresent(Date.self, forKey: .lastRunAt)
+    }
+
+    public static func clampIntervalDays(_ days: Int) -> Int {
+        min(maxIntervalDays, max(minIntervalDays, days))
+    }
+
+    /// 달력 일(day) 기준으로 다음 실행 시각을 계산해 DST 전환 시 오차를 방지한다.
+    public static func computeNextRunDate(
+        from reference: Date,
+        intervalDays: Int,
+        calendar: Calendar = .current
+    ) -> Date {
+        let clamped = clampIntervalDays(intervalDays)
+        return calendar.date(byAdding: .day, value: clamped, to: reference)
+            ?? reference.addingTimeInterval(TimeInterval(clamped * 86_400))
+    }
+
+    /// 앱 재시작 복원 시 nextRunAt이 비어 있으면 lastRunAt(없으면 now)을 기준으로 보정한다.
+    /// 반환값이 true이면 호출자는 변경된 설정을 저장소에 영속화해야 한다.
+    @discardableResult
+    public mutating func ensureNextRunDate(
+        from now: Date = Date(),
+        calendar: Calendar = .current
+    ) -> Bool {
+        guard enabled, nextRunAt == nil else { return false }
+        let anchor = lastRunAt ?? now
+        nextRunAt = Self.computeNextRunDate(from: anchor, intervalDays: intervalDays, calendar: calendar)
+        return true
+    }
+
+    /// 사용자 설정 변경 시 lastRunAt을 보존하면서 다음 실행 시각을 일관되게 재계산한다.
+    /// - 비활성화: nextRunAt을 nil로 초기화.
+    /// - 비활성 -> 활성: now + intervalDays로 예약(과거 lastRunAt으로 인한 즉시 실행 방지).
+    /// - 활성 상태에서 주기만 변경: lastRunAt(없으면 now) + intervalDays로 재계산.
+    public static func reconciled(
+        previous: ScheduledCalibrationConfig,
+        enabled: Bool,
+        intervalDays: Int,
+        now: Date = Date(),
+        calendar: Calendar = .current
+    ) -> ScheduledCalibrationConfig {
+        let clamped = clampIntervalDays(intervalDays)
+        guard enabled else {
+            return ScheduledCalibrationConfig(
+                enabled: false,
+                intervalDays: clamped,
+                nextRunAt: nil,
+                lastRunAt: previous.lastRunAt
+            )
+        }
+        let anchor: Date
+        if !previous.enabled {
+            anchor = now
+        } else {
+            anchor = previous.lastRunAt ?? now
+        }
+        let nextDate = computeNextRunDate(from: anchor, intervalDays: clamped, calendar: calendar)
+        return ScheduledCalibrationConfig(
+            enabled: true,
+            intervalDays: clamped,
+            nextRunAt: nextDate,
+            lastRunAt: previous.lastRunAt
+        )
+    }
+}
+
+public enum ScheduledCalibrationDecision: Sendable, Equatable {
+    case disabled
+    case unsupported
+    case privilegeRequired
+    case notDue(nextRunAt: Date)
+    case waitingForAC
+    case blocked(BatteryCalibrationBlockReason)
+    case shouldStart(nextScheduledAfter: Date)
+}
+
+/// 예약 보정 실행 시점을 판정하는 순수 상태 기계.
+/// 전원(AC) 연결 상태 및 검증된 SMC 쓰기 권한이 있을 때만 기존 보정 상태머신을 시작하며,
+/// 비특권 모드(권한 헬퍼 미포함)에서는 강제 방전이나 충전 제어를 시도하지 않는다.
+public enum ScheduledCalibrationMachine {
+    public static func evaluate(
+        schedule: ScheduledCalibrationConfig,
+        calibrationState: BatteryCalibrationState,
+        hasBattery: Bool,
+        isPluggedIn: Bool,
+        temperatureC: Double,
+        heatLimitCelsius: Double,
+        smcCapability: PrivateAPIGuards.SMCCapability,
+        at now: Date = Date(),
+        calendar: Calendar = .current
+    ) -> ScheduledCalibrationDecision {
+        guard schedule.enabled else { return .disabled }
+        guard hasBattery && smcCapability.canRead else {
+            return .unsupported
+        }
+        guard smcCapability.canWrite else {
+            return smcCapability.requiresPrivilegedHelper ? .privilegeRequired : .unsupported
+        }
+        if calibrationState.phase.isActive {
+            return .blocked(.alreadyRunning)
+        }
+        let nextRun: Date
+        if let explicitNext = schedule.nextRunAt {
+            nextRun = explicitNext
+        } else {
+            let anchor = schedule.lastRunAt ?? now
+            nextRun = ScheduledCalibrationConfig.computeNextRunDate(
+                from: anchor,
+                intervalDays: schedule.intervalDays,
+                calendar: calendar
+            )
+        }
+        guard now >= nextRun else {
+            return .notDue(nextRunAt: nextRun)
+        }
+        guard isPluggedIn else {
+            return .waitingForAC
+        }
+        let eligibility = BatteryCalibrationMachine.canStart(
+            state: calibrationState,
+            hasBattery: hasBattery,
+            isPluggedIn: isPluggedIn,
+            temperatureC: temperatureC,
+            heatLimitCelsius: heatLimitCelsius,
+            smcCapability: smcCapability
+        )
+        guard eligibility.isAllowed else {
+            return .blocked(eligibility.blockReason ?? .smcUnsupported)
+        }
+        let nextAfter = ScheduledCalibrationConfig.computeNextRunDate(
+            from: now,
+            intervalDays: schedule.intervalDays,
+            calendar: calendar
+        )
+        return .shouldStart(nextScheduledAfter: nextAfter)
+    }
+}

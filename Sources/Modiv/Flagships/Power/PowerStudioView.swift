@@ -28,6 +28,8 @@ final class PowerViewModel: ObservableObject {
     @Published var selectedTab: PowerStudioTab = .flowGuard
     @Published var chargeConfig: ChargeGuardConfig
     @Published var calibrationState: BatteryCalibrationState = .idle
+    @Published var scheduledCalibration: ScheduledCalibrationConfig = ScheduledCalibrationConfig()
+    @Published var scheduledCalibrationDecision: ScheduledCalibrationDecision = .disabled
     @Published var triggerRules: [KeepAwakeTriggerRule] = []
     @Published var allowDisplaySleepOnly: Bool = false
     @Published var mountedExternalVolumes: [String] = []
@@ -201,6 +203,7 @@ final class PowerViewModel: ObservableObject {
             }
             self.cachedMenuBarSummary = Self.formatSummary(snap)
             self.advanceCalibrationIfActive(with: snap)
+            self.evaluateScheduledCalibrationIfDue(with: snap)
         }
     }
 
@@ -329,6 +332,61 @@ final class PowerViewModel: ObservableObject {
         refreshSnapshotAsync()
     }
 
+    func applyScheduledCalibration(_ updated: ScheduledCalibrationConfig) {
+        let supported = snapshot.hasBattery && snapshot.smcCapability.canRead && snapshot.smcCapability.canWrite
+        let next: ScheduledCalibrationConfig
+        if !supported {
+            next = ScheduledCalibrationConfig(
+                enabled: false,
+                intervalDays: updated.intervalDays,
+                nextRunAt: nil,
+                lastRunAt: scheduledCalibration.lastRunAt
+            )
+        } else {
+            next = ScheduledCalibrationConfig.reconciled(
+                previous: scheduledCalibration,
+                enabled: updated.enabled,
+                intervalDays: updated.intervalDays,
+                now: Date()
+            )
+        }
+        scheduledCalibration = next
+        persistScheduledCalibration(next)
+        evaluateScheduledCalibrationIfDue(with: snapshot)
+    }
+
+    private func evaluateScheduledCalibrationIfDue(with snap: PowerSnapshot, at now: Date = Date()) {
+        guard !previewMode else { return }
+        let decision = ScheduledCalibrationMachine.evaluate(
+            schedule: scheduledCalibration,
+            calibrationState: calibrationState,
+            hasBattery: snap.hasBattery,
+            isPluggedIn: snap.isPluggedIn,
+            temperatureC: snap.temperatureC,
+            heatLimitCelsius: chargeConfig.heatLimitCelsius,
+            smcCapability: snap.smcCapability,
+            at: now
+        )
+        scheduledCalibrationDecision = decision
+        if case let .shouldStart(nextScheduledAfter) = decision {
+            let eligibility = startCalibration()
+            if eligibility.isAllowed && calibrationState.phase.isActive {
+                var next = scheduledCalibration
+                next.lastRunAt = now
+                next.nextRunAt = nextScheduledAfter
+                scheduledCalibration = next
+                persistScheduledCalibration(next)
+            }
+        }
+    }
+
+    private func persistScheduledCalibration(_ config: ScheduledCalibrationConfig) {
+        guard !previewMode,
+              let data = try? JSONEncoder().encode(config),
+              let json = String(data: data, encoding: .utf8) else { return }
+        persistKV("calibration_schedule_json", json)
+    }
+
     func toggleTopUp() {
         var next = chargeConfig
         next.enabled = true
@@ -435,6 +493,20 @@ final class PowerViewModel: ObservableObject {
 
         chargeConfig = cfg
         _ = broker.updateChargeGuardConfig(cfg)
+
+        if let rawSched = try? host.vault.getKV(pluginID: Self.pluginID, key: "calibration_schedule_json"),
+           let data = rawSched.data(using: .utf8),
+           var decodedSched = try? JSONDecoder().decode(ScheduledCalibrationConfig.self, from: data) {
+            let needsPersist = decodedSched.ensureNextRunDate()
+            scheduledCalibration = decodedSched
+            if needsPersist,
+               let encoded = try? JSONEncoder().encode(decodedSched),
+               let json = String(data: encoded, encoding: .utf8) {
+                try? host.vault.setKV(pluginID: Self.pluginID, key: "calibration_schedule_json", value: json)
+            }
+        } else {
+            scheduledCalibration = ScheduledCalibrationConfig()
+        }
 
         if let rawRules = try? host.vault.getKV(pluginID: Self.pluginID, key: "awake_triggers_json") {
             let res = ResilientListDecoder.decodeList(KeepAwakeTriggerRule.self, from: rawRules)
@@ -1247,6 +1319,104 @@ struct PowerStudioView: View {
                         .background(M.over, in: M.shape(11))
                     }
                 }
+
+                let calSmcWritable = snap.hasBattery && snap.smcCapability.canRead && snap.smcCapability.canWrite
+                let calPrivilegeRequired = snap.hasBattery && snap.smcCapability.canRead && !snap.smcCapability.canWrite && snap.smcCapability.requiresPrivilegedHelper
+                let calScheduleSubtitle = calSmcWritable
+                    ? t("power.cal.schedule.subtitle")
+                    : (calPrivilegeRequired ? t("power.cal.schedule.privilege_required") : t("power.cal.schedule.unsupported"))
+                FlagshipToggleRow(
+                    icon: "calendar.badge.clock",
+                    tint: FlagshipPalette.secondary,
+                    title: t("power.cal.schedule.title"),
+                    subtitle: calScheduleSubtitle,
+                    isOn: Binding(
+                        get: { calSmcWritable && viewModel.scheduledCalibration.enabled },
+                        set: { next in
+                            var s = viewModel.scheduledCalibration
+                            s.enabled = next
+                            viewModel.applyScheduledCalibration(s)
+                        }
+                    )
+                )
+                .disabled(!calSmcWritable)
+                .opacity(calSmcWritable ? 1.0 : 0.5)
+
+                if calSmcWritable && viewModel.scheduledCalibration.enabled {
+                    HStack(spacing: 10) {
+                        Text(t("power.cal.schedule.interval"))
+                            .font(M.Fonts.label)
+                            .foregroundStyle(M.sub)
+                        Spacer()
+                        let intervals = [14, 30, 60, 90]
+                        FlagshipTabBar(
+                            items: intervals,
+                            selection: Binding(
+                                get: {
+                                    intervals.contains(viewModel.scheduledCalibration.intervalDays)
+                                        ? viewModel.scheduledCalibration.intervalDays
+                                        : ScheduledCalibrationConfig.defaultIntervalDays
+                                },
+                                set: { days in
+                                    var s = viewModel.scheduledCalibration
+                                    s.intervalDays = days
+                                    viewModel.applyScheduledCalibration(s)
+                                }
+                            )
+                        ) { d in
+                            tf("power.cal.schedule.interval_days_fmt", d)
+                        }
+                    }
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 8)
+                    .background(M.over, in: M.shape(11))
+
+                    HStack(spacing: 8) {
+                        Glyph("calendar", 13)
+                            .foregroundStyle(FlagshipPalette.secondary)
+                        Text(
+                            viewModel.scheduledCalibration.nextRunAt.map {
+                                tf("power.cal.schedule.next_run", formatShortDate($0))
+                            } ?? t("power.cal.schedule.not_scheduled")
+                        )
+                        .font(M.Fonts.caption)
+                        .foregroundStyle(M.sub)
+                        Spacer(minLength: 0)
+                    }
+                    .padding(.horizontal, 11)
+                    .padding(.vertical, 8)
+                    .background(M.over, in: M.shape(10))
+
+                    if case .waitingForAC = viewModel.scheduledCalibrationDecision {
+                        HStack(alignment: .top, spacing: 8) {
+                            Glyph("powerplug.fill", 13)
+                                .foregroundStyle(FlagshipPalette.amber)
+                                .padding(.top, 1)
+                            Text(t("power.cal.schedule.waiting_ac"))
+                                .font(M.Fonts.caption)
+                                .foregroundStyle(M.sub)
+                                .fixedSize(horizontal: false, vertical: true)
+                            Spacer(minLength: 0)
+                        }
+                        .padding(.horizontal, 11)
+                        .padding(.vertical, 8)
+                        .background(M.over, in: M.shape(10))
+                    } else if case let .blocked(reason) = viewModel.scheduledCalibrationDecision {
+                        HStack(alignment: .top, spacing: 8) {
+                            Glyph("exclamationmark.triangle.fill", 13)
+                                .foregroundStyle(FlagshipPalette.amber)
+                                .padding(.top, 1)
+                            Text(calibrationBlockMessage(reason))
+                                .font(M.Fonts.caption)
+                                .foregroundStyle(M.sub)
+                                .fixedSize(horizontal: false, vertical: true)
+                            Spacer(minLength: 0)
+                        }
+                        .padding(.horizontal, 11)
+                        .padding(.vertical, 8)
+                        .background(M.over, in: M.shape(10))
+                    }
+                }
             }
         }
     }
@@ -1407,6 +1577,13 @@ struct PowerStudioView: View {
         case .batteryAbove: return t("power.triggers.kind.battery")
         case .externalDisplayConnected: return t("power.triggers.kind.display")
         }
+    }
+
+    private func formatShortDate(_ date: Date) -> String {
+        let formatter = DateFormatter()
+        formatter.dateStyle = .medium
+        formatter.timeStyle = .none
+        return formatter.string(from: date)
     }
 
     private func formatMinutes(_ minutes: Int) -> String {
