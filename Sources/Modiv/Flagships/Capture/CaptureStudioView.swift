@@ -133,6 +133,7 @@ struct CaptureStudioView: View {
     @State private var screenRecordingGranted: Bool = PermissionCenter.shared.isGranted(.screenRecording)
     @State private var windows: [ShareableWindowSummary] = []
     @StateObject private var scrollCoordinator = ScrollCaptureCoordinator()
+    @StateObject private var recordingCoordinator = ScreenRecordingCoordinator()
 
     private var lang: ResolvedLanguage { appState.lang }
     private let pluginID = FlagshipCatalog.captureID
@@ -148,6 +149,9 @@ struct CaptureStudioView: View {
 
                 if scrollCoordinator.isActive {
                     scrollCaptureStatusBanner
+                }
+                if recordingCoordinator.isActive {
+                    screenRecordingStatusBanner
                 }
 
                 quickLauncherBar
@@ -239,6 +243,26 @@ struct CaptureStudioView: View {
                     }
                     Action("arrow.down.right.and.arrow.up.left", L10nCaptureTables.t("capture.action.compress_clip", lang: lang), kind: .soft) {
                         optimizeClipboardNow()
+                    }
+                    Action("record.circle.fill", L10nCaptureTables.t("capture.rec.full_screen", lang: lang), kind: .soft) {
+                        recordingCoordinator.startFullScreen(lang: lang, appearance: appState.nsAppearance) { appState.showToast($0) }
+                    }.disabled(recordingCoordinator.isActive)
+                    Action("macwindow.badge.plus", L10nCaptureTables.t("capture.rec.window", lang: lang), kind: .soft) {
+                        if let win = windows.first {
+                            recordingCoordinator.startWindow(windowID: win.windowID, title: win.ownerName, lang: lang, appearance: appState.nsAppearance) { appState.showToast($0) }
+                        } else { appState.showToast(L10nCaptureTables.t("capture.rec.err_target_missing", lang: lang)) }
+                    }.disabled(recordingCoordinator.isActive || windows.isEmpty)
+                    Action("rectangle.dashed.badge.record", L10nCaptureTables.t("capture.rec.region", lang: lang), kind: .soft) {
+                        recordingCoordinator.beginRegionSelection(lang: lang, appearance: appState.nsAppearance) { appState.showToast($0) }
+                    }.disabled(recordingCoordinator.isActive)
+                    Action("speaker.wave.2", L10nCaptureTables.t("capture.rec.sys_audio", lang: lang), kind: recordingCoordinator.includeSystemAudio ? .selected : .soft) {
+                        recordingCoordinator.includeSystemAudio.toggle()
+                    }.disabled(recordingCoordinator.isActive)
+                    Action("mic", L10nCaptureTables.t("capture.rec.mic", lang: lang), kind: recordingCoordinator.includeMicrophone ? .selected : .soft) {
+                        recordingCoordinator.includeMicrophone.toggle()
+                    }.disabled(recordingCoordinator.isActive)
+                    if recordingCoordinator.lastOutputURL != nil && !recordingCoordinator.isActive {
+                        Action("folder", L10nCaptureTables.t("capture.rec.reveal", lang: lang), kind: .soft) { recordingCoordinator.revealLastRecording() }
                     }
                 }
 
@@ -688,6 +712,23 @@ struct CaptureStudioView: View {
         }
         .padding(12)
         .background(M.over, in: M.shape(14))
+    }
+
+    private var screenRecordingStatusBanner: some View {
+        HStack(spacing: 10) {
+            Circle().fill(FlagshipPalette.rose).frame(width: 10, height: 10)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(L10nCaptureTables.t("capture.rec.status_recording", lang: lang)).font(M.Fonts.label).foregroundStyle(M.ink)
+                Text(recordingCoordinator.formattedElapsed).font(M.Fonts.metric.monospacedDigit()).foregroundStyle(M.sub)
+            }
+            Spacer()
+            if recordingCoordinator.phase == .finalizing {
+                Text(L10nCaptureTables.t("capture.rec.saving", lang: lang)).font(M.Fonts.caption).foregroundStyle(M.sub)
+            } else {
+                Action("stop.fill", L10nCaptureTables.t("capture.rec.stop", lang: lang), kind: .primary) { recordingCoordinator.stopRecording() }
+                Action("xmark", L10nCaptureTables.t("capture.rec.cancel", lang: lang), kind: .soft) { recordingCoordinator.cancelRecording() }
+            }
+        }.padding(12).background(M.over, in: M.shape(14))
     }
 
     private var scrollBannerTitle: String {

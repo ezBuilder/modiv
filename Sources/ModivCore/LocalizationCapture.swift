@@ -171,7 +171,26 @@ public enum L10nCaptureTables {
         "capture.scroll.err_ambiguous": "Stopped: repeating or solid pattern is ambiguous.",
         "capture.scroll.err_height_limit": "Stopped: maximum height limit reached.",
         "capture.scroll.err_memory_limit": "Stopped: memory limit reached.",
-        "capture.scroll.err_capture_failed": "Stopped: frame capture failed."
+        "capture.scroll.err_capture_failed": "Stopped: frame capture failed.",
+        "capture.rec.full_screen": "Record Screen",
+        "capture.rec.window": "Record Window",
+        "capture.rec.region": "Record Area",
+        "capture.rec.sys_audio": "System Audio",
+        "capture.rec.mic": "Microphone",
+        "capture.rec.stop": "Stop",
+        "capture.rec.cancel": "Cancel",
+        "capture.rec.saving": "Saving...",
+        "capture.rec.select_hint": "Drag area to record (Esc cancel)",
+        "capture.rec.status_recording": "Recording",
+        "capture.rec.reveal": "Reveal MP4",
+        "capture.rec.toast_saved_fmt": "Saved: %@",
+        "capture.rec.toast_cancelled": "Recording cancelled. Temp file deleted.",
+        "capture.rec.err_screen_perm": "Screen Recording permission required.",
+        "capture.rec.err_mic_perm": "Microphone permission required.",
+        "capture.rec.err_invalid_region": "Selected area is invalid.",
+        "capture.rec.err_target_missing": "Target window or display missing.",
+        "capture.rec.err_failed": "Recording failed. Temp file deleted.",
+        "capture.rec.err_already_active": "Recording already in progress."
     ]
 
     public static let ko: [String: String] = [
@@ -310,7 +329,26 @@ public enum L10nCaptureTables {
         "capture.scroll.err_ambiguous": "중단됨: 반복 무늬 또는 단색 구간이 모호합니다.",
         "capture.scroll.err_height_limit": "중단됨: 최대 높이 상한에 도달했습니다.",
         "capture.scroll.err_memory_limit": "중단됨: 메모리 상한에 도달했습니다.",
-        "capture.scroll.err_capture_failed": "중단됨: 프레임 캡처에 실패했습니다."
+        "capture.scroll.err_capture_failed": "중단됨: 프레임 캡처에 실패했습니다.",
+        "capture.rec.full_screen": "전체 화면 녹화",
+        "capture.rec.window": "창 녹화",
+        "capture.rec.region": "영역 녹화",
+        "capture.rec.sys_audio": "시스템 오디오",
+        "capture.rec.mic": "마이크",
+        "capture.rec.stop": "정지",
+        "capture.rec.cancel": "취소",
+        "capture.rec.saving": "저장 중...",
+        "capture.rec.select_hint": "녹화 영역 드래그 (Esc 취소)",
+        "capture.rec.status_recording": "녹화 중",
+        "capture.rec.reveal": "MP4 열기",
+        "capture.rec.toast_saved_fmt": "저장됨: %@",
+        "capture.rec.toast_cancelled": "녹화 취소됨. 임시 파일 삭제됨.",
+        "capture.rec.err_screen_perm": "화면 녹화 권한이 필요합니다.",
+        "capture.rec.err_mic_perm": "마이크 권한이 필요합니다.",
+        "capture.rec.err_invalid_region": "선택 영역이 올바르지 않습니다.",
+        "capture.rec.err_target_missing": "대상 화면 또는 창이 없습니다.",
+        "capture.rec.err_failed": "녹화 실패. 임시 파일 정리됨.",
+        "capture.rec.err_already_active": "이미 녹화가 진행 중입니다."
     ]
 
     public static let ja: [String: String] = [
@@ -449,7 +487,26 @@ public enum L10nCaptureTables {
         "capture.scroll.err_ambiguous": "停止: 繰り返し模様または単色で判別できません。",
         "capture.scroll.err_height_limit": "停止: 最大高さの上限に達しました。",
         "capture.scroll.err_memory_limit": "停止: メモリ上限に達しました。",
-        "capture.scroll.err_capture_failed": "停止: フレームの取得に失敗しました。"
+        "capture.scroll.err_capture_failed": "停止: フレームの取得に失敗しました。",
+        "capture.rec.full_screen": "画面収録",
+        "capture.rec.window": "ウィンドウ収録",
+        "capture.rec.region": "範囲収録",
+        "capture.rec.sys_audio": "システム音声",
+        "capture.rec.mic": "マイク",
+        "capture.rec.stop": "停止",
+        "capture.rec.cancel": "キャンセル",
+        "capture.rec.saving": "保存中...",
+        "capture.rec.select_hint": "収録範囲をドラッグ (Esc取消)",
+        "capture.rec.status_recording": "収録中",
+        "capture.rec.reveal": "MP4を表示",
+        "capture.rec.toast_saved_fmt": "保存完了: %@",
+        "capture.rec.toast_cancelled": "中止しました。一時ファイルを削除。",
+        "capture.rec.err_screen_perm": "画面収録の権限が必要です。",
+        "capture.rec.err_mic_perm": "マイク権限が必要です。",
+        "capture.rec.err_invalid_region": "選択範囲が無効です。",
+        "capture.rec.err_target_missing": "対象が見つかりません。",
+        "capture.rec.err_failed": "収録失敗。一時ファイルを削除。",
+        "capture.rec.err_already_active": "すでに収録中です。"
     ]
 
     public static let zhHans: [String: String] = [
@@ -588,7 +645,26 @@ public enum L10nCaptureTables {
         "capture.scroll.err_ambiguous": "已停止: 重复纹理或纯色区域存在歧义。",
         "capture.scroll.err_height_limit": "已停止: 已达到最大高度上限。",
         "capture.scroll.err_memory_limit": "已停止: 已达到内存上限。",
-        "capture.scroll.err_capture_failed": "已停止: 帧捕获失败。"
+        "capture.scroll.err_capture_failed": "已停止: 帧捕获失败。",
+        "capture.rec.full_screen": "录制全屏",
+        "capture.rec.window": "录制窗口",
+        "capture.rec.region": "录制选区",
+        "capture.rec.sys_audio": "系统音频",
+        "capture.rec.mic": "麦克风",
+        "capture.rec.stop": "停止",
+        "capture.rec.cancel": "取消",
+        "capture.rec.saving": "保存中...",
+        "capture.rec.select_hint": "拖动选择区域 (Esc取消)",
+        "capture.rec.status_recording": "录制中",
+        "capture.rec.reveal": "显示 MP4",
+        "capture.rec.toast_saved_fmt": "已保存: %@",
+        "capture.rec.toast_cancelled": "已取消，临时文件已删除。",
+        "capture.rec.err_screen_perm": "需要屏幕录制权限。",
+        "capture.rec.err_mic_perm": "需要麦克风权限。",
+        "capture.rec.err_invalid_region": "所选区域无效。",
+        "capture.rec.err_target_missing": "目标不可用。",
+        "capture.rec.err_failed": "录制失败，临时文件已删除。",
+        "capture.rec.err_already_active": "正在录制中。"
     ]
 
     public static let zhHant: [String: String] = [
@@ -727,7 +803,26 @@ public enum L10nCaptureTables {
         "capture.scroll.err_ambiguous": "已停止: 重複紋理或純色區域無法判定。",
         "capture.scroll.err_height_limit": "已停止: 已達最大高度上限。",
         "capture.scroll.err_memory_limit": "已停止: 已達記憶體上限。",
-        "capture.scroll.err_capture_failed": "已停止: 影格擷取失敗。"
+        "capture.scroll.err_capture_failed": "已停止: 影格擷取失敗。",
+        "capture.rec.full_screen": "錄製全螢幕",
+        "capture.rec.window": "錄製視窗",
+        "capture.rec.region": "錄製區域",
+        "capture.rec.sys_audio": "系統音訊",
+        "capture.rec.mic": "麥克風",
+        "capture.rec.stop": "停止",
+        "capture.rec.cancel": "取消",
+        "capture.rec.saving": "儲存中...",
+        "capture.rec.select_hint": "拖曳選取區域 (Esc取消)",
+        "capture.rec.status_recording": "錄製中",
+        "capture.rec.reveal": "顯示 MP4",
+        "capture.rec.toast_saved_fmt": "已儲存: %@",
+        "capture.rec.toast_cancelled": "已取消，暫存檔已刪除。",
+        "capture.rec.err_screen_perm": "需要螢幕錄製權限。",
+        "capture.rec.err_mic_perm": "需要麥克風權限。",
+        "capture.rec.err_invalid_region": "選取區域無效。",
+        "capture.rec.err_target_missing": "目標不可用。",
+        "capture.rec.err_failed": "錄製失敗，暫存檔已刪除。",
+        "capture.rec.err_already_active": "正在錄製中。"
     ]
 
     public static let es: [String: String] = [
@@ -866,7 +961,26 @@ public enum L10nCaptureTables {
         "capture.scroll.err_ambiguous": "Detenido: patrón repetido o sólido ambiguo.",
         "capture.scroll.err_height_limit": "Detenido: límite de altura alcanzado.",
         "capture.scroll.err_memory_limit": "Detenido: límite de memoria alcanzado.",
-        "capture.scroll.err_capture_failed": "Detenido: error al capturar fotograma."
+        "capture.scroll.err_capture_failed": "Detenido: error al capturar fotograma.",
+        "capture.rec.full_screen": "Grabar pantalla",
+        "capture.rec.window": "Grabar ventana",
+        "capture.rec.region": "Grabar área",
+        "capture.rec.sys_audio": "Audio sistema",
+        "capture.rec.mic": "Micrófono",
+        "capture.rec.stop": "Detener",
+        "capture.rec.cancel": "Cancelar",
+        "capture.rec.saving": "Guardando...",
+        "capture.rec.select_hint": "Arrastra área (Esc cancelar)",
+        "capture.rec.status_recording": "Grabando",
+        "capture.rec.reveal": "Ver MP4",
+        "capture.rec.toast_saved_fmt": "Guardado: %@",
+        "capture.rec.toast_cancelled": "Cancelado. Temporal eliminado.",
+        "capture.rec.err_screen_perm": "Falta permiso de pantalla.",
+        "capture.rec.err_mic_perm": "Falta permiso de micrófono.",
+        "capture.rec.err_invalid_region": "Área no válida.",
+        "capture.rec.err_target_missing": "Destino no disponible.",
+        "capture.rec.err_failed": "Error. Temporal eliminado.",
+        "capture.rec.err_already_active": "Grabación ya en curso."
     ]
 
     public static let de: [String: String] = [
@@ -1005,7 +1119,26 @@ public enum L10nCaptureTables {
         "capture.scroll.err_ambiguous": "Gestoppt: Wiederholendes oder einfarbiges Muster.",
         "capture.scroll.err_height_limit": "Gestoppt: Maximale Höhe erreicht.",
         "capture.scroll.err_memory_limit": "Gestoppt: Speicherlimit erreicht.",
-        "capture.scroll.err_capture_failed": "Gestoppt: Frame-Aufnahme fehlgeschlagen."
+        "capture.scroll.err_capture_failed": "Gestoppt: Frame-Aufnahme fehlgeschlagen.",
+        "capture.rec.full_screen": "Bildschirm aufnehmen",
+        "capture.rec.window": "Fenster aufnehmen",
+        "capture.rec.region": "Bereich aufnehmen",
+        "capture.rec.sys_audio": "Systemaudio",
+        "capture.rec.mic": "Mikrofon",
+        "capture.rec.stop": "Stopp",
+        "capture.rec.cancel": "Abbrechen",
+        "capture.rec.saving": "Speichern...",
+        "capture.rec.select_hint": "Bereich ziehen (Esc Abbruch)",
+        "capture.rec.status_recording": "Aufnahme",
+        "capture.rec.reveal": "MP4 zeigen",
+        "capture.rec.toast_saved_fmt": "Gespeichert: %@",
+        "capture.rec.toast_cancelled": "Abgebrochen. Temp gelöscht.",
+        "capture.rec.err_screen_perm": "Bildschirmrecht erforderlich.",
+        "capture.rec.err_mic_perm": "Mikrofonrecht erforderlich.",
+        "capture.rec.err_invalid_region": "Ungültiger Bereich.",
+        "capture.rec.err_target_missing": "Ziel nicht verfügbar.",
+        "capture.rec.err_failed": "Fehler. Temp gelöscht.",
+        "capture.rec.err_already_active": "Aufnahme läuft bereits."
     ]
 
     public static let fr: [String: String] = [
@@ -1144,7 +1277,26 @@ public enum L10nCaptureTables {
         "capture.scroll.err_ambiguous": "Arrêt : motif répétitif ou uni ambigu.",
         "capture.scroll.err_height_limit": "Arrêt : hauteur maximale atteinte.",
         "capture.scroll.err_memory_limit": "Arrêt : limite mémoire atteinte.",
-        "capture.scroll.err_capture_failed": "Arrêt : échec de capture."
+        "capture.scroll.err_capture_failed": "Arrêt : échec de capture.",
+        "capture.rec.full_screen": "Capturer écran",
+        "capture.rec.window": "Capturer fenêtre",
+        "capture.rec.region": "Capturer zone",
+        "capture.rec.sys_audio": "Audio système",
+        "capture.rec.mic": "Micro",
+        "capture.rec.stop": "Arrêter",
+        "capture.rec.cancel": "Annuler",
+        "capture.rec.saving": "Sauvegarde...",
+        "capture.rec.select_hint": "Glisser zone (Échap annuler)",
+        "capture.rec.status_recording": "Enregistrement",
+        "capture.rec.reveal": "Voir MP4",
+        "capture.rec.toast_saved_fmt": "Sauvegardé : %@",
+        "capture.rec.toast_cancelled": "Annulé. Fichier temp supprimé.",
+        "capture.rec.err_screen_perm": "Permission écran requise.",
+        "capture.rec.err_mic_perm": "Permission micro requise.",
+        "capture.rec.err_invalid_region": "Zone invalide.",
+        "capture.rec.err_target_missing": "Cible introuvable.",
+        "capture.rec.err_failed": "Échec. Fichier temp supprimé.",
+        "capture.rec.err_already_active": "Enregistrement en cours."
     ]
 
     public static let ptBR: [String: String] = [
@@ -1283,7 +1435,26 @@ public enum L10nCaptureTables {
         "capture.scroll.err_ambiguous": "Parado: padrão repetitivo ou sólido ambíguo.",
         "capture.scroll.err_height_limit": "Parado: limite máximo de altura atingido.",
         "capture.scroll.err_memory_limit": "Parado: limite de memória atingido.",
-        "capture.scroll.err_capture_failed": "Parado: falha ao capturar quadro."
+        "capture.scroll.err_capture_failed": "Parado: falha ao capturar quadro.",
+        "capture.rec.full_screen": "Gravar tela",
+        "capture.rec.window": "Gravar janela",
+        "capture.rec.region": "Gravar área",
+        "capture.rec.sys_audio": "Áudio sistema",
+        "capture.rec.mic": "Microfone",
+        "capture.rec.stop": "Parar",
+        "capture.rec.cancel": "Cancelar",
+        "capture.rec.saving": "Salvando...",
+        "capture.rec.select_hint": "Arraste área (Esc cancelar)",
+        "capture.rec.status_recording": "Gravando",
+        "capture.rec.reveal": "Ver MP4",
+        "capture.rec.toast_saved_fmt": "Salvo: %@",
+        "capture.rec.toast_cancelled": "Cancelado. Temp removido.",
+        "capture.rec.err_screen_perm": "Permissão de tela necessária.",
+        "capture.rec.err_mic_perm": "Permissão de mic necessária.",
+        "capture.rec.err_invalid_region": "Área inválida.",
+        "capture.rec.err_target_missing": "Alvo indisponível.",
+        "capture.rec.err_failed": "Falha. Temp removido.",
+        "capture.rec.err_already_active": "Gravação em andamento."
     ]
 
     public static let it: [String: String] = [
@@ -1422,6 +1593,25 @@ public enum L10nCaptureTables {
         "capture.scroll.err_ambiguous": "Arresto: motivo ripetuto o tinta unita ambigui.",
         "capture.scroll.err_height_limit": "Arresto: altezza massima raggiunta.",
         "capture.scroll.err_memory_limit": "Arresto: limite memoria raggiunto.",
-        "capture.scroll.err_capture_failed": "Arresto: errore cattura frame."
+        "capture.scroll.err_capture_failed": "Arresto: errore cattura frame.",
+        "capture.rec.full_screen": "Registra schermo",
+        "capture.rec.window": "Registra finestra",
+        "capture.rec.region": "Registra area",
+        "capture.rec.sys_audio": "Audio sistema",
+        "capture.rec.mic": "Microfono",
+        "capture.rec.stop": "Stop",
+        "capture.rec.cancel": "Annulla",
+        "capture.rec.saving": "Salvataggio...",
+        "capture.rec.select_hint": "Trascina area (Esc annulla)",
+        "capture.rec.status_recording": "Registrazione",
+        "capture.rec.reveal": "Mostra MP4",
+        "capture.rec.toast_saved_fmt": "Salvato: %@",
+        "capture.rec.toast_cancelled": "Annullato. Temp rimosso.",
+        "capture.rec.err_screen_perm": "Permesso schermo richiesto.",
+        "capture.rec.err_mic_perm": "Permesso mic richiesto.",
+        "capture.rec.err_invalid_region": "Area non valida.",
+        "capture.rec.err_target_missing": "Destinazione assente.",
+        "capture.rec.err_failed": "Errore. Temp rimosso.",
+        "capture.rec.err_already_active": "Registrazione attiva."
     ]
 }
