@@ -30,11 +30,28 @@ final class NotchOverlayController: ObservableObject {
     @Published var hudNotification: NotchHUDNotification? = nil
     @Published var lanSession: LANShareSession = NotchShelfBroker.shared.currentLANSession()
     @Published var statusNote: String? = nil
+    @Published var isEdgeDocked: Bool = false
 
     private var hudDismissTask: Task<Void, Never>?
+    private var screenObserver: NSObjectProtocol?
     private var currentLang: ResolvedLanguage = AppLanguage.system.resolved()
 
-    private init() {}
+    private init() {
+        screenObserver = NotificationCenter.default.addObserver(
+            forName: NSApplication.didChangeScreenParametersNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            Task { @MainActor in
+                self?.repositionIfOpen()
+            }
+        }
+    }
+
+    func repositionIfOpen() {
+        guard isOpen, hudNotification == nil else { return }
+        showExpanded(lang: currentLang, mode: activeMode)
+    }
 
     func syncFromBrokers() {
         shelves = NotchShelfBroker.shared.shelvesSnapshot()
@@ -62,13 +79,23 @@ final class NotchOverlayController: ObservableObject {
         isOpen = true
 
         let geo = MenuBarManagerBroker.shared.measureNotchGeometry()
-        let panelW: CGFloat = 468
-        let panelH: CGFloat = 248
-        let screen = NSScreen.main ?? NSScreen.screens.first
-        let screenFrame = screen?.frame ?? CGRect(x: 0, y: 0, width: geo.screenWidth, height: geo.screenHeight)
-        let originX = screenFrame.midX - panelW / 2.0
-        let originY = screenFrame.maxY - panelH - (geo.hasNotch ? 0 : 6)
-        let frame = CGRect(x: originX.rounded(), y: originY.rounded(), width: panelW, height: panelH)
+        let panelSize = CGSize(width: 468, height: 248)
+        let availableScreens = NSScreen.screens.map { ShelfEdgeDockLayout.screenBounds(for: $0) }
+        let fallbackScreenID = (NSScreen.main ?? NSScreen.screens.first).map { ShelfEdgeDockLayout.screenID(for: $0) }
+        let prefs = NotchShelfBroker.shared.currentSettings().edgeDockPreferences
+        let placement = ShelfEdgeDockLayout.computeFrame(
+            screens: availableScreens.isEmpty
+                ? [ShelfScreenBounds(id: "fallback", frame: CGRect(x: 0, y: 0, width: geo.screenWidth, height: geo.screenHeight), hasNotch: geo.hasNotch)]
+                : availableScreens,
+            panelSize: panelSize,
+            preferences: prefs,
+            fallbackScreenID: fallbackScreenID
+        )
+        isEdgeDocked = placement.isEdgeDocked
+        if placement.didFallbackScreen && placement.isEdgeDocked {
+            statusNote = L10n.t("shelf.edge_dock.screen_fallback_note", lang: lang)
+        }
+        let frame = placement.frame
 
         OverlayPanelManager.shared.show(
             slot: .notchHub,
@@ -230,10 +257,10 @@ struct NotchFloatingPanelView: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(
             UnevenRoundedRectangle(
-                topLeadingRadius: 10,
-                bottomLeadingRadius: 24,
-                bottomTrailingRadius: 24,
-                topTrailingRadius: 10,
+                topLeadingRadius: controller.isEdgeDocked ? 20 : 10,
+                bottomLeadingRadius: controller.isEdgeDocked ? 20 : 24,
+                bottomTrailingRadius: controller.isEdgeDocked ? 20 : 24,
+                topTrailingRadius: controller.isEdgeDocked ? 20 : 10,
                 style: .continuous
             )
             .fill(M.tint(0x0B101B).opacity(0.96))

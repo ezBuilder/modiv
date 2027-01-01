@@ -236,6 +236,19 @@ public struct ShelfSettings: Codable, Sendable, Equatable {
     public var keepRecentShelves: Bool
     public var watchFolderEnabled: Bool
     public var watchFolderPath: String?
+    public var edgeDockEnabled: Bool
+    public var edgeDockEdge: ShelfScreenEdge
+    public var edgeDockPreferredScreenID: String?
+    public var edgeDockVerticalFraction: Double
+
+    public var edgeDockPreferences: ShelfEdgeDockPreferences {
+        ShelfEdgeDockPreferences(
+            enabled: edgeDockEnabled,
+            edge: edgeDockEdge,
+            preferredScreenID: edgeDockPreferredScreenID,
+            verticalFraction: edgeDockVerticalFraction
+        )
+    }
 
     private enum CodingKeys: String, CodingKey {
         case shakeToOpen
@@ -248,6 +261,10 @@ public struct ShelfSettings: Codable, Sendable, Equatable {
         case keepRecentShelves
         case watchFolderEnabled
         case watchFolderPath
+        case edgeDockEnabled
+        case edgeDockEdge
+        case edgeDockPreferredScreenID
+        case edgeDockVerticalFraction
     }
 
     public init(
@@ -260,7 +277,11 @@ public struct ShelfSettings: Codable, Sendable, Equatable {
         ignoredAppBundleIDs: [String] = [],
         keepRecentShelves: Bool = true,
         watchFolderEnabled: Bool = false,
-        watchFolderPath: String? = nil
+        watchFolderPath: String? = nil,
+        edgeDockEnabled: Bool = false,
+        edgeDockEdge: ShelfScreenEdge = .right,
+        edgeDockPreferredScreenID: String? = nil,
+        edgeDockVerticalFraction: Double = ShelfEdgeDockPreferences.defaultVerticalFraction
     ) {
         self.shakeToOpen = shakeToOpen
         self.notchHoverEnabled = notchHoverEnabled
@@ -272,6 +293,11 @@ public struct ShelfSettings: Codable, Sendable, Equatable {
         self.keepRecentShelves = keepRecentShelves
         self.watchFolderEnabled = watchFolderEnabled
         self.watchFolderPath = watchFolderPath
+        self.edgeDockEnabled = edgeDockEnabled
+        self.edgeDockEdge = edgeDockEdge
+        let trimmedScreenID = edgeDockPreferredScreenID?.trimmingCharacters(in: .whitespacesAndNewlines)
+        self.edgeDockPreferredScreenID = (trimmedScreenID?.isEmpty == false) ? trimmedScreenID : nil
+        self.edgeDockVerticalFraction = ShelfEdgeDockLayout.clampVerticalFraction(edgeDockVerticalFraction)
     }
 
     public init(from decoder: Decoder) throws {
@@ -286,6 +312,14 @@ public struct ShelfSettings: Codable, Sendable, Equatable {
         self.keepRecentShelves = try c.decodeIfPresent(Bool.self, forKey: .keepRecentShelves) ?? true
         self.watchFolderEnabled = try c.decodeIfPresent(Bool.self, forKey: .watchFolderEnabled) ?? false
         self.watchFolderPath = try c.decodeIfPresent(String.self, forKey: .watchFolderPath)
+        self.edgeDockEnabled = try c.decodeIfPresent(Bool.self, forKey: .edgeDockEnabled) ?? false
+        self.edgeDockEdge = try c.decodeIfPresent(ShelfScreenEdge.self, forKey: .edgeDockEdge) ?? .right
+        let decodedScreenID = try c.decodeIfPresent(String.self, forKey: .edgeDockPreferredScreenID)?
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        self.edgeDockPreferredScreenID = (decodedScreenID?.isEmpty == false) ? decodedScreenID : nil
+        let rawFraction = try c.decodeIfPresent(Double.self, forKey: .edgeDockVerticalFraction)
+            ?? ShelfEdgeDockPreferences.defaultVerticalFraction
+        self.edgeDockVerticalFraction = ShelfEdgeDockLayout.clampVerticalFraction(rawFraction)
     }
 }
 

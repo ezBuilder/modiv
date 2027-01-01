@@ -552,6 +552,103 @@ struct ShelfStudioView: View {
                         }
                     }
 
+                    FlagshipToggleRow(
+                        icon: "sidebar.right",
+                        tint: FlagshipPalette.indigo,
+                        title: t("shelf.edge_dock.toggle_title"),
+                        subtitle: t("shelf.edge_dock.toggle_sub"),
+                        isOn: Binding(
+                            get: { settings.edgeDockEnabled },
+                            set: { v in
+                                updateShelfSettings { $0.edgeDockEnabled = v }
+                                overlay.repositionIfOpen()
+                            }
+                        )
+                    )
+
+                    if settings.edgeDockEnabled {
+                        VStack(spacing: 10) {
+                            HStack(spacing: 8) {
+                                Text(t("shelf.edge_dock.edge_label"))
+                                    .font(M.Fonts.caption)
+                                    .foregroundStyle(M.sub)
+                                Spacer(minLength: 6)
+                                Action(
+                                    "sidebar.left",
+                                    t("shelf.edge_dock.edge_left"),
+                                    kind: settings.edgeDockEdge == .left ? .selected : .soft
+                                ) {
+                                    updateShelfSettings { $0.edgeDockEdge = .left }
+                                    overlay.repositionIfOpen()
+                                }
+                                Action(
+                                    "sidebar.right",
+                                    t("shelf.edge_dock.edge_right"),
+                                    kind: settings.edgeDockEdge == .right ? .selected : .soft
+                                ) {
+                                    updateShelfSettings { $0.edgeDockEdge = .right }
+                                    overlay.repositionIfOpen()
+                                }
+                            }
+
+                            HStack(spacing: 8) {
+                                Text(t("shelf.edge_dock.display_label"))
+                                    .font(M.Fonts.caption)
+                                    .foregroundStyle(M.sub)
+                                Spacer(minLength: 6)
+                                Menu {
+                                    Button(t("shelf.edge_dock.display_auto")) {
+                                        updateShelfSettings { $0.edgeDockPreferredScreenID = nil }
+                                        overlay.repositionIfOpen()
+                                    }
+                                    ForEach(NSScreen.screens, id: \.self) { screen in
+                                        let id = ShelfEdgeDockLayout.screenID(for: screen)
+                                        Button(screen.localizedName) {
+                                            updateShelfSettings { $0.edgeDockPreferredScreenID = id }
+                                            overlay.repositionIfOpen()
+                                        }
+                                    }
+                                } label: {
+                                    HStack(spacing: 5) {
+                                        Glyph("display", 11)
+                                        Text(selectedDockDisplayLabel)
+                                            .font(M.Fonts.caption)
+                                            .lineLimit(1)
+                                        Glyph("chevron.up.chevron.down", 9)
+                                    }
+                                    .foregroundStyle(M.ink)
+                                    .padding(.horizontal, 10)
+                                    .frame(height: 26)
+                                    .background(Color.primary.opacity(0.06), in: Capsule())
+                                }
+                                .menuStyle(.borderlessButton)
+                                .fixedSize()
+                            }
+
+                            HStack(spacing: 8) {
+                                FlagshipSliderRow(
+                                    icon: "arrow.up.and.down",
+                                    tint: FlagshipPalette.indigo,
+                                    title: t("shelf.edge_dock.position_y_label"),
+                                    valueLabel: "\(Int((settings.edgeDockVerticalFraction * 100).rounded()))%",
+                                    value: Binding(
+                                        get: { settings.edgeDockVerticalFraction },
+                                        set: { v in
+                                            updateShelfSettings { $0.edgeDockVerticalFraction = ShelfEdgeDockLayout.clampVerticalFraction(v) }
+                                            overlay.repositionIfOpen()
+                                        }
+                                    ),
+                                    range: 0.0...1.0,
+                                    step: 0.05
+                                )
+                                Tool("arrow.counterclockwise", t("shelf.edge_dock.reset_position"), side: 26) {
+                                    updateShelfSettings { $0.edgeDockVerticalFraction = ShelfEdgeDockPreferences.defaultVerticalFraction }
+                                    overlay.repositionIfOpen()
+                                }
+                            }
+                        }
+                    }
+
                     // Slim HUD triggers + Media mini bar
                     HStack(spacing: 8) {
                         Action("speaker.wave.2", t("shelf.hud.volume_btn"), kind: .soft) {
@@ -775,6 +872,14 @@ struct ShelfStudioView: View {
         lanSession = NotchShelfBroker.shared.currentLANSession()
         menuBarAnalysis = MenuBarManagerBroker.shared.analyzeMenuBar()
         overlay.syncFromBrokers()
+    }
+
+    private var selectedDockDisplayLabel: String {
+        guard let preferredID = settings.edgeDockPreferredScreenID,
+              let screen = NSScreen.screens.first(where: { ShelfEdgeDockLayout.screenID(for: $0) == preferredID }) else {
+            return t("shelf.edge_dock.display_auto")
+        }
+        return screen.localizedName
     }
 
     private func updateShelfSettings(_ mutate: (inout ShelfSettings) -> Void) {
