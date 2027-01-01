@@ -207,6 +207,8 @@ public enum ClipboardKeyboardAction: Sendable, Equatable {
     case moveDown
     case pasteSelected
     case togglePinSelected
+    case toggleStackSelected
+    case pasteNextFromStack
     case deleteSelected
     case passthrough
 }
@@ -239,6 +241,10 @@ public enum ClipboardKeyboardNavigator {
             switch input.key {
             case .character(let ch) where ch.lowercased() == "p":
                 return .togglePinSelected
+            case .character(let ch) where ch.lowercased() == "q":
+                return .toggleStackSelected
+            case .returnKey:
+                return .pasteNextFromStack
             case .delete:
                 return .deleteSelected
             default:
@@ -289,5 +295,95 @@ public enum ClipboardRichDataPolicy {
             return nil
         }
         return data
+    }
+}
+
+// MARK: - Sequential Paste Stack Queue (Pure Swift FIFO)
+
+public struct PasteStackQueue: Sendable, Equatable {
+    public private(set) var itemIDs: [String]
+
+    public init(itemIDs: [String] = []) {
+        var seen = Set<String>()
+        self.itemIDs = itemIDs.filter { seen.insert($0).inserted }
+    }
+
+    public var count: Int { itemIDs.count }
+    public var isEmpty: Bool { itemIDs.isEmpty }
+    public var nextID: String? { itemIDs.first }
+
+    /// 1-based queue position for badge display, or nil if not queued.
+    public func position(of id: String) -> Int? {
+        guard let idx = itemIDs.firstIndex(of: id) else { return nil }
+        return idx + 1
+    }
+
+    /// Appends an entry ID to the back of the FIFO queue if not already present.
+    @discardableResult
+    public mutating func enqueue(_ id: String) -> Bool {
+        guard !itemIDs.contains(id) else { return false }
+        itemIDs.append(id)
+        return true
+    }
+
+    /// Appends multiple entry IDs in the exact order provided, skipping duplicates.
+    @discardableResult
+    public mutating func enqueueMany(_ ids: [String]) -> Int {
+        var added = 0
+        for id in ids where enqueue(id) {
+            added += 1
+        }
+        return added
+    }
+
+    /// Toggles membership: removes if present, otherwise appends to the back.
+    /// Returns true if the ID is now queued.
+    @discardableResult
+    public mutating func toggle(_ id: String) -> Bool {
+        if let idx = itemIDs.firstIndex(of: id) {
+            itemIDs.remove(at: idx)
+            return false
+        }
+        itemIDs.append(id)
+        return true
+    }
+
+    /// Removes a specific entry ID if queued.
+    public mutating func remove(_ id: String) {
+        itemIDs.removeAll { $0 == id }
+    }
+
+    /// Pops and returns the front (oldest) entry ID in FIFO order.
+    @discardableResult
+    public mutating func dequeue() -> String? {
+        guard !itemIDs.isEmpty else { return nil }
+        return itemIDs.removeFirst()
+    }
+
+    /// Re-inserts an entry ID at the front of the queue (e.g. if a paste failed).
+    public mutating func prepend(_ id: String) {
+        itemIDs.removeAll { $0 == id }
+        itemIDs.insert(id, at: 0)
+    }
+
+    /// Removes all queued entry IDs that are not in `validIDs`.
+    public mutating func prune(validIDs: Set<String>) {
+        itemIDs.removeAll { !validIDs.contains($0) }
+    }
+
+    /// Empties the queue completely.
+    public mutating func clear() {
+        itemIDs.removeAll()
+    }
+
+    /// Determines whether the front item should be consumed after a paste attempt.
+    /// Keeps the item at the front when the target app could not be activated, self-window blocked, or copy failed.
+    public static func shouldAdvance(for outcome: ClipboardPasteOutcome) -> Bool {
+        switch outcome {
+        case .pastedViaCGEvent, .copiedFallbackNoAccessibility:
+            return true
+        case .copiedSelfWindowBlocked, .copiedTargetNotActivated, .failed:
+            return false
+        }
     }
 }

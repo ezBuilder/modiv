@@ -15,6 +15,8 @@ struct ClipboardEntryCard: View {
     let onPurePaste: () -> Void
     let onTogglePin: () -> Void
     let onDelete: () -> Void
+    var stackPosition: Int? = nil
+    var onToggleStack: (() -> Void)? = nil
 
     @State private var isHovered = false
 
@@ -47,6 +49,9 @@ struct ClipboardEntryCard: View {
         .contextMenu {
             Button(L10n.t("clipboard.paste_immediately", lang: lang), action: onPrimaryPaste)
             Button(L10n.t("clipboard.paste_plain", lang: lang), action: onPurePaste)
+            if let onToggleStack {
+                Button(L10n.t(stackPosition == nil ? "clipboard.stack_add" : "clipboard.stack_remove", lang: lang), action: onToggleStack)
+            }
             Button(L10n.t(entry.isPinned ? "clipboard.unpin" : "clipboard.pin", lang: lang), action: onTogglePin)
             Button(L10n.t("clipboard.delete", lang: lang), role: .destructive, action: onDelete)
         }
@@ -99,6 +104,16 @@ struct ClipboardEntryCard: View {
             }
 
             Spacer(minLength: 4)
+
+            if let pos = stackPosition {
+                Text("#\(pos)")
+                    .font(M.Fonts.mono(9.5).monospacedDigit())
+                    .fontWeight(.semibold)
+                    .foregroundStyle(M.accent)
+                    .padding(.horizontal, 6)
+                    .padding(.vertical, 2)
+                    .background(M.accent.opacity(0.13), in: Capsule())
+            }
 
             if let idx = shortcutIndex, idx >= 1, idx <= 9 {
                 KeyCap(label: "⌘\(idx)")
@@ -296,6 +311,8 @@ struct ClipboardDetailInspectorView: View {
     let onTogglePin: () -> Void
     let onAssignPinboard: (_ boardID: String, _ assigned: Bool) -> Void
     let onDelete: () -> Void
+    var stackPosition: Int? = nil
+    var onToggleStack: (() -> Void)? = nil
 
     var body: some View {
         ScrollView(.vertical, showsIndicators: false) {
@@ -327,6 +344,16 @@ struct ClipboardDetailInspectorView: View {
                     Action("doc.plaintext", L10n.t("clipboard.pure_paste", lang: lang), kind: .soft) {
                         onPaste(true)
                     }
+                }
+
+                if let onToggleStack {
+                    Action(
+                        stackPosition == nil ? "list.number" : "minus.circle",
+                        stackPosition.map { "\(L10n.t("clipboard.stack_remove", lang: lang)) (#\($0))" }
+                            ?? L10n.t("clipboard.stack_add", lang: lang),
+                        kind: stackPosition == nil ? .soft : .selected,
+                        action: onToggleStack
+                    )
                 }
 
                 // Rich Preview Surface

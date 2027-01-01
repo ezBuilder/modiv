@@ -86,7 +86,16 @@ public enum L10nClipboardTables {
         "clipboard.time_now": "Now",
         "clipboard.time_min": "%dm",
         "clipboard.time_hr": "%dh",
-        "clipboard.time_day": "%dd"
+        "clipboard.time_day": "%dd",
+        "clipboard.stack_add": "Add to Stack",
+        "clipboard.stack_remove": "Remove from Stack",
+        "clipboard.stack_remaining": "Stack: %d left",
+        "clipboard.stack_paste_next": "Paste Next",
+        "clipboard.stack_clear": "Clear",
+        "clipboard.stack_empty": "Paste stack is empty",
+        "clipboard.stack_cleared": "Paste stack cleared",
+        "clipboard.stack_blocked_sensitive": "Sensitive item cannot be added to stack",
+        "clipboard.stack_added_count": "Added %d items to stack"
     ]
 
     public static let ko: [String: String] = [
@@ -158,7 +167,16 @@ public enum L10nClipboardTables {
         "clipboard.time_now": "방금",
         "clipboard.time_min": "%d분 전",
         "clipboard.time_hr": "%d시간 전",
-        "clipboard.time_day": "%d일 전"
+        "clipboard.time_day": "%d일 전",
+        "clipboard.stack_add": "순차 큐에 담기",
+        "clipboard.stack_remove": "순차 큐에서 빼기",
+        "clipboard.stack_remaining": "순차 붙여넣기 %d건 남음",
+        "clipboard.stack_paste_next": "다음 붙여넣기",
+        "clipboard.stack_clear": "비우기",
+        "clipboard.stack_empty": "순차 큐가 비어 있습니다",
+        "clipboard.stack_cleared": "순차 큐를 비웠습니다",
+        "clipboard.stack_blocked_sensitive": "민감 항목은 순차 큐에 담을 수 없습니다",
+        "clipboard.stack_added_count": "%d건을 순차 큐에 담았습니다"
     ]
 
     public static let ja: [String: String] = [
@@ -230,7 +248,16 @@ public enum L10nClipboardTables {
         "clipboard.time_now": "たった今",
         "clipboard.time_min": "%d分前",
         "clipboard.time_hr": "%d時間前",
-        "clipboard.time_day": "%d日前"
+        "clipboard.time_day": "%d日前",
+        "clipboard.stack_add": "スタックに追加",
+        "clipboard.stack_remove": "スタックから外す",
+        "clipboard.stack_remaining": "順次貼付: 残り%d件",
+        "clipboard.stack_paste_next": "次を貼り付け",
+        "clipboard.stack_clear": "クリア",
+        "clipboard.stack_empty": "貼付スタックは空です",
+        "clipboard.stack_cleared": "貼付スタックをクリアしました",
+        "clipboard.stack_blocked_sensitive": "機密項目はスタックに追加できません",
+        "clipboard.stack_added_count": "%d件をスタックに追加しました"
     ]
 
     public static let zhHans: [String: String] = [
@@ -302,7 +329,16 @@ public enum L10nClipboardTables {
         "clipboard.time_now": "刚刚",
         "clipboard.time_min": "%d分钟前",
         "clipboard.time_hr": "%d小时前",
-        "clipboard.time_day": "%d天前"
+        "clipboard.time_day": "%d天前",
+        "clipboard.stack_add": "加入队列",
+        "clipboard.stack_remove": "移出队列",
+        "clipboard.stack_remaining": "顺序粘贴: 剩 %d 项",
+        "clipboard.stack_paste_next": "粘贴下一项",
+        "clipboard.stack_clear": "清空",
+        "clipboard.stack_empty": "粘贴队列为空",
+        "clipboard.stack_cleared": "已清空粘贴队列",
+        "clipboard.stack_blocked_sensitive": "敏感项目无法加入粘贴队列",
+        "clipboard.stack_added_count": "已将 %d 项加入队列"
     ]
 
     public static let zhHant: [String: String] = [
@@ -374,7 +410,16 @@ public enum L10nClipboardTables {
         "clipboard.time_now": "剛剛",
         "clipboard.time_min": "%d分鐘前",
         "clipboard.time_hr": "%d小時前",
-        "clipboard.time_day": "%d天前"
+        "clipboard.time_day": "%d天前",
+        "clipboard.stack_add": "加入佇列",
+        "clipboard.stack_remove": "移出佇列",
+        "clipboard.stack_remaining": "依序貼上: 剩 %d 項",
+        "clipboard.stack_paste_next": "貼上下一項",
+        "clipboard.stack_clear": "清空",
+        "clipboard.stack_empty": "貼上佇列為空",
+        "clipboard.stack_cleared": "已清空貼上佇列",
+        "clipboard.stack_blocked_sensitive": "敏感項目無法加入貼上佇列",
+        "clipboard.stack_added_count": "已將 %d 項加入佇列"
     ]
 
     public static let es: [String: String] = [
@@ -446,7 +491,16 @@ public enum L10nClipboardTables {
         "clipboard.time_now": "Ahora",
         "clipboard.time_min": "hace %dm",
         "clipboard.time_hr": "hace %dh",
-        "clipboard.time_day": "hace %dd"
+        "clipboard.time_day": "hace %dd",
+        "clipboard.stack_add": "Añadir a la cola",
+        "clipboard.stack_remove": "Quitar de la cola",
+        "clipboard.stack_remaining": "Cola: %d restantes",
+        "clipboard.stack_paste_next": "Pegar siguiente",
+        "clipboard.stack_clear": "Vaciar",
+        "clipboard.stack_empty": "La cola de pegado está vacía",
+        "clipboard.stack_cleared": "Cola de pegado vaciada",
+        "clipboard.stack_blocked_sensitive": "No se puede añadir un elemento sensible a la cola",
+        "clipboard.stack_added_count": "%d elementos añadidos a la cola"
     ]
 
     public static let de: [String: String] = [
@@ -518,7 +572,16 @@ public enum L10nClipboardTables {
         "clipboard.time_now": "Jetzt",
         "clipboard.time_min": "vor %dm",
         "clipboard.time_hr": "vor %dh",
-        "clipboard.time_day": "vor %dd"
+        "clipboard.time_day": "vor %dd",
+        "clipboard.stack_add": "In Stapel aufnehmen",
+        "clipboard.stack_remove": "Aus Stapel entfernen",
+        "clipboard.stack_remaining": "Stapel: %d übrig",
+        "clipboard.stack_paste_next": "Nächstes einfügen",
+        "clipboard.stack_clear": "Leeren",
+        "clipboard.stack_empty": "Einfügestapel ist leer",
+        "clipboard.stack_cleared": "Einfügestapel geleert",
+        "clipboard.stack_blocked_sensitive": "Sensibler Eintrag darf nicht in den Stapel",
+        "clipboard.stack_added_count": "%d Einträge zum Stapel hinzugefügt"
     ]
 
     public static let fr: [String: String] = [
@@ -590,7 +653,16 @@ public enum L10nClipboardTables {
         "clipboard.time_now": "Maintenant",
         "clipboard.time_min": "il y a %dm",
         "clipboard.time_hr": "il y a %dh",
-        "clipboard.time_day": "il y a %dj"
+        "clipboard.time_day": "il y a %dj",
+        "clipboard.stack_add": "Ajouter à la file",
+        "clipboard.stack_remove": "Retirer de la file",
+        "clipboard.stack_remaining": "File : %d restants",
+        "clipboard.stack_paste_next": "Coller le suivant",
+        "clipboard.stack_clear": "Vider",
+        "clipboard.stack_empty": "La file de collage est vide",
+        "clipboard.stack_cleared": "File de collage vidée",
+        "clipboard.stack_blocked_sensitive": "Élément sensible exclu de la file",
+        "clipboard.stack_added_count": "%d éléments ajoutés à la file"
     ]
 
     public static let ptBR: [String: String] = [
@@ -662,7 +734,16 @@ public enum L10nClipboardTables {
         "clipboard.time_now": "Agora",
         "clipboard.time_min": "%dm atrás",
         "clipboard.time_hr": "%dh atrás",
-        "clipboard.time_day": "%dd atrás"
+        "clipboard.time_day": "%dd atrás",
+        "clipboard.stack_add": "Adicionar à fila",
+        "clipboard.stack_remove": "Remover da fila",
+        "clipboard.stack_remaining": "Fila: %d restantes",
+        "clipboard.stack_paste_next": "Colar próximo",
+        "clipboard.stack_clear": "Limpar",
+        "clipboard.stack_empty": "A fila de colagem está vazia",
+        "clipboard.stack_cleared": "Fila de colagem limpa",
+        "clipboard.stack_blocked_sensitive": "Item sensível não pode ir para a fila",
+        "clipboard.stack_added_count": "%d itens adicionados à fila"
     ]
 
     public static let it: [String: String] = [
@@ -734,6 +815,15 @@ public enum L10nClipboardTables {
         "clipboard.time_now": "Adesso",
         "clipboard.time_min": "%dm fa",
         "clipboard.time_hr": "%dh fa",
-        "clipboard.time_day": "%dg fa"
+        "clipboard.time_day": "%dg fa",
+        "clipboard.stack_add": "Aggiungi alla coda",
+        "clipboard.stack_remove": "Rimuovi dalla coda",
+        "clipboard.stack_remaining": "Coda: %d rimasti",
+        "clipboard.stack_paste_next": "Incolla successivo",
+        "clipboard.stack_clear": "Svuota",
+        "clipboard.stack_empty": "La coda di incolla è vuota",
+        "clipboard.stack_cleared": "Coda di incolla svuotata",
+        "clipboard.stack_blocked_sensitive": "Elemento sensibile escluso dalla coda",
+        "clipboard.stack_added_count": "%d elementi aggiunti alla coda"
     ]
 }

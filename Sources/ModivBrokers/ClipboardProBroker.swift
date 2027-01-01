@@ -427,6 +427,12 @@ public final class ClipboardProBroker: @unchecked Sendable {
         )
     }
 
+    /// Returns true if the given source bundle ID belongs to a blocked password manager.
+    public static func isBlockedSourceApp(bundleID: String?) -> Bool {
+        guard let bundleID, !bundleID.isEmpty else { return false }
+        return allBlockedPasswordBundlesLowercased.contains(bundleID.lowercased())
+    }
+
     // MARK: - URL Tracking Parameter Cleaner
 
     /// Strips utm_*, fbclid, gclid, and common tracking parameters while preserving functional query params.

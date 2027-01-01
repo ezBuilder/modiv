@@ -83,6 +83,7 @@ final class ClipboardStudioStore: ObservableObject {
     @Published var isRunningOCR: Bool = false
     @Published var blockedCount: Int = 0
     @Published var accessibilityGranted: Bool = false
+    @Published var pasteStack = PasteStackQueue()
 
     private weak var boundHost: PluginHost?
     private var isActive: Bool = false
@@ -118,6 +119,7 @@ final class ClipboardStudioStore: ObservableObject {
         pinboards = []
         selectedEntryID = nil
         cachedTotalCount = 0
+        pasteStack.clear()
         boundHost = nil
     }
 
@@ -195,6 +197,12 @@ final class ClipboardStudioStore: ObservableObject {
                 ClipboardProBroker.shared.togglePin(entryID: entry.id)
                 reload()
             }
+        case .toggleStackSelected:
+            if let entry = selectedEntry() {
+                toggleStack(entry: entry, appState: appState)
+            }
+        case .pasteNextFromStack:
+            pasteNextFromStack(appState: appState)
         case .deleteSelected:
             if let entry = selectedEntry() {
                 let nextID = ClipboardKeyboardNavigator.nextSelectedIDAfterDelete(
@@ -202,12 +210,79 @@ final class ClipboardStudioStore: ObservableObject {
                     entryIDs: entries.map(\.id)
                 )
                 ClipboardProBroker.shared.deleteEntry(id: entry.id)
+                pasteStack.remove(entry.id)
                 selectedEntryID = nextID
                 reload()
             }
         case .passthrough:
             break
         }
+    }
+
+    func stackPosition(for entryID: String) -> Int? {
+        pasteStack.position(of: entryID)
+    }
+
+    func nextStackEntry() -> ClipboardEntry? {
+        guard let nextID = pasteStack.nextID else { return nil }
+        return entries.first { $0.id == nextID } ?? ClipboardProBroker.shared.entry(byID: nextID)
+    }
+
+    func toggleStack(entry: ClipboardEntry, appState: ModivAppState) {
+        let lang = appState.lang
+        if pasteStack.position(of: entry.id) == nil,
+           ClipboardProBroker.isBlockedSourceApp(bundleID: entry.sourceAppBundleID) {
+            appState.showToast(L10n.t("clipboard.stack_blocked_sensitive", lang: lang))
+            return
+        }
+        pasteStack.toggle(entry.id)
+    }
+
+    func enqueueStackEntries(_ candidates: [ClipboardEntry], appState: ModivAppState) {
+        let allowed = candidates
+            .filter { !ClipboardProBroker.isBlockedSourceApp(bundleID: $0.sourceAppBundleID) }
+            .map(\.id)
+        let added = pasteStack.enqueueMany(allowed)
+        if added > 0 {
+            appState.showToast(L10n.tf("clipboard.stack_added_count", lang: appState.lang, added))
+        } else if !candidates.isEmpty && allowed.isEmpty {
+            appState.showToast(L10n.t("clipboard.stack_blocked_sensitive", lang: appState.lang))
+        }
+    }
+
+    func pasteNextFromStack(appState: ModivAppState) {
+        let lang = appState.lang
+        guard let headID = pasteStack.nextID else {
+            appState.showToast(L10n.t("clipboard.stack_empty", lang: lang))
+            return
+        }
+        guard let entry = entries.first(where: { $0.id == headID })
+                ?? ClipboardProBroker.shared.entry(byID: headID) else {
+            pasteStack.remove(headID)
+            appState.showToast(L10n.t("clipboard.stack_empty", lang: lang))
+            return
+        }
+        guard !ClipboardProBroker.isBlockedSourceApp(bundleID: entry.sourceAppBundleID) else {
+            pasteStack.remove(headID)
+            appState.showToast(L10n.t("clipboard.stack_blocked_sensitive", lang: lang))
+            return
+        }
+
+        let plain = purePaste
+        Task { @MainActor [weak self] in
+            let outcome = await ClipboardProBroker.shared.pasteEntry(entry, asPlainText: plain)
+            guard let self else { return }
+            if PasteStackQueue.shouldAdvance(for: outcome) {
+                self.pasteStack.remove(headID)
+            }
+            self.showPasteResult(outcome, plain: plain, appState: appState)
+        }
+    }
+
+    func clearPasteStack(appState: ModivAppState) {
+        guard !pasteStack.isEmpty else { return }
+        pasteStack.clear()
+        appState.showToast(L10n.t("clipboard.stack_cleared", lang: appState.lang))
     }
 
     func paste(entry: ClipboardEntry, plain: Bool, appState: ModivAppState) {
@@ -306,6 +381,10 @@ struct ClipboardHubStudioView: View {
             topToolbar
             typeFilterBar
 
+            if !store.pasteStack.isEmpty {
+                pasteStackBar
+            }
+
             if !store.accessibilityGranted {
                 FlagshipPermissionBanner(kind: .accessibility, lang: appState.lang) {
                     store.refreshPermissions()
@@ -379,6 +458,8 @@ struct ClipboardHubStudioView: View {
             Action("trash", L10n.t("clipboard.clear_unpinned", lang: lang), kind: .soft) {
                 let removed = ClipboardProBroker.shared.clearUnpinnedHistory()
                 store.reload()
+                let validIDs = Set(ClipboardProBroker.shared.search(limit: 5000).entries.map(\.id))
+                store.pasteStack.prune(validIDs: validIDs)
                 appState.showToast(L10n.tf("clipboard.cleared_items", lang: lang, removed))
             }
         }
@@ -452,8 +533,11 @@ struct ClipboardHubStudioView: View {
                     },
                     onDelete: {
                         ClipboardProBroker.shared.deleteEntry(id: entry.id)
+                        store.pasteStack.remove(entry.id)
                         store.reload()
-                    }
+                    },
+                    stackPosition: store.stackPosition(for: entry.id),
+                    onToggleStack: { store.toggleStack(entry: entry, appState: appState) }
                 )
                 .frame(width: 310)
             }
@@ -608,9 +692,42 @@ struct ClipboardHubStudioView: View {
             },
             onDelete: {
                 ClipboardProBroker.shared.deleteEntry(id: entry.id)
+                store.pasteStack.remove(entry.id)
                 store.reload()
-            }
+            },
+            stackPosition: store.stackPosition(for: entry.id),
+            onToggleStack: { store.toggleStack(entry: entry, appState: appState) }
         )
+    }
+
+    private var pasteStackBar: some View {
+        HStack(spacing: 8) {
+            StatusPill(
+                label: L10n.tf("clipboard.stack_remaining", lang: lang, store.pasteStack.count),
+                icon: "list.number",
+                tone: .accent
+            )
+
+            if let next = store.nextStackEntry() {
+                Text(next.text.replacingOccurrences(of: "\n", with: " "))
+                    .font(M.Fonts.label)
+                    .foregroundStyle(M.ink)
+                    .lineLimit(1)
+            }
+
+            Spacer(minLength: 6)
+
+            Action("arrow.turn.down.left", L10n.t("clipboard.stack_paste_next", lang: lang), kind: .selected) {
+                store.pasteNextFromStack(appState: appState)
+            }
+
+            Action("xmark", L10n.t("clipboard.stack_clear", lang: lang), kind: .soft) {
+                store.clearPasteStack(appState: appState)
+            }
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 8)
+        .background(M.over, in: M.shape(12))
     }
 
     private func commitNewPinboard() {
@@ -652,6 +769,26 @@ struct ClipboardPopoverCompactView: View {
                         }
                     }
                 }
+            }
+
+            if !store.pasteStack.isEmpty {
+                HStack(spacing: 6) {
+                    StatusPill(
+                        label: L10n.tf("clipboard.stack_remaining", lang: lang, store.pasteStack.count),
+                        icon: "list.number",
+                        tone: .accent
+                    )
+                    Spacer(minLength: 4)
+                    Action("arrow.turn.down.left", L10n.t("clipboard.stack_paste_next", lang: lang), kind: .selected) {
+                        store.pasteNextFromStack(appState: appState)
+                    }
+                    Tool("xmark", L10n.t("clipboard.stack_clear", lang: lang), side: 24) {
+                        store.clearPasteStack(appState: appState)
+                    }
+                }
+                .padding(.horizontal, 8)
+                .padding(.vertical, 6)
+                .background(M.over, in: M.shape(10))
             }
 
             // Keyboard-first Cmd+1..9 list
@@ -738,6 +875,15 @@ struct ClipboardPopoverCompactView: View {
                         .lineLimit(1)
                 }
                 Spacer(minLength: 4)
+                if let pos = store.stackPosition(for: entry.id) {
+                    Text("#\(pos)")
+                        .font(M.Fonts.mono(9.5).monospacedDigit())
+                        .fontWeight(.semibold)
+                        .foregroundStyle(M.accent)
+                        .padding(.horizontal, 5)
+                        .padding(.vertical, 2)
+                        .background(M.accent.opacity(0.13), in: Capsule())
+                }
                 if entry.isPinned {
                     Glyph("pin.fill", 10).foregroundStyle(M.accent)
                 }
@@ -794,8 +940,9 @@ private struct ClipboardKeyboardMonitorModifier: ViewModifier {
                     case 125: key = .downArrow
                     case 36, 76: key = .returnKey
                     case 51, 117: key = .delete
-                    // Korean, Japanese and similar layouts report a non-Latin character for the P key.
+                    // Korean, Japanese and similar layouts report a non-Latin character for the P and Q keys.
                     case 35 where event.charactersIgnoringModifiers?.allSatisfy(\.isASCII) != true: key = .character("p")
+                    case 12 where event.charactersIgnoringModifiers?.allSatisfy(\.isASCII) != true: key = .character("q")
                     default:
                         if let chars = event.charactersIgnoringModifiers, !chars.isEmpty {
                             key = .character(chars)
