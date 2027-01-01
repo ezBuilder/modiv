@@ -30,7 +30,7 @@ final class NotchOverlayController: ObservableObject {
     @Published var statusNote: String? = nil
 
     private var hudDismissTask: Task<Void, Never>?
-    private var currentLang: ResolvedLanguage = .ko
+    private var currentLang: ResolvedLanguage = AppLanguage.system.resolved()
 
     private init() {}
 
@@ -200,7 +200,7 @@ struct NotchFloatingPanelView: View {
     let lang: ResolvedLanguage
     @State private var isDropTargeted = false
 
-    private var isKo: Bool { lang == .ko }
+    private func t(_ key: String) -> String { L10n.t(key, lang: lang) }
 
     var body: some View {
         VStack(spacing: 10) {
@@ -241,9 +241,9 @@ struct NotchFloatingPanelView: View {
     private var topBar: some View {
         HStack(spacing: 8) {
             HStack(spacing: 4) {
-                notchModeChip(.shelf, icon: "tray.and.arrow.down.fill", label: isKo ? "선반 \(controller.items.count)" : "Shelf \(controller.items.count)")
-                notchModeChip(.media, icon: "waveform", label: isKo ? "미디어" : "Media")
-                notchModeChip(.iceBar, icon: "menubar.rectangle", label: isKo ? "메뉴바" : "Ice Bar")
+                notchModeChip(.shelf, icon: "tray.and.arrow.down.fill", label: L10n.tf("shelf.notch.tab_shelf", lang: lang, controller.items.count))
+                notchModeChip(.media, icon: "waveform", label: t("shelf.notch.tab_media"))
+                notchModeChip(.iceBar, icon: "menubar.rectangle", label: t("shelf.notch.tab_icebar"))
             }
 
             Spacer(minLength: 4)
@@ -264,6 +264,7 @@ struct NotchFloatingPanelView: View {
                     .background(Color.white.opacity(0.10), in: Circle())
             }
             .buttonStyle(.plain)
+            .accessibilityLabel(t("common.close"))
         }
     }
 
@@ -295,10 +296,10 @@ struct NotchFloatingPanelView: View {
                 VStack(spacing: 6) {
                     Glyph("arrow.down.doc.fill", 22)
                         .foregroundStyle(isDropTargeted ? M.ok : M.accent)
-                    Text(isKo ? "파일·URL·텍스트를 노치 선반으로 드롭" : "Drop files, URLs, or text onto Notch Shelf")
+                    Text(t("shelf.notch.drop_headline"))
                         .font(M.Fonts.label)
                         .foregroundStyle(.white)
-                    Text(isKo ? "원본 참조 전용 · SSD 중복 복사 0 B" : "Reference-only stack · Zero SSD copy")
+                    Text(t("shelf.notch.drop_sub"))
                         .font(M.Fonts.caption)
                         .foregroundStyle(Color.white.opacity(0.58))
                 }
@@ -320,7 +321,7 @@ struct NotchFloatingPanelView: View {
             }
 
             HStack(spacing: 6) {
-                notchActionButton("doc.zipper", isKo ? "ZIP" : "ZIP") {
+                notchActionButton("doc.zipper", "ZIP") {
                     let res = NotchShelfBroker.shared.compressItemsToZIP()
                     switch res {
                     case .success(let zipURL):
@@ -328,13 +329,13 @@ struct NotchFloatingPanelView: View {
                         controller.syncFromBrokers()
                         controller.statusNote = zipURL.lastPathComponent
                     case .failure:
-                        controller.statusNote = isKo ? "파일 필요" : "Need files"
+                        controller.statusNote = t("shelf.notch.need_files")
                     }
                 }
                 notchActionButton("airplayaudio", "AirDrop") {
                     _ = NotchShelfBroker.shared.shareViaAirDrop()
                 }
-                notchActionButton("eye", isKo ? "미리보기" : "QuickLook") {
+                notchActionButton("eye", t("shelf.notch.quick_look")) {
                     _ = NotchShelfBroker.shared.openQuickLook()
                 }
                 notchActionButton("wifi", controller.lanSession.isRunning ? ":\(controller.lanSession.port)" : "LAN") {
@@ -347,7 +348,7 @@ struct NotchFloatingPanelView: View {
                 }
                 Spacer(minLength: 4)
                 if !controller.items.isEmpty {
-                    notchActionButton("trash", isKo ? "비우기" : "Clear", destructive: true) {
+                    notchActionButton("trash", t("shelf.drop.clear"), destructive: true) {
                         NotchShelfBroker.shared.clearItems()
                         controller.syncFromBrokers()
                     }
@@ -370,6 +371,7 @@ struct NotchFloatingPanelView: View {
                         .foregroundStyle(Color.white.opacity(0.6))
                 }
                 .buttonStyle(.plain)
+                .accessibilityLabel(t("common.remove"))
             }
             Text(item.title)
                 .font(M.Fonts.caption)
@@ -407,11 +409,11 @@ struct NotchFloatingPanelView: View {
                 .frame(width: 56, height: 56)
 
                 VStack(alignment: .leading, spacing: 3) {
-                    Text(controller.media.hasTrack ? controller.media.title : (isKo ? "재생 중인 미디어 없음" : "Nothing Playing"))
+                    Text(controller.media.hasTrack ? controller.media.title : t("shelf.notch.media_empty"))
                         .font(M.Fonts.title)
                         .foregroundStyle(.white)
                         .lineLimit(1)
-                    Text(controller.media.artist.isEmpty ? (isKo ? "Apple Music · Spotify 연동" : "Apple Music · Spotify Ready") : controller.media.artist)
+                    Text(controller.media.artist.isEmpty ? t("shelf.notch.media_ready_sub") : controller.media.artist)
                         .font(M.Fonts.caption)
                         .foregroundStyle(Color.white.opacity(0.68))
                         .lineLimit(1)
@@ -442,15 +444,15 @@ struct NotchFloatingPanelView: View {
             .background(Color.white.opacity(0.07), in: M.shape(14))
 
             HStack(spacing: 14) {
-                mediaControlButton("backward.fill") {
+                mediaControlButton("backward.fill", label: t("shelf.media.prev")) {
                     _ = NotchShelfBroker.shared.sendMediaCommand(.previousTrack)
                     controller.syncFromBrokers()
                 }
-                mediaControlButton(controller.media.isPlaying ? "pause.fill" : "play.fill", primary: true) {
+                mediaControlButton(controller.media.isPlaying ? "pause.fill" : "play.fill", label: t(controller.media.isPlaying ? "shelf.media.pause" : "shelf.media.play"), primary: true) {
                     _ = NotchShelfBroker.shared.sendMediaCommand(.togglePlayPause)
                     controller.syncFromBrokers()
                 }
-                mediaControlButton("forward.fill") {
+                mediaControlButton("forward.fill", label: t("shelf.media.next")) {
                     _ = NotchShelfBroker.shared.sendMediaCommand(.nextTrack)
                     controller.syncFromBrokers()
                 }
@@ -458,7 +460,7 @@ struct NotchFloatingPanelView: View {
         }
     }
 
-    private func mediaControlButton(_ symbol: String, primary: Bool = false, action: @escaping () -> Void) -> some View {
+    private func mediaControlButton(_ symbol: String, label: String, primary: Bool = false, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             Glyph(symbol, primary ? 16 : 13.5)
                 .foregroundStyle(.white)
@@ -466,6 +468,7 @@ struct NotchFloatingPanelView: View {
                 .background(primary ? M.primaryFill : Color.white.opacity(0.10), in: Capsule())
         }
         .buttonStyle(.plain)
+        .accessibilityLabel(label)
     }
 
     private var iceBarBody: some View {
@@ -474,17 +477,17 @@ struct NotchFloatingPanelView: View {
 
         return VStack(alignment: .leading, spacing: 10) {
             HStack {
-                Text(isKo ? "세컨더리 메뉴바 (Ice Bar)" : "Secondary Menu Bar (Ice Bar)")
+                Text(t("shelf.notch.ice_title"))
                     .font(M.Fonts.label)
                     .foregroundStyle(.white)
                 Spacer()
-                Text(isKo ? "우측 안전폭 \(Int(controller.menuBarAnalysis.geometry.rightSafeWidth))pt" : "Right Safe \(Int(controller.menuBarAnalysis.geometry.rightSafeWidth))pt")
+                Text(L10n.tf("shelf.notch.right_safe", lang: lang, Int(controller.menuBarAnalysis.geometry.rightSafeWidth)))
                     .font(M.Fonts.mono(10.5))
                     .foregroundStyle(M.ok)
             }
 
             if displayItems.isEmpty {
-                Text(isKo ? "감지된 메뉴바 오버플로 항목이 없습니다." : "No menu bar overflow items detected.")
+                Text(t("shelf.notch.ice_empty"))
                     .font(M.Fonts.caption)
                     .foregroundStyle(Color.white.opacity(0.62))
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -509,13 +512,13 @@ struct NotchFloatingPanelView: View {
 
             HStack {
                 let collapsed = controller.menuBarAnalysis.config.isCollapsed
-                notchActionButton(collapsed ? "chevron.right.circle" : "chevron.left.circle", collapsed ? (isKo ? "숨김 아이콘 펼치기" : "Expand Hidden") : (isKo ? "오버플로 접기" : "Collapse Overflow")) {
+                notchActionButton(collapsed ? "chevron.right.circle" : "chevron.left.circle", collapsed ? t("shelf.notch.expand_hidden") : t("shelf.notch.collapse_overflow")) {
                     MenuBarManagerBroker.shared.setSeparatorEnabled(true)
                     MenuBarManagerBroker.shared.toggleOverflowCollapsed()
                     controller.syncFromBrokers()
                 }
                 Spacer()
-                notchActionButton("arrow.clockwise", isKo ? "다시 스캔" : "Rescan") {
+                notchActionButton("arrow.clockwise", t("shelf.notch.rescan")) {
                     controller.syncFromBrokers()
                 }
             }

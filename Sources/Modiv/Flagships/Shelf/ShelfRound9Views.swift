@@ -143,7 +143,7 @@ struct ShelfTransferModeAndSafetyBar: View {
                     ShelfMultiDragHandle(
                         urls: availableFileURLs,
                         mode: mode,
-                        title: "\(t("shelf.drag.all_items")) (\(availableFileURLs.count))",
+                        title: L10n.tf("shelf.drag.all_items_count", lang: lang, availableFileURLs.count),
                         onDragCompleted: onDragAllCompleted
                     )
                     .frame(height: 28)
@@ -168,7 +168,7 @@ struct ShelfTransferModeAndSafetyBar: View {
                 HStack(spacing: 8) {
                     Glyph("exclamationmark.triangle.fill", 13)
                         .foregroundStyle(M.warn)
-                    Text("\(t("shelf.safety.missing_banner")) (\(missingCount))")
+                    Text(L10n.tf("shelf.safety.missing_banner_count", lang: lang, missingCount))
                         .font(M.Fonts.caption)
                         .foregroundStyle(M.warn)
                         .lineLimit(2)
@@ -223,7 +223,7 @@ struct ShelfInstantActionsCard: View {
                     onCancel()
                 }
             } else {
-                StatusPill(label: "\(fileCount) files · \(imageCount) img", tone: .neutral)
+                StatusPill(label: L10n.tf("shelf.actions.counts_pill", lang: lang, fileCount, imageCount), tone: .neutral)
             }
         } content: {
             VStack(alignment: .leading, spacing: 10) {
@@ -232,7 +232,9 @@ struct ShelfInstantActionsCard: View {
                         .font(M.Fonts.caption)
                         .fontWeight(.semibold)
                         .foregroundStyle(M.sub)
-                        .frame(width: 96, alignment: .leading)
+                        .frame(minWidth: 96, idealWidth: 124, maxWidth: 160, alignment: .leading)
+                        .lineLimit(2)
+                        .fixedSize(horizontal: false, vertical: true)
 
                     ForEach([800, 1280, 1920], id: \.self) { px in
                         Action(
@@ -257,7 +259,9 @@ struct ShelfInstantActionsCard: View {
                         .font(M.Fonts.caption)
                         .fontWeight(.semibold)
                         .foregroundStyle(M.sub)
-                        .frame(width: 96, alignment: .leading)
+                        .frame(minWidth: 96, idealWidth: 124, maxWidth: 160, alignment: .leading)
+                        .lineLimit(2)
+                        .fixedSize(horizontal: false, vertical: true)
 
                     ForEach(ShelfImageFormat.allCases, id: \.self) { fmt in
                         Action(
@@ -360,6 +364,7 @@ struct ShelfAppIgnoreCard: View {
                                         .foregroundStyle(M.sub)
                                 }
                                 .buttonStyle(.plain)
+                                .accessibilityLabel(L10n.t("common.remove", lang: lang))
                             }
                             .padding(.horizontal, 9)
                             .padding(.vertical, 5)
