@@ -19,8 +19,6 @@ struct CleanerSunburstView: View {
 
     @State private var hoveredArcID: String?
 
-    private var isKo: Bool { lang == .ko }
-
     private struct SunburstArc: Identifiable {
         let id: String
         let node: DiskNode
@@ -192,7 +190,7 @@ struct CleanerSunburstView: View {
                         .lineLimit(1)
                         .truncationMode(.middle)
                         .frame(maxWidth: innerR * 1.55)
-                    Text("\(activeFocus.fileCount) \(isKo ? "항목" : "items")")
+                    Text(L10n.tf("cleaner.sunburst.items_count", lang: lang, activeFocus.fileCount))
                         .font(.system(size: 9.5, weight: .medium).monospacedDigit())
                         .foregroundStyle(M.quiet)
                 }
@@ -210,10 +208,12 @@ struct CleanerSunburstView: View {
 
         return VStack(alignment: .leading, spacing: 6) {
             HStack {
-                Text(isKo ? "하위 항목 용량 순위" : "Largest Entries")
+                Text(L10n.t("cleaner.sunburst.largest_entries", lang: lang))
                     .font(M.Fonts.label)
                     .fontWeight(.semibold)
                     .foregroundStyle(M.ink)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.85)
                 Spacer()
                 Text(Self.formatBytes(rootNode.sizeBytes))
                     .font(M.Fonts.metric)
@@ -223,8 +223,8 @@ struct CleanerSunburstView: View {
             if items.isEmpty {
                 FlagshipEmptyState(
                     icon: "folder",
-                    title: isKo ? "하위 항목이 없습니다" : "No Sub-Entries",
-                    subtitle: isKo ? "상위 폴더로 이동하거나 다른 경로를 스캔하세요." : "Navigate up or scan another directory."
+                    title: L10n.t("cleaner.sunburst.no_subentries_title", lang: lang),
+                    subtitle: L10n.t("cleaner.sunburst.no_subentries_subtitle", lang: lang)
                 )
             } else {
                 VStack(spacing: 5) {
@@ -278,14 +278,14 @@ struct CleanerSunburstView: View {
                             }
                             .frame(width: 72, alignment: .trailing)
 
-                            Tool("folder", isKo ? "Finder에서 열기 (삭제 안 함)" : "Reveal in Finder", side: 24) {
+                            Tool("folder", L10n.t("cleaner.common.reveal_in_finder", lang: lang), side: 24) {
                                 onRevealInFinder(child.path)
                             }
 
                             if !isProtected {
                                 Tool(
                                     isCollected ? "minus.circle.fill" : "plus.circle",
-                                    isCollected ? (isKo ? "정리 바구니에서 빼기" : "Remove from Basket") : (isKo ? "정리 바구니에 담기 (즉시 삭제 안 함)" : "Add to Clean Basket (Not Deleted Yet)"),
+                                    isCollected ? L10n.t("cleaner.sunburst.remove_from_basket", lang: lang) : L10n.t("cleaner.sunburst.add_to_basket", lang: lang),
                                     selected: isCollected,
                                     side: 24
                                 ) {
@@ -294,7 +294,7 @@ struct CleanerSunburstView: View {
                             }
 
                             if child.isDirectory && !child.children.isEmpty {
-                                Tool("chevron.right", isKo ? "하위 폴더 안으로 보기" : "Inspect Subfolder", side: 24) {
+                                Tool("chevron.right", L10n.t("cleaner.sunburst.inspect_subfolder", lang: lang), side: 24) {
                                     onDrillDown(child)
                                 }
                             }
@@ -391,7 +391,7 @@ struct CleanerSunburstView: View {
         if otherSweep >= 0.02, cursor < rangeEnd {
             let remainingBytes = UInt64((Double(parentBytes) * (otherSweep / span)).rounded())
             let placeholder = DiskNode(
-                name: isKo ? "기타 소형 항목" : "Other Small Items",
+                name: L10n.t("cleaner.sunburst.other_small_items", lang: lang),
                 path: "\(rootNode.path)/__sunburst_other_\(ring)_\(Int(cursor * 100))",
                 sizeBytes: remainingBytes,
                 isDirectory: false,

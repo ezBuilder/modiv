@@ -12,14 +12,13 @@ enum CleanerStudioTab: String, CaseIterable, Hashable {
     case updatesLogin
 
     func label(lang: ResolvedLanguage) -> String {
-        let isKo = lang == .ko
         switch self {
-        case .diskMap: return isKo ? "디스크 맵" : "Disk Map"
-        case .appsUninstaller: return isKo ? "앱 완전 삭제" : "App Uninstaller"
-        case .devSystemCaches: return isKo ? "개발자 · 캐시" : "Dev & Caches"
+        case .diskMap: return L10n.t("cleaner.tab.disk_map", lang: lang)
+        case .appsUninstaller: return L10n.t("cleaner.tab.uninstaller", lang: lang)
+        case .devSystemCaches: return L10n.t("cleaner.tab.dev_caches", lang: lang)
         case .duplicates: return L10n.t("cleaner.tab.duplicates", lang: lang)
         case .undoHistory: return L10n.t("cleaner.tab.undo", lang: lang)
-        case .updatesLogin: return isKo ? "업데이트 · 로그인" : "Updates & Login"
+        case .updatesLogin: return L10n.t("cleaner.tab.updates_login", lang: lang)
         }
     }
 }
@@ -704,7 +703,6 @@ struct CleanerStudioView: View {
     @ObservedObject var appState: ModivAppState
     let availableWidth: CGFloat
 
-    private var isKo: Bool { appState.lang == .ko }
     private var compact: Bool { availableWidth < 720 }
     private var splitListHeight: CGFloat { max(180, min(680, appState.windowHeight - 405)) }
     private var detailListHeight: CGFloat { max(140, splitListHeight - 54) }
@@ -731,7 +729,7 @@ struct CleanerStudioView: View {
                     }
                     Spacer(minLength: 4)
                     StatusPill(
-                        label: isKo ? "휴지통 복구 안전" : "Recoverable Trash",
+                        label: L10n.t("cleaner.status.recoverable_trash", lang: appState.lang),
                         icon: "checkmark.shield.fill",
                         tone: .ok
                     )
@@ -769,8 +767,7 @@ struct CleanerStudioView: View {
                 onConfirm: {
                     if let report = viewModel.confirmPendingDeletionPlan() {
                         appState.showToast(
-                            isKo ? "\(report.trashed.count)건 휴지통 이동 · \(CleanerSunburstView.formatBytes(report.reclaimedBytes)) 회수"
-                                 : "Trashed \(report.trashed.count) items · Reclaimed \(CleanerSunburstView.formatBytes(report.reclaimedBytes))"
+                            L10n.tf("cleaner.toast.trashed_reclaimed", lang: appState.lang, report.trashed.count, CleanerSunburstView.formatBytes(report.reclaimedBytes))
                         )
                     }
                 }
@@ -786,10 +783,10 @@ struct CleanerStudioView: View {
                 .background(M.warn.opacity(0.15), in: M.shape(10))
 
             VStack(alignment: .leading, spacing: 2) {
-                Text(isKo ? "휴지통 Sentinel: \(event.appName) 잔여물 \(event.leftovers.count)건 감지"
-                     : "Trash Sentinel: \(event.leftovers.count) leftovers found for \(event.appName)")
+                Text(L10n.tf("cleaner.sentinel.detected", lang: appState.lang, event.appName, event.leftovers.count))
                     .font(M.Fonts.title)
                     .foregroundStyle(M.ink)
+                    .fixedSize(horizontal: false, vertical: true)
                 Text("\(event.bundleID) · \(CleanerSunburstView.formatBytes(event.totalLeftoverBytes))")
                     .font(M.Fonts.caption.monospacedDigit())
                     .foregroundStyle(M.sub)
@@ -797,10 +794,10 @@ struct CleanerStudioView: View {
 
             Spacer(minLength: 6)
 
-            Action("trash", isKo ? "잔여물 정리" : "Clean Leftovers", kind: .primary) {
+            Action("trash", L10n.t("cleaner.sentinel.clean_leftovers", lang: appState.lang), kind: .primary) {
                 let res = viewModel.trashSentinelLeftovers(event)
                 let mb = (res["freed_mb"] as? Double) ?? 0
-                appState.showToast(isKo ? String(format: "%.1f MB 휴지통으로 이동됨", mb) : String(format: "Moved %.1f MB to Trash", mb))
+                appState.showToast(L10n.tf("cleaner.sentinel.toast_moved_mb", lang: appState.lang, mb))
             }
         }
         .padding(14)
@@ -812,37 +809,37 @@ struct CleanerStudioView: View {
     private var diskMapTab: some View {
         let home = FileManager.default.homeDirectoryForCurrentUser
         let presets: [(String, URL)] = [
-            (isKo ? "사용자 캐시" : "User Caches", home.appendingPathComponent("Library/Caches")),
+            (L10n.t("cleaner.disk.preset.user_caches", lang: appState.lang), home.appendingPathComponent("Library/Caches")),
             ("~/Library", home.appendingPathComponent("Library")),
-            (isKo ? "홈 폴더 (~)" : "Home (~)", home),
+            (L10n.t("cleaner.disk.preset.home", lang: appState.lang), home),
             ("/Applications", URL(fileURLWithPath: "/Applications"))
         ]
 
         return VStack(alignment: .leading, spacing: 14) {
             FlagshipSectionCard(
-                title: isKo ? "APFS 방사형 디스크 맵 (getattrlistbulk 병렬 스캔)" : "APFS Radial Disk Map (Parallel getattrlistbulk)",
+                title: L10n.t("cleaner.disk.title", lang: appState.lang),
                 icon: "chart.pie.fill",
                 tint: FlagshipPalette.primary,
                 headerTrailing: {
                     if viewModel.isScanningDisk {
-                        Action("stop.fill", isKo ? "중지" : "Cancel", kind: .destructive) {
+                        Action("stop.fill", L10n.t("cleaner.disk.cancel", lang: appState.lang), kind: .destructive) {
                             viewModel.cancelDiskScan()
                         }
                     } else {
-                        Action("arrow.clockwise", isKo ? "다시 스캔" : "Rescan", kind: .selected) {
+                        Action("arrow.clockwise", L10n.t("cleaner.disk.rescan", lang: appState.lang), kind: .selected) {
                             viewModel.startDiskScan(root: viewModel.scanRootURL)
                         }
                     }
                 }
             ) {
                 FlowChipLayout(spacing: 6, rowSpacing: 6) {
-                    ForEach(presets, id: \.0) { preset in
+                    ForEach(presets, id: \.1) { preset in
                         let active = viewModel.scanRootURL.standardizedFileURL == preset.1.standardizedFileURL
                         Action("folder", preset.0, kind: active ? .selected : .soft) {
                             viewModel.startDiskScan(root: preset.1)
                         }
                     }
-                    Action("folder.badge.plus", isKo ? "폴더 선택..." : "Choose Folder...", kind: .soft) {
+                    Action("folder.badge.plus", L10n.t("cleaner.disk.choose_folder", lang: appState.lang), kind: .soft) {
                         chooseCustomScanFolder()
                     }
                 }
@@ -851,8 +848,7 @@ struct CleanerStudioView: View {
                     HStack(spacing: 10) {
                         ProgressView().controlSize(.small)
                         VStack(alignment: .leading, spacing: 2) {
-                            Text(isKo ? "스캔 중 · \(prog.scannedFiles)개 파일 · \(CleanerSunburstView.formatBytes(prog.scannedBytes))"
-                                 : "Scanning · \(prog.scannedFiles) files · \(CleanerSunburstView.formatBytes(prog.scannedBytes))")
+                            Text(L10n.tf("cleaner.disk.scanning", lang: appState.lang, prog.scannedFiles, CleanerSunburstView.formatBytes(prog.scannedBytes)))
                                 .font(M.Fonts.label.monospacedDigit())
                                 .foregroundStyle(M.ink)
                             Text(prog.currentPath)
@@ -887,18 +883,17 @@ struct CleanerStudioView: View {
 
     private var collectorDockCard: some View {
         FlagshipSectionCard(
-            title: isKo ? "수집함 (Collector) — 복구 가능한 휴지통 안전 이동" : "Collector Dock — Recoverable Safe Trash",
+            title: L10n.t("cleaner.collector.title", lang: appState.lang),
             icon: "tray.full.fill",
             tint: viewModel.collectedNodes.isEmpty ? M.sub : M.danger,
             headerTrailing: {
-                Text("\(viewModel.collectedNodes.count)\(isKo ? "건" : " items") · \(CleanerSunburstView.formatBytes(viewModel.totalCollectedBytes))")
+                Text(L10n.tf("cleaner.collector.summary", lang: appState.lang, viewModel.collectedNodes.count, CleanerSunburstView.formatBytes(viewModel.totalCollectedBytes)))
                     .font(M.Fonts.metric)
                     .foregroundStyle(viewModel.collectedNodes.isEmpty ? M.sub : M.danger)
             }
         ) {
             if viewModel.collectedNodes.isEmpty {
-                Text(isKo ? "디스크 맵에서 항목의 + 버튼을 누르거나 파일을 클릭해 수집함에 담으세요. Group Containers 및 개인 문서는 자동 보호됩니다."
-                     : "Click + on any entry in the Disk Map to stage it here. Group Containers, Documents, Desktop & Downloads are permanently protected.")
+                Text(L10n.t("cleaner.collector.empty", lang: appState.lang))
                     .font(M.Fonts.caption)
                     .foregroundStyle(M.sub)
             } else {
@@ -915,7 +910,7 @@ struct CleanerStudioView: View {
                             Text(CleanerSunburstView.formatBytes(node.sizeBytes))
                                 .font(M.Fonts.metric)
                                 .foregroundStyle(M.sub)
-                            Tool("xmark", isKo ? "빼기" : "Remove", side: 22) {
+                            Tool("xmark", L10n.t("cleaner.collector.remove", lang: appState.lang), side: 22) {
                                 viewModel.toggleCollect(node)
                             }
                         }
@@ -926,7 +921,7 @@ struct CleanerStudioView: View {
                 }
 
                 HStack(spacing: 8) {
-                    Action("xmark", isKo ? "수집함 비우기" : "Clear", kind: .soft) {
+                    Action("xmark", L10n.t("cleaner.collector.clear", lang: appState.lang), kind: .soft) {
                         viewModel.collectedNodes.removeAll()
                     }
                     Spacer()
@@ -955,9 +950,8 @@ struct CleanerStudioView: View {
             FlagshipToggleRow(
                 icon: "bin.xmark.fill",
                 tint: FlagshipPalette.primary,
-                title: isKo ? "휴지통 자동 감시 (Trash Sentinel FSEvents)" : "Trash Sentinel (FSEvents Auto-Audit)",
-                subtitle: isKo ? "Finder에서 .app을 휴지통에 버리면 ~/Library 8개 영역 잔여물을 즉시 감지합니다."
-                    : "Detects .app bundles moved to ~/.Trash and audits 8 Library areas automatically.",
+                title: L10n.t("cleaner.sentinel.toggle_title", lang: appState.lang),
+                subtitle: L10n.t("cleaner.sentinel.toggle_subtitle", lang: appState.lang),
                 isOn: Binding(
                     get: { viewModel.sentinelEnabled },
                     set: { viewModel.setSentinelEnabled($0) }
@@ -965,14 +959,14 @@ struct CleanerStudioView: View {
             )
 
             HStack(spacing: 8) {
-                Action("app.badge.checkmark", isKo ? "설치된 앱 (\(viewModel.installedApps.count))" : "Installed Apps (\(viewModel.installedApps.count))", kind: viewModel.showOrphansMode ? .soft : .selected) {
+                Action("app.badge.checkmark", L10n.tf("cleaner.uninstaller.installed_apps_count", lang: appState.lang, viewModel.installedApps.count), kind: viewModel.showOrphansMode ? .soft : .selected) {
                     viewModel.showOrphansMode = false
                 }
-                Action("doc.questionmark", isKo ? "삭제된 앱 잔여물 (\(viewModel.orphanedLeftovers.count))" : "Deleted App Leftovers (\(viewModel.orphanedLeftovers.count))", kind: viewModel.showOrphansMode ? .selected : .soft) {
+                Action("doc.questionmark", L10n.tf("cleaner.uninstaller.orphans_count", lang: appState.lang, viewModel.orphanedLeftovers.count), kind: viewModel.showOrphansMode ? .selected : .soft) {
                     viewModel.showOrphansMode = true
                 }
                 Spacer()
-                Tool("arrow.clockwise", isKo ? "새로고침" : "Refresh", side: 28) {
+                Tool("arrow.clockwise", L10n.t("common.refresh", lang: appState.lang), side: 28) {
                     viewModel.loadInstalledAppsAsync()
                 }
             }
@@ -980,7 +974,7 @@ struct CleanerStudioView: View {
             if viewModel.showOrphansMode {
                 orphansCard
             } else {
-                Field(hint: isKo ? "앱 이름 또는 번들 ID 검색..." : "Search app name or bundle ID...", value: $viewModel.appSearchQuery)
+                Field(hint: L10n.t("cleaner.uninstaller.search_hint", lang: appState.lang), value: $viewModel.appSearchQuery)
 
                 if compact {
                     VStack(spacing: 12) {
@@ -999,7 +993,7 @@ struct CleanerStudioView: View {
 
     private func installedAppsListCard(_ apps: [InstalledAppSummary]) -> some View {
         FlagshipSectionCard(
-            title: isKo ? "설치된 애플리케이션 (\(apps.count))" : "Installed Applications (\(apps.count))",
+            title: L10n.tf("cleaner.uninstaller.installed_list_title", lang: appState.lang, apps.count),
             icon: "square.grid.2x2.fill",
             tint: FlagshipPalette.primary
         ) {
@@ -1047,8 +1041,8 @@ struct CleanerStudioView: View {
             .reduce(UInt64(0)) { $0 &+ $1.sizeBytes }
 
         return FlagshipSectionCard(
-            title: viewModel.selectedApp.map { isKo ? "\($0.name) — 앱 본체 · 잔여물 완전 삭제 감사" : "\($0.name) — Full Uninstall Audit" }
-                ?? (isKo ? "앱을 선택하세요" : "Select an App"),
+            title: viewModel.selectedApp.map { L10n.tf("cleaner.uninstaller.selected_app_title", lang: appState.lang, $0.name) }
+                ?? L10n.t("cleaner.uninstaller.select_app_placeholder", lang: appState.lang),
             icon: "magnifyingglass.circle.fill",
             tint: FlagshipPalette.secondary,
             headerTrailing: {
@@ -1060,9 +1054,8 @@ struct CleanerStudioView: View {
             if viewModel.inspectedArtifacts.isEmpty {
                 FlagshipEmptyState(
                     icon: "checkmark.seal.fill",
-                    title: isKo ? "감지된 잔여 파일이 없습니다" : "No Leftovers Detected",
-                    subtitle: isKo ? "Application Support, Caches, Preferences, Logs, HTTPStorages, Saved State, Containers, WebKit 8개 영역을 검사했습니다."
-                        : "Audited all 8 safe Library areas (Group Containers & Documents are strictly protected)."
+                    title: L10n.t("cleaner.uninstaller.no_leftovers_title", lang: appState.lang),
+                    subtitle: L10n.t("cleaner.uninstaller.no_leftovers_subtitle", lang: appState.lang)
                 )
             } else {
                 VStack(alignment: .leading, spacing: 10) {
@@ -1081,7 +1074,7 @@ struct CleanerStudioView: View {
                                     .buttonStyle(.plain)
 
                                     VStack(alignment: .leading, spacing: 1) {
-                                        Text(art.category)
+                                        Text(art.localizedCategory { L10n.t($0, lang: appState.lang) })
                                             .font(M.Fonts.small)
                                             .foregroundStyle(FlagshipPalette.primary)
                                         Text(art.path)
@@ -1094,7 +1087,7 @@ struct CleanerStudioView: View {
                                     Text(CleanerSunburstView.formatBytes(art.sizeBytes))
                                         .font(M.Fonts.metric)
                                         .foregroundStyle(M.ink)
-                                    Tool("folder", isKo ? "Finder에서 열기 (삭제 안 함)" : "Reveal in Finder", side: 22) {
+                                    Tool("folder", L10n.t("cleaner.common.reveal_in_finder", lang: appState.lang), side: 22) {
                                         _ = CleanerAuditBroker.shared.revealPath(art.path)
                                     }
                                 }
@@ -1108,15 +1101,15 @@ struct CleanerStudioView: View {
                     .frame(height: compact ? 200 : detailListHeight)
 
                     HStack {
-                        Action("checkmark.circle", isKo ? "전체 선택" : "Select All", kind: .soft) {
+                        Action("checkmark.circle", L10n.t("cleaner.common.select_all", lang: appState.lang), kind: .soft) {
                             viewModel.selectedArtifactPaths = Set(viewModel.inspectedArtifacts.map(\.path))
                         }
-                        Action("circle", isKo ? "선택 해제" : "Clear", kind: .soft) {
+                        Action("circle", L10n.t("cleaner.common.clear_selection", lang: appState.lang), kind: .soft) {
                             viewModel.selectedArtifactPaths.removeAll()
                         }
                         Spacer()
                         Primary(
-                            title: isKo ? "앱 본체 + 선택 잔여물 완전 삭제" : "Uninstall App & Leftovers",
+                            title: L10n.t("cleaner.uninstaller.uninstall_button", lang: appState.lang),
                             icon: "trash"
                         ) {
                             viewModel.presentUninstallPreview()
@@ -1134,7 +1127,7 @@ struct CleanerStudioView: View {
             .reduce(UInt64(0)) { $0 &+ $1.sizeBytes }
 
         return FlagshipSectionCard(
-            title: isKo ? "삭제된 앱 잔여물 정리" : "Deleted App Leftovers",
+            title: L10n.t("cleaner.orphans.title", lang: appState.lang),
             icon: "doc.questionmark.fill",
             tint: FlagshipPalette.amber,
             headerTrailing: {
@@ -1146,9 +1139,7 @@ struct CleanerStudioView: View {
             VStack(alignment: .leading, spacing: 10) {
                 HStack(spacing: 8) {
                     Glyph("info.circle.fill", 13).foregroundStyle(M.accent)
-                    Text(isKo
-                         ? "이미 지운 앱이 ~/Library에 남겨둔 흔적입니다. 현재 설치된 앱의 보조 파일과 Apple·개발 툴체인은 자동 제외되며, 모든 항목은 영구 삭제가 아닌 휴지통으로 안전 이동됩니다."
-                         : "Leftovers left in ~/Library by previously removed apps. Installed app helpers and system/dev toolchains are automatically excluded, and items move safely to Trash.")
+                    Text(L10n.t("cleaner.orphans.info", lang: appState.lang))
                         .font(M.Fonts.caption)
                         .foregroundStyle(M.ink)
                     Spacer()
@@ -1160,22 +1151,22 @@ struct CleanerStudioView: View {
                 if viewModel.orphanedLeftovers.isEmpty {
                     FlagshipEmptyState(
                         icon: "checkmark.shield.fill",
-                        title: isKo ? "삭제된 앱 잔여물이 없습니다" : "No Deleted App Leftovers",
-                        subtitle: isKo ? "현재 설치된 앱과 관련 없는 찌꺼기 파일이 발견되지 않았습니다." : "No orphaned leftover files detected."
+                        title: L10n.t("cleaner.orphans.empty_title", lang: appState.lang),
+                        subtitle: L10n.t("cleaner.orphans.empty_subtitle", lang: appState.lang)
                     )
                 } else {
                     HStack(spacing: 8) {
-                        Action("checkmark.circle.fill", isKo ? "전체 선택 (\(viewModel.orphanedLeftovers.count))" : "Select All", kind: .soft) {
+                        Action("checkmark.circle.fill", L10n.tf("cleaner.orphans.select_all_count", lang: appState.lang, viewModel.orphanedLeftovers.count), kind: .soft) {
                             viewModel.selectedOrphanPaths = Set(viewModel.orphanedLeftovers.map(\.path))
                         }
-                        Action("sparkles", isKo ? "캐시만 선택 (안전)" : "Caches Only", kind: .soft) {
+                        Action("sparkles", L10n.t("cleaner.orphans.caches_only", lang: appState.lang), kind: .soft) {
                             viewModel.selectedOrphanPaths = Set(
                                 viewModel.orphanedLeftovers
                                     .filter { $0.category == "Caches" || $0.category == "Saved Application State" }
                                     .map(\.path)
                             )
                         }
-                        Action("circle", isKo ? "선택 해제" : "Clear", kind: .soft) {
+                        Action("circle", L10n.t("cleaner.common.clear_selection", lang: appState.lang), kind: .soft) {
                             viewModel.selectedOrphanPaths.removeAll()
                         }
                         Spacer()
@@ -1210,7 +1201,7 @@ struct CleanerStudioView: View {
                                     Text(CleanerSunburstView.formatBytes(orphan.sizeBytes))
                                         .font(M.Fonts.metric)
                                         .foregroundStyle(M.ink)
-                                    Tool("folder", isKo ? "Finder에서 열기 (삭제 안 함)" : "Reveal in Finder", side: 22) {
+                                    Tool("folder", L10n.t("cleaner.common.reveal_in_finder", lang: appState.lang), side: 22) {
                                         _ = CleanerAuditBroker.shared.revealPath(orphan.path)
                                     }
                                 }
@@ -1224,17 +1215,17 @@ struct CleanerStudioView: View {
                     .frame(height: compact ? 200 : orphanListHeight)
 
                     HStack {
-                        Text(isKo ? "선택 \(viewModel.selectedOrphanPaths.count)건 · \(CleanerSunburstView.formatBytes(selectedBytes))" : "\(viewModel.selectedOrphanPaths.count) selected · \(CleanerSunburstView.formatBytes(selectedBytes))")
+                        Text(L10n.tf("cleaner.orphans.selected_summary", lang: appState.lang, viewModel.selectedOrphanPaths.count, CleanerSunburstView.formatBytes(selectedBytes)))
                             .font(M.Fonts.label)
                             .foregroundStyle(M.sub)
                         Spacer()
                         Primary(
-                            title: isKo ? "선택 잔여물 휴지통 이동 (\(viewModel.selectedOrphanPaths.count))" : "Move Selected to Trash (\(viewModel.selectedOrphanPaths.count))",
+                            title: L10n.tf("cleaner.orphans.trash_selected", lang: appState.lang, viewModel.selectedOrphanPaths.count),
                             icon: "trash"
                         ) {
                             let res = viewModel.trashSelectedOrphans()
                             let count = (res["trashed"] as? [String])?.count ?? 0
-                            appState.showToast(isKo ? "삭제된 앱 잔여물 \(count)건 휴지통 이동 완료" : "Moved \(count) leftover items to Trash")
+                            appState.showToast(L10n.tf("cleaner.orphans.toast_trashed", lang: appState.lang, count))
                         }
                         .disabled(viewModel.selectedOrphanPaths.isEmpty)
                     }
@@ -1257,28 +1248,28 @@ struct CleanerStudioView: View {
 
         return VStack(alignment: .leading, spacing: 14) {
             LazyVGrid(columns: kpiCols, spacing: 10) {
-                FlagshipKPITile(icon: "archivebox.fill", tint: FlagshipPalette.primary, title: isKo ? "사용자 캐시" : "User Caches", value: String(format: "%.1f MB", cachesMB))
-                FlagshipKPITile(icon: "doc.text.fill", tint: FlagshipPalette.secondary, title: isKo ? "시스템 로그" : "Logs", value: String(format: "%.1f MB", logsMB))
-                FlagshipKPITile(icon: "trash.fill", tint: FlagshipPalette.amber, title: isKo ? "휴지통" : "Trash", value: String(format: "%.1f MB", trashMB))
+                FlagshipKPITile(icon: "archivebox.fill", tint: FlagshipPalette.primary, title: L10n.t("cleaner.kpi.user_caches", lang: appState.lang), value: String(format: "%.1f MB", cachesMB))
+                FlagshipKPITile(icon: "doc.text.fill", tint: FlagshipPalette.secondary, title: L10n.t("cleaner.kpi.logs", lang: appState.lang), value: String(format: "%.1f MB", logsMB))
+                FlagshipKPITile(icon: "trash.fill", tint: FlagshipPalette.amber, title: L10n.t("cleaner.kpi.trash", lang: appState.lang), value: String(format: "%.1f MB", trashMB))
                 FlagshipKPITile(icon: "hammer.fill", tint: FlagshipPalette.indigo, title: "DerivedData", value: String(format: "%.1f MB", derivedMB))
             }
 
             FlagshipSectionCard(
-                title: isKo ? "개발자 대용량 캐시 안전 정리 (기본 미선택 가드)" : "Developer Caches (Safe Unselected Default)",
+                title: L10n.t("cleaner.dev.title", lang: appState.lang),
                 icon: "wrench.and.screwdriver.fill",
                 tint: FlagshipPalette.indigo,
                 headerTrailing: {
-                    Tool("arrow.clockwise", isKo ? "다시 스캔" : "Rescan", side: 26) {
+                    Tool("arrow.clockwise", L10n.t("cleaner.disk.rescan", lang: appState.lang), side: 26) {
                         viewModel.scanDevAndSystemCachesAsync()
                     }
                 }
             ) {
                 HStack(spacing: 8) {
                     Glyph("exclamationmark.triangle.fill", 13).foregroundStyle(M.warn)
-                    Text(isKo ? "안전 가드: 재생성되는 빌드 캐시는 삭제 시 다음 빌드에서 SSD 재기록이 발생합니다. 필요한 항목만 직접 체크하세요."
-                         : "Safety Guard: Rebuilt caches incur SSD writes on next build. All items default to unchecked.")
+                    Text(L10n.t("cleaner.dev.safety_guard", lang: appState.lang))
                         .font(M.Fonts.caption)
                         .foregroundStyle(M.sub)
+                        .fixedSize(horizontal: false, vertical: true)
                 }
                 .padding(10)
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -1287,8 +1278,8 @@ struct CleanerStudioView: View {
                 if viewModel.devCaches.isEmpty {
                     FlagshipEmptyState(
                         icon: "sparkles",
-                        title: isKo ? "정리할 개발자 캐시가 없습니다" : "No Developer Caches Found",
-                        subtitle: isKo ? "Xcode, Homebrew, npm, pnpm, Cargo, Gradle 캐시가 깔끔합니다." : "Xcode, Homebrew, npm, pnpm, Cargo & Gradle caches are clean."
+                        title: L10n.t("cleaner.dev.empty_title", lang: appState.lang),
+                        subtitle: L10n.t("cleaner.dev.empty_subtitle", lang: appState.lang)
                     )
                 } else {
                     VStack(spacing: 6) {
@@ -1305,14 +1296,15 @@ struct CleanerStudioView: View {
                                 .buttonStyle(.plain)
 
                                 VStack(alignment: .leading, spacing: 2) {
-                                    Text(isKo ? item.titleKo : item.titleEn)
+                                    Text(L10n.t(item.titleLocalizationKey, lang: appState.lang))
                                         .font(M.Fonts.body)
                                         .fontWeight(.medium)
                                         .foregroundStyle(M.ink)
-                                    Text(isKo ? item.ssdRebuildWarningKo : item.ssdRebuildWarningEn)
+                                    Text(L10n.t(item.ssdRebuildWarningLocalizationKey, lang: appState.lang))
                                         .font(M.Fonts.caption)
                                         .foregroundStyle(M.sub)
-                                        .lineLimit(2)
+                                        .lineLimit(3)
+                                        .fixedSize(horizontal: false, vertical: true)
                                 }
                                 Spacer()
                                 Text(CleanerSunburstView.formatBytes(item.sizeBytes))
@@ -1331,14 +1323,12 @@ struct CleanerStudioView: View {
                     HStack {
                         Spacer()
                         Primary(
-                            title: isKo ? "선택 캐시 휴지통 이동 (\(CleanerSunburstView.formatBytes(selectedDevBytes)))"
-                                : "Trash Selected Caches (\(CleanerSunburstView.formatBytes(selectedDevBytes)))",
+                            title: L10n.tf("cleaner.dev.trash_selected", lang: appState.lang, CleanerSunburstView.formatBytes(selectedDevBytes)),
                             icon: "trash"
                         ) {
                             let rep = viewModel.trashSelectedDevCaches()
                             appState.showToast(
-                                isKo ? "\(rep.trashed.count)건 이동 · \(CleanerSunburstView.formatBytes(rep.freedBytes)) 회수"
-                                     : "Trashed \(rep.trashed.count) items · Reclaimed \(CleanerSunburstView.formatBytes(rep.freedBytes))"
+                                L10n.tf("cleaner.dev.toast_trashed", lang: appState.lang, rep.trashed.count, CleanerSunburstView.formatBytes(rep.freedBytes))
                             )
                         }
                         .disabled(viewModel.selectedDevCacheKinds.isEmpty)
@@ -1357,7 +1347,7 @@ struct CleanerStudioView: View {
 
         return VStack(alignment: .leading, spacing: 14) {
             FlagshipSectionCard(
-                title: isKo ? "설치 앱 업데이트 허브 (Sparkle · Homebrew Cask)" : "Installed App Updates (Sparkle & Homebrew Cask)",
+                title: L10n.t("cleaner.updates.title", lang: appState.lang),
                 icon: "arrow.down.app.fill",
                 tint: FlagshipPalette.primary,
                 headerTrailing: {
@@ -1365,7 +1355,7 @@ struct CleanerStudioView: View {
                         StatusPill(label: "Sparkle \(sparkleCount) · Cask \(caskCount)", tone: .neutral)
                         Action(
                             viewModel.isCheckingUpdates ? "hourglass" : "arrow.triangle.2.circlepath",
-                            viewModel.isCheckingUpdates ? (isKo ? "확인 중..." : "Checking...") : (isKo ? "업데이트 일괄 확인" : "Check Updates"),
+                            viewModel.isCheckingUpdates ? L10n.t("cleaner.updates.checking", lang: appState.lang) : L10n.t("cleaner.updates.check_now", lang: appState.lang),
                             kind: .primary
                         ) {
                             viewModel.checkOnlineUpdatesAsync()
@@ -1375,7 +1365,7 @@ struct CleanerStudioView: View {
             ) {
                 if availCount > 0 {
                     StatusPill(
-                        label: isKo ? "업데이트 가능 앱 \(availCount)건 발견" : "\(availCount) updates available",
+                        label: L10n.tf("cleaner.updates.available_count", lang: appState.lang, availCount),
                         icon: "sparkles",
                         tone: .ok
                     )
@@ -1418,18 +1408,18 @@ struct CleanerStudioView: View {
             }
 
             FlagshipSectionCard(
-                title: isKo ? "로그인 항목 · LaunchAgents 백그라운드 에이전트" : "Login Items & LaunchAgents",
+                title: L10n.t("cleaner.login.title", lang: appState.lang),
                 icon: "gearshape.2.fill",
                 tint: FlagshipPalette.secondary,
                 headerTrailing: {
-                    StatusPill(label: "\(viewModel.launchAgents.count)\(isKo ? "건" : "")", tone: .neutral)
+                    StatusPill(label: L10n.tf("cleaner.login.count", lang: appState.lang, viewModel.launchAgents.count), tone: .neutral)
                 }
             ) {
                 if viewModel.launchAgents.isEmpty {
                     FlagshipEmptyState(
                         icon: "checkmark.circle",
-                        title: isKo ? "등록된 LaunchAgents가 없습니다" : "No LaunchAgents Found",
-                        subtitle: isKo ? "사용자 및 시스템 LaunchAgents 폴더가 비어 있습니다." : "User and system LaunchAgents folders are empty."
+                        title: L10n.t("cleaner.login.empty_title", lang: appState.lang),
+                        subtitle: L10n.t("cleaner.login.empty_subtitle", lang: appState.lang)
                     )
                 } else {
                     VStack(spacing: 6) {
@@ -1453,14 +1443,14 @@ struct CleanerStudioView: View {
                                 if agent.isUserScope {
                                     Button {
                                         if viewModel.toggleLaunchAgent(agent) {
-                                            appState.showToast(isKo ? "\(agent.label) 상태 변경됨" : "Updated \(agent.label)")
+                                            appState.showToast(L10n.tf("cleaner.login.toast_updated", lang: appState.lang, agent.label))
                                         }
                                     } label: {
                                         ModivSwitch(isOn: !agent.isDisabled)
                                     }
                                     .buttonStyle(.plain)
                                 } else {
-                                    StatusPill(label: isKo ? "시스템 읽기전용" : "System RO", tone: .neutral)
+                                    StatusPill(label: L10n.t("cleaner.login.system_ro", lang: appState.lang), tone: .neutral)
                                 }
                                 Tool("folder", "Finder", side: 24) {
                                     _ = CleanerAuditBroker.shared.revealPath(agent.plistPath)
@@ -1481,7 +1471,7 @@ struct CleanerStudioView: View {
         panel.canChooseDirectories = true
         panel.canChooseFiles = false
         panel.allowsMultipleSelection = false
-        panel.prompt = isKo ? "이 폴더 스캔" : "Scan Folder"
+        panel.prompt = L10n.t("cleaner.disk.choose_folder_prompt", lang: appState.lang)
         if panel.runModal() == .OK, let url = panel.url {
             viewModel.startDiskScan(root: url)
         }
@@ -1495,8 +1485,6 @@ struct CleanerPopoverCompactView: View {
     @ObservedObject var host: PluginHost
     @ObservedObject var appState: ModivAppState
 
-    private var isKo: Bool { appState.lang == .ko }
-
     var body: some View {
         let cap = DiskMapScanner.shared.volumeCapacity(for: "/")
         let totalGB = Double(cap.totalBytes) / 1_073_741_824.0
@@ -1509,8 +1497,10 @@ struct CleanerPopoverCompactView: View {
                 VStack(alignment: .leading, spacing: 6) {
                     HStack {
                         Glyph("internaldrive.fill", 13).foregroundStyle(FlagshipPalette.primary)
-                        Text(isKo ? "시동 볼륨 여유 공간" : "Startup Volume Free")
+                        Text(L10n.t("cleaner.popover.startup_free", lang: appState.lang))
                             .font(M.Fonts.label).fontWeight(.semibold).foregroundStyle(M.ink)
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.85)
                         Spacer()
                         Text(String(format: "%.1f GB", freeGB))
                             .font(M.Fonts.metric).foregroundStyle(FlagshipPalette.primary)
@@ -1524,7 +1514,7 @@ struct CleanerPopoverCompactView: View {
                         }
                     }
                     .frame(height: 8)
-                    Text(String(format: "%.0f%% %@ / %.0f GB", usedPct, isKo ? "사용 중" : "used", totalGB))
+                    Text(L10n.tf("cleaner.popover.used_summary", lang: appState.lang, usedPct, totalGB))
                         .font(M.Fonts.caption.monospacedDigit())
                         .foregroundStyle(M.sub)
                 }
@@ -1532,7 +1522,7 @@ struct CleanerPopoverCompactView: View {
                 .background(M.cell, in: M.shape(14))
 
                 FlagshipMetricRow(
-                    label: isKo ? "회수 가능 캐시·로그" : "Reclaimable Junk",
+                    label: L10n.t("cleaner.popover.reclaimable_junk", lang: appState.lang),
                     value: String(format: "%.1f MB", reclaimMB),
                     icon: "sparkles",
                     tint: FlagshipPalette.secondary
@@ -1541,7 +1531,7 @@ struct CleanerPopoverCompactView: View {
                 FlagshipToggleRow(
                     icon: "bin.xmark.fill",
                     tint: FlagshipPalette.primary,
-                    title: isKo ? "휴지통 Sentinel 감시" : "Trash Sentinel",
+                    title: L10n.t("cleaner.popover.sentinel_title", lang: appState.lang),
                     isOn: Binding(
                         get: { viewModel.sentinelEnabled },
                         set: { viewModel.setSentinelEnabled($0) }
@@ -1556,7 +1546,7 @@ struct CleanerPopoverCompactView: View {
                             .foregroundStyle(M.ink)
                             .lineLimit(1)
                         Spacer()
-                        Action("trash", isKo ? "정리" : "Clean", kind: .selected) {
+                        Action("trash", L10n.t("cleaner.popover.clean_button", lang: appState.lang), kind: .selected) {
                             _ = viewModel.trashSentinelLeftovers(ev)
                         }
                     }
@@ -1564,7 +1554,7 @@ struct CleanerPopoverCompactView: View {
                     .background(M.warn.opacity(0.10), in: M.shape(12))
                 }
 
-                Action("arrow.clockwise", isKo ? "캐시·개발자 용량 다시 스캔" : "Rescan Junk & Dev Caches", kind: .primary, expand: true) {
+                Action("arrow.clockwise", L10n.t("cleaner.popover.rescan_button", lang: appState.lang), kind: .primary, expand: true) {
                     viewModel.scanDevAndSystemCachesAsync()
                 }
             }

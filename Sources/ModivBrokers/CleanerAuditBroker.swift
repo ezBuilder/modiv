@@ -42,6 +42,17 @@ public struct InstalledAppSummary: Identifiable, Sendable, Codable, Equatable {
 }
 
 public struct AppArtifactEntry: Identifiable, Sendable, Codable, Equatable {
+    // Stored/comparison category values are preserved verbatim for legacy JSON compatibility.
+    public static let categoryAppBundle = "앱 본체 (.app)"
+    public static let categorySystemLaunchAgents = "시스템 LaunchAgents"
+    public static let categorySystemLaunchDaemons = "시스템 LaunchDaemons"
+    public static let categorySystemApplicationSupport = "시스템 Application Support"
+    public static let categorySystemPreferences = "시스템 Preferences"
+    public static let categorySystemDaemonSupport = "시스템 데몬 지원"
+    public static let categorySystemSettings = "시스템 설정"
+    public static let categoryCompanionUtility = "동반 유틸리티"
+    public static let categoryCompanionDriver = "동반 드라이버"
+
     public var id: String { path }
     public let category: String
     public let path: String
@@ -51,6 +62,30 @@ public struct AppArtifactEntry: Identifiable, Sendable, Codable, Equatable {
         self.category = category
         self.path = path
         self.sizeBytes = sizeBytes
+    }
+
+    public var categoryLocalizationKey: String? {
+        Self.localizationKey(forCategory: category)
+    }
+
+    public func localizedCategory(using localize: (String) -> String) -> String {
+        guard let key = categoryLocalizationKey else { return category }
+        return localize(key)
+    }
+
+    public static func localizationKey(forCategory rawCategory: String) -> String? {
+        switch rawCategory {
+        case categoryAppBundle: return "cleaner.category.app_bundle"
+        case categorySystemLaunchAgents: return "cleaner.category.system_launch_agents"
+        case categorySystemLaunchDaemons: return "cleaner.category.system_launch_daemons"
+        case categorySystemApplicationSupport: return "cleaner.category.system_app_support"
+        case categorySystemPreferences: return "cleaner.category.system_preferences"
+        case categorySystemDaemonSupport: return "cleaner.category.system_daemon_support"
+        case categorySystemSettings: return "cleaner.category.system_settings"
+        case categoryCompanionUtility: return "cleaner.category.companion_utility"
+        case categoryCompanionDriver: return "cleaner.category.companion_driver"
+        default: return nil
+        }
     }
 
     public func toDictionary() -> [String: Any] {
@@ -117,6 +152,14 @@ public enum DeveloperCacheKind: String, Sendable, Codable, CaseIterable {
     case cargoCache
     case gradleCache
     case cocoaPodsCache
+
+    public var titleLocalizationKey: String {
+        "cleaner.devcache.\(rawValue).title"
+    }
+
+    public var ssdRebuildWarningLocalizationKey: String {
+        "cleaner.devcache.\(rawValue).warning"
+    }
 }
 
 public struct DeveloperCacheEntry: Identifiable, Sendable, Codable, Equatable {
@@ -149,6 +192,9 @@ public struct DeveloperCacheEntry: Identifiable, Sendable, Codable, Equatable {
         self.ssdRebuildWarningKo = ssdRebuildWarningKo
         self.ssdRebuildWarningEn = ssdRebuildWarningEn
     }
+
+    public var titleLocalizationKey: String { kind.titleLocalizationKey }
+    public var ssdRebuildWarningLocalizationKey: String { kind.ssdRebuildWarningLocalizationKey }
 }
 
 public struct LaunchAgentEntry: Identifiable, Sendable, Codable, Equatable {
@@ -366,7 +412,7 @@ public final class CleanerAuditBroker: @unchecked Sendable {
 
         // 0. 앱 본체 (.app)
         if let appPath, !appPath.isEmpty, lowerID != "app.ezbuilder.modiv" {
-            appendIfValid(category: "앱 본체 (.app)", url: URL(fileURLWithPath: appPath))
+            appendIfValid(category: AppArtifactEntry.categoryAppBundle, url: URL(fileURLWithPath: appPath))
         }
 
         // 1. 사용자 ~/Library 8개 영역 + LaunchAgents
@@ -390,10 +436,10 @@ public final class CleanerAuditBroker: @unchecked Sendable {
 
         // 2. 시스템 /Library 영역 (LaunchAgents / LaunchDaemons / Application Support / Preferences)
         let systemTargets: [(label: String, path: String)] = [
-            ("시스템 LaunchAgents", "/Library/LaunchAgents"),
-            ("시스템 LaunchDaemons", "/Library/LaunchDaemons"),
-            ("시스템 Application Support", "/Library/Application Support"),
-            ("시스템 Preferences", "/Library/Preferences")
+            (AppArtifactEntry.categorySystemLaunchAgents, "/Library/LaunchAgents"),
+            (AppArtifactEntry.categorySystemLaunchDaemons, "/Library/LaunchDaemons"),
+            (AppArtifactEntry.categorySystemApplicationSupport, "/Library/Application Support"),
+            (AppArtifactEntry.categorySystemPreferences, "/Library/Preferences")
         ]
         for target in systemTargets {
             let base = URL(fileURLWithPath: target.path)
@@ -415,12 +461,12 @@ public final class CleanerAuditBroker: @unchecked Sendable {
         // Logi Options+ 전용 시스템 서브폴더 및 동반 유틸리티/에이전트 전수 탐지
         if lowerID.contains("logi.optionsplus") || lowerID.contains("logi.pluginservice") {
             let logiPaths = [
-                ("시스템 데몬 지원", "/Library/Application Support/Logitech.localized/LogiOptionsPlus"),
-                ("시스템 설정", "/Library/Application Support/Logitech.localized/LogiOptionsPlus.app"),
-                ("시스템 데몬 지원", "/Library/Application Support/Logitech.localized/LogiRightSightForWebcams"),
-                ("동반 유틸리티", "/Applications/Utilities/LogiPluginService.app"),
-                ("동반 드라이버", "/Applications/Utilities/Logi Options+ Driver Installer.bundle"),
-                ("시스템 LaunchAgents", "/Library/LaunchAgents/com.logitech.LogiRightSight.Agent.plist")
+                (AppArtifactEntry.categorySystemDaemonSupport, "/Library/Application Support/Logitech.localized/LogiOptionsPlus"),
+                (AppArtifactEntry.categorySystemSettings, "/Library/Application Support/Logitech.localized/LogiOptionsPlus.app"),
+                (AppArtifactEntry.categorySystemDaemonSupport, "/Library/Application Support/Logitech.localized/LogiRightSightForWebcams"),
+                (AppArtifactEntry.categoryCompanionUtility, "/Applications/Utilities/LogiPluginService.app"),
+                (AppArtifactEntry.categoryCompanionDriver, "/Applications/Utilities/Logi Options+ Driver Installer.bundle"),
+                (AppArtifactEntry.categorySystemLaunchAgents, "/Library/LaunchAgents/com.logitech.LogiRightSight.Agent.plist")
             ]
             for (label, p) in logiPaths {
                 appendIfValid(category: label, url: URL(fileURLWithPath: p))
@@ -440,14 +486,14 @@ public final class CleanerAuditBroker: @unchecked Sendable {
                     otherInstalledBundleIDs: otherInstalledBundleIDs
                 )
                 if matchesExactBundle || matchesName {
-                    appendIfValid(category: "동반 유틸리티", url: item)
+                    appendIfValid(category: AppArtifactEntry.categoryCompanionUtility, url: item)
                 }
             }
         }
 
         found.sort { a, b in
-            if a.category == "앱 본체 (.app)" && b.category != "앱 본체 (.app)" { return true }
-            if b.category == "앱 본체 (.app)" && a.category != "앱 본체 (.app)" { return false }
+            if a.category == AppArtifactEntry.categoryAppBundle && b.category != AppArtifactEntry.categoryAppBundle { return true }
+            if b.category == AppArtifactEntry.categoryAppBundle && a.category != AppArtifactEntry.categoryAppBundle { return false }
             return a.sizeBytes > b.sizeBytes
         }
         return found

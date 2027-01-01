@@ -21,16 +21,17 @@ public struct ShelfFlagshipModule: FlagshipStudioModule {
     }
 
     public func liveMenuBarSummary() -> String {
+        let lang = AppLanguage.system.resolved()
         let lan = NotchShelfBroker.shared.currentLANSession()
         if lan.isRunning {
-            return "LAN :\(lan.port)"
+            return L10n.tf("shelf.menubar.lan_port", lang: lang, lan.port)
         }
         let count = NotchShelfBroker.shared.itemsSnapshot().count
         if count > 0 {
-            return "Shelf \(count)"
+            return L10n.tf("shelf.menubar.count", lang: lang, count)
         }
         let collapsed = MenuBarManagerBroker.shared.currentConfig().isCollapsed
-        return collapsed ? "Ice Hidden" : "Notch Ready"
+        return L10n.t(collapsed ? "shelf.menubar.ice_hidden" : "shelf.menubar.notch_ready", lang: lang)
     }
 
     public func estimatedMemoryBytes() -> UInt64 {
@@ -131,7 +132,7 @@ struct ShelfStudioView: View {
     @State private var activeActionToken: ShelfActionCancellationToken? = nil
     @ObservedObject private var overlay = NotchOverlayController.shared
 
-    private var isKo: Bool { appState.lang == .ko }
+    private func t(_ key: String) -> String { L10n.t(key, lang: appState.lang) }
     private var isCompact: Bool { availableWidth < 680 }
 
     var body: some View {
@@ -167,9 +168,9 @@ struct ShelfStudioView: View {
         HStack(spacing: 10) {
             FlagshipTabBar(items: ShelfStudioTab.allCases, selection: $selectedTab) { tab in
                 switch tab {
-                case .shelfNotch: return isKo ? "드롭 선반 · 노치" : "Drop Shelf & Notch"
-                case .lanShare: return isKo ? "LAN 원클릭 공유" : "LAN Quick Share"
-                case .menuBarIce: return isKo ? "메뉴바 오버플로" : "Menu Bar Ice"
+                case .shelfNotch: return t("shelf.tab.shelf_notch")
+                case .lanShare: return t("shelf.tab.lan_share")
+                case .menuBarIce: return t("shelf.tab.menubar_ice")
                 }
             }
 
@@ -178,8 +179,8 @@ struct ShelfStudioView: View {
             Action(
                 overlay.isOpen ? "rectangle.compress.vertical" : "rectangle.expand.vertical",
                 overlay.isOpen
-                    ? (isKo ? "노치 허브 닫기" : "Close Notch Hub")
-                    : (isKo ? "노치 허브 열기" : "Open Notch Hub"),
+                    ? t("shelf.hub.close")
+                    : t("shelf.hub.open"),
                 kind: overlay.isOpen ? .selected : .primary
             ) {
                 overlay.toggleExpanded(lang: appState.lang, mode: selectedTab == .menuBarIce ? .iceBar : .shelf)
@@ -196,24 +197,24 @@ struct ShelfStudioView: View {
             FlagshipKPITile(
                 icon: "tray.full.fill",
                 tint: FlagshipPalette.primary,
-                title: isKo ? "적재 스택 (참조 전용)" : "Shelf Stack (Ref Only)",
-                value: isKo ? "\(items.count)개" : "\(items.count) items",
-                subtitle: "\(M.formatBytes(Int64(refBytes))) · " + (isKo ? "SSD 복사 0 B" : "0 B SSD copy")
+                title: t("shelf.kpi.stack_title"),
+                value: L10n.tf("shelf.kpi.stack_value", lang: appState.lang, items.count),
+                subtitle: L10n.tf("shelf.kpi.stack_sub", lang: appState.lang, M.formatBytes(Int64(refBytes)))
             )
             FlagshipKPITile(
                 icon: "macbook",
                 tint: FlagshipPalette.cyan,
-                title: geo.hasNotch ? (isKo ? "노치 우측 안전 폭" : "Notch Right Safe") : (isKo ? "상단 가상 노치 필" : "Virtual Top Pill"),
+                title: geo.hasNotch ? t("shelf.kpi.notch_right_safe") : t("shelf.kpi.virtual_top_pill"),
                 value: "\(Int(geo.rightSafeWidth)) pt",
-                subtitle: isKo ? "메뉴바 아이콘 \(menuBarAnalysis.items.count)개 · 점유 \(Int(menuBarAnalysis.rightOccupancyPercent))%" : "\(menuBarAnalysis.items.count) icons · \(Int(menuBarAnalysis.rightOccupancyPercent))% used",
+                subtitle: L10n.tf("shelf.kpi.menubar_sub", lang: appState.lang, menuBarAnalysis.items.count, Int(menuBarAnalysis.rightOccupancyPercent)),
                 progress: min(100, menuBarAnalysis.rightOccupancyPercent)
             )
             FlagshipKPITile(
                 icon: lanSession.isRunning ? "wifi" : "music.note",
                 tint: lanSession.isRunning ? FlagshipPalette.secondary : FlagshipPalette.indigo,
-                title: lanSession.isRunning ? (isKo ? "로컬 LAN 서버" : "Local LAN Server") : (isKo ? "노치 미디어 상태" : "Notch Now Playing"),
-                value: lanSession.isRunning ? ":\(lanSession.port)" : (media.hasTrack ? (media.isPlaying ? (isKo ? "재생 중" : "Playing") : (isKo ? "일시정지" : "Paused")) : (isKo ? "대기 중" : "Standby")),
-                subtitle: lanSession.isRunning ? "\(lanSession.primaryIP) · DL \(lanSession.downloadCount)" : (media.hasTrack ? media.title : "MediaRemote / AppleScript")
+                title: lanSession.isRunning ? t("shelf.kpi.lan_title") : t("shelf.kpi.media_title"),
+                value: lanSession.isRunning ? ":\(lanSession.port)" : (media.hasTrack ? t(media.isPlaying ? "shelf.kpi.media_playing" : "shelf.kpi.media_paused") : t("shelf.kpi.media_standby")),
+                subtitle: lanSession.isRunning ? L10n.tf("shelf.kpi.lan_sub", lang: appState.lang, lanSession.primaryIP, lanSession.downloadCount) : (media.hasTrack ? media.title : "MediaRemote / AppleScript")
             )
         }
     }
@@ -224,16 +225,16 @@ struct ShelfStudioView: View {
         VStack(alignment: .leading, spacing: 14) {
             // Live File/URL/Text Drop Zone
             FlagshipSectionCard(
-                title: isKo ? "라이브 파일 드롭존 (Dropover · Yoink)" : "Live File Drop Zone (Dropover · Yoink)",
+                title: t("shelf.drop.title"),
                 icon: "tray.and.arrow.down.fill",
                 tint: FlagshipPalette.primary
             ) {
                 HStack(spacing: 6) {
-                    Action("plus", isKo ? "파일 선택" : "Add Files", kind: .soft) {
+                    Action("plus", t("shelf.drop.add_files"), kind: .soft) {
                         openFilePicker()
                     }
                     if !items.isEmpty {
-                        Action("trash", isKo ? "비우기" : "Clear", kind: .destructive) {
+                        Action("trash", t("shelf.drop.clear"), kind: .destructive) {
                             NotchShelfBroker.shared.clearItems()
                             refreshAll()
                         }
@@ -244,10 +245,10 @@ struct ShelfStudioView: View {
                     VStack(spacing: 8) {
                         Glyph("arrow.down.to.line.circle.fill", 26)
                             .foregroundStyle(isDropTargeted ? M.ok : M.accent)
-                        Text(isKo ? "파일·폴더·웹 링크·텍스트를 이곳으로 드래그하세요" : "Drag files, folders, URLs, or text snippets here")
+                        Text(t("shelf.drop.headline"))
                             .font(M.Fonts.title)
                             .foregroundStyle(M.ink)
-                        Text(isKo ? "원본 경로만 참조해 SSD 중복 쓰기가 0이며, 어느 앱으로든 다시 드래그해 꺼낼 수 있습니다." : "Stores zero-copy references only; drag any item back out into Slack, Mail, or Finder.")
+                        Text(t("shelf.drop.subheadline"))
                             .font(M.Fonts.caption)
                             .foregroundStyle(M.sub)
                             .multilineTextAlignment(.center)
@@ -268,11 +269,11 @@ struct ShelfStudioView: View {
                     // Quick URL / Text add row
                     HStack(spacing: 8) {
                         Field(
-                            hint: isKo ? "URL 또는 텍스트 조각 빠른 적재..." : "Quick add URL or text snippet...",
+                            hint: t("shelf.drop.quick_placeholder"),
                             value: $quickTextInput,
                             icon: "link.badge.plus"
                         )
-                        Action("plus.circle.fill", isKo ? "적재" : "Add", kind: .primary) {
+                        Action("plus.circle.fill", t("shelf.drop.quick_add"), kind: .primary) {
                             addQuickInput()
                         }
                     }
@@ -291,7 +292,7 @@ struct ShelfStudioView: View {
                             let removed = NotchShelfBroker.shared.pruneMissingItems()
                             refreshAll()
                             if removed > 0 {
-                                appState.showToast("\(L10n.t("shelf.safety.prune_missing", lang: appState.lang)) (\(removed))")
+                                appState.showToast(L10n.tf("shelf.safety.prune_missing_count", lang: appState.lang, removed))
                             }
                         },
                         onDragAllCompleted: {
@@ -305,17 +306,17 @@ struct ShelfStudioView: View {
                     // Stacked Items + Bulk Actions
                     if !items.isEmpty {
                         FlowChipLayout(spacing: 8, rowSpacing: 8) {
-                            Action("doc.zipper", isKo ? "ZIP 압축 (ditto)" : "Archive ZIP (ditto)", kind: .selected) {
+                            Action("doc.zipper", t("shelf.bulk.zip_ditto"), kind: .selected) {
                                 runCancellableZIPAction()
                             }
                             Action("airplayaudio", "AirDrop", kind: .soft) {
                                 _ = NotchShelfBroker.shared.shareViaAirDrop()
-                                appState.showToast(isKo ? "AirDrop 공유 시트를 열었습니다." : "Opened AirDrop share sheet.")
+                                appState.showToast(t("shelf.bulk.airdrop_opened"))
                             }
-                            Action("eye.fill", isKo ? "Quick Look" : "Quick Look", kind: .soft) {
+                            Action("eye.fill", t("shelf.bulk.quick_look"), kind: .soft) {
                                 _ = NotchShelfBroker.shared.openQuickLook()
                             }
-                            Action("wifi", isKo ? "LAN 공유 시작" : "Start LAN Share", kind: .soft) {
+                            Action("wifi", t("shelf.bulk.start_lan"), kind: .soft) {
                                 startLANAndSwitchTab()
                             }
                         }
@@ -360,15 +361,15 @@ struct ShelfStudioView: View {
 
             // Dynamic Island Notch & HUD Controls
             FlagshipSectionCard(
-                title: isKo ? "노치 Dynamic Island · 흔들기 감지 · 초슬림 HUD" : "Notch Dynamic Island · Shake Trigger · Slim HUD",
+                title: t("shelf.notch_card.title"),
                 icon: "sparkles.rectangle.stack",
                 tint: FlagshipPalette.indigo
             ) {
-                Action("play.rectangle", isKo ? "HUD 미리보기" : "Preview HUD", kind: .soft) {
+                Action("play.rectangle", t("shelf.notch_card.preview_hud"), kind: .soft) {
                     NotchShelfBroker.shared.emitHUD(NotchHUDNotification(
                         kind: .airpods,
-                        title: isKo ? "AirPods Pro 연결됨" : "AirPods Pro Connected",
-                        subtitle: isKo ? "출력 전용 잠금 · 배터리 92%" : "Output Lock Active · 92%",
+                        title: t("shelf.hud.airpods_title"),
+                        subtitle: t("shelf.hud.airpods_sub"),
                         level: 0.92
                     ))
                 }
@@ -377,8 +378,8 @@ struct ShelfStudioView: View {
                     FlagshipToggleRow(
                         icon: "hand.wave.fill",
                         tint: FlagshipPalette.primary,
-                        title: isKo ? "드래그 흔들기로 선반 열기" : "Shake to Open Shelf",
-                        subtitle: isKo ? "파일을 끌다 흔들면 노치 선반 표시" : "Shake cursor while dragging files",
+                        title: t("shelf.setting.shake_title"),
+                        subtitle: t("shelf.setting.shake_sub"),
                         isOn: Binding(
                             get: { settings.shakeToOpen },
                             set: { v in updateShelfSettings { $0.shakeToOpen = v } }
@@ -389,7 +390,7 @@ struct ShelfStudioView: View {
                         FlagshipSliderRow(
                             icon: "dial.medium",
                             tint: FlagshipPalette.primary,
-                            title: isKo ? "흔들기 감지 민감도" : "Shake Sensitivity",
+                            title: t("shelf.setting.shake_sensitivity"),
                             valueLabel: String(format: "%.1fx", settings.shakeSensitivity),
                             value: Binding(
                                 get: { settings.shakeSensitivity },
@@ -403,8 +404,8 @@ struct ShelfStudioView: View {
                     FlagshipToggleRow(
                         icon: "macbook.gen2",
                         tint: FlagshipPalette.indigo,
-                        title: isKo ? "노치 호버 자동 펼침" : "Notch Hover Expansion",
-                        subtitle: isKo ? "파일 선반 · 미디어 · 메뉴바 통합" : "Shelf, media, and Ice Bar",
+                        title: t("shelf.setting.hover_title"),
+                        subtitle: t("shelf.setting.hover_sub"),
                         isOn: Binding(
                             get: { settings.notchHoverEnabled },
                             set: { v in updateShelfSettings { $0.notchHoverEnabled = v } }
@@ -414,8 +415,8 @@ struct ShelfStudioView: View {
                     FlagshipToggleRow(
                         icon: "checkmark.circle",
                         tint: FlagshipPalette.secondary,
-                        title: isKo ? "드롭 후 선반에서 자동 비우기" : "Auto-Remove After Drop",
-                        subtitle: isKo ? "다른 앱에 놓으면 선반 항목 자동 정리" : "Clears item once dropped elsewhere",
+                        title: t("shelf.setting.autoclear_title"),
+                        subtitle: t("shelf.setting.autoclear_sub"),
                         isOn: Binding(
                             get: { settings.autoClearAfterDrop },
                             set: { v in updateShelfSettings { $0.autoClearAfterDrop = v } }
@@ -424,32 +425,32 @@ struct ShelfStudioView: View {
 
                     // Slim HUD triggers + Media mini bar
                     HStack(spacing: 8) {
-                        Action("speaker.wave.2", isKo ? "볼륨 HUD" : "Volume HUD", kind: .soft) {
+                        Action("speaker.wave.2", t("shelf.hud.volume_btn"), kind: .soft) {
                             NotchShelfBroker.shared.emitHUD(NotchHUDNotification(
                                 kind: .volume,
-                                title: isKo ? "시스템 음량" : "Volume",
+                                title: t("shelf.hud.volume_title"),
                                 subtitle: "MacBook Pro Speakers",
                                 level: 0.72
                             ))
                         }
-                        Action("sun.max", isKo ? "밝기 HUD" : "Brightness HUD", kind: .soft) {
+                        Action("sun.max", t("shelf.hud.brightness_btn"), kind: .soft) {
                             NotchShelfBroker.shared.emitHUD(NotchHUDNotification(
                                 kind: .brightness,
-                                title: isKo ? "화면 밝기" : "Brightness",
+                                title: t("shelf.hud.brightness_title"),
                                 subtitle: "Built-in Liquid Retina XDR",
                                 level: 0.84
                             ))
                         }
                         Spacer()
-                        Action("backward.fill", "", kind: .soft) {
+                        Tool("backward.fill", t("shelf.media.prev"), side: 28) {
                             _ = NotchShelfBroker.shared.sendMediaCommand(.previousTrack)
                             refreshAll()
                         }
-                        Action(media.isPlaying ? "pause.fill" : "play.fill", media.hasTrack ? String(media.title.prefix(14)) : (isKo ? "재생/정지" : "Play/Pause"), kind: .selected) {
+                        Action(media.isPlaying ? "pause.fill" : "play.fill", media.hasTrack ? String(media.title.prefix(14)) : t("shelf.media.play_pause"), kind: .selected) {
                             _ = NotchShelfBroker.shared.sendMediaCommand(.togglePlayPause)
                             refreshAll()
                         }
-                        Action("forward.fill", "", kind: .soft) {
+                        Tool("forward.fill", t("shelf.media.next"), side: 28) {
                             _ = NotchShelfBroker.shared.sendMediaCommand(.nextTrack)
                             refreshAll()
                         }
@@ -509,14 +510,14 @@ struct ShelfStudioView: View {
                 .foregroundStyle(M.sub)
 
             if item.fileURL != nil && !isMissing {
-                Tool("eye", "Quick Look", side: 26) {
+                Tool("eye", t("shelf.bulk.quick_look"), side: 26) {
                     _ = NotchShelfBroker.shared.openQuickLook(itemIDs: [item.id])
                 }
-                Tool("folder", isKo ? "Finder에서 보기" : "Reveal in Finder", side: 26) {
+                Tool("folder", t("shelf.item.reveal_finder"), side: 26) {
                     _ = NotchShelfBroker.shared.revealInFinder(id: item.id)
                 }
             }
-            Tool("xmark", isKo ? "제거" : "Remove", side: 26) {
+            Tool("xmark", t("common.remove"), side: 26) {
                 NotchShelfBroker.shared.removeItem(id: item.id)
                 refreshAll()
             }
@@ -554,25 +555,25 @@ struct ShelfStudioView: View {
     private var lanShareTab: some View {
         VStack(alignment: .leading, spacing: 14) {
             FlagshipSectionCard(
-                title: isKo ? "로컬 LAN 일회용 HTTP 파일 공유 (클라우드 전송 0)" : "Local LAN One-Time File Share (Zero Cloud)",
+                title: t("shelf.lan.title"),
                 icon: "wifi",
                 tint: FlagshipPalette.secondary
             ) {
                 StatusPill(
-                    label: lanSession.isRunning ? (isKo ? "공유 활성" : "Live") : (isKo ? "중지됨" : "Stopped"),
+                    label: lanSession.isRunning ? t("shelf.lan.live") : t("shelf.lan.stopped"),
                     tone: lanSession.isRunning ? .ok : .neutral
                 )
             } content: {
                 VStack(alignment: .leading, spacing: 12) {
-                    Text(isKo ? "같은 Wi-Fi 네트워크의 iPhone·iPad·Windows PC 브라우저에서 링크 1개로 선반의 파일을 직접 내려받습니다. 무작위 8자리 토큰으로 보호되며 중지 시 즉시 포트를 닫습니다." : "Share shelf files directly over local Wi-Fi to any phone or PC browser with a random 8-character token. Closes immediately when stopped.")
+                    Text(t("shelf.lan.desc"))
                         .font(M.Fonts.label)
                         .foregroundStyle(M.sub)
 
                     HStack(spacing: 8) {
                         Primary(
                             title: lanSession.isRunning
-                                ? (isKo ? "LAN 공유 중지" : "Stop LAN Server")
-                                : (isKo ? "LAN 공유 서버 시작" : "Start LAN Server"),
+                                ? t("shelf.lan.stop")
+                                : t("shelf.lan.start"),
                             icon: lanSession.isRunning ? "stop.fill" : "antenna.radiowaves.left.and.right"
                         ) {
                             if lanSession.isRunning {
@@ -584,29 +585,30 @@ struct ShelfStudioView: View {
                         }
 
                         if lanSession.isRunning && !lanSession.shareURL.isEmpty {
-                            Action("doc.on.doc", isKo ? "주소 복사" : "Copy URL", kind: .selected) {
+                            Action("doc.on.doc", t("shelf.lan.copy_url"), kind: .selected) {
                                 NSPasteboard.general.clearContents()
                                 NSPasteboard.general.setString(lanSession.shareURL, forType: .string)
-                                appState.showToast(isKo ? "LAN 공유 주소가 복사되었습니다." : "LAN share URL copied.")
+                                appState.showToast(t("shelf.lan.url_copied"))
                             }
                         }
                     }
 
                     if lanSession.isRunning {
                         FlagshipMetricRow(
-                            label: isKo ? "접속 주소" : "Share URL",
+                            label: t("shelf.lan.share_url_label"),
                             value: lanSession.shareURL,
                             icon: "link",
                             tint: FlagshipPalette.secondary,
+                            lang: appState.lang,
                             onCopy: {
                                 NSPasteboard.general.clearContents()
                                 NSPasteboard.general.setString(lanSession.shareURL, forType: .string)
-                                appState.showToast(isKo ? "복사됨" : "Copied")
+                                appState.showToast(t("common.copied"))
                             }
                         )
                         FlagshipMetricRow(
-                            label: isKo ? "공유 파일 · 다운로드 횟수" : "Shared Files · Downloads",
-                            value: "\(lanSession.sharedFileNames.count) files · \(lanSession.downloadCount) downloads",
+                            label: t("shelf.lan.stats_label"),
+                            value: L10n.tf("shelf.lan.stats_value", lang: appState.lang, lanSession.sharedFileNames.count, lanSession.downloadCount),
                             icon: "arrow.down.circle",
                             tint: FlagshipPalette.primary
                         )
@@ -614,7 +616,7 @@ struct ShelfStudioView: View {
 
                     if !lanSession.interfaces.isEmpty {
                         VStack(alignment: .leading, spacing: 6) {
-                            Text(isKo ? "감지된 로컬 네트워크 인터페이스 (getifaddrs)" : "Detected Local Interfaces (getifaddrs)")
+                            Text(t("shelf.lan.interfaces_title"))
                                 .font(M.Fonts.caption)
                                 .foregroundStyle(M.sub)
                             ForEach(lanSession.interfaces) { iface in
@@ -640,11 +642,11 @@ struct ShelfStudioView: View {
 
         return VStack(alignment: .leading, spacing: 14) {
             FlagshipSectionCard(
-                title: isKo ? "노치 물리 폭 실측 & 우측 상태바 가용 공간" : "Notch Width Geometry & Right Safe Area",
+                title: t("shelf.ice.geometry_title"),
                 icon: "menubar.rectangle",
                 tint: FlagshipPalette.cyan
             ) {
-                Tool("arrow.clockwise", isKo ? "다시 분석" : "Rescan", side: 28) {
+                Tool("arrow.clockwise", t("shelf.ice.rescan"), side: 28) {
                     refreshAll()
                 }
             } content: {
@@ -673,15 +675,15 @@ struct ShelfStudioView: View {
                     .frame(height: 26)
 
                     HStack(spacing: 12) {
-                        FlagshipMetricRow(label: isKo ? "디스플레이" : "Display", value: geo.displayName, monospaced: false)
-                        FlagshipMetricRow(label: isKo ? "노치 폭" : "Notch Width", value: "\(Int(geo.notchWidth)) pt")
+                        FlagshipMetricRow(label: t("shelf.ice.display"), value: geo.displayName, monospaced: false)
+                        FlagshipMetricRow(label: t("shelf.ice.notch_width"), value: "\(Int(geo.notchWidth)) pt")
                     }
 
                     FlagshipToggleRow(
                         icon: "line.3.horizontal.decrease.circle",
                         tint: FlagshipPalette.primary,
-                        title: isKo ? "메뉴바 아이콘 접기 구분선" : "Collapsible Menu Bar Divider",
-                        subtitle: isKo ? "구분선 왼쪽 아이콘 원클릭 숨김" : "Hide icons left of divider",
+                        title: t("shelf.ice.divider_title"),
+                        subtitle: t("shelf.ice.divider_sub"),
                         isOn: Binding(
                             get: { cfg.separatorEnabled },
                             set: { enabled in
@@ -696,15 +698,15 @@ struct ShelfStudioView: View {
                             Action(
                                 cfg.isCollapsed ? "chevron.right.circle.fill" : "chevron.left.circle.fill",
                                 cfg.isCollapsed
-                                    ? (isKo ? "숨긴 아이콘 펼치기" : "Expand Hidden Icons")
-                                    : (isKo ? "오버플로 아이콘 접기" : "Collapse Overflow Icons"),
+                                    ? t("shelf.ice.expand_hidden")
+                                    : t("shelf.ice.collapse_overflow"),
                                 kind: .primary
                             ) {
                                 MenuBarManagerBroker.shared.toggleOverflowCollapsed()
                                 refreshAll()
                             }
 
-                            Action("rectangle.topthird.inset.filled", isKo ? "세컨더리 Ice Bar 열기" : "Open Secondary Ice Bar", kind: .selected) {
+                            Action("rectangle.topthird.inset.filled", t("shelf.ice.open_secondary"), kind: .selected) {
                                 overlay.showExpanded(lang: appState.lang, mode: .iceBar)
                             }
                         }
@@ -714,20 +716,20 @@ struct ShelfStudioView: View {
 
             // Layer 25 Menu Bar Items Section Editor
             FlagshipSectionCard(
-                title: isKo ? "레이어 25 메뉴바 아이콘 섹션 에디터" : "Layer-25 Menu Bar Section Editor",
+                title: t("shelf.ice.editor_title"),
                 icon: "square.stack.3d.down.right",
                 tint: FlagshipPalette.primary
             ) {
                 StatusPill(
-                    label: isKo ? "오버플로 \(menuBarAnalysis.overflowCount)건" : "\(menuBarAnalysis.overflowCount) overflow",
+                    label: L10n.tf("shelf.ice.overflow_count", lang: appState.lang, menuBarAnalysis.overflowCount),
                     tone: menuBarAnalysis.overflowCount > 0 ? .warn : .ok
                 )
             } content: {
                 if menuBarAnalysis.items.isEmpty {
                     FlagshipEmptyState(
                         icon: "menubar.rectangle",
-                        title: isKo ? "감지된 메뉴바 항목이 없습니다" : "No Menu Bar Items Found",
-                        subtitle: isKo ? "다시 스캔 버튼을 눌러 현재 활성 메뉴바 아이콘을 분석하세요." : "Click Rescan to analyze active Layer-25 menu bar items."
+                        title: t("shelf.ice.empty_title"),
+                        subtitle: t("shelf.ice.empty_sub")
                     )
                 } else {
                     VStack(spacing: 6) {
@@ -742,7 +744,7 @@ struct ShelfStudioView: View {
                                             .foregroundStyle(M.ink)
                                             .lineLimit(1)
                                         if entry.isHiddenBehindNotch {
-                                            StatusPill(label: isKo ? "노치 뒤 가려짐" : "Behind Notch", tone: .warn)
+                                            StatusPill(label: t("shelf.ice.behind_notch"), tone: .warn)
                                         }
                                     }
                                     Text(verbatim: "x:\(Int(entry.x)) · \(Int(entry.width))pt")
@@ -761,9 +763,9 @@ struct ShelfStudioView: View {
                                     )
                                 ) { sec in
                                     switch sec {
-                                    case .visible: return isKo ? "표시" : "Show"
-                                    case .hidden: return isKo ? "숨김" : "Hide"
-                                    case .alwaysHidden: return isKo ? "항상" : "Always"
+                                    case .visible: return t("shelf.ice.section_visible")
+                                    case .hidden: return t("shelf.ice.section_hidden")
+                                    case .alwaysHidden: return t("shelf.ice.section_always")
                                     }
                                 }
                             }
@@ -826,7 +828,7 @@ struct ShelfStudioView: View {
         activeActionToken = token
         instantActionRunning = true
         instantActionStatus = L10n.t("shelf.actions.running", lang: appState.lang)
-        let label = "\(L10n.t("shelf.actions.resize", lang: appState.lang)) (\(maxDimension)px)"
+        let label = L10n.tf("shelf.actions.resize_label", lang: appState.lang, L10n.t("shelf.actions.resize", lang: appState.lang), maxDimension)
         DispatchQueue.global(qos: .userInitiated).async {
             let result = NotchShelfBroker.shared.runResizeImages(maxDimension: maxDimension, token: token)
             DispatchQueue.main.async {
@@ -841,7 +843,7 @@ struct ShelfStudioView: View {
         activeActionToken = token
         instantActionRunning = true
         instantActionStatus = L10n.t("shelf.actions.running", lang: appState.lang)
-        let label = "\(L10n.t("shelf.actions.convert", lang: appState.lang)) (\(format.displayLabel))"
+        let label = L10n.tf("shelf.actions.convert_label", lang: appState.lang, L10n.t("shelf.actions.convert", lang: appState.lang), format.displayLabel)
         DispatchQueue.global(qos: .userInitiated).async {
             let result = NotchShelfBroker.shared.runConvertImages(targetFormat: format, token: token)
             DispatchQueue.main.async {
@@ -879,7 +881,7 @@ struct ShelfStudioView: View {
                 _ = NotchShelfBroker.shared.addFileURLs(createdURLs)
             }
             refreshAll()
-            let msg = "\(label): \(createdURLs.count) file(s)"
+            let msg = L10n.tf("shelf.actions.completed", lang: appState.lang, label, createdURLs.count)
             instantActionStatus = msg
             appState.showToast(msg)
         case .cancelled(let createdURLs):
@@ -947,17 +949,17 @@ struct ShelfPopoverCompactView: View {
     @State private var media: NotchMediaSnapshot = NotchShelfBroker.shared.fetchNowPlaying()
     @State private var isDropTargeted: Bool = false
 
-    private var isKo: Bool { appState.lang == .ko }
+    private func t(_ key: String) -> String { L10n.t(key, lang: appState.lang) }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             HStack(spacing: 8) {
-                Action("rectangle.expand.vertical", isKo ? "노치 허브" : "Notch Hub", kind: .primary, expand: true) {
+                Action("rectangle.expand.vertical", t("shelf.popover.notch_hub"), kind: .primary, expand: true) {
                     NotchOverlayController.shared.toggleExpanded(lang: appState.lang, mode: .shelf)
                 }
                 Action(
                     menuBarCollapsed ? "chevron.right.circle" : "chevron.left.circle",
-                    menuBarCollapsed ? (isKo ? "바 펼침" : "Expand Bar") : (isKo ? "바 숨김" : "Hide Bar"),
+                    menuBarCollapsed ? t("shelf.popover.expand_bar") : t("shelf.popover.hide_bar"),
                     kind: menuBarCollapsed ? .selected : .soft
                 ) {
                     MenuBarManagerBroker.shared.setSeparatorEnabled(true)
@@ -970,7 +972,7 @@ struct ShelfPopoverCompactView: View {
             VStack(spacing: 5) {
                 Glyph("tray.and.arrow.down.fill", 18)
                     .foregroundStyle(isDropTargeted ? M.ok : M.accent)
-                Text(isKo ? "여기로 파일 드롭 (\(items.count)개 적재)" : "Drop files here (\(items.count) stacked)")
+                Text(L10n.tf("shelf.popover.drop_here", lang: appState.lang, items.count))
                     .font(M.Fonts.small.monospacedDigit())
                     .foregroundStyle(M.ink)
             }
@@ -1011,7 +1013,7 @@ struct ShelfPopoverCompactView: View {
                     Action("airplayaudio", "AirDrop", kind: .soft, expand: true) {
                         _ = NotchShelfBroker.shared.shareViaAirDrop()
                     }
-                    Action("trash", isKo ? "비움" : "Clear", kind: .destructive) {
+                    Action("trash", t("shelf.popover.clear"), kind: .destructive) {
                         NotchShelfBroker.shared.clearItems()
                         items = []
                     }
@@ -1023,20 +1025,20 @@ struct ShelfPopoverCompactView: View {
             // Mini Media Bar
             HStack(spacing: 8) {
                 Glyph("music.note", 13).foregroundStyle(FlagshipPalette.indigo)
-                Text(media.hasTrack ? media.title : (isKo ? "미디어 대기 중" : "Media Ready"))
+                Text(media.hasTrack ? media.title : t("shelf.popover.media_ready"))
                     .font(M.Fonts.caption)
                     .foregroundStyle(M.ink)
                     .lineLimit(1)
                 Spacer()
-                Tool("backward.fill", "Prev", side: 24) {
+                Tool("backward.fill", t("shelf.media.prev"), side: 24) {
                     _ = NotchShelfBroker.shared.sendMediaCommand(.previousTrack)
                     media = NotchShelfBroker.shared.fetchNowPlaying()
                 }
-                Tool(media.isPlaying ? "pause.fill" : "play.fill", "Play", selected: media.isPlaying, side: 24) {
+                Tool(media.isPlaying ? "pause.fill" : "play.fill", t(media.isPlaying ? "shelf.media.pause" : "shelf.media.play"), selected: media.isPlaying, side: 24) {
                     _ = NotchShelfBroker.shared.sendMediaCommand(.togglePlayPause)
                     media = NotchShelfBroker.shared.fetchNowPlaying()
                 }
-                Tool("forward.fill", "Next", side: 24) {
+                Tool("forward.fill", t("shelf.media.next"), side: 24) {
                     _ = NotchShelfBroker.shared.sendMediaCommand(.nextTrack)
                     media = NotchShelfBroker.shared.fetchNowPlaying()
                 }

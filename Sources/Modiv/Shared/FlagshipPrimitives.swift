@@ -267,6 +267,7 @@ struct FlagshipMetricRow: View {
     var icon: String? = nil
     var tint: Color = M.accent
     var monospaced: Bool = true
+    var lang: ResolvedLanguage = .en
     var onCopy: (() -> Void)? = nil
 
     var body: some View {
@@ -290,7 +291,7 @@ struct FlagshipMetricRow: View {
                 .lineLimit(1)
                 .truncationMode(.middle)
             if let onCopy {
-                Tool("doc.on.doc", "복사", side: 24, action: onCopy)
+                Tool("doc.on.doc", L10n.t("common.copy", lang: lang), side: 24, action: onCopy)
             }
         }
         .padding(.horizontal, 12)
