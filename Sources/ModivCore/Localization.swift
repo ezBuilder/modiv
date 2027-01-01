@@ -698,6 +698,7 @@ public enum L10n {
             .merging(L10nVoiceNoteTables.table(for: lang)) { _, voiceNoteValue in voiceNoteValue }
             .merging(L10nWellnessTables.table(for: lang)) { _, wellnessValue in wellnessValue }
             .merging(L10nDialogJumpTables.table(for: lang)) { _, dialogJumpValue in dialogJumpValue }
+            .merging(L10nShellTables.table(for: lang)) { _, shellValue in shellValue }
     }
 
     private static func baseTable(for lang: ResolvedLanguage) -> [String: String] {
@@ -743,6 +744,7 @@ public enum L10n {
         if let hit = L10nVoiceNoteTables.table(for: lang)[key] { return hit }
         if let hit = L10nWellnessTables.table(for: lang)[key] { return hit }
         if let hit = L10nDialogJumpTables.table(for: lang)[key] { return hit }
+        if let hit = L10nShellTables.table(for: lang)[key] { return hit }
         if let hit = baseTable(for: lang)[key] { return hit }
         return enTable[key] ?? koTable[key] ?? key
     }

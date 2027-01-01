@@ -124,8 +124,6 @@ struct CommandPaletteView: View {
         _query = State(initialValue: initialQuery)
     }
 
-    private var isKo: Bool { appState.lang == .ko }
-
     private var items: [CommandPaletteItem] {
         host.commandPaletteItems(query: query)
     }
@@ -134,7 +132,7 @@ struct CommandPaletteView: View {
         VStack(spacing: 12) {
             HStack(spacing: 10) {
                 ModivMark(size: 20)
-                Field(hint: isKo ? "명령, 플러그인, 클립보드 기록 검색..." : "Search commands, modules, clipboard...", value: $query)
+                Field(hint: appState.t("shell.palette.search_hint"), value: $query)
                 KeyCap(label: "Esc")
             }
 
@@ -200,18 +198,18 @@ struct CommandPaletteView: View {
             HStack(spacing: 12) {
                 HStack(spacing: 5) {
                     KeyCap(label: "↑↓")
-                    Text(isKo ? "이동" : "Move").font(M.Fonts.caption).foregroundStyle(M.sub)
+                    Text(appState.t("shell.palette.hint_move")).font(M.Fonts.caption).foregroundStyle(M.sub).lineLimit(1)
                 }
                 HStack(spacing: 5) {
                     KeyCap(label: "⏎")
-                    Text(isKo ? "실행" : "Run").font(M.Fonts.caption).foregroundStyle(M.sub)
+                    Text(appState.t("shell.palette.hint_run")).font(M.Fonts.caption).foregroundStyle(M.sub).lineLimit(1)
                 }
                 HStack(spacing: 5) {
                     KeyCap(label: "Esc")
-                    Text(isKo ? "닫기" : "Close").font(M.Fonts.caption).foregroundStyle(M.sub)
+                    Text(appState.t("common.close")).font(M.Fonts.caption).foregroundStyle(M.sub).lineLimit(1)
                 }
                 Spacer()
-                Text(isKo ? "항목 \(items.count)개" : "\(items.count) items")
+                Text(L10n.tf("shell.palette.items_count_fmt", lang: appState.lang, items.count))
                     .font(M.Fonts.metric)
                     .foregroundStyle(M.sub)
             }
@@ -248,27 +246,27 @@ struct CommandPaletteView: View {
         case "toggle_pure_paste":
             host.togglePurePaste()
             feedbackMessage = host.purePasteEnabled
-                ? (isKo ? "Pure Paste 켜짐" : "Pure Paste enabled")
-                : (isKo ? "Pure Paste 꺼짐" : "Pure Paste disabled")
+                ? appState.t("shell.palette.fb_pure_paste_on")
+                : appState.t("shell.palette.fb_pure_paste_off")
         case "toggle_dark_mode":
             let res = NativeBrokerHub.shared.system.toggle(key: "dark_mode")
             let dark = (res["value"] as? Bool) ?? (appState.resolvedColorScheme != .dark)
             appState.appearanceMode = dark ? .dark : .light
             feedbackMessage = dark
-                ? (isKo ? "다크 모드로 전환됨" : "Switched to Dark Mode")
-                : (isKo ? "라이트 모드로 전환됨" : "Switched to Light Mode")
+                ? appState.t("shell.palette.fb_dark_mode_on")
+                : appState.t("shell.palette.fb_dark_mode_off")
         case "toggle_keep_awake":
             let res = NativeBrokerHub.shared.system.toggle(key: "keep_awake")
             let on = (res["value"] as? Bool) == true
             feedbackMessage = on
-                ? (isKo ? "잠자기 방지 켜짐" : "Keep Awake enabled")
-                : (isKo ? "잠자기 방지 꺼짐" : "Keep Awake disabled")
+                ? appState.t("shell.palette.fb_keep_awake_on")
+                : appState.t("shell.palette.fb_keep_awake_off")
         case "toggle_hide_desktop":
             let res = NativeBrokerHub.shared.system.toggle(key: "hide_desktop")
             let hidden = (res["value"] as? Bool) == true
             feedbackMessage = hidden
-                ? (isKo ? "바탕화면 아이콘 숨김됨" : "Desktop icons hidden")
-                : (isKo ? "바탕화면 아이콘 복원됨" : "Desktop icons restored")
+                ? appState.t("shell.palette.fb_hide_desktop_on")
+                : appState.t("shell.palette.fb_hide_desktop_off")
         case "open_plugin":
             if let pluginID = item.pluginID {
                 appState.activePluginID = pluginID
@@ -277,16 +275,16 @@ struct CommandPaletteView: View {
             }
         case "refresh_vault_audit":
             host.refreshVaultAudit()
-            feedbackMessage = isKo ? "볼트 무결성 감사 갱신 완료" : "Vault integrity audit refreshed"
+            feedbackMessage = appState.t("shell.palette.fb_vault_refreshed")
         case "install_plugin":
             if let pluginID = item.pluginID {
                 _ = try? host.installFromMarketplace(pluginID: pluginID)
-                feedbackMessage = isKo ? "\(pluginID) 설치 완료" : "Installed \(pluginID)"
+                feedbackMessage = L10n.tf("shell.palette.fb_installed_fmt", lang: appState.lang, pluginID)
             }
         case "purge_plugin":
             if let pluginID = item.pluginID {
                 _ = try? host.purgePlugin(pluginID: pluginID, backupBeforeDelete: false)
-                feedbackMessage = isKo ? "\(pluginID) 0-Byte 삭제 완료" : "Purged \(pluginID) (0 Bytes)"
+                feedbackMessage = L10n.tf("shell.palette.fb_purged_fmt", lang: appState.lang, pluginID)
             }
         default:
             if let pluginID = item.pluginID {
@@ -299,7 +297,7 @@ struct CommandPaletteView: View {
                     payload: item.payload,
                     surface: .commandBar
                 )
-                feedbackMessage = isKo ? "\(item.title) 실행됨" : "Ran \(item.title)"
+                feedbackMessage = L10n.tf("shell.palette.fb_ran_fmt", lang: appState.lang, item.title)
             }
         }
     }

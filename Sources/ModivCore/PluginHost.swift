@@ -106,6 +106,7 @@ public struct CommandPaletteItem: Identifiable, Sendable, Equatable {
     public let pluginID: String?
     public let actionID: String
     public let payload: [String: JSONValue]
+    public let searchKeywords: [String]
 
     public init(
         id: String,
@@ -114,7 +115,8 @@ public struct CommandPaletteItem: Identifiable, Sendable, Equatable {
         iconSymbol: String,
         pluginID: String? = nil,
         actionID: String,
-        payload: [String: JSONValue] = [:]
+        payload: [String: JSONValue] = [:],
+        searchKeywords: [String] = []
     ) {
         self.id = id
         self.title = title
@@ -123,6 +125,7 @@ public struct CommandPaletteItem: Identifiable, Sendable, Equatable {
         self.pluginID = pluginID
         self.actionID = actionID
         self.payload = payload
+        self.searchKeywords = searchKeywords
     }
 }
 
@@ -1267,57 +1270,94 @@ public final class PluginHost: ObservableObject {
     }
 
     public func commandPaletteItems(query: String = "") -> [CommandPaletteItem] {
-        let isKo = resolvedLanguage == .ko
+        let lang = resolvedLanguage
+        let purePasteKey = purePasteEnabled ? "shell.cmd.pure_paste_disable" : "shell.cmd.pure_paste_enable"
         var items: [CommandPaletteItem] = [
             CommandPaletteItem(
                 id: "host.toggle_pure_paste",
-                title: purePasteEnabled
-                    ? (isKo ? "Pure Paste 끄기" : "Disable Pure Paste")
-                    : (isKo ? "Pure Paste 켜기" : "Enable Pure Paste"),
-                subtitle: isKo ? "클립보드 서식 제거 순수 텍스트 붙여넣기 전환" : "Toggle plain-text paste without formatting",
+                title: L10n.t(purePasteKey, lang: lang),
+                subtitle: L10n.t("shell.cmd.pure_paste_sub", lang: lang),
                 iconSymbol: "doc.plaintext",
                 pluginID: OfficialCatalog.clipboardID,
-                actionID: "toggle_pure_paste"
+                actionID: "toggle_pure_paste",
+                searchKeywords: [
+                    L10n.t(purePasteKey, lang: .ko),
+                    L10n.t(purePasteKey, lang: .en),
+                    L10n.t("shell.cmd.pure_paste_sub", lang: .ko),
+                    L10n.t("shell.cmd.pure_paste_sub", lang: .en)
+                ]
             ),
             CommandPaletteItem(
                 id: "host.toggle_dark_mode",
-                title: isKo ? "다크 모드 전환" : "Toggle Dark Mode",
-                subtitle: isKo ? "macOS 시스템 라이트/다크 외관 즉시 전환" : "Switch macOS Light / Dark appearance",
+                title: L10n.t("shell.cmd.dark_mode", lang: lang),
+                subtitle: L10n.t("shell.cmd.dark_mode_sub", lang: lang),
                 iconSymbol: "circle.lefthalf.filled",
-                actionID: "toggle_dark_mode"
+                actionID: "toggle_dark_mode",
+                searchKeywords: [
+                    L10n.t("shell.cmd.dark_mode", lang: .ko),
+                    L10n.t("shell.cmd.dark_mode", lang: .en),
+                    L10n.t("shell.cmd.dark_mode_sub", lang: .ko),
+                    L10n.t("shell.cmd.dark_mode_sub", lang: .en)
+                ]
             ),
             CommandPaletteItem(
                 id: "host.toggle_keep_awake",
-                title: isKo ? "잠자기 방지 전환" : "Toggle Keep Awake",
-                subtitle: isKo ? "디스플레이 및 시스템 절전 방지 어설션 제어" : "Prevent Mac display and system sleep",
+                title: L10n.t("shell.cmd.keep_awake", lang: lang),
+                subtitle: L10n.t("shell.cmd.keep_awake_sub", lang: lang),
                 iconSymbol: "cup.and.saucer.fill",
-                actionID: "toggle_keep_awake"
+                actionID: "toggle_keep_awake",
+                searchKeywords: [
+                    L10n.t("shell.cmd.keep_awake", lang: .ko),
+                    L10n.t("shell.cmd.keep_awake", lang: .en),
+                    L10n.t("shell.cmd.keep_awake_sub", lang: .ko),
+                    L10n.t("shell.cmd.keep_awake_sub", lang: .en)
+                ]
             ),
             CommandPaletteItem(
                 id: "host.toggle_hide_desktop",
-                title: isKo ? "바탕화면 아이콘 숨김 전환" : "Toggle Desktop Icons",
-                subtitle: isKo ? "클릭·드래그를 유지한 채 데스크탑 아이콘만 비파괴 숨김" : "Non-destructively hide or restore desktop icons",
+                title: L10n.t("shell.cmd.hide_desktop", lang: lang),
+                subtitle: L10n.t("shell.cmd.hide_desktop_sub", lang: lang),
                 iconSymbol: "eye.slash",
-                actionID: "toggle_hide_desktop"
+                actionID: "toggle_hide_desktop",
+                searchKeywords: [
+                    L10n.t("shell.cmd.hide_desktop", lang: .ko),
+                    L10n.t("shell.cmd.hide_desktop", lang: .en),
+                    L10n.t("shell.cmd.hide_desktop_sub", lang: .ko),
+                    L10n.t("shell.cmd.hide_desktop_sub", lang: .en)
+                ]
             ),
             CommandPaletteItem(
                 id: "host.audit_vault",
-                title: isKo ? "볼트 0-Byte 무결성 감사 새로고침" : "Refresh 0-Byte Vault Integrity Audit",
-                subtitle: isKo ? "단일 불투명 볼트 실측 용량 및 plist 0건 확인" : "Verify single opaque vault size and 0 preference plists",
+                title: L10n.t("shell.cmd.audit_vault", lang: lang),
+                subtitle: L10n.t("shell.cmd.audit_vault_sub", lang: lang),
                 iconSymbol: "checkmark.shield",
-                actionID: "refresh_vault_audit"
+                actionID: "refresh_vault_audit",
+                searchKeywords: [
+                    L10n.t("shell.cmd.audit_vault", lang: .ko),
+                    L10n.t("shell.cmd.audit_vault", lang: .en),
+                    L10n.t("shell.cmd.audit_vault_sub", lang: .ko),
+                    L10n.t("shell.cmd.audit_vault_sub", lang: .en)
+                ]
             )
         ]
 
         for rec in installedPlugins.values.sorted(by: { $0.manifest.name < $1.manifest.name }) {
-            let meta = L10n.localizedModuleMeta(id: rec.id, lang: resolvedLanguage, fallback: rec.manifest)
+            let meta = L10n.localizedModuleMeta(id: rec.id, lang: lang, fallback: rec.manifest)
+            let koMeta = L10n.localizedModuleMeta(id: rec.id, lang: .ko, fallback: rec.manifest)
+            let enMeta = L10n.localizedModuleMeta(id: rec.id, lang: .en, fallback: rec.manifest)
             items.append(CommandPaletteItem(
                 id: "open.\(rec.id)",
-                title: isKo ? "\(meta.name) 열기" : "Open \(meta.name)",
+                title: L10n.tf("shell.cmd.open_plugin_fmt", lang: lang, meta.name),
                 subtitle: meta.subtitle,
                 iconSymbol: rec.manifest.iconSymbol,
                 pluginID: rec.id,
-                actionID: "open_plugin"
+                actionID: "open_plugin",
+                searchKeywords: [
+                    L10n.tf("shell.cmd.open_plugin_fmt", lang: .ko, koMeta.name),
+                    L10n.tf("shell.cmd.open_plugin_fmt", lang: .en, enMeta.name),
+                    koMeta.subtitle,
+                    enMeta.subtitle
+                ]
             ))
         }
 
@@ -1327,6 +1367,7 @@ public final class PluginHost: ObservableObject {
             $0.title.lowercased().contains(trimmed)
                 || $0.subtitle.lowercased().contains(trimmed)
                 || ($0.pluginID?.lowercased().contains(trimmed) ?? false)
+                || $0.searchKeywords.contains(where: { $0.lowercased().contains(trimmed) })
         }
     }
 
