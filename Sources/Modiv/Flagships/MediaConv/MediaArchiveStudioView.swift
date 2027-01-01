@@ -60,6 +60,10 @@ struct MediaArchiveStudioView: View {
     @State private var trimStartText: String = ""
     @State private var trimEndText: String = ""
     @State private var targetSizeMBText: String = ""
+    @State private var splitRangesText: String = ""
+    @State private var splitAudioOnly: Bool = false
+    @State private var mergeClips: [URL] = []
+    @State private var mergeAudioOnly: Bool = false
     @State private var archiveFormat: CleanArchiveFormat = .zipClean
     @State private var inspectedReport: ZipInspectionReport?
     @State private var tweaks: MacSuperchargeState = MediaArchiveBroker.shared.readCurrentTweaks()
@@ -362,6 +366,8 @@ struct MediaArchiveStudioView: View {
                 }
             }
 
+            splitSection
+            mergeSection
             queueSection
         }
     }
@@ -380,6 +386,166 @@ struct MediaArchiveStudioView: View {
                 .background(M.over, in: M.shape(8))
         }
         .frame(maxWidth: .infinity)
+    }
+
+    private var splitSection: some View {
+        FlagshipSectionCard(
+            title: t("mediaconv.split.title"),
+            icon: "scissors",
+            tint: FlagshipPalette.indigo
+        ) {
+            VStack(alignment: .leading, spacing: 10) {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(t("mediaconv.split.ranges_label"))
+                        .font(M.Fonts.caption)
+                        .foregroundStyle(M.sub)
+                    TextField(t("mediaconv.split.ranges_placeholder"), text: $splitRangesText)
+                        .textFieldStyle(.plain)
+                        .font(M.Fonts.mono(11.5))
+                        .foregroundStyle(M.ink)
+                        .padding(.horizontal, 8)
+                        .frame(height: 28)
+                        .background(M.over, in: M.shape(8))
+                }
+                FlagshipToggleRow(
+                    icon: "waveform",
+                    title: t("mediaconv.split.audio_only"),
+                    subtitle: "M4A",
+                    isOn: $splitAudioOnly
+                )
+                Action("scissors", t("mediaconv.split.choose_file"), kind: .soft, expand: true) {
+                    guard !isBusy else { return }
+                    let parsedRanges: [MediaTimeRange]
+                    switch MediaSplitMergePlanner.parseSplitRanges(from: splitRangesText) {
+                    case .success(let list):
+                        parsedRanges = list
+                    case .failure(let err):
+                        setStatus(t(err.localizationKey), tone: .danger)
+                        return
+                    }
+                    let panel = NSOpenPanel()
+                    panel.allowedContentTypes = [.movie, .audio]
+                    if panel.runModal() == .OK, let url = panel.url {
+                        let outDir = url.deletingLastPathComponent()
+                        let audioOnly = splitAudioOnly
+                        let preset = videoPreset
+                        activeTaskLabel = t("mediaconv.split.working")
+                        MediaArchiveBroker.shared.splitMediaDetailed(
+                            inputURL: url,
+                            outputDirectory: outDir,
+                            ranges: parsedRanges,
+                            outputAsAudioOnly: audioOnly,
+                            preset: preset
+                        ) { result in
+                            DispatchQueue.main.async {
+                                activeTaskLabel = nil
+                                switch result {
+                                case .success(let res):
+                                    let base = tf("mediaconv.split.done", res.outputURLs.count, M.formatBytes(res.totalBytes))
+                                    if let warn = warningSummary(res.warnings) {
+                                        setStatus("\(base) · \(warn)", tone: .warn)
+                                    } else {
+                                        setStatus(base, tone: .ok)
+                                    }
+                                case .failure(let err):
+                                    setStatus(t(err.localizationKey), tone: .danger)
+                                }
+                            }
+                        }
+                    }
+                }
+                .disabled(isBusy)
+            }
+        }
+    }
+
+    private var mergeSection: some View {
+        FlagshipSectionCard(
+            title: t("mediaconv.merge.title"),
+            icon: "rectangle.stack.badge.plus",
+            tint: M.accent
+        ) {
+            VStack(alignment: .leading, spacing: 10) {
+                HStack(spacing: 8) {
+                    Action("plus.circle", t("mediaconv.merge.add_clips"), kind: .soft) {
+                        let panel = NSOpenPanel()
+                        panel.allowsMultipleSelection = true
+                        panel.allowedContentTypes = [.movie, .audio]
+                        if panel.runModal() == .OK, !panel.urls.isEmpty {
+                            mergeClips.append(contentsOf: panel.urls)
+                        }
+                    }
+                    if !mergeClips.isEmpty {
+                        Action("trash", t("mediaconv.merge.clear_clips"), kind: .soft) {
+                            mergeClips.removeAll()
+                        }
+                    }
+                    Spacer()
+                    Text(tf("mediaconv.merge.clips_count", mergeClips.count))
+                        .font(M.Fonts.caption)
+                        .foregroundStyle(M.sub)
+                }
+                if !mergeClips.isEmpty {
+                    VStack(alignment: .leading, spacing: 4) {
+                        ForEach(Array(mergeClips.enumerated()), id: \.offset) { idx, clipURL in
+                            HStack(spacing: 6) {
+                                Text("\(idx + 1).")
+                                    .font(M.Fonts.mono(10.5))
+                                    .foregroundStyle(M.sub)
+                                Text(clipURL.lastPathComponent)
+                                    .font(M.Fonts.label)
+                                    .foregroundStyle(M.ink)
+                                    .lineLimit(1)
+                                Spacer()
+                            }
+                        }
+                    }
+                    .padding(10)
+                    .background(M.over, in: M.shape(9))
+                }
+                FlagshipToggleRow(
+                    icon: "waveform",
+                    title: t("mediaconv.split.audio_only"),
+                    subtitle: "M4A",
+                    isOn: $mergeAudioOnly
+                )
+                Action("rectangle.stack", t("mediaconv.merge.run"), kind: .primary, expand: true) {
+                    guard !isBusy else { return }
+                    guard mergeClips.count >= 2, let first = mergeClips.first else {
+                        setStatus(t("mediaconv.error.merge_requires_two"), tone: .danger)
+                        return
+                    }
+                    let ext = mergeAudioOnly ? "m4a" : "mp4"
+                    let outURL = first.deletingLastPathComponent().appendingPathComponent("merged_modiv.\(ext)")
+                    let clips = mergeClips
+                    let audioOnly = mergeAudioOnly
+                    let preset = videoPreset
+                    activeTaskLabel = t("mediaconv.merge.working")
+                    MediaArchiveBroker.shared.mergeMediaClipsDetailed(
+                        clipURLs: clips,
+                        outputURL: outURL,
+                        outputAsAudioOnly: audioOnly,
+                        preset: preset
+                    ) { result in
+                        DispatchQueue.main.async {
+                            activeTaskLabel = nil
+                            switch result {
+                            case .success(let res):
+                                let base = tf("mediaconv.merge.done", res.clipCount, M.formatBytes(res.outputBytes))
+                                if let warn = warningSummary(res.warnings) {
+                                    setStatus("\(base) · \(warn)", tone: .warn)
+                                } else {
+                                    setStatus(base, tone: .ok)
+                                }
+                            case .failure(let err):
+                                setStatus(t(err.localizationKey), tone: .danger)
+                            }
+                        }
+                    }
+                }
+                .disabled(isBusy || mergeClips.count < 2)
+            }
+        }
     }
 
     private var queueSection: some View {

@@ -26,6 +26,8 @@ public enum MediaArchiveError: Error, LocalizedError, Sendable, Equatable {
     case noVideoTrack
     case noAudioTrack
     case invalidTrimRange
+    case invalidSplitRange
+    case mergeRequiresTwoClips
     case imageDecodeFailed
     case imageEncodeFailed
     case outputVerificationFailed
@@ -50,6 +52,8 @@ public enum MediaArchiveError: Error, LocalizedError, Sendable, Equatable {
         case .noVideoTrack: return "mediaconv.error.no_video_track"
         case .noAudioTrack: return "mediaconv.error.no_audio_track"
         case .invalidTrimRange: return "mediaconv.error.invalid_trim_range"
+        case .invalidSplitRange: return "mediaconv.error.invalid_split_range"
+        case .mergeRequiresTwoClips: return "mediaconv.error.merge_requires_two"
         case .imageDecodeFailed: return "mediaconv.error.image_decode"
         case .imageEncodeFailed: return "mediaconv.error.image_encode"
         case .outputVerificationFailed: return "mediaconv.error.verify_failed"
@@ -83,6 +87,10 @@ public enum MediaArchiveError: Error, LocalizedError, Sendable, Equatable {
             return "No audio track found in input file."
         case .invalidTrimRange:
             return "Invalid trim start or end time."
+        case .invalidSplitRange:
+            return "Invalid split time range."
+        case .mergeRequiresTwoClips:
+            return "Select at least two media clips to merge."
         case .imageDecodeFailed:
             return "Failed to decode input image."
         case .imageEncodeFailed:

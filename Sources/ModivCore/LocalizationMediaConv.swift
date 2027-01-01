@@ -111,7 +111,23 @@ public enum L10nMediaConvTables {
         "mediaconv.error.archive_extract": "압축 해제에 실패했습니다",
         "mediaconv.error.export_failed": "미디어 내보내기에 실패했습니다",
         "mediaconv.error.cancelled": "작업이 취소되었습니다",
-        "mediaconv.error.file_op": "파일 처리 중 오류가 발생했습니다"
+        "mediaconv.error.file_op": "파일 처리 중 오류가 발생했습니다",
+        "mediaconv.split.title": "구간 분할 내보내기",
+        "mediaconv.split.ranges_label": "구간 (예: 0-10, 10-25.5)",
+        "mediaconv.split.ranges_placeholder": "0-10, 10-25",
+        "mediaconv.split.choose_file": "파일 선택 후 구간 분할",
+        "mediaconv.split.audio_only": "오디오만 M4A로 분할",
+        "mediaconv.split.working": "구간 분할 중...",
+        "mediaconv.split.done": "분할 완료: %d개 파일 · %@",
+        "mediaconv.merge.title": "멀티 클립 병합",
+        "mediaconv.merge.add_clips": "클립 추가...",
+        "mediaconv.merge.clear_clips": "목록 비우기",
+        "mediaconv.merge.run": "클립 병합 실행",
+        "mediaconv.merge.clips_count": "선택된 클립 %d개",
+        "mediaconv.merge.working": "클립 병합 중...",
+        "mediaconv.merge.done": "병합 완료: %d개 클립 · %@",
+        "mediaconv.error.invalid_split_range": "올바른 분할 구간을 입력하세요",
+        "mediaconv.error.merge_requires_two": "병합하려면 최소 2개의 클립이 필요합니다"
     ]
 
     public static let enTable: [String: String] = [
@@ -208,7 +224,23 @@ public enum L10nMediaConvTables {
         "mediaconv.error.archive_extract": "Failed to extract archive",
         "mediaconv.error.export_failed": "Media export failed",
         "mediaconv.error.cancelled": "Operation cancelled",
-        "mediaconv.error.file_op": "File operation failed"
+        "mediaconv.error.file_op": "File operation failed",
+        "mediaconv.split.title": "Split by Time Ranges",
+        "mediaconv.split.ranges_label": "Ranges (e.g. 0-10, 10-25.5)",
+        "mediaconv.split.ranges_placeholder": "0-10, 10-25",
+        "mediaconv.split.choose_file": "Choose File & Split",
+        "mediaconv.split.audio_only": "Split as M4A Audio Only",
+        "mediaconv.split.working": "Splitting segments...",
+        "mediaconv.split.done": "Split complete: %d files · %@",
+        "mediaconv.merge.title": "Merge Multiple Clips",
+        "mediaconv.merge.add_clips": "Add Clips...",
+        "mediaconv.merge.clear_clips": "Clear Clips",
+        "mediaconv.merge.run": "Merge Clips",
+        "mediaconv.merge.clips_count": "%d clips selected",
+        "mediaconv.merge.working": "Merging clips...",
+        "mediaconv.merge.done": "Merge complete: %d clips · %@",
+        "mediaconv.error.invalid_split_range": "Invalid split time range",
+        "mediaconv.error.merge_requires_two": "Select at least two clips to merge"
     ]
 
     public static let jaTable: [String: String] = [
@@ -305,7 +337,23 @@ public enum L10nMediaConvTables {
         "mediaconv.error.archive_extract": "展開に失敗しました",
         "mediaconv.error.export_failed": "メディア書き出しに失敗しました",
         "mediaconv.error.cancelled": "キャンセルされました",
-        "mediaconv.error.file_op": "ファイル操作に失敗しました"
+        "mediaconv.error.file_op": "ファイル操作に失敗しました",
+        "mediaconv.split.title": "時間範囲で分割",
+        "mediaconv.split.ranges_label": "範囲 (例: 0-10, 10-25.5)",
+        "mediaconv.split.ranges_placeholder": "0-10, 10-25",
+        "mediaconv.split.choose_file": "ファイルを選択して分割",
+        "mediaconv.split.audio_only": "M4A音声のみで分割",
+        "mediaconv.split.working": "分割書き出し中...",
+        "mediaconv.split.done": "分割完了: %d件 · %@",
+        "mediaconv.merge.title": "複数クリップを結合",
+        "mediaconv.merge.add_clips": "クリップ追加...",
+        "mediaconv.merge.clear_clips": "リストをクリア",
+        "mediaconv.merge.run": "クリップを結合",
+        "mediaconv.merge.clips_count": "%d件のクリップを選択中",
+        "mediaconv.merge.working": "クリップを結合中...",
+        "mediaconv.merge.done": "結合完了: %d件 · %@",
+        "mediaconv.error.invalid_split_range": "無効な分割範囲です",
+        "mediaconv.error.merge_requires_two": "結合には2件以上のクリップが必要です"
     ]
 
     public static let zhHansTable: [String: String] = [
@@ -402,7 +450,23 @@ public enum L10nMediaConvTables {
         "mediaconv.error.archive_extract": "解压失败",
         "mediaconv.error.export_failed": "媒体导出失败",
         "mediaconv.error.cancelled": "操作已取消",
-        "mediaconv.error.file_op": "文件操作失败"
+        "mediaconv.error.file_op": "文件操作失败",
+        "mediaconv.split.title": "按时间范围分割",
+        "mediaconv.split.ranges_label": "范围 (例如: 0-10, 10-25.5)",
+        "mediaconv.split.ranges_placeholder": "0-10, 10-25",
+        "mediaconv.split.choose_file": "选择文件并分割",
+        "mediaconv.split.audio_only": "仅分割为 M4A 音频",
+        "mediaconv.split.working": "正在分割片段...",
+        "mediaconv.split.done": "分割完成: %d个文件 · %@",
+        "mediaconv.merge.title": "合并多个片段",
+        "mediaconv.merge.add_clips": "添加片段...",
+        "mediaconv.merge.clear_clips": "清空列表",
+        "mediaconv.merge.run": "合并片段",
+        "mediaconv.merge.clips_count": "已选择 %d 个片段",
+        "mediaconv.merge.working": "正在合并片段...",
+        "mediaconv.merge.done": "合并完成: %d个片段 · %@",
+        "mediaconv.error.invalid_split_range": "分割时间范围无效",
+        "mediaconv.error.merge_requires_two": "请至少选择两个片段进行合并"
     ]
 
     public static let zhHantTable: [String: String] = [
@@ -499,7 +563,23 @@ public enum L10nMediaConvTables {
         "mediaconv.error.archive_extract": "解壓失敗",
         "mediaconv.error.export_failed": "媒體匯出失敗",
         "mediaconv.error.cancelled": "操作已取消",
-        "mediaconv.error.file_op": "檔案操作失敗"
+        "mediaconv.error.file_op": "檔案操作失敗",
+        "mediaconv.split.title": "依時間範圍分割",
+        "mediaconv.split.ranges_label": "範圍 (例如: 0-10, 10-25.5)",
+        "mediaconv.split.ranges_placeholder": "0-10, 10-25",
+        "mediaconv.split.choose_file": "選擇檔案並分割",
+        "mediaconv.split.audio_only": "僅分割為 M4A 音訊",
+        "mediaconv.split.working": "正在分割片段...",
+        "mediaconv.split.done": "分割完成: %d個檔案 · %@",
+        "mediaconv.merge.title": "合併多個片段",
+        "mediaconv.merge.add_clips": "加入片段...",
+        "mediaconv.merge.clear_clips": "清除清單",
+        "mediaconv.merge.run": "合併片段",
+        "mediaconv.merge.clips_count": "已選擇 %d 個片段",
+        "mediaconv.merge.working": "正在合併片段...",
+        "mediaconv.merge.done": "合併完成: %d個片段 · %@",
+        "mediaconv.error.invalid_split_range": "分割時間範圍無效",
+        "mediaconv.error.merge_requires_two": "請至少選擇兩個片段進行合併"
     ]
 
     public static let esTable: [String: String] = [
@@ -596,7 +676,23 @@ public enum L10nMediaConvTables {
         "mediaconv.error.archive_extract": "Error al extraer el archivo",
         "mediaconv.error.export_failed": "Error al exportar el medio",
         "mediaconv.error.cancelled": "Operación cancelada",
-        "mediaconv.error.file_op": "Error en operación de archivo"
+        "mediaconv.error.file_op": "Error en operación de archivo",
+        "mediaconv.split.title": "Dividir por rangos de tiempo",
+        "mediaconv.split.ranges_label": "Rangos (ej. 0-10, 10-25.5)",
+        "mediaconv.split.ranges_placeholder": "0-10, 10-25",
+        "mediaconv.split.choose_file": "Elegir archivo y dividir",
+        "mediaconv.split.audio_only": "Dividir solo como audio M4A",
+        "mediaconv.split.working": "Dividiendo segmentos...",
+        "mediaconv.split.done": "División completa: %d archivos · %@",
+        "mediaconv.merge.title": "Combinar varios clips",
+        "mediaconv.merge.add_clips": "Añadir clips...",
+        "mediaconv.merge.clear_clips": "Limpiar clips",
+        "mediaconv.merge.run": "Combinar clips",
+        "mediaconv.merge.clips_count": "%d clips seleccionados",
+        "mediaconv.merge.working": "Combinando clips...",
+        "mediaconv.merge.done": "Combinación completa: %d clips · %@",
+        "mediaconv.error.invalid_split_range": "Rango de división no válido",
+        "mediaconv.error.merge_requires_two": "Selecciona al menos dos clips para combinar"
     ]
 
     public static let deTable: [String: String] = [
@@ -693,7 +789,23 @@ public enum L10nMediaConvTables {
         "mediaconv.error.archive_extract": "Entpacken fehlgeschlagen",
         "mediaconv.error.export_failed": "Medienexport fehlgeschlagen",
         "mediaconv.error.cancelled": "Vorgang abgebrochen",
-        "mediaconv.error.file_op": "Dateivorgang fehlgeschlagen"
+        "mediaconv.error.file_op": "Dateivorgang fehlgeschlagen",
+        "mediaconv.split.title": "Nach Zeitbereichen teilen",
+        "mediaconv.split.ranges_label": "Bereiche (z. B. 0-10, 10-25.5)",
+        "mediaconv.split.ranges_placeholder": "0-10, 10-25",
+        "mediaconv.split.choose_file": "Datei wählen und teilen",
+        "mediaconv.split.audio_only": "Nur als M4A-Audio teilen",
+        "mediaconv.split.working": "Segmente werden geteilt...",
+        "mediaconv.split.done": "Teilen abgeschlossen: %d Dateien · %@",
+        "mediaconv.merge.title": "Mehrere Clips zusammenführen",
+        "mediaconv.merge.add_clips": "Clips hinzufügen...",
+        "mediaconv.merge.clear_clips": "Liste leeren",
+        "mediaconv.merge.run": "Clips zusammenführen",
+        "mediaconv.merge.clips_count": "%d Clips ausgewählt",
+        "mediaconv.merge.working": "Clips werden zusammengeführt...",
+        "mediaconv.merge.done": "Zusammenführen abgeschlossen: %d Clips · %@",
+        "mediaconv.error.invalid_split_range": "Ungültiger Teilungsbereich",
+        "mediaconv.error.merge_requires_two": "Mindestens zwei Clips zum Zusammenführen wählen"
     ]
 
     public static let frTable: [String: String] = [
@@ -790,7 +902,23 @@ public enum L10nMediaConvTables {
         "mediaconv.error.archive_extract": "Échec de l'extraction",
         "mediaconv.error.export_failed": "Échec de l'exportation média",
         "mediaconv.error.cancelled": "Opération annulée",
-        "mediaconv.error.file_op": "Erreur d'opération de fichier"
+        "mediaconv.error.file_op": "Erreur d'opération de fichier",
+        "mediaconv.split.title": "Découper par plages horaires",
+        "mediaconv.split.ranges_label": "Plages (ex. 0-10, 10-25.5)",
+        "mediaconv.split.ranges_placeholder": "0-10, 10-25",
+        "mediaconv.split.choose_file": "Choisir un fichier et découper",
+        "mediaconv.split.audio_only": "Découper en audio M4A uniquement",
+        "mediaconv.split.working": "Découpage en cours...",
+        "mediaconv.split.done": "Découpage terminé : %d fichiers · %@",
+        "mediaconv.merge.title": "Fusionner plusieurs clips",
+        "mediaconv.merge.add_clips": "Ajouter des clips...",
+        "mediaconv.merge.clear_clips": "Effacer la liste",
+        "mediaconv.merge.run": "Fusionner les clips",
+        "mediaconv.merge.clips_count": "%d clips sélectionnés",
+        "mediaconv.merge.working": "Fusion en cours...",
+        "mediaconv.merge.done": "Fusion terminée : %d clips · %@",
+        "mediaconv.error.invalid_split_range": "Plage de découpage invalide",
+        "mediaconv.error.merge_requires_two": "Sélectionnez au moins deux clips à fusionner"
     ]
 
     public static let ptBRTable: [String: String] = [
@@ -887,7 +1015,23 @@ public enum L10nMediaConvTables {
         "mediaconv.error.archive_extract": "Falha ao extrair arquivo",
         "mediaconv.error.export_failed": "Falha ao exportar mídia",
         "mediaconv.error.cancelled": "Operação cancelada",
-        "mediaconv.error.file_op": "Falha na operação de arquivo"
+        "mediaconv.error.file_op": "Falha na operação de arquivo",
+        "mediaconv.split.title": "Dividir por intervalos",
+        "mediaconv.split.ranges_label": "Intervalos (ex. 0-10, 10-25.5)",
+        "mediaconv.split.ranges_placeholder": "0-10, 10-25",
+        "mediaconv.split.choose_file": "Escolher arquivo e dividir",
+        "mediaconv.split.audio_only": "Dividir apenas como áudio M4A",
+        "mediaconv.split.working": "Dividindo segmentos...",
+        "mediaconv.split.done": "Divisão concluída: %d arquivos · %@",
+        "mediaconv.merge.title": "Mesclar vários clipes",
+        "mediaconv.merge.add_clips": "Adicionar clipes...",
+        "mediaconv.merge.clear_clips": "Limpar lista",
+        "mediaconv.merge.run": "Mesclar clipes",
+        "mediaconv.merge.clips_count": "%d clipes selecionados",
+        "mediaconv.merge.working": "Mesclando clipes...",
+        "mediaconv.merge.done": "Mesclagem concluída: %d clipes · %@",
+        "mediaconv.error.invalid_split_range": "Intervalo de divisão inválido",
+        "mediaconv.error.merge_requires_two": "Selecione pelo menos dois clipes para mesclar"
     ]
 
     public static let itTable: [String: String] = [
@@ -984,6 +1128,22 @@ public enum L10nMediaConvTables {
         "mediaconv.error.archive_extract": "Estrazione fallita",
         "mediaconv.error.export_failed": "Esportazione media fallita",
         "mediaconv.error.cancelled": "Operazione annullata",
-        "mediaconv.error.file_op": "Errore operazione su file"
+        "mediaconv.error.file_op": "Errore operazione su file",
+        "mediaconv.split.title": "Dividi per intervalli di tempo",
+        "mediaconv.split.ranges_label": "Intervalli (es. 0-10, 10-25.5)",
+        "mediaconv.split.ranges_placeholder": "0-10, 10-25",
+        "mediaconv.split.choose_file": "Scegli file e dividi",
+        "mediaconv.split.audio_only": "Dividi solo come audio M4A",
+        "mediaconv.split.working": "Divisione segmenti...",
+        "mediaconv.split.done": "Divisione completata: %d file · %@",
+        "mediaconv.merge.title": "Unisci più clip",
+        "mediaconv.merge.add_clips": "Aggiungi clip...",
+        "mediaconv.merge.clear_clips": "Svuota elenco",
+        "mediaconv.merge.run": "Unisci clip",
+        "mediaconv.merge.clips_count": "%d clip selezionate",
+        "mediaconv.merge.working": "Unione clip...",
+        "mediaconv.merge.done": "Unione completata: %d clip · %@",
+        "mediaconv.error.invalid_split_range": "Intervallo di divisione non valido",
+        "mediaconv.error.merge_requires_two": "Seleziona almeno due clip da unire"
     ]
 }
