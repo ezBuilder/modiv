@@ -177,7 +177,18 @@ public enum L10nWindowTables {
         "window.preset.sixth_6": "Bottom Right Sixth",
         "window.preset.center": "Center Focus",
         "window.preset.almost_maximize": "Almost Maximize",
-        "window.preset.maximize": "Maximize"
+        "window.preset.maximize": "Maximize",
+        "window.switcher.throw_title": "Window Throw (Hold Modifier + Flick)",
+        "window.switcher.throw_sub": "Move pointer in up to 16 directions to preview and release to snap (Esc to cancel)",
+        "window.switcher.throw_trigger": "Trigger Shortcut",
+        "window.switcher.throw_directions": "Direction Count",
+        "window.switcher.throw_dir_8": "8 Directions",
+        "window.switcher.throw_dir_16": "16 Directions",
+        "window.switcher.throw_trigger_ctrl_opt_shift": "Ctrl+Option+Shift",
+        "window.switcher.throw_trigger_cmd_ctrl": "Cmd+Control",
+        "window.switcher.throw_trigger_opt_shift": "Option+Shift",
+        "window.switcher.throw_conflict_fmt": "Conflicts with: %@",
+        "window.throw.esc_cancel": "Esc Cancel"
     ]
 
     public static let ko: [String: String] = [
@@ -317,7 +328,18 @@ public enum L10nWindowTables {
         "window.preset.sixth_6": "6분할 우하",
         "window.preset.center": "중앙 집중",
         "window.preset.almost_maximize": "여백 최대화",
-        "window.preset.maximize": "최대화"
+        "window.preset.maximize": "최대화",
+        "window.switcher.throw_title": "윈도우 스로우 (단축키 홀드 + 이동)",
+        "window.switcher.throw_sub": "최대 16방향으로 포인터를 움직여 미리보기 후 놓으면 스냅 (Esc 취소)",
+        "window.switcher.throw_trigger": "트리거 단축키",
+        "window.switcher.throw_directions": "방향 수",
+        "window.switcher.throw_dir_8": "8방향",
+        "window.switcher.throw_dir_16": "16방향",
+        "window.switcher.throw_trigger_ctrl_opt_shift": "Ctrl+Option+Shift",
+        "window.switcher.throw_trigger_cmd_ctrl": "Cmd+Control",
+        "window.switcher.throw_trigger_opt_shift": "Option+Shift",
+        "window.switcher.throw_conflict_fmt": "단축키 충돌: %@",
+        "window.throw.esc_cancel": "Esc 취소"
     ]
 
     public static let ja: [String: String] = [
@@ -457,7 +479,18 @@ public enum L10nWindowTables {
         "window.preset.sixth_6": "6分割 右下",
         "window.preset.center": "中央フォーカス",
         "window.preset.almost_maximize": "余白最大化",
-        "window.preset.maximize": "最大化"
+        "window.preset.maximize": "最大化",
+        "window.switcher.throw_title": "ウィンドウスロー (キー長押し + 移動)",
+        "window.switcher.throw_sub": "最大16方向へポインタを動かしてプレビューし、離すとスナップ (Escでキャンセル)",
+        "window.switcher.throw_trigger": "トリガーキー",
+        "window.switcher.throw_directions": "方向数",
+        "window.switcher.throw_dir_8": "8方向",
+        "window.switcher.throw_dir_16": "16方向",
+        "window.switcher.throw_trigger_ctrl_opt_shift": "Ctrl+Option+Shift",
+        "window.switcher.throw_trigger_cmd_ctrl": "Cmd+Control",
+        "window.switcher.throw_trigger_opt_shift": "Option+Shift",
+        "window.switcher.throw_conflict_fmt": "競合: %@",
+        "window.throw.esc_cancel": "Esc キャンセル"
     ]
 
     public static let zhHans: [String: String] = [
@@ -597,7 +630,18 @@ public enum L10nWindowTables {
         "window.preset.sixth_6": "六分右下",
         "window.preset.center": "居中聚焦",
         "window.preset.almost_maximize": "留边最大化",
-        "window.preset.maximize": "最大化"
+        "window.preset.maximize": "最大化",
+        "window.switcher.throw_title": "窗口投掷 (按住修饰键 + 移动)",
+        "window.switcher.throw_sub": "向最多16个方向移动指针预览，松开即贴靠 (Esc取消)",
+        "window.switcher.throw_trigger": "触发快捷键",
+        "window.switcher.throw_directions": "方向数量",
+        "window.switcher.throw_dir_8": "8方向",
+        "window.switcher.throw_dir_16": "16方向",
+        "window.switcher.throw_trigger_ctrl_opt_shift": "Ctrl+Option+Shift",
+        "window.switcher.throw_trigger_cmd_ctrl": "Cmd+Control",
+        "window.switcher.throw_trigger_opt_shift": "Option+Shift",
+        "window.switcher.throw_conflict_fmt": "快捷键冲突：%@",
+        "window.throw.esc_cancel": "Esc 取消"
     ]
 
     public static let zhHant: [String: String] = [
@@ -737,7 +781,18 @@ public enum L10nWindowTables {
         "window.preset.sixth_6": "六分右下",
         "window.preset.center": "置中聚焦",
         "window.preset.almost_maximize": "留邊最大化",
-        "window.preset.maximize": "最大化"
+        "window.preset.maximize": "最大化",
+        "window.switcher.throw_title": "視窗投擲 (按住修飾鍵 + 移動)",
+        "window.switcher.throw_sub": "向最多16個方向移動指標預覽，放開即貼靠 (Esc取消)",
+        "window.switcher.throw_trigger": "觸發快速鍵",
+        "window.switcher.throw_directions": "方向數量",
+        "window.switcher.throw_dir_8": "8方向",
+        "window.switcher.throw_dir_16": "16方向",
+        "window.switcher.throw_trigger_ctrl_opt_shift": "Ctrl+Option+Shift",
+        "window.switcher.throw_trigger_cmd_ctrl": "Cmd+Control",
+        "window.switcher.throw_trigger_opt_shift": "Option+Shift",
+        "window.switcher.throw_conflict_fmt": "快速鍵衝突：%@",
+        "window.throw.esc_cancel": "Esc 取消"
     ]
 
     public static let es: [String: String] = [
@@ -877,7 +932,18 @@ public enum L10nWindowTables {
         "window.preset.sixth_6": "Sexto inf. der.",
         "window.preset.center": "Centrar",
         "window.preset.almost_maximize": "Casi maximizar",
-        "window.preset.maximize": "Maximizar"
+        "window.preset.maximize": "Maximizar",
+        "window.switcher.throw_title": "Lanzar ventana (mantener tecla + mover)",
+        "window.switcher.throw_sub": "Mueve el cursor en hasta 16 direcciones para previsualizar y suelta para ajustar (Esc cancela)",
+        "window.switcher.throw_trigger": "Atajo disparador",
+        "window.switcher.throw_directions": "Direcciones",
+        "window.switcher.throw_dir_8": "8 direcciones",
+        "window.switcher.throw_dir_16": "16 direcciones",
+        "window.switcher.throw_trigger_ctrl_opt_shift": "Ctrl+Option+Shift",
+        "window.switcher.throw_trigger_cmd_ctrl": "Cmd+Control",
+        "window.switcher.throw_trigger_opt_shift": "Option+Shift",
+        "window.switcher.throw_conflict_fmt": "Conflicto con: %@",
+        "window.throw.esc_cancel": "Esc Cancelar"
     ]
 
     public static let de: [String: String] = [
@@ -1017,7 +1083,18 @@ public enum L10nWindowTables {
         "window.preset.sixth_6": "Sechstel UR",
         "window.preset.center": "Zentriert",
         "window.preset.almost_maximize": "Fast maximiert",
-        "window.preset.maximize": "Maximieren"
+        "window.preset.maximize": "Maximieren",
+        "window.switcher.throw_title": "Fensterwurf (Taste halten + bewegen)",
+        "window.switcher.throw_sub": "Zeiger in bis zu 16 Richtungen bewegen, Vorschau prüfen und loslassen (Esc bricht ab)",
+        "window.switcher.throw_trigger": "Auslöser",
+        "window.switcher.throw_directions": "Richtungen",
+        "window.switcher.throw_dir_8": "8 Richtungen",
+        "window.switcher.throw_dir_16": "16 Richtungen",
+        "window.switcher.throw_trigger_ctrl_opt_shift": "Ctrl+Option+Shift",
+        "window.switcher.throw_trigger_cmd_ctrl": "Cmd+Control",
+        "window.switcher.throw_trigger_opt_shift": "Option+Shift",
+        "window.switcher.throw_conflict_fmt": "Konflikt mit: %@",
+        "window.throw.esc_cancel": "Esc Abbruch"
     ]
 
     public static let fr: [String: String] = [
@@ -1157,7 +1234,18 @@ public enum L10nWindowTables {
         "window.preset.sixth_6": "Sixième BD",
         "window.preset.center": "Centrer",
         "window.preset.almost_maximize": "Presque plein",
-        "window.preset.maximize": "Maximiser"
+        "window.preset.maximize": "Maximiser",
+        "window.switcher.throw_title": "Lancer de fenêtre (maintenir + déplacer)",
+        "window.switcher.throw_sub": "Déplacez le curseur jusqu'à 16 directions pour prévisualiser et relâchez (Esc annule)",
+        "window.switcher.throw_trigger": "Raccourci",
+        "window.switcher.throw_directions": "Directions",
+        "window.switcher.throw_dir_8": "8 directions",
+        "window.switcher.throw_dir_16": "16 directions",
+        "window.switcher.throw_trigger_ctrl_opt_shift": "Ctrl+Option+Shift",
+        "window.switcher.throw_trigger_cmd_ctrl": "Cmd+Control",
+        "window.switcher.throw_trigger_opt_shift": "Option+Shift",
+        "window.switcher.throw_conflict_fmt": "Conflit avec : %@",
+        "window.throw.esc_cancel": "Esc Annuler"
     ]
 
     public static let ptBR: [String: String] = [
@@ -1297,7 +1385,18 @@ public enum L10nWindowTables {
         "window.preset.sixth_6": "Sexto inf. dir.",
         "window.preset.center": "Centralizado",
         "window.preset.almost_maximize": "Quase maximizar",
-        "window.preset.maximize": "Maximizar"
+        "window.preset.maximize": "Maximizar",
+        "window.switcher.throw_title": "Arremessar janela (segurar + mover)",
+        "window.switcher.throw_sub": "Mova o cursor em até 16 direções para visualizar e solte para ajustar (Esc cancela)",
+        "window.switcher.throw_trigger": "Atalho",
+        "window.switcher.throw_directions": "Direções",
+        "window.switcher.throw_dir_8": "8 direções",
+        "window.switcher.throw_dir_16": "16 direções",
+        "window.switcher.throw_trigger_ctrl_opt_shift": "Ctrl+Option+Shift",
+        "window.switcher.throw_trigger_cmd_ctrl": "Cmd+Control",
+        "window.switcher.throw_trigger_opt_shift": "Option+Shift",
+        "window.switcher.throw_conflict_fmt": "Conflito com: %@",
+        "window.throw.esc_cancel": "Esc Cancelar"
     ]
 
     public static let it: [String: String] = [
@@ -1437,6 +1536,17 @@ public enum L10nWindowTables {
         "window.preset.sixth_6": "Sesto basso dx",
         "window.preset.center": "Centrato",
         "window.preset.almost_maximize": "Quasi max",
-        "window.preset.maximize": "Massimizza"
+        "window.preset.maximize": "Massimizza",
+        "window.switcher.throw_title": "Lancio finestra (tieni premuto + muovi)",
+        "window.switcher.throw_sub": "Muovi il cursore fino a 16 direzioni per l'anteprima e rilascia (Esc annulla)",
+        "window.switcher.throw_trigger": "Scorciatoia",
+        "window.switcher.throw_directions": "Direzioni",
+        "window.switcher.throw_dir_8": "8 direzioni",
+        "window.switcher.throw_dir_16": "16 direzioni",
+        "window.switcher.throw_trigger_ctrl_opt_shift": "Ctrl+Option+Shift",
+        "window.switcher.throw_trigger_cmd_ctrl": "Cmd+Control",
+        "window.switcher.throw_trigger_opt_shift": "Option+Shift",
+        "window.switcher.throw_conflict_fmt": "Conflitto con: %@",
+        "window.throw.esc_cancel": "Esc Annulla"
     ]
 }

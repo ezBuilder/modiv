@@ -111,9 +111,12 @@ public struct WindowSwitcherSettings: Codable, Sendable, Equatable {
     public var showGhostPreview: Bool
     public var liveThumbnailsEnabled: Bool
     public var extendedThirdsRing: Bool
+    public var windowThrowEnabled: Bool
+    public var windowThrowTrigger: WindowThrowTrigger
+    public var windowThrowDirections: WindowThrowDirectionCount
 
     public var needsAnyEventTap: Bool {
-        dragToEdgeEnabled || globalShortcutsEnabled || altTabEnabled || loopRadialEnabled
+        dragToEdgeEnabled || globalShortcutsEnabled || altTabEnabled || loopRadialEnabled || windowThrowEnabled
     }
 
     public init(
@@ -127,7 +130,10 @@ public struct WindowSwitcherSettings: Codable, Sendable, Equatable {
         loopTriggerKey: LoopTriggerKey = .option,
         showGhostPreview: Bool = true,
         liveThumbnailsEnabled: Bool = true,
-        extendedThirdsRing: Bool = false
+        extendedThirdsRing: Bool = false,
+        windowThrowEnabled: Bool = false,
+        windowThrowTrigger: WindowThrowTrigger = .controlOptionShift,
+        windowThrowDirections: WindowThrowDirectionCount = .sixteen
     ) {
         self.dragToEdgeEnabled = dragToEdgeEnabled
         self.dragSnapDelayMs = max(0, min(600, dragSnapDelayMs))
@@ -140,11 +146,15 @@ public struct WindowSwitcherSettings: Codable, Sendable, Equatable {
         self.showGhostPreview = showGhostPreview
         self.liveThumbnailsEnabled = liveThumbnailsEnabled
         self.extendedThirdsRing = extendedThirdsRing
+        self.windowThrowEnabled = windowThrowEnabled
+        self.windowThrowTrigger = windowThrowTrigger
+        self.windowThrowDirections = windowThrowDirections
     }
 
     private enum CodingKeys: String, CodingKey {
         case dragToEdgeEnabled, dragSnapDelayMs, topEdgeMaximizeEnabled, globalShortcutsEnabled, unsnapOnDrag
         case altTabEnabled, loopRadialEnabled, loopTriggerKey, showGhostPreview, liveThumbnailsEnabled, extendedThirdsRing
+        case windowThrowEnabled, windowThrowTrigger, windowThrowDirections
     }
 
     public init(from decoder: Decoder) throws {
@@ -162,6 +172,9 @@ public struct WindowSwitcherSettings: Codable, Sendable, Equatable {
         self.showGhostPreview = try c.decodeIfPresent(Bool.self, forKey: .showGhostPreview) ?? d.showGhostPreview
         self.liveThumbnailsEnabled = try c.decodeIfPresent(Bool.self, forKey: .liveThumbnailsEnabled) ?? d.liveThumbnailsEnabled
         self.extendedThirdsRing = try c.decodeIfPresent(Bool.self, forKey: .extendedThirdsRing) ?? d.extendedThirdsRing
+        self.windowThrowEnabled = try c.decodeIfPresent(Bool.self, forKey: .windowThrowEnabled) ?? d.windowThrowEnabled
+        self.windowThrowTrigger = try c.decodeIfPresent(WindowThrowTrigger.self, forKey: .windowThrowTrigger) ?? d.windowThrowTrigger
+        self.windowThrowDirections = try c.decodeIfPresent(WindowThrowDirectionCount.self, forKey: .windowThrowDirections) ?? d.windowThrowDirections
     }
 }
 
@@ -292,6 +305,7 @@ public final class WindowSwitcherEngine: @unchecked Sendable {
     private var loopOrigin: CGPoint = .zero
     private var lastLoopPreset: String = "maximize"
     private var cachedThumbnailBytes: UInt64 = 0
+    private var throwMachine = WindowThrowStateMachine()
 
     // Drag-to-Edge Snap state (Rectangle-surpassing with dwell delay)
     private var dragCandidatePID: Int32 = 0
@@ -310,6 +324,9 @@ public final class WindowSwitcherEngine: @unchecked Sendable {
     public var onDragSnapPreviewChanged: (@Sendable (_ displayIndex: Int?, _ preset: String?) -> Void)?
     public var onDragSnapCommitted: (@Sendable (_ pid: Int32, _ preset: String, _ displayIndex: Int?) -> Void)?
     public var onGlobalShortcutExecuted: (@Sendable (_ preset: String) -> Void)?
+    public var onWindowThrowPreviewChanged: (@Sendable (_ origin: CGPoint, _ cursor: CGPoint, _ displayIndex: Int?, _ resolution: WindowThrowResolution) -> Void)?
+    public var onWindowThrowCommitted: (@Sendable (_ preset: String, _ displayIndex: Int?) -> Void)?
+    public var onWindowThrowCancelled: (@Sendable () -> Void)?
     public var onPersistSettings: (@Sendable (String) -> Void)?
 
     public init() {}
@@ -329,6 +346,7 @@ public final class WindowSwitcherEngine: @unchecked Sendable {
     public func updateSettings(_ mutate: (inout WindowSwitcherSettings) -> Void) {
         lock.lock()
         mutate(&settings)
+        throwMachine.directionCount = settings.windowThrowDirections
         let copy = settings
         let persist = onPersistSettings
         lock.unlock()
@@ -735,6 +753,7 @@ public final class WindowSwitcherEngine: @unchecked Sendable {
         eventTapToken = nil
         altTabSessionActive = false
         loopActive = false
+        _ = throwMachine.handle(.appDeactivated)
         dragCandidatePID = 0
         dragStartFrame = nil
         isDraggingWindow = false
@@ -825,6 +844,51 @@ public final class WindowSwitcherEngine: @unchecked Sendable {
                 }
             default:
                 break
+            }
+        }
+
+        // 2.5. Window Throw (up to 16 directions, hysteresis, live preview, Esc cancel)
+        if cfg.windowThrowEnabled {
+            if type == .keyDown && event.getIntegerValueField(.keyboardEventKeycode) == 53 {
+                lock.lock()
+                let effect = throwMachine.handle(.escapePressed)
+                let cancelCB = onWindowThrowCancelled
+                lock.unlock()
+                if case .cancel = effect {
+                    DispatchQueue.main.async { cancelCB?() }
+                    return nil
+                }
+            }
+            if type == .flagsChanged {
+                let matched = cfg.windowThrowTrigger.matches(flags: event.flags)
+                let pMaxY = Self.primaryDisplayHeight()
+                let cursor = WindowCoordinateSpace.axPointToAppKit(point: event.location, primaryMaxY: pMaxY)
+                lock.lock()
+                throwMachine.directionCount = cfg.windowThrowDirections
+                let effect = throwMachine.handle(matched ? .triggerDown(cursor: cursor, displayIndex: nil) : .triggerReleased)
+                let previewCB = onWindowThrowPreviewChanged
+                let commitCB = onWindowThrowCommitted
+                lock.unlock()
+                switch effect {
+                case .showPreview(let o, let c, let d, let res):
+                    DispatchQueue.main.async { previewCB?(o, c, d, res) }
+                case .commit(let preset, let d):
+                    DispatchQueue.main.async { commitCB?(preset, d) }
+                case .cancel, .none:
+                    break
+                }
+                if matched { return Unmanaged.passUnretained(event) }
+            }
+            if type == .mouseMoved {
+                let pMaxY = Self.primaryDisplayHeight()
+                let cursor = WindowCoordinateSpace.axPointToAppKit(point: event.location, primaryMaxY: pMaxY)
+                lock.lock()
+                let effect = throwMachine.handle(.pointerMoved(cursor: cursor, displayIndex: nil))
+                let previewCB = onWindowThrowPreviewChanged
+                lock.unlock()
+                if case .showPreview(let o, let c, let d, let res) = effect {
+                    DispatchQueue.main.async { previewCB?(o, c, d, res) }
+                }
             }
         }
 

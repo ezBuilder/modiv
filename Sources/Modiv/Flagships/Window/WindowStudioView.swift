@@ -118,6 +118,27 @@ public struct WindowFlagshipModule: FlagshipStudioModule {
                 )
             }
         }
+        WindowSwitcherEngine.shared.onWindowThrowPreviewChanged = { origin, cursor, displayIndex, res in
+            Task { @MainActor in
+                WindowOverlayController.shared.updateWindowThrowPreview(
+                    origin: origin,
+                    cursor: cursor,
+                    displayIndex: displayIndex,
+                    resolution: res,
+                    lang: host.language.resolved()
+                )
+            }
+        }
+        WindowSwitcherEngine.shared.onWindowThrowCommitted = { preset, displayIndex in
+            Task { @MainActor in
+                WindowOverlayController.shared.commitWindowThrow(preset: preset, displayIndex: displayIndex)
+            }
+        }
+        WindowSwitcherEngine.shared.onWindowThrowCancelled = {
+            Task { @MainActor in
+                WindowOverlayController.shared.dismiss()
+            }
+        }
 
         WindowBroker.shared.startAppRuleObserver()
         let sw = WindowSwitcherEngine.shared.currentSettings()
@@ -648,6 +669,49 @@ struct WindowStudioView: View {
                             set: { v in updateSwitcherSettings { $0.liveThumbnailsEnabled = v } }
                         )
                     )
+                    FlagshipToggleRow(
+                        icon: "arrow.up.and.down.and.arrow.left.and.right",
+                        tint: FlagshipPalette.primary,
+                        title: L10n.t("window.switcher.throw_title", lang: appState.lang),
+                        subtitle: L10n.t("window.switcher.throw_sub", lang: appState.lang),
+                        isOn: Binding(
+                            get: { switcherSettings.windowThrowEnabled },
+                            set: { v in updateSwitcherSettings { $0.windowThrowEnabled = v } }
+                        )
+                    )
+                    if switcherSettings.windowThrowEnabled {
+                        let conflicts = WindowThrowConflictChecker.conflicts(
+                            for: switcherSettings.windowThrowTrigger,
+                            settings: switcherSettings
+                        )
+                        HStack(spacing: 10) {
+                            ModivSegmentedControl(
+                                items: WindowThrowTrigger.allCases,
+                                selection: Binding(
+                                    get: { switcherSettings.windowThrowTrigger },
+                                    set: { v in updateSwitcherSettings { $0.windowThrowTrigger = v } }
+                                )
+                            ) { trigger in
+                                trigger.displaySymbols
+                            }
+                            ModivSegmentedControl(
+                                items: WindowThrowDirectionCount.allCases,
+                                selection: Binding(
+                                    get: { switcherSettings.windowThrowDirections },
+                                    set: { v in updateSwitcherSettings { $0.windowThrowDirections = v } }
+                                )
+                            ) { count in
+                                L10n.t(count == .sixteen ? "window.switcher.throw_dir_16" : "window.switcher.throw_dir_8", lang: appState.lang)
+                            }
+                        }
+                        if !conflicts.isEmpty {
+                            StatusPill(
+                                label: L10n.tf("window.switcher.throw_conflict_fmt", lang: appState.lang, conflicts.map(\.label).joined(separator: ", ")),
+                                icon: "exclamationmark.triangle",
+                                tone: .warn
+                            )
+                        }
+                    }
                 }
             }
 

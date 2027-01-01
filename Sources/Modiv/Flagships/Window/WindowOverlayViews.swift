@@ -219,6 +219,63 @@ final class WindowOverlayController: ObservableObject {
         }
     }
 
+    // MARK: - Window Throw (Up to 16 Directions + Live Ghost Preview + Esc Cancel)
+
+    func updateWindowThrowPreview(
+        origin: CGPoint,
+        cursor: CGPoint,
+        displayIndex: Int?,
+        resolution: WindowThrowResolution,
+        lang: ResolvedLanguage
+    ) {
+        isAltTabVisible = false
+        ghostHideTask?.cancel()
+        let screens = NSScreen.screens
+        let targetScreen: NSScreen?
+        if let displayIndex, screens.indices.contains(displayIndex) {
+            targetScreen = screens[displayIndex]
+        } else {
+            targetScreen = screens.first { $0.frame.contains(cursor) } ?? screens.first { $0.frame.contains(origin) } ?? NSScreen.main ?? screens.first
+        }
+        guard let s = targetScreen else { return }
+        let loopRes = LoopRadialResolution(
+            preset: resolution.preset,
+            angleDegrees: resolution.angleDegrees,
+            distance: resolution.distance,
+            isCenterZone: resolution.isCenterZone
+        )
+        loopOrigin = origin
+        loopCursor = cursor
+        loopResolution = loopRes
+        ghostPreset = resolution.preset
+
+        OverlayPanelManager.shared.show(
+            slot: .windowOverlay,
+            frame: s.frame,
+            activates: false,
+            ignoresMouseEvents: true,
+            onEscape: { [weak self] in self?.dismiss() }
+        ) {
+            LoopAndGhostOverlayView(
+                screenFrame: s.frame,
+                visibleFrame: s.visibleFrame,
+                origin: origin,
+                cursor: cursor,
+                resolution: loopRes,
+                showRadialWheel: true,
+                gapPx: CGFloat(WindowBroker.shared.windowGapPx),
+                lang: lang
+            )
+        }
+    }
+
+    func commitWindowThrow(preset: String, displayIndex: Int?) {
+        dismiss()
+        if let front = NSWorkspace.shared.frontmostApplication {
+            _ = WindowBroker.shared.snapWindow(pid: front.processIdentifier, preset: preset, displayIndex: displayIndex)
+        }
+    }
+
     // MARK: - Rectangle-Style Drag-to-Edge Live Glass Preview & Commit
 
     func updateDragSnapPreview(displayIndex: Int?, preset: String?, lang: ResolvedLanguage) {
