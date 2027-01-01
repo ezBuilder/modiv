@@ -375,13 +375,15 @@ struct MXMouseStudioView: View {
                         Text(item.title(lang: lang))
                             .font(M.Fonts.label)
                             .fontWeight(active ? .semibold : .medium)
-                            .lineLimit(1)
-                            .minimumScaleFactor(0.85)
+                            .lineLimit(2)
+                            .multilineTextAlignment(.leading)
+                            .fixedSize(horizontal: false, vertical: true)
                         Spacer(minLength: 0)
                     }
                     .foregroundStyle(active ? .white : M.ink)
                     .padding(.horizontal, 12)
-                    .frame(height: 36)
+                    .padding(.vertical, 4)
+                    .frame(minHeight: 36)
                     .background(active ? M.primaryFill : Color.clear, in: M.shape(11))
                     .contentShape(M.shape(11))
                 }

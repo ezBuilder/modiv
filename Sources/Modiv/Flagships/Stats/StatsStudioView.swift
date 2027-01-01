@@ -328,7 +328,7 @@ struct StatsStudioView: View {
             .clipShape(Capsule())
             .background(M.over, in: Capsule())
 
-            HStack(spacing: 12) {
+            FlowChipLayout(spacing: 12, rowSpacing: 4) {
                 ForEach(Array(tiers.prefix(3).enumerated()), id: \.offset) { _, tier in
                     HStack(spacing: 5) {
                         Circle().fill(tier.2).frame(width: 7, height: 7)
@@ -340,7 +340,6 @@ struct StatsStudioView: View {
                             .foregroundStyle(M.ink)
                     }
                 }
-                Spacer()
                 Text(String(format: "Swap %.1fG", snap.swapUsedGB))
                     .font(M.Fonts.caption.monospacedDigit())
                     .foregroundStyle(M.sub)

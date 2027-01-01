@@ -359,7 +359,7 @@ struct FocusSoundscapeView: View {
                 }
 
                 // Auto Fade Rules
-                HStack(spacing: 8) {
+                VStack(spacing: 8) {
                     FlagshipToggleRow(
                         icon: "play.circle",
                         tint: FlagshipPalette.primary,
