@@ -16,6 +16,7 @@ public enum MediaArchiveWarning: Sendable, Equatable {
     case multiFrameDropped(sourceFrames: Int)
     case targetSizeMissed(targetBytes: Int64, actualBytes: Int64)
     case renamedToAvoidOverwrite(originalName: String, actualName: String)
+    case subtitlesDroppedForContainer(container: String, count: Int)
 }
 
 public enum MediaArchiveError: Error, LocalizedError, Sendable, Equatable {
@@ -25,6 +26,7 @@ public enum MediaArchiveError: Error, LocalizedError, Sendable, Equatable {
     case unsupportedFormat(String)
     case noVideoTrack
     case noAudioTrack
+    case subtitleNotSupportedByContainer(String)
     case invalidTrimRange
     case invalidSplitRange
     case mergeRequiresTwoClips
@@ -51,6 +53,7 @@ public enum MediaArchiveError: Error, LocalizedError, Sendable, Equatable {
         case .unsupportedFormat: return "mediaconv.error.unsupported_format"
         case .noVideoTrack: return "mediaconv.error.no_video_track"
         case .noAudioTrack: return "mediaconv.error.no_audio_track"
+        case .subtitleNotSupportedByContainer: return "mediaconv.error.subtitle_container_unsupported"
         case .invalidTrimRange: return "mediaconv.error.invalid_trim_range"
         case .invalidSplitRange: return "mediaconv.error.invalid_split_range"
         case .mergeRequiresTwoClips: return "mediaconv.error.merge_requires_two"
@@ -85,6 +88,8 @@ public enum MediaArchiveError: Error, LocalizedError, Sendable, Equatable {
             return "No video track found in input file."
         case .noAudioTrack:
             return "No audio track found in input file."
+        case .subtitleNotSupportedByContainer(let container):
+            return "The \(container.uppercased()) container does not support subtitle tracks."
         case .invalidTrimRange:
             return "Invalid trim start or end time."
         case .invalidSplitRange:

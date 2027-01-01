@@ -207,7 +207,16 @@ extension MediaArchiveBroker {
                 completion(.failure(.noVideoTrack))
                 return
             }
-            let audioTrack = asset.tracks(withMediaType: .audio).first
+            let audioTrack: AVAssetTrack?
+            if options.trackSelection.keepAudioTrackIDs != nil {
+                audioTrack = MediaTrackPlanner.resolveSelectedAudioAVTracks(
+                    in: asset,
+                    url: inputURL,
+                    selection: options.trackSelection
+                ).first
+            } else {
+                audioTrack = asset.tracks(withMediaType: .audio).first
+            }
 
             let sourceFileBytes = Int64((try? inputURL.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0)
             let rawAudioRate = audioTrack?.estimatedDataRate ?? 0

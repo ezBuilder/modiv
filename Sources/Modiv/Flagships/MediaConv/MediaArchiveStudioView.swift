@@ -60,6 +60,9 @@ struct MediaArchiveStudioView: View {
     @State private var trimStartText: String = ""
     @State private var trimEndText: String = ""
     @State private var targetSizeMBText: String = ""
+    @State private var trackInventory: MediaAssetTrackInventory? = nil
+    @State private var selectedAudioTrackIDs: Set<String>? = nil
+    @State private var selectedSubtitleTrackIDs: Set<String>? = nil
     @State private var splitRangesText: String = ""
     @State private var splitAudioOnly: Bool = false
     @State private var mergeClips: [URL] = []
@@ -157,6 +160,13 @@ struct MediaArchiveStudioView: View {
         }
     }
 
+    private func currentTrackSelection() -> MediaTrackSelection {
+        MediaTrackSelection(
+            keepAudioTrackIDs: selectedAudioTrackIDs,
+            keepSubtitleTrackIDs: selectedSubtitleTrackIDs
+        )
+    }
+
     private func currentVideoOptions() -> VideoExportOptions {
         let startVal = Double(trimStartText.trimmingCharacters(in: .whitespacesAndNewlines))
         let endVal = Double(trimEndText.trimmingCharacters(in: .whitespacesAndNewlines))
@@ -165,8 +175,49 @@ struct MediaArchiveStudioView: View {
             preset: videoPreset,
             trimStartSeconds: startVal,
             trimEndSeconds: endVal,
-            targetSizeMB: targetVal
+            targetSizeMB: targetVal,
+            trackSelection: currentTrackSelection()
         )
+    }
+
+    private func clearTrackSelection() {
+        trackInventory = nil
+        selectedAudioTrackIDs = nil
+        selectedSubtitleTrackIDs = nil
+    }
+
+    private func toggleTrack(_ track: MediaTrackDescriptor, in inventory: MediaAssetTrackInventory) {
+        switch track.kind {
+        case .audio:
+            var current = selectedAudioTrackIDs ?? Set(inventory.audioTracks.map(\.id))
+            if current.contains(track.id) {
+                current.remove(track.id)
+            } else {
+                current.insert(track.id)
+            }
+            let allIDs = Set(inventory.audioTracks.map(\.id))
+            selectedAudioTrackIDs = (current == allIDs) ? nil : current
+        case .subtitle:
+            var current = selectedSubtitleTrackIDs ?? Set(inventory.subtitleTracks.map(\.id))
+            if current.contains(track.id) {
+                current.remove(track.id)
+            } else {
+                current.insert(track.id)
+            }
+            let allIDs = Set(inventory.subtitleTracks.map(\.id))
+            selectedSubtitleTrackIDs = (current == allIDs) ? nil : current
+        }
+    }
+
+    private func isTrackSelected(_ track: MediaTrackDescriptor) -> Bool {
+        switch track.kind {
+        case .audio:
+            guard let selected = selectedAudioTrackIDs else { return true }
+            return selected.contains(track.id)
+        case .subtitle:
+            guard let selected = selectedSubtitleTrackIDs else { return true }
+            return selected.contains(track.id)
+        }
     }
 
     private func currentQueueConfig() -> MediaQueueJobConfig {
@@ -189,6 +240,8 @@ struct MediaArchiveStudioView: View {
                 return tf("mediaconv.warn.target_missed", M.formatBytes(actualBytes))
             case .renamedToAvoidOverwrite(_, let actualName):
                 return tf("mediaconv.warn.renamed", actualName)
+            case .subtitlesDroppedForContainer(let container, let count):
+                return tf("mediaconv.warn.subtitles_dropped", container.uppercased(), count)
             }
         }
         return nil
@@ -298,12 +351,20 @@ struct MediaArchiveStudioView: View {
                         numericInputField(label: t("mediaconv.video.target_mb"), text: $targetSizeMBText)
                     }
 
+                    trackSelectionPanel
+
                     HStack(spacing: 8) {
                         Action("video.badge.checkmark", t("mediaconv.video.transcode_mp4"), kind: .primary, expand: true) {
                             guard !isBusy else { return }
-                            let panel = NSOpenPanel()
-                            panel.allowedContentTypes = [.movie]
-                            if panel.runModal() == .OK, let url = panel.url {
+                            let selectedURL: URL?
+                            if let loaded = trackInventory?.url {
+                                selectedURL = loaded
+                            } else {
+                                let panel = NSOpenPanel()
+                                panel.allowedContentTypes = [.movie]
+                                selectedURL = (panel.runModal() == .OK) ? panel.url : nil
+                            }
+                            if let url = selectedURL {
                                 let out = url.deletingLastPathComponent().appendingPathComponent("\(url.deletingPathExtension().lastPathComponent)_modiv.mp4")
                                 let opts = currentVideoOptions()
                                 activeTaskLabel = t("mediaconv.status.mp4_working")
@@ -332,12 +393,33 @@ struct MediaArchiveStudioView: View {
                         .disabled(isBusy)
                         Action("waveform", t("mediaconv.video.extract_m4a"), kind: .soft, expand: true) {
                             guard !isBusy else { return }
-                            let panel = NSOpenPanel()
-                            panel.allowedContentTypes = [.movie, .audio]
-                            if panel.runModal() == .OK, let url = panel.url {
+                            let selectedURL: URL?
+                            if let loaded = trackInventory?.url {
+                                selectedURL = loaded
+                            } else {
+                                let panel = NSOpenPanel()
+                                panel.allowedContentTypes = [.movie, .audio]
+                                selectedURL = (panel.runModal() == .OK) ? panel.url : nil
+                            }
+                            if let url = selectedURL {
+                                let opts = currentVideoOptions()
+                                if let inventory = trackInventory, inventory.url == url.standardizedFileURL {
+                                    let validation = MediaTrackPlanner.validateTrackSelection(
+                                        selection: opts.trackSelection,
+                                        inventory: inventory,
+                                        container: .m4a
+                                    )
+                                    if validation.shouldBlock {
+                                        if validation.subtitleWarning != nil {
+                                            setStatus(tf("mediaconv.tracks.subtitle_container_block", "M4A"), tone: .warn)
+                                        } else {
+                                            setStatus(t("mediaconv.error.no_audio_track"), tone: .danger)
+                                        }
+                                        return
+                                    }
+                                }
                                 // 원본이 .m4a여도 겹치지 않는 기본 출력 이름 사용 (Broker에서도 동일 파일 보호)
                                 let out = url.deletingLastPathComponent().appendingPathComponent("\(url.deletingPathExtension().lastPathComponent)_audio.m4a")
-                                let opts = currentVideoOptions()
                                 activeTaskLabel = t("mediaconv.status.m4a_working")
                                 MediaArchiveBroker.shared.extractAudioM4ADetailed(
                                     inputURL: url,
@@ -369,6 +451,133 @@ struct MediaArchiveStudioView: View {
             splitSection
             mergeSection
             queueSection
+        }
+    }
+
+    private var trackSelectionPanel: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 8) {
+                Glyph("waveform.and.magnifyingglass", 12)
+                    .foregroundStyle(M.accent)
+                Text(t("mediaconv.tracks.title"))
+                    .font(M.Fonts.caption)
+                    .fontWeight(.semibold)
+                    .foregroundStyle(M.ink)
+                Spacer()
+                if trackInventory != nil {
+                    Action("arrow.counterclockwise", t("mediaconv.tracks.clear_btn"), kind: .soft) {
+                        clearTrackSelection()
+                    }
+                }
+                Action("list.bullet.rectangle", t("mediaconv.tracks.inspect_btn"), kind: .soft) {
+                    let panel = NSOpenPanel()
+                    panel.allowedContentTypes = [.movie, .audio]
+                    if panel.runModal() == .OK, let url = panel.url {
+                        let inv = MediaArchiveBroker.shared.inspectMediaTracks(inputURL: url)
+                        trackInventory = inv
+                        selectedAudioTrackIDs = nil
+                        selectedSubtitleTrackIDs = nil
+                    }
+                }
+            }
+
+            if let inventory = trackInventory {
+                Text(tf("mediaconv.tracks.selected_file", inventory.url.lastPathComponent))
+                    .font(M.Fonts.caption)
+                    .foregroundStyle(M.sub)
+                    .lineLimit(1)
+
+                trackGroupRow(
+                    title: t("mediaconv.tracks.audio_label"),
+                    emptyLabel: t("mediaconv.tracks.none_audio"),
+                    tracks: inventory.audioTracks,
+                    inventory: inventory
+                )
+
+                trackGroupRow(
+                    title: t("mediaconv.tracks.subtitle_label"),
+                    emptyLabel: t("mediaconv.tracks.none_subtitle"),
+                    tracks: inventory.subtitleTracks,
+                    inventory: inventory
+                )
+
+                let m4aValidation = MediaTrackPlanner.validateTrackSelection(
+                    selection: currentTrackSelection(),
+                    inventory: inventory,
+                    container: .m4a
+                )
+                if case .containerDoesNotSupportSubtitles(_, let count) = m4aValidation.subtitleWarning {
+                    StatusPill(
+                        label: tf("mediaconv.tracks.subtitle_container_warn", "M4A", count),
+                        icon: "exclamationmark.triangle.fill",
+                        tone: .warn
+                    )
+                }
+            } else {
+                Text(t("mediaconv.tracks.default_hint"))
+                    .font(M.Fonts.caption)
+                    .foregroundStyle(M.sub)
+            }
+        }
+        .padding(10)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(M.over, in: M.shape(10))
+    }
+
+    private func trackGroupRow(
+        title: String,
+        emptyLabel: String,
+        tracks: [MediaTrackDescriptor],
+        inventory: MediaAssetTrackInventory
+    ) -> some View {
+        VStack(alignment: .leading, spacing: 5) {
+            Text(title)
+                .font(M.Fonts.caption)
+                .foregroundStyle(M.sub)
+            if tracks.isEmpty {
+                Text(emptyLabel)
+                    .font(M.Fonts.caption)
+                    .foregroundStyle(M.sub.opacity(0.8))
+            } else {
+                VStack(alignment: .leading, spacing: 4) {
+                    ForEach(tracks) { track in
+                        let selected = isTrackSelected(track)
+                        Button {
+                            toggleTrack(track, in: inventory)
+                        } label: {
+                            HStack(spacing: 6) {
+                                Glyph(selected ? "checkmark.circle.fill" : "circle", 12)
+                                    .foregroundStyle(selected ? M.accent : M.sub)
+                                Text(track.labelForDisplay)
+                                    .font(M.Fonts.label)
+                                    .foregroundStyle(selected ? M.ink : M.sub)
+                                    .lineLimit(1)
+                                Spacer()
+                                if track.isDefault {
+                                    Text(t("mediaconv.tracks.default_badge"))
+                                        .font(M.Fonts.caption)
+                                        .foregroundStyle(M.accent)
+                                        .padding(.horizontal, 6)
+                                        .padding(.vertical, 2)
+                                        .background(M.accent.opacity(0.12), in: Capsule())
+                                }
+                                if track.isForced {
+                                    Text(t("mediaconv.tracks.forced_badge"))
+                                        .font(M.Fonts.caption)
+                                        .foregroundStyle(M.warn)
+                                        .padding(.horizontal, 6)
+                                        .padding(.vertical, 2)
+                                        .background(M.warn.opacity(0.12), in: Capsule())
+                                }
+                            }
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 5)
+                            .background(selected ? M.accent.opacity(0.10) : Color.clear, in: M.shape(7))
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+            }
         }
     }
 

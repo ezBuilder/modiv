@@ -123,17 +123,20 @@ public struct VideoExportOptions: Sendable, Equatable {
     public var trimStartSeconds: Double?
     public var trimEndSeconds: Double?
     public var targetSizeMB: Double?
+    public var trackSelection: MediaTrackSelection
 
     public init(
         preset: VideoTranscodePreset = .hd720,
         trimStartSeconds: Double? = nil,
         trimEndSeconds: Double? = nil,
-        targetSizeMB: Double? = nil
+        targetSizeMB: Double? = nil,
+        trackSelection: MediaTrackSelection = .keepDefault
     ) {
         self.preset = preset
         self.trimStartSeconds = trimStartSeconds
         self.trimEndSeconds = trimEndSeconds
         self.targetSizeMB = targetSizeMB
+        self.trackSelection = trackSelection
     }
 
     public var targetBytes: Int64? {
@@ -914,6 +917,15 @@ public final class MediaArchiveBroker: @unchecked Sendable {
 
     // MARK: - 4. Video MP4 Transcode & Audio M4A Extract (Protected + Trim + Target Size + Validation)
 
+    public func inspectMediaTracks(inputURL: URL) -> MediaAssetTrackInventory {
+        let stdInput = inputURL.standardizedFileURL
+        guard FileManager.default.fileExists(atPath: stdInput.path) else {
+            return MediaAssetTrackInventory(url: stdInput)
+        }
+        let asset = AVURLAsset(url: stdInput)
+        return MediaTrackPlanner.inspectInventory(asset: asset, url: stdInput)
+    }
+
     public func validateMediaInput(
         inputURL: URL,
         requireVideo: Bool,
@@ -1069,6 +1081,25 @@ public final class MediaArchiveBroker: @unchecked Sendable {
             return token
         }
 
+        let sourceAsset = AVURLAsset(url: stdInput)
+        let container = MediaOutputContainer.from(avFileType: fileType)
+        if !options.trackSelection.isDefault {
+            let inventory = MediaTrackPlanner.inspectInventory(asset: sourceAsset, url: stdInput)
+            let validation = MediaTrackPlanner.validateTrackSelection(
+                selection: options.trackSelection,
+                inventory: inventory,
+                container: container
+            )
+            if validation.shouldBlock {
+                if validation.subtitleWarning != nil {
+                    completion(.failure(.subtitleNotSupportedByContainer(container.fileExtension)))
+                } else {
+                    completion(.failure(.noAudioTrack))
+                }
+                return token
+            }
+        }
+
         // 목표 용량이 지정된 비디오 MP4 변환은 AVAssetExportSession.fileLengthLimit만으로는
         // hd720/highest에서 비트레이트가 거의 줄지 않으므로 AVAssetReader/Writer 비트레이트 제어 경로를 사용한다.
         if requireVideo, fileType == .mp4, let targetBytes = options.targetBytes, targetBytes > 0 {
@@ -1085,8 +1116,20 @@ public final class MediaArchiveBroker: @unchecked Sendable {
             )
         }
 
-        let asset = AVURLAsset(url: stdInput)
-        let compatiblePresets = AVAssetExportSession.exportPresets(compatibleWith: asset)
+        let exportAsset: AVAsset
+        if !options.trackSelection.isDefault,
+           let filtered = MediaTrackPlanner.buildFilteredComposition(
+               asset: sourceAsset,
+               url: stdInput,
+               includeVideo: requireVideo,
+               selection: options.trackSelection
+           ) {
+            exportAsset = filtered
+        } else {
+            exportAsset = sourceAsset
+        }
+
+        let compatiblePresets = AVAssetExportSession.exportPresets(compatibleWith: exportAsset)
         let chosenPreset: String
         if compatiblePresets.contains(presetName) {
             chosenPreset = presetName
@@ -1099,7 +1142,7 @@ public final class MediaArchiveBroker: @unchecked Sendable {
             return token
         }
 
-        guard let exporter = AVAssetExportSession(asset: asset, presetName: chosenPreset) else {
+        guard let exporter = AVAssetExportSession(asset: exportAsset, presetName: chosenPreset) else {
             completion(.failure(.unsupportedFormat(stdInput.pathExtension.lowercased())))
             return token
         }
@@ -1190,8 +1233,9 @@ public final class MediaArchiveBroker: @unchecked Sendable {
             let outAsset = AVURLAsset(url: stagingURL)
             let outBytes = Int64((try? stagingURL.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0)
             let outDuration = CMTimeGetSeconds(outAsset.duration)
+            let expectedAudio = requireAudio && (options.trackSelection.keepAudioTrackIDs?.isEmpty != true)
             let hasRequiredTrack = (requireVideo ? !outAsset.tracks(withMediaType: .video).isEmpty : true)
-                && (requireAudio ? !outAsset.tracks(withMediaType: .audio).isEmpty : true)
+                && (expectedAudio ? !outAsset.tracks(withMediaType: .audio).isEmpty : true)
 
             guard outBytes > 0, hasRequiredTrack else {
                 completion(.failure(.outputVerificationFailed))

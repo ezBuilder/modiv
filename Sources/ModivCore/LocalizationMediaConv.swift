@@ -127,7 +127,22 @@ public enum L10nMediaConvTables {
         "mediaconv.merge.working": "클립 병합 중...",
         "mediaconv.merge.done": "병합 완료: %d개 클립 · %@",
         "mediaconv.error.invalid_split_range": "올바른 분할 구간을 입력하세요",
-        "mediaconv.error.merge_requires_two": "병합하려면 최소 2개의 클립이 필요합니다"
+        "mediaconv.error.merge_requires_two": "병합하려면 최소 2개의 클립이 필요합니다",
+        "mediaconv.tracks.title": "오디오 · 자막 트랙 선택",
+        "mediaconv.tracks.inspect_btn": "트랙 불러오기...",
+        "mediaconv.tracks.clear_btn": "초기화",
+        "mediaconv.tracks.audio_label": "오디오 트랙",
+        "mediaconv.tracks.subtitle_label": "자막 트랙",
+        "mediaconv.tracks.none_audio": "오디오 트랙 없음",
+        "mediaconv.tracks.none_subtitle": "자막 트랙 없음",
+        "mediaconv.tracks.default_hint": "기본값은 기존 변환과 동일하게 모든 트랙을 유지합니다",
+        "mediaconv.tracks.default_badge": "기본",
+        "mediaconv.tracks.forced_badge": "강제",
+        "mediaconv.tracks.subtitle_container_warn": "%@ 컨테이너는 자막을 지원하지 않습니다 (선택됨 %d개)",
+        "mediaconv.tracks.subtitle_container_block": "%@ 컨테이너는 자막을 담을 수 없습니다. 자막 선택을 해제한 뒤 다시 시도하세요",
+        "mediaconv.tracks.selected_file": "트랙 파일: %@",
+        "mediaconv.warn.subtitles_dropped": "%@ 컨테이너 제한으로 자막 %d개 제외됨",
+        "mediaconv.error.subtitle_container_unsupported": "선택한 컨테이너는 자막 트랙을 지원하지 않습니다"
     ]
 
     public static let enTable: [String: String] = [
@@ -240,7 +255,22 @@ public enum L10nMediaConvTables {
         "mediaconv.merge.working": "Merging clips...",
         "mediaconv.merge.done": "Merge complete: %d clips · %@",
         "mediaconv.error.invalid_split_range": "Invalid split time range",
-        "mediaconv.error.merge_requires_two": "Select at least two clips to merge"
+        "mediaconv.error.merge_requires_two": "Select at least two clips to merge",
+        "mediaconv.tracks.title": "Audio & Subtitle Tracks",
+        "mediaconv.tracks.inspect_btn": "Load Tracks...",
+        "mediaconv.tracks.clear_btn": "Reset",
+        "mediaconv.tracks.audio_label": "Audio Tracks",
+        "mediaconv.tracks.subtitle_label": "Subtitle Tracks",
+        "mediaconv.tracks.none_audio": "No audio tracks",
+        "mediaconv.tracks.none_subtitle": "No subtitle tracks",
+        "mediaconv.tracks.default_hint": "Default keeps all tracks just like standard conversion",
+        "mediaconv.tracks.default_badge": "Default",
+        "mediaconv.tracks.forced_badge": "Forced",
+        "mediaconv.tracks.subtitle_container_warn": "%@ does not support subtitles (%d selected)",
+        "mediaconv.tracks.subtitle_container_block": "%@ cannot store subtitles. Deselect subtitles before starting.",
+        "mediaconv.tracks.selected_file": "Tracks loaded: %@",
+        "mediaconv.warn.subtitles_dropped": "Omitted %2$d subtitle track(s) for %1$@",
+        "mediaconv.error.subtitle_container_unsupported": "Selected container does not support subtitle tracks"
     ]
 
     public static let jaTable: [String: String] = [
@@ -353,7 +383,22 @@ public enum L10nMediaConvTables {
         "mediaconv.merge.working": "クリップを結合中...",
         "mediaconv.merge.done": "結合完了: %d件 · %@",
         "mediaconv.error.invalid_split_range": "無効な分割範囲です",
-        "mediaconv.error.merge_requires_two": "結合には2件以上のクリップが必要です"
+        "mediaconv.error.merge_requires_two": "結合には2件以上のクリップが必要です",
+        "mediaconv.tracks.title": "音声・字幕トラック選択",
+        "mediaconv.tracks.inspect_btn": "トラックを読み込む...",
+        "mediaconv.tracks.clear_btn": "リセット",
+        "mediaconv.tracks.audio_label": "音声トラック",
+        "mediaconv.tracks.subtitle_label": "字幕トラック",
+        "mediaconv.tracks.none_audio": "音声トラックなし",
+        "mediaconv.tracks.none_subtitle": "字幕トラックなし",
+        "mediaconv.tracks.default_hint": "既定では従来どおり全トラックを保持します",
+        "mediaconv.tracks.default_badge": "既定",
+        "mediaconv.tracks.forced_badge": "強制",
+        "mediaconv.tracks.subtitle_container_warn": "%@ コンテナは字幕に非対応です（選択中 %d件）",
+        "mediaconv.tracks.subtitle_container_block": "%@ コンテナは字幕を格納できません。字幕の選択を解除してから開始してください。",
+        "mediaconv.tracks.selected_file": "読み込み済み: %@",
+        "mediaconv.warn.subtitles_dropped": "%1$@ 非対応のため字幕 %2$d件を除外しました",
+        "mediaconv.error.subtitle_container_unsupported": "選択したコンテナは字幕トラックに対応していません"
     ]
 
     public static let zhHansTable: [String: String] = [
@@ -466,7 +511,22 @@ public enum L10nMediaConvTables {
         "mediaconv.merge.working": "正在合并片段...",
         "mediaconv.merge.done": "合并完成: %d个片段 · %@",
         "mediaconv.error.invalid_split_range": "分割时间范围无效",
-        "mediaconv.error.merge_requires_two": "请至少选择两个片段进行合并"
+        "mediaconv.error.merge_requires_two": "请至少选择两个片段进行合并",
+        "mediaconv.tracks.title": "音频与字幕轨道",
+        "mediaconv.tracks.inspect_btn": "读取轨道...",
+        "mediaconv.tracks.clear_btn": "重置",
+        "mediaconv.tracks.audio_label": "音频轨道",
+        "mediaconv.tracks.subtitle_label": "字幕轨道",
+        "mediaconv.tracks.none_audio": "无音频轨道",
+        "mediaconv.tracks.none_subtitle": "无字幕轨道",
+        "mediaconv.tracks.default_hint": "默认与当前转换一致，保留全部轨道",
+        "mediaconv.tracks.default_badge": "默认",
+        "mediaconv.tracks.forced_badge": "强制",
+        "mediaconv.tracks.subtitle_container_warn": "%@ 容器不支持字幕（已选 %d 条）",
+        "mediaconv.tracks.subtitle_container_block": "%@ 容器无法封装字幕，请取消选择字幕后再开始。",
+        "mediaconv.tracks.selected_file": "已读取文件: %@",
+        "mediaconv.warn.subtitles_dropped": "%1$@ 不支持字幕，已忽略 %2$d 条",
+        "mediaconv.error.subtitle_container_unsupported": "所选容器不支持字幕轨道"
     ]
 
     public static let zhHantTable: [String: String] = [
@@ -579,7 +639,22 @@ public enum L10nMediaConvTables {
         "mediaconv.merge.working": "正在合併片段...",
         "mediaconv.merge.done": "合併完成: %d個片段 · %@",
         "mediaconv.error.invalid_split_range": "分割時間範圍無效",
-        "mediaconv.error.merge_requires_two": "請至少選擇兩個片段進行合併"
+        "mediaconv.error.merge_requires_two": "請至少選擇兩個片段進行合併",
+        "mediaconv.tracks.title": "音訊與字幕軌道",
+        "mediaconv.tracks.inspect_btn": "讀取軌道...",
+        "mediaconv.tracks.clear_btn": "重設",
+        "mediaconv.tracks.audio_label": "音訊軌道",
+        "mediaconv.tracks.subtitle_label": "字幕軌道",
+        "mediaconv.tracks.none_audio": "無音訊軌道",
+        "mediaconv.tracks.none_subtitle": "無字幕軌道",
+        "mediaconv.tracks.default_hint": "預設與目前轉換相同，保留全部軌道",
+        "mediaconv.tracks.default_badge": "預設",
+        "mediaconv.tracks.forced_badge": "強制",
+        "mediaconv.tracks.subtitle_container_warn": "%@ 容器不支援字幕（已選 %d 條）",
+        "mediaconv.tracks.subtitle_container_block": "%@ 容器無法封裝字幕，請取消選取字幕後再開始。",
+        "mediaconv.tracks.selected_file": "已讀取檔案: %@",
+        "mediaconv.warn.subtitles_dropped": "%1$@ 不支援字幕，已略過 %2$d 條",
+        "mediaconv.error.subtitle_container_unsupported": "所選容器不支援字幕軌道"
     ]
 
     public static let esTable: [String: String] = [
@@ -692,7 +767,22 @@ public enum L10nMediaConvTables {
         "mediaconv.merge.working": "Combinando clips...",
         "mediaconv.merge.done": "Combinación completa: %d clips · %@",
         "mediaconv.error.invalid_split_range": "Rango de división no válido",
-        "mediaconv.error.merge_requires_two": "Selecciona al menos dos clips para combinar"
+        "mediaconv.error.merge_requires_two": "Selecciona al menos dos clips para combinar",
+        "mediaconv.tracks.title": "Pistas de audio y subtítulos",
+        "mediaconv.tracks.inspect_btn": "Cargar pistas...",
+        "mediaconv.tracks.clear_btn": "Restablecer",
+        "mediaconv.tracks.audio_label": "Pistas de audio",
+        "mediaconv.tracks.subtitle_label": "Pistas de subtítulos",
+        "mediaconv.tracks.none_audio": "Sin pistas de audio",
+        "mediaconv.tracks.none_subtitle": "Sin pistas de subtítulos",
+        "mediaconv.tracks.default_hint": "Por defecto se conservan todas las pistas",
+        "mediaconv.tracks.default_badge": "Predet.",
+        "mediaconv.tracks.forced_badge": "Forzada",
+        "mediaconv.tracks.subtitle_container_warn": "%@ no admite subtítulos (%d seleccionada(s))",
+        "mediaconv.tracks.subtitle_container_block": "%@ no puede almacenar subtítulos. Deselecciónalos antes de iniciar.",
+        "mediaconv.tracks.selected_file": "Pistas cargadas: %@",
+        "mediaconv.warn.subtitles_dropped": "Se omitieron %2$d pista(s) de subtítulos para %1$@",
+        "mediaconv.error.subtitle_container_unsupported": "El contenedor seleccionado no admite subtítulos"
     ]
 
     public static let deTable: [String: String] = [
@@ -805,7 +895,22 @@ public enum L10nMediaConvTables {
         "mediaconv.merge.working": "Clips werden zusammengeführt...",
         "mediaconv.merge.done": "Zusammenführen abgeschlossen: %d Clips · %@",
         "mediaconv.error.invalid_split_range": "Ungültiger Teilungsbereich",
-        "mediaconv.error.merge_requires_two": "Mindestens zwei Clips zum Zusammenführen wählen"
+        "mediaconv.error.merge_requires_two": "Mindestens zwei Clips zum Zusammenführen wählen",
+        "mediaconv.tracks.title": "Audio- & Untertitelspuren",
+        "mediaconv.tracks.inspect_btn": "Spuren laden...",
+        "mediaconv.tracks.clear_btn": "Zurücksetzen",
+        "mediaconv.tracks.audio_label": "Audiospuren",
+        "mediaconv.tracks.subtitle_label": "Untertitelspuren",
+        "mediaconv.tracks.none_audio": "Keine Audiospuren",
+        "mediaconv.tracks.none_subtitle": "Keine Untertitelspuren",
+        "mediaconv.tracks.default_hint": "Standard behält wie bisher alle Spuren bei",
+        "mediaconv.tracks.default_badge": "Standard",
+        "mediaconv.tracks.forced_badge": "Erzwungen",
+        "mediaconv.tracks.subtitle_container_warn": "%@ unterstützt keine Untertitel (%d gewählt)",
+        "mediaconv.tracks.subtitle_container_block": "%@ kann keine Untertitel speichern. Bitte Untertitel vor dem Start abwählen.",
+        "mediaconv.tracks.selected_file": "Spuren geladen: %@",
+        "mediaconv.warn.subtitles_dropped": "%2$d Untertitelspur(en) für %1$@ ausgelassen",
+        "mediaconv.error.subtitle_container_unsupported": "Der gewählte Container unterstützt keine Untertitelspuren"
     ]
 
     public static let frTable: [String: String] = [
@@ -918,7 +1023,22 @@ public enum L10nMediaConvTables {
         "mediaconv.merge.working": "Fusion en cours...",
         "mediaconv.merge.done": "Fusion terminée : %d clips · %@",
         "mediaconv.error.invalid_split_range": "Plage de découpage invalide",
-        "mediaconv.error.merge_requires_two": "Sélectionnez au moins deux clips à fusionner"
+        "mediaconv.error.merge_requires_two": "Sélectionnez au moins deux clips à fusionner",
+        "mediaconv.tracks.title": "Pistes audio et sous-titres",
+        "mediaconv.tracks.inspect_btn": "Charger les pistes...",
+        "mediaconv.tracks.clear_btn": "Réinitialiser",
+        "mediaconv.tracks.audio_label": "Pistes audio",
+        "mediaconv.tracks.subtitle_label": "Pistes de sous-titres",
+        "mediaconv.tracks.none_audio": "Aucune piste audio",
+        "mediaconv.tracks.none_subtitle": "Aucune piste de sous-titres",
+        "mediaconv.tracks.default_hint": "Par défaut, toutes les pistes sont conservées",
+        "mediaconv.tracks.default_badge": "Défaut",
+        "mediaconv.tracks.forced_badge": "Forcé",
+        "mediaconv.tracks.subtitle_container_warn": "%@ ne prend pas en charge les sous-titres (%d sélectionnée(s))",
+        "mediaconv.tracks.subtitle_container_block": "%@ ne peut pas contenir de sous-titres. Désélectionnez-les avant de démarrer.",
+        "mediaconv.tracks.selected_file": "Pistes chargées : %@",
+        "mediaconv.warn.subtitles_dropped": "%2$d piste(s) de sous-titres omise(s) pour %1$@",
+        "mediaconv.error.subtitle_container_unsupported": "Le conteneur sélectionné ne prend pas en charge les sous-titres"
     ]
 
     public static let ptBRTable: [String: String] = [
@@ -1031,7 +1151,22 @@ public enum L10nMediaConvTables {
         "mediaconv.merge.working": "Mesclando clipes...",
         "mediaconv.merge.done": "Mesclagem concluída: %d clipes · %@",
         "mediaconv.error.invalid_split_range": "Intervalo de divisão inválido",
-        "mediaconv.error.merge_requires_two": "Selecione pelo menos dois clipes para mesclar"
+        "mediaconv.error.merge_requires_two": "Selecione pelo menos dois clipes para mesclar",
+        "mediaconv.tracks.title": "Faixas de áudio e legendas",
+        "mediaconv.tracks.inspect_btn": "Carregar faixas...",
+        "mediaconv.tracks.clear_btn": "Redefinir",
+        "mediaconv.tracks.audio_label": "Faixas de áudio",
+        "mediaconv.tracks.subtitle_label": "Faixas de legendas",
+        "mediaconv.tracks.none_audio": "Nenhuma faixa de áudio",
+        "mediaconv.tracks.none_subtitle": "Nenhuma faixa de legendas",
+        "mediaconv.tracks.default_hint": "O padrão mantém todas as faixas como na conversão atual",
+        "mediaconv.tracks.default_badge": "Padrão",
+        "mediaconv.tracks.forced_badge": "Forçada",
+        "mediaconv.tracks.subtitle_container_warn": "%@ não suporta legendas (%d selecionada(s))",
+        "mediaconv.tracks.subtitle_container_block": "%@ não pode armazenar legendas. Desmarque as legendas antes de iniciar.",
+        "mediaconv.tracks.selected_file": "Faixas carregadas: %@",
+        "mediaconv.warn.subtitles_dropped": "%2$d faixa(s) de legenda omitida(s) para %1$@",
+        "mediaconv.error.subtitle_container_unsupported": "O contêiner selecionado não suporta legendas"
     ]
 
     public static let itTable: [String: String] = [
@@ -1144,6 +1279,21 @@ public enum L10nMediaConvTables {
         "mediaconv.merge.working": "Unione clip...",
         "mediaconv.merge.done": "Unione completata: %d clip · %@",
         "mediaconv.error.invalid_split_range": "Intervallo di divisione non valido",
-        "mediaconv.error.merge_requires_two": "Seleziona almeno due clip da unire"
+        "mediaconv.error.merge_requires_two": "Seleziona almeno due clip da unire",
+        "mediaconv.tracks.title": "Tracce audio e sottotitoli",
+        "mediaconv.tracks.inspect_btn": "Carica tracce...",
+        "mediaconv.tracks.clear_btn": "Ripristina",
+        "mediaconv.tracks.audio_label": "Tracce audio",
+        "mediaconv.tracks.subtitle_label": "Tracce sottotitoli",
+        "mediaconv.tracks.none_audio": "Nessuna traccia audio",
+        "mediaconv.tracks.none_subtitle": "Nessuna traccia sottotitoli",
+        "mediaconv.tracks.default_hint": "L'impostazione predefinita mantiene tutte le tracce",
+        "mediaconv.tracks.default_badge": "Predef.",
+        "mediaconv.tracks.forced_badge": "Forzata",
+        "mediaconv.tracks.subtitle_container_warn": "%@ non supporta i sottotitoli (%d selezionata/e)",
+        "mediaconv.tracks.subtitle_container_block": "%@ non può contenere sottotitoli. Deselezionali prima di avviare.",
+        "mediaconv.tracks.selected_file": "Tracce caricate: %@",
+        "mediaconv.warn.subtitles_dropped": "%2$d traccia/e sottotitoli omessa/e per %1$@",
+        "mediaconv.error.subtitle_container_unsupported": "Il contenitore selezionato non supporta i sottotitoli"
     ]
 }
