@@ -1,4 +1,5 @@
 import AppKit
+import ImageIO
 import ModivBrokers
 import ModivCore
 import SwiftUI
@@ -350,6 +351,8 @@ struct CleanerDuplicatesTabView: View {
                     subtitle: t("cleaner.dup.empty")
                 )
             }
+
+            CleanerSimilarPhotosSectionView(viewModel: viewModel, appState: appState)
         }
     }
 
@@ -523,6 +526,219 @@ struct CleanerDuplicatesTabView: View {
         panel.prompt = t("cleaner.dup.scan_folder")
         if panel.runModal() == .OK, let url = panel.url {
             viewModel.startDuplicateScan(root: url)
+        }
+    }
+}
+
+// MARK: - Similar Photos Section (Perceptual Hash, Borderless)
+
+private struct SimilarPhotoThumbnailView: View {
+    let path: String
+    @State private var thumbnail: NSImage?
+
+    var body: some View {
+        Group {
+            if let thumbnail {
+                Image(nsImage: thumbnail)
+                    .resizable()
+                    .aspectRatio(contentMode: .fill)
+            } else {
+                Glyph("photo", 16)
+                    .foregroundStyle(M.quiet)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .background(M.cell)
+            }
+        }
+        .frame(width: 44, height: 44)
+        .clipShape(M.shape(8))
+        .task(id: path) {
+            let filePath = path
+            let loaded = await Task.detached(priority: .utility) { () -> NSImage? in
+                let url = URL(fileURLWithPath: filePath)
+                let opts: [CFString: Any] = [
+                    kCGImageSourceCreateThumbnailFromImageAlways: true,
+                    kCGImageSourceCreateThumbnailWithTransform: true,
+                    kCGImageSourceThumbnailMaxPixelSize: 96
+                ]
+                guard let src = CGImageSourceCreateWithURL(url as CFURL, nil),
+                      let cg = CGImageSourceCreateThumbnailAtIndex(src, 0, opts as CFDictionary) else {
+                    return nil
+                }
+                return NSImage(cgImage: cg, size: NSSize(width: cg.width, height: cg.height))
+            }.value
+            thumbnail = loaded
+        }
+    }
+}
+
+struct CleanerSimilarPhotosSectionView: View {
+    @ObservedObject var viewModel: CleanerViewModel
+    @ObservedObject var appState: ModivAppState
+
+    private func t(_ key: String) -> String { L10n.t(key, lang: appState.lang) }
+
+    private var thresholdOptions: [(label: String, distance: Int)] {
+        [
+            (t("cleaner.similar.threshold.strict"), 4),
+            (t("cleaner.similar.threshold.balanced"), 8),
+            (t("cleaner.similar.threshold.loose"), 12)
+        ]
+    }
+
+    var body: some View {
+        FlagshipSectionCard(
+            title: t("cleaner.similar.title"),
+            icon: "photo.on.rectangle.angled",
+            tint: FlagshipPalette.primary,
+            headerTrailing: {
+                HStack(spacing: 6) {
+                    if !viewModel.selectedSimilarPhotoPaths.isEmpty {
+                        Action("eye", "\(t("cleaner.preview.button")) (\(viewModel.selectedSimilarPhotoPaths.count))", kind: .primary) {
+                            viewModel.presentSimilarPhotoDeletionPreview()
+                        }
+                    }
+                    if viewModel.isScanningSimilarPhotos {
+                        Action("stop.fill", t("cleaner.similar.cancel_scan"), kind: .destructive) {
+                            viewModel.cancelSimilarPhotoScan()
+                        }
+                    } else {
+                        Action("magnifyingglass", t("cleaner.similar.start_scan"), kind: .soft) {
+                            viewModel.startSimilarPhotoScan(root: viewModel.duplicateScanRootURL)
+                        }
+                    }
+                }
+            }
+        ) {
+            VStack(alignment: .leading, spacing: 10) {
+                HStack(spacing: 8) {
+                    Text(t("cleaner.similar.threshold"))
+                        .font(M.Fonts.caption)
+                        .foregroundStyle(M.quiet)
+                    ForEach(thresholdOptions, id: \.distance) { opt in
+                        Action(
+                            "slider.horizontal.3",
+                            opt.label,
+                            kind: viewModel.similarPhotoMaxDistance == opt.distance ? .selected : .soft
+                        ) {
+                            viewModel.similarPhotoMaxDistance = opt.distance
+                        }
+                    }
+                    Spacer()
+                    if let result = viewModel.similarPhotoResult {
+                        Text(L10n.tf("cleaner.similar.scan_summary", lang: appState.lang, result.scannedPhotos, result.groups.count))
+                            .font(M.Fonts.caption.monospacedDigit())
+                            .foregroundStyle(M.sub)
+                    }
+                }
+
+                if viewModel.isScanningSimilarPhotos, let prog = viewModel.similarPhotoProgress {
+                    HStack(spacing: 10) {
+                        ProgressView().controlSize(.small)
+                        Text(similarPhaseLabel(prog.phase))
+                            .font(M.Fonts.caption)
+                            .foregroundStyle(M.ink)
+                        Spacer()
+                        Text("\(prog.hashedPhotos)/\(prog.candidatePhotos)")
+                            .font(M.Fonts.caption.monospacedDigit())
+                            .foregroundStyle(M.sub)
+                    }
+                    .padding(10)
+                    .background(M.over, in: M.shape(10))
+                } else if let result = viewModel.similarPhotoResult {
+                    if result.groups.isEmpty {
+                        FlagshipEmptyState(
+                            icon: "checkmark.circle",
+                            title: t("cleaner.similar.no_groups"),
+                            subtitle: result.rootPath
+                        )
+                    } else {
+                        VStack(alignment: .leading, spacing: 10) {
+                            ForEach(result.groups.prefix(30)) { group in
+                                VStack(alignment: .leading, spacing: 6) {
+                                    HStack(spacing: 8) {
+                                        Text("\(group.items.count)x")
+                                            .font(M.Fonts.label)
+                                            .fontWeight(.semibold)
+                                            .foregroundStyle(M.ink)
+                                        StatusPill(
+                                            label: CleanerSunburstView.formatBytes(group.reclaimableBytes),
+                                            tone: .accent
+                                        )
+                                        StatusPill(
+                                            label: L10n.tf("cleaner.similar.distance_badge", lang: appState.lang, group.maxHammingDistance),
+                                            tone: .neutral
+                                        )
+                                        Spacer()
+                                        Text(String(format: "%016llx", group.referenceHash).prefix(12))
+                                            .font(M.Fonts.caption.monospaced())
+                                            .foregroundStyle(M.quiet)
+                                    }
+
+                                    ForEach(Array(group.items.enumerated()), id: \.element.id) { idx, item in
+                                        let isSelected = viewModel.selectedSimilarPhotoPaths.contains(item.path)
+                                        HStack(spacing: 8) {
+                                            Button {
+                                                viewModel.toggleSimilarPhotoSelection(path: item.path, group: group)
+                                            } label: {
+                                                Glyph(isSelected ? "checkmark.circle.fill" : "circle", 15)
+                                                    .foregroundStyle(isSelected ? FlagshipPalette.primary : M.quiet)
+                                            }
+                                            .buttonStyle(.plain)
+
+                                            SimilarPhotoThumbnailView(path: item.path)
+
+                                            VStack(alignment: .leading, spacing: 1) {
+                                                HStack(spacing: 6) {
+                                                    Text(item.fileName)
+                                                        .font(M.Fonts.body)
+                                                        .foregroundStyle(M.ink)
+                                                        .lineLimit(1)
+                                                    if idx == 0 && !isSelected {
+                                                        StatusPill(label: t("cleaner.similar.keep_badge"), tone: .ok)
+                                                    }
+                                                }
+                                                Text("\(item.resolutionLabel) · \(CleanerSunburstView.formatBytes(item.allocatedSize))")
+                                                    .font(M.Fonts.caption.monospacedDigit())
+                                                    .foregroundStyle(M.sub)
+                                                Text(item.path)
+                                                    .font(M.Fonts.caption)
+                                                    .foregroundStyle(M.quiet)
+                                                    .lineLimit(1)
+                                                    .truncationMode(.middle)
+                                            }
+                                            Spacer()
+                                            Tool("folder", "Finder", side: 22) {
+                                                _ = CleanerAuditBroker.shared.revealPath(item.path)
+                                            }
+                                        }
+                                        .padding(.horizontal, 8)
+                                        .padding(.vertical, 5)
+                                        .background(M.over, in: M.shape(8))
+                                    }
+                                }
+                                .padding(10)
+                                .background(M.cell, in: M.shape(12))
+                            }
+                        }
+                    }
+                } else {
+                    FlagshipEmptyState(
+                        icon: "photo.on.rectangle.angled",
+                        title: t("cleaner.similar.title"),
+                        subtitle: t("cleaner.similar.empty")
+                    )
+                }
+            }
+        }
+    }
+
+    private func similarPhaseLabel(_ phase: SimilarPhotoScanPhase) -> String {
+        switch phase {
+        case .enumerating: return t("cleaner.similar.phase.enumerating")
+        case .hashing: return t("cleaner.similar.phase.hashing")
+        case .grouping: return t("cleaner.similar.phase.grouping")
+        case .cancelled: return t("cleaner.similar.phase.cancelled")
+        case .completed: return t("cleaner.similar.title")
         }
     }
 }

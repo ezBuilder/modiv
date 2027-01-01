@@ -280,6 +280,7 @@ public final class CleanerAuditBroker: @unchecked Sendable {
     public let safetyGuard: CleanerSafetyGuard
     public let trashEngine: CleanerSafeTrashEngine
     public let duplicateScanner: CleanerDuplicateScanner
+    public let similarPhotoScanner: CleanerSimilarPhotoScanner
     private let launchctlRunner: CleanerLaunchctlRunner
     private let appTerminator: CleanerAppTerminator
     private let adminTrashPerformer: CleanerAdminTrashPerformer
@@ -332,6 +333,7 @@ public final class CleanerAuditBroker: @unchecked Sendable {
             undoStore: undoStore
         )
         self.duplicateScanner = CleanerDuplicateScanner(safetyGuard: guardObj)
+        self.similarPhotoScanner = CleanerSimilarPhotoScanner(safetyGuard: guardObj)
         self.launchctlRunner = launchctlRunner
         self.appTerminator = appTerminator ?? SystemCleanerAppTerminator(launchctlRunner: launchctlRunner)
         self.adminTrashPerformer = adminTrashPerformer
@@ -608,6 +610,22 @@ public final class CleanerAuditBroker: @unchecked Sendable {
             minDuplicateBytes: minDuplicateBytes,
             minLargeFileBytes: minLargeFileBytes,
             maxLargeFiles: maxLargeFiles,
+            cancellation: cancellation,
+            onProgress: onProgress
+        )
+    }
+
+    public func scanSimilarPhotos(
+        rootURL: URL,
+        maxHammingDistance: Int = CleanerPerceptualHash.defaultMaxHammingDistance,
+        maxFiles: Int = 50_000,
+        cancellation: CleanerScanCancellation = CleanerScanCancellation(),
+        onProgress: ((SimilarPhotoScanProgress) -> Void)? = nil
+    ) -> SimilarPhotoScanResult {
+        similarPhotoScanner.scan(
+            rootURL: rootURL,
+            maxHammingDistance: maxHammingDistance,
+            maxFiles: maxFiles,
             cancellation: cancellation,
             onProgress: onProgress
         )

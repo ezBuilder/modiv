@@ -77,6 +77,12 @@ final class CleanerViewModel: ObservableObject {
     @Published var selectedDuplicatePaths: Set<String> = []
     @Published var selectedLargeFilePaths: Set<String> = []
     private var duplicateCancellation: CleanerScanCancellation?
+    @Published var isScanningSimilarPhotos: Bool = false
+    @Published var similarPhotoProgress: SimilarPhotoScanProgress?
+    @Published var similarPhotoResult: SimilarPhotoScanResult?
+    @Published var selectedSimilarPhotoPaths: Set<String> = []
+    @Published var similarPhotoMaxDistance: Int = CleanerPerceptualHash.defaultMaxHammingDistance
+    private var similarPhotoCancellation: CleanerScanCancellation?
     private var pendingPlanCompletion: (() -> Void)?
     private var pendingUninstallBundleID: String?
 
@@ -136,6 +142,8 @@ final class CleanerViewModel: ObservableObject {
         scanner.cancelCurrentScan()
         duplicateCancellation?.cancel()
         isScanningDuplicates = false
+        similarPhotoCancellation?.cancel()
+        isScanningSimilarPhotos = false
         cleaner.stopTrashSentinel()
         scheduler.unregister(owner: Self.pluginID)
     }
@@ -636,6 +644,95 @@ final class CleanerViewModel: ObservableObject {
     func autoSelectRedundantDuplicates() {
         guard let groups = duplicateResult?.duplicateGroups else { return }
         selectedDuplicatePaths = CleanerDuplicateSelectionGuard.autoSelectRedundantCopies(groups: groups)
+    }
+
+    // MARK: - Perceptual-Hash Similar Photo Finder
+
+    func startSimilarPhotoScan(root: URL) {
+        similarPhotoCancellation?.cancel()
+        let token =[REDACTED]
+        similarPhotoCancellation = token
+        duplicateScanRootURL = root
+        isScanningSimilarPhotos = true
+        selectedSimilarPhotoPaths.removeAll()
+        similarPhotoProgress = SimilarPhotoScanProgress(
+            phase: .enumerating,
+            scannedFiles: 0,
+            candidatePhotos: 0,
+            hashedPhotos: 0
+        )
+
+        let broker = cleaner
+        let maxDistance = similarPhotoMaxDistance
+        Task { @MainActor [weak self] in
+            let res = await Task.detached(priority: .userInitiated) {
+                broker.scanSimilarPhotos(
+                    rootURL: root,
+                    maxHammingDistance: maxDistance,
+                    cancellation: token
+                ) { prog in
+                    Task { @MainActor [weak self] in
+                        self?.similarPhotoProgress = prog
+                    }
+                }
+            }.value
+            guard let self else { return }
+            self.isScanningSimilarPhotos = false
+            self.similarPhotoResult = res
+        }
+    }
+
+    func cancelSimilarPhotoScan() {
+        similarPhotoCancellation?.cancel()
+        isScanningSimilarPhotos = false
+    }
+
+    func toggleSimilarPhotoSelection(path: String, group: SimilarPhotoGroup) {
+        if selectedSimilarPhotoPaths.contains(path) {
+            selectedSimilarPhotoPaths.remove(path)
+        } else {
+            var next = selectedSimilarPhotoPaths
+            next.insert(path)
+            let sanitized = CleanerSimilarPhotoSelectionGuard.sanitizeSelection(
+                selectedPaths: next,
+                groups: [group]
+            )
+            selectedSimilarPhotoPaths = sanitized.allowed
+        }
+    }
+
+    func presentSimilarPhotoDeletionPreview() {
+        guard let result = similarPhotoResult, !selectedSimilarPhotoPaths.isEmpty else { return }
+        let sanitized = CleanerSimilarPhotoSelectionGuard.sanitizeSelection(
+            selectedPaths: selectedSimilarPhotoPaths,
+            groups: result.groups
+        )
+        selectedSimilarPhotoPaths = sanitized.allowed
+        let groupCounts = CleanerSimilarPhotoSelectionGuard.groupTotalCounts(groups: result.groups)
+
+        var requests: [CleanerPreviewRequestItem] = []
+        for group in result.groups {
+            for item in group.items where sanitized.allowed.contains(item.path) {
+                requests.append(CleanerPreviewRequestItem(
+                    path: item.path,
+                    displayName: item.fileName,
+                    category: "Similar Photo",
+                    reason: "Similar photo (dHash \(String(format: "%016llx", group.referenceHash).prefix(8)))",
+                    duplicateGroupID: group.id
+                ))
+            }
+        }
+        let plan = cleaner.buildDeletionPreview(
+            requests: requests,
+            protectUserDocumentSubtrees: false,
+            duplicateGroupTotalCounts: groupCounts
+        )
+        pendingPlanCompletion = { [weak self] in
+            guard let self else { return }
+            self.selectedSimilarPhotoPaths.removeAll()
+            self.startSimilarPhotoScan(root: self.duplicateScanRootURL)
+        }
+        pendingDeletionPlan = plan
     }
 }
 
