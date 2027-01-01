@@ -244,6 +244,7 @@ public final class TimeTrackerBroker: @unchecked Sendable {
     private var rules: [AppCategoryRule] = AppCategoryRule.builtInDefaults
     private var isTracking: Bool = true
     private var retentionDays: Int = TimeTrackRetentionStore.defaultRetentionDays
+    private var showFocusTimeInMenuBar: Bool = false
     private var clockState: TimeTrackActivityClockState = TimeTrackActivityClockState(idleCutoffSeconds: 120.0, maxTickCreditSeconds: 30.0)
 
     private var isDirty: Bool = false
@@ -282,6 +283,7 @@ public final class TimeTrackerBroker: @unchecked Sendable {
         var isTracking: Bool
         var retentionDays: Int
         var idleCutoffSeconds: Double
+        var showFocusTimeInMenuBar: Bool?
     }
 
     private struct LegacyPersistedState: Codable {
@@ -314,6 +316,12 @@ public final class TimeTrackerBroker: @unchecked Sendable {
         lock.lock()
         defer { lock.unlock() }
         return isTracking
+    }
+
+    public func isMenuBarFocusTimeEnabled() -> Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        return showFocusTimeInMenuBar
     }
 
     public func currentRetentionDays() -> Int {
@@ -465,6 +473,15 @@ public final class TimeTrackerBroker: @unchecked Sendable {
         lock.lock()
         isTracking = enabled
         clockState.resetAnchor()
+        isDirty = true
+        revision += 1
+        lock.unlock()
+        flushPersistence()
+    }
+
+    public func setMenuBarFocusTimeEnabled(_ enabled: Bool) {
+        lock.lock()
+        showFocusTimeInMenuBar = enabled
         isDirty = true
         revision += 1
         lock.unlock()
@@ -842,7 +859,8 @@ public final class TimeTrackerBroker: @unchecked Sendable {
             rules: rules,
             isTracking: isTracking,
             retentionDays: retentionDays,
-            idleCutoffSeconds: clockState.idleCutoffSeconds
+            idleCutoffSeconds: clockState.idleCutoffSeconds,
+            showFocusTimeInMenuBar: showFocusTimeInMenuBar
         )
         lock.unlock()
         let encoder = JSONEncoder()
@@ -879,6 +897,7 @@ public final class TimeTrackerBroker: @unchecked Sendable {
             rules = v2.rules
             isTracking = v2.isTracking
             retentionDays = loadedRetention
+            showFocusTimeInMenuBar = v2.showFocusTimeInMenuBar ?? false
             clockState.idleCutoffSeconds = max(10.0, v2.idleCutoffSeconds)
             clockState.resetAnchor()
             lastPrunedDayKey = TimeTrackRetentionStore.dayKey(for: now, calendar: .current)
@@ -903,6 +922,7 @@ public final class TimeTrackerBroker: @unchecked Sendable {
             // Legacy v1 had no retention setting: default to unlimited (0) so historical records
             // are never silently deleted before the user explicitly chooses a retention window.
             retentionDays = 0
+            showFocusTimeInMenuBar = false
             clockState.resetAnchor()
             lastPrunedDayKey = TimeTrackRetentionStore.dayKey(for: now, calendar: .current)
             persistenceBlockedDueToCorruption = false
@@ -1093,8 +1113,10 @@ public final class TimeTrackerBroker: @unchecked Sendable {
                 "ok": true,
                 "total_seconds": sum.totalActiveSeconds,
                 "deep_work_seconds": sum.deepWorkSeconds,
+                "focus_seconds": sum.deepWorkSeconds,
                 "focus_score": sum.focusScore,
                 "is_tracking": trackingEnabled(),
+                "show_focus_time_in_menubar": isMenuBarFocusTimeEnabled(),
                 "is_running": isSamplingRunning()
             ]
         default:

@@ -344,6 +344,7 @@ public struct MachTelemetrySnapshot: Sendable {
     public let powerThermal: PowerThermalTelemetry
     public let network: NetworkThroughputSnapshot
     public let diskIO: DiskIOSnapshot
+    public let bluetoothBatteries: [BluetoothPeripheralBattery]
 
     public func toDictionary() -> [String: Any] {
         [
@@ -386,7 +387,8 @@ public struct MachTelemetrySnapshot: Sendable {
             "primary_ip": primaryIP,
             "power_thermal": powerThermal.toDictionary(),
             "network": network.toDictionary(),
-            "disk_io": diskIO.toDictionary()
+            "disk_io": diskIO.toDictionary(),
+            "bluetooth_batteries": bluetoothBatteries.map { $0.toDictionary() }
         ]
     }
 
@@ -653,6 +655,7 @@ public final class MachTelemetryBroker: @unchecked Sendable {
         let netSnap = sampleNetworkThroughput()
         let diskSnap = sampleDiskIO(freeGB: freeDisk, totalGB: totalDisk)
         let powerTherm = samplePowerAndThermals(cpuPercent: cpuBreakdown.totalPercent)
+        let btBatteries = sampleBluetoothBatteries()
 
         let logical = ProcessInfo.processInfo.processorCount
         let uptime = sampleUptimeSeconds()
@@ -733,7 +736,8 @@ public final class MachTelemetryBroker: @unchecked Sendable {
             primaryIP: netSnap.primaryIP,
             powerThermal: powerTherm,
             network: netSnap,
-            diskIO: diskSnap
+            diskIO: diskSnap,
+            bluetoothBatteries: btBatteries
         )
         historyStore.record(result.toTelemetrySample(at: timestamp))
         return result
@@ -1535,5 +1539,32 @@ public final class MachTelemetryBroker: @unchecked Sendable {
 
         entries.sort { $0.memoryMB > $1.memoryMB }
         return Array(entries.prefix(limit))
+    }
+
+    // MARK: - Bluetooth Peripheral Batteries (Public IOKit HID Properties)
+
+    private func sampleBluetoothBatteries() -> [BluetoothPeripheralBattery] {
+        var rawEntries: [[String: Any]] = []
+        let serviceClasses = ["AppleDeviceManagementHIDEventService", "IOHIDDevice"]
+
+        for className in serviceClasses {
+            var iterator: io_iterator_t = 0
+            let kr = IOServiceGetMatchingServices(kIOMainPortDefault, IOServiceMatching(className), &iterator)
+            guard kr == kIOReturnSuccess else { continue }
+            defer { IOObjectRelease(iterator) }
+
+            var service = IOIteratorNext(iterator)
+            while service != 0 {
+                var propsRef: Unmanaged<CFMutableDictionary>?
+                if IORegistryEntryCreateCFProperties(service, &propsRef, kCFAllocatorDefault, 0) == kIOReturnSuccess,
+                   let props = propsRef?.takeRetainedValue() as? [String: Any] {
+                    rawEntries.append(props)
+                }
+                IOObjectRelease(service)
+                service = IOIteratorNext(iterator)
+            }
+        }
+
+        return BluetoothBatteryParser.parse(entries: rawEntries)
     }
 }

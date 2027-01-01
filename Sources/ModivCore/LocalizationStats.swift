@@ -146,7 +146,12 @@ public enum L10nStatsTables {
         "stats.popover.cam_live": "Cam Live",
         "stats.popover.memory": "Memory",
         "stats.popover.network": "Network",
-        "stats.popover.top_processes": "Top Processes"
+        "stats.popover.top_processes": "Top Processes",
+        "stats.bluetooth.title": "Bluetooth Peripheral Batteries",
+        "stats.bluetooth.subtitle": "Shows battery levels exposed via public IOKit HID properties. Devices that do not report battery appear as unavailable.",
+        "stats.bluetooth.empty": "No connected Bluetooth HID peripherals detected.",
+        "stats.bluetooth.unavailable": "Unavailable",
+        "stats.bluetooth.charging": "Charging"
     ]
 
     static let ko: [String: String] = [
@@ -278,7 +283,12 @@ public enum L10nStatsTables {
         "stats.popover.cam_live": "웹캠 활성",
         "stats.popover.memory": "메모리",
         "stats.popover.network": "네트워크",
-        "stats.popover.top_processes": "상위 프로세스"
+        "stats.popover.top_processes": "상위 프로세스",
+        "stats.bluetooth.title": "블루투스 주변기기 배터리",
+        "stats.bluetooth.subtitle": "공개 IOKit HID 속성으로 읽을 수 있는 배터리 잔량만 표시합니다. 잔량을 보고하지 않는 기기는 확인 불가로 표시됩니다.",
+        "stats.bluetooth.empty": "연결된 블루투스 HID 주변기기가 없습니다.",
+        "stats.bluetooth.unavailable": "확인 불가",
+        "stats.bluetooth.charging": "충전 중"
     ]
 
     static let ja: [String: String] = [
@@ -410,7 +420,12 @@ public enum L10nStatsTables {
         "stats.popover.cam_live": "カメラ使用中",
         "stats.popover.memory": "メモリ",
         "stats.popover.network": "ネットワーク",
-        "stats.popover.top_processes": "上位プロセス"
+        "stats.popover.top_processes": "上位プロセス",
+        "stats.bluetooth.title": "Bluetooth 周辺機器バッテリー",
+        "stats.bluetooth.subtitle": "公開 IOKit HID プロパティで取得できるバッテリー残量のみ表示します。取得できない機器は確認不可と表示されます。",
+        "stats.bluetooth.empty": "接続されている Bluetooth HID 周辺機器はありません。",
+        "stats.bluetooth.unavailable": "確認不可",
+        "stats.bluetooth.charging": "充電中"
     ]
 
     static let zhHans: [String: String] = [
@@ -542,7 +557,12 @@ public enum L10nStatsTables {
         "stats.popover.cam_live": "摄像头使用中",
         "stats.popover.memory": "内存",
         "stats.popover.network": "网络",
-        "stats.popover.top_processes": "高占用进程"
+        "stats.popover.top_processes": "高占用进程",
+        "stats.bluetooth.title": "蓝牙外设电池",
+        "stats.bluetooth.subtitle": "仅显示通过公开 IOKit HID 属性可读的电量。无法读取电量的设备会显示为无法确认。",
+        "stats.bluetooth.empty": "未检测到已连接的蓝牙 HID 外设。",
+        "stats.bluetooth.unavailable": "无法确认",
+        "stats.bluetooth.charging": "充电中"
     ]
 
     static let zhHant: [String: String] = [
@@ -674,7 +694,12 @@ public enum L10nStatsTables {
         "stats.popover.cam_live": "攝影機使用中",
         "stats.popover.memory": "記憶體",
         "stats.popover.network": "網路",
-        "stats.popover.top_processes": "主要程序"
+        "stats.popover.top_processes": "主要程序",
+        "stats.bluetooth.title": "藍牙周邊裝置電池",
+        "stats.bluetooth.subtitle": "僅顯示透過公開 IOKit HID 屬性可讀取的電量。無法讀取電量的裝置會顯示為無法確認。",
+        "stats.bluetooth.empty": "未偵測到已連線的藍牙 HID 周邊裝置。",
+        "stats.bluetooth.unavailable": "無法確認",
+        "stats.bluetooth.charging": "充電中"
     ]
 
     static let es: [String: String] = [
@@ -806,7 +831,12 @@ public enum L10nStatsTables {
         "stats.popover.cam_live": "Cám. activa",
         "stats.popover.memory": "Memoria",
         "stats.popover.network": "Red",
-        "stats.popover.top_processes": "Procesos principales"
+        "stats.popover.top_processes": "Procesos principales",
+        "stats.bluetooth.title": "Baterías de periféricos Bluetooth",
+        "stats.bluetooth.subtitle": "Muestra los niveles de batería expuestos mediante propiedades públicas de IOKit HID. Los dispositivos sin lectura aparecen como no disponibles.",
+        "stats.bluetooth.empty": "No se detectaron periféricos HID Bluetooth conectados.",
+        "stats.bluetooth.unavailable": "No disponible",
+        "stats.bluetooth.charging": "Cargando"
     ]
 
     static let de: [String: String] = [
@@ -938,7 +968,12 @@ public enum L10nStatsTables {
         "stats.popover.cam_live": "Kamera aktiv",
         "stats.popover.memory": "Speicher",
         "stats.popover.network": "Netzwerk",
-        "stats.popover.top_processes": "Top-Prozesse"
+        "stats.popover.top_processes": "Top-Prozesse",
+        "stats.bluetooth.title": "Akkus von Bluetooth-Peripheriegeräten",
+        "stats.bluetooth.subtitle": "Zeigt nur Akkustände aus öffentlichen IOKit-HID-Eigenschaften. Nicht lesbare Geräte werden als nicht verfügbar angezeigt.",
+        "stats.bluetooth.empty": "Keine verbundenen Bluetooth-HID-Peripheriegeräte erkannt.",
+        "stats.bluetooth.unavailable": "Nicht verfügbar",
+        "stats.bluetooth.charging": "Lädt"
     ]
 
     static let fr: [String: String] = [
@@ -1070,7 +1105,12 @@ public enum L10nStatsTables {
         "stats.popover.cam_live": "Caméra active",
         "stats.popover.memory": "Mémoire",
         "stats.popover.network": "Réseau",
-        "stats.popover.top_processes": "Processus principaux"
+        "stats.popover.top_processes": "Processus principaux",
+        "stats.bluetooth.title": "Batteries des périphériques Bluetooth",
+        "stats.bluetooth.subtitle": "Affiche uniquement les niveaux de batterie exposés via les propriétés publiques IOKit HID. Les appareils illisibles apparaissent comme indisponibles.",
+        "stats.bluetooth.empty": "Aucun périphérique HID Bluetooth connecté détecté.",
+        "stats.bluetooth.unavailable": "Indisponible",
+        "stats.bluetooth.charging": "En charge"
     ]
 
     static let ptBR: [String: String] = [
@@ -1202,7 +1242,12 @@ public enum L10nStatsTables {
         "stats.popover.cam_live": "Câmera ativa",
         "stats.popover.memory": "Memória",
         "stats.popover.network": "Rede",
-        "stats.popover.top_processes": "Principais processos"
+        "stats.popover.top_processes": "Principais processos",
+        "stats.bluetooth.title": "Baterias de periféricos Bluetooth",
+        "stats.bluetooth.subtitle": "Exibe apenas níveis de bateria expostos por propriedades públicas do IOKit HID. Dispositivos sem leitura aparecem como indisponíveis.",
+        "stats.bluetooth.empty": "Nenhum periférico HID Bluetooth conectado detectado.",
+        "stats.bluetooth.unavailable": "Indisponível",
+        "stats.bluetooth.charging": "Carregando"
     ]
 
     static let it: [String: String] = [
@@ -1334,6 +1379,11 @@ public enum L10nStatsTables {
         "stats.popover.cam_live": "Camera attiva",
         "stats.popover.memory": "Memoria",
         "stats.popover.network": "Rete",
-        "stats.popover.top_processes": "Processi principali"
+        "stats.popover.top_processes": "Processi principali",
+        "stats.bluetooth.title": "Batterie delle periferiche Bluetooth",
+        "stats.bluetooth.subtitle": "Mostra solo i livelli di batteria esposti tramite proprietà pubbliche IOKit HID. I dispositivi illeggibili risultano non disponibili.",
+        "stats.bluetooth.empty": "Nessuna periferica HID Bluetooth connessa rilevata.",
+        "stats.bluetooth.unavailable": "Non disponibile",
+        "stats.bluetooth.charging": "In carica"
     ]
 }

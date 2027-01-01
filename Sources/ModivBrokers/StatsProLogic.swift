@@ -1113,3 +1113,225 @@ public final class StatsSamplingController: @unchecked Sendable {
         return mode
     }
 }
+
+// MARK: - 5. Bluetooth Peripheral Battery Parser (Public IOKit HID Properties)
+
+public enum BluetoothBatteryKind: String, Codable, Sendable, Equatable, CaseIterable {
+    case keyboard
+    case mouse
+    case trackpad
+    case headphones
+    case controller
+    case other
+
+    public var symbolName: String {
+        switch self {
+        case .keyboard: return "keyboard"
+        case .mouse: return "computermouse"
+        case .trackpad: return "hand.draw"
+        case .headphones: return "headphones"
+        case .controller: return "gamecontroller"
+        case .other: return "dot.radiowaves.left.and.right"
+        }
+    }
+}
+
+public struct BluetoothPeripheralBattery: Identifiable, Sendable, Codable, Equatable {
+    public let id: String
+    public let name: String
+    public let kind: BluetoothBatteryKind
+    /// Valid range 0...100. `nil` means unreadable/unavailable (never fabricated).
+    public let batteryPercent: Int?
+    public let isCharging: Bool?
+    public let transport: String
+
+    public var isReadable: Bool { batteryPercent != nil }
+
+    public init(
+        id: String,
+        name: String,
+        kind: BluetoothBatteryKind,
+        batteryPercent: Int? = nil,
+        isCharging: Bool? = nil,
+        transport: String = "Bluetooth"
+    ) {
+        self.id = id
+        self.name = name
+        self.kind = kind
+        if let pct = batteryPercent, (0...100).contains(pct) {
+            self.batteryPercent = pct
+        } else {
+            self.batteryPercent = nil
+        }
+        self.isCharging = isCharging
+        self.transport = transport
+    }
+
+    public func toDictionary() -> [String: Any] {
+        var dict: [String: Any] = [
+            "id": id,
+            "name": name,
+            "kind": kind.rawValue,
+            "transport": transport,
+            "is_readable": isReadable
+        ]
+        if let batteryPercent {
+            dict["battery_percent"] = batteryPercent
+        } else {
+            dict["battery_percent"] = NSNull()
+        }
+        if let isCharging {
+            dict["is_charging"] = isCharging
+        }
+        return dict
+    }
+}
+
+public enum BluetoothBatteryParser {
+    /// Parses public IORegistry HID property dictionaries (`AppleDeviceManagementHIDEventService`, `IOHIDDevice`)
+    /// into deduplicated, sorted Bluetooth peripheral battery entries.
+    /// Devices that do not expose a valid 0...100 `BatteryPercent` keep `batteryPercent == nil`.
+    public static func parse(entries: [[String: Any]]) -> [BluetoothPeripheralBattery] {
+        var byKey: [String: BluetoothPeripheralBattery] = [:]
+
+        for props in entries {
+            guard let transport = extractTransport(from: props),
+                  isBluetoothTransport(transport) else {
+                continue
+            }
+
+            let rawName = (props["Product"] as? String)?
+                .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            let rawAddress = (props["DeviceAddress"] as? String)?
+                .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            let rawSerial = (props["SerialNumber"] as? String)?
+                .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+
+            guard !rawName.isEmpty || !rawAddress.isEmpty || !rawSerial.isEmpty else {
+                continue
+            }
+
+            let displayName = rawName.isEmpty ? "Bluetooth Device" : rawName
+            let dedupKey: String
+            if !rawAddress.isEmpty {
+                dedupKey = "addr:\(rawAddress.lowercased())"
+            } else if !rawSerial.isEmpty {
+                dedupKey = "sn:\(rawSerial.lowercased())"
+            } else {
+                dedupKey = "name:\(displayName.lowercased())"
+            }
+
+            let battery = parseBatteryPercent(from: props["BatteryPercent"])
+            let charging = parseChargingState(from: props)
+            let kind = classifyKind(name: displayName)
+
+            let candidate = BluetoothPeripheralBattery(
+                id: dedupKey,
+                name: displayName,
+                kind: kind,
+                batteryPercent: battery,
+                isCharging: charging,
+                transport: transport
+            )
+
+            if let existing = byKey[dedupKey] {
+                if !existing.isReadable && candidate.isReadable {
+                    byKey[dedupKey] = candidate
+                } else if existing.isReadable == candidate.isReadable,
+                          existing.isCharging == nil,
+                          candidate.isCharging != nil {
+                    byKey[dedupKey] = candidate
+                }
+            } else {
+                byKey[dedupKey] = candidate
+            }
+        }
+
+        return byKey.values.sorted { lhs, rhs in
+            switch (lhs.batteryPercent, rhs.batteryPercent) {
+            case let (l?, r?):
+                if l != r { return l < r }
+                return lhs.name.localizedCaseInsensitiveCompare(rhs.name) == .orderedAscending
+            case (_?, nil):
+                return true
+            case (nil, _?):
+                return false
+            case (nil, nil):
+                return lhs.name.localizedCaseInsensitiveCompare(rhs.name) == .orderedAscending
+            }
+        }
+    }
+
+    public static func isBluetoothTransport(_ transport: String) -> Bool {
+        let lower = transport.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        return lower == "bluetooth"
+            || lower == "bluetooth low energy"
+            || lower == "ble"
+            || lower == "bt"
+            || lower.contains("bluetooth")
+    }
+
+    public static func parseBatteryPercent(from raw: Any?) -> Int? {
+        guard let raw else { return nil }
+        let candidate: Int?
+        if let num = raw as? NSNumber {
+            // Reject booleans bridged as NSNumber
+            if CFGetTypeID(num) == CFBooleanGetTypeID() { return nil }
+            let d = num.doubleValue
+            guard d.isFinite else { return nil }
+            candidate = Int(d.rounded())
+        } else if let str = raw as? String {
+            let trimmed = str.trimmingCharacters(in: .whitespacesAndNewlines)
+                .replacingOccurrences(of: "%", with: "")
+            guard let d = Double(trimmed), d.isFinite else { return nil }
+            candidate = Int(d.rounded())
+        } else {
+            return nil
+        }
+        guard let value = candidate, (0...100).contains(value) else { return nil }
+        return value
+    }
+
+    public static func classifyKind(name: String) -> BluetoothBatteryKind {
+        let lower = name.lowercased()
+        if lower.contains("keyboard") || lower.contains("keychron") {
+            return .keyboard
+        }
+        if lower.contains("trackpad") {
+            return .trackpad
+        }
+        if lower.contains("mouse") || lower.contains("mx master") || lower.contains("mx anywhere") {
+            return .mouse
+        }
+        if lower.contains("airpods") || lower.contains("headphone") || lower.contains("headset")
+            || lower.contains("beats") || lower.contains("buds") || lower.contains("earphone") {
+            return .headphones
+        }
+        if lower.contains("controller") || lower.contains("gamepad") || lower.contains("xbox")
+            || lower.contains("dualshock") || lower.contains("dualsense") {
+            return .controller
+        }
+        return .other
+    }
+
+    private static func extractTransport(from props: [String: Any]) -> String? {
+        if let transport = props["Transport"] as? String {
+            let trimmed = transport.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !trimmed.isEmpty { return trimmed }
+        }
+        return nil
+    }
+
+    private static func parseChargingState(from props: [String: Any]) -> Bool? {
+        if let flag = props["IsCharging"] as? Bool {
+            return flag
+        }
+        if let num = props["IsCharging"] as? NSNumber {
+            if CFGetTypeID(num) == CFBooleanGetTypeID() {
+                return num.boolValue
+            }
+            return num.intValue != 0
+        }
+        return nil
+    }
+}
