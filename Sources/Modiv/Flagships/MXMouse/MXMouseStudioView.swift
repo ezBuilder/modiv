@@ -477,6 +477,8 @@ struct MXMouseStudioView: View {
 
             // 선택한 버튼 전용 즉시 커스터마이저 인스펙터
             selectedHotspotInspector
+
+            MXMouseChordingCardView(lang: lang)
         }
     }
 
@@ -955,6 +957,8 @@ struct MXMouseStudioView: View {
                     )
                 }
             }
+
+            MXMouseCursorSnapCardView(lang: lang)
         }
     }
 

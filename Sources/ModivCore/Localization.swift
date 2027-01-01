@@ -673,6 +673,7 @@ public enum L10n {
     public static func table(for lang: ResolvedLanguage) -> [String: String] {
         baseTable(for: lang)
             .merging(L10nMXMouseTables.table(for: lang)) { _, mxMouseValue in mxMouseValue }
+            .merging(L10nMXMouseChordingTables.table(for: lang)) { _, mxChordValue in mxChordValue }
             .merging(L10nLinkRouterTables.table(for: lang)) { _, linkRouterValue in linkRouterValue }
             .merging(L10nClipboardTables.table(for: lang)) { _, clipboardValue in clipboardValue }
             .merging(L10nWindowTables.table(for: lang)) { _, windowValue in windowValue }
@@ -728,6 +729,7 @@ public enum L10n {
         if let hit = L10nPowerTables.table(for: lang)[key] { return hit }
         if let hit = L10nAudioTables.table(for: lang)[key] { return hit }
         if let hit = L10nMXMouseTables.table(for: lang)[key] { return hit }
+        if let hit = L10nMXMouseChordingTables.table(for: lang)[key] { return hit }
         if let hit = L10nLinkRouterTables.table(for: lang)[key] { return hit }
         if let hit = L10nClipboardTables.table(for: lang)[key] { return hit }
         if let hit = L10nWindowTables.table(for: lang)[key] { return hit }
