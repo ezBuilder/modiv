@@ -12,12 +12,11 @@ enum StatsStudioTab: String, CaseIterable, Hashable {
     case alertsMenuBar
 
     func label(lang: ResolvedLanguage) -> String {
-        let isKo = lang == .ko
         switch self {
-        case .overview: return isKo ? "대시보드" : "Overview"
-        case .coresPower: return isKo ? "코어 · 전력" : "Cores & Power"
-        case .networkDisk: return isKo ? "네트워크 · SSD" : "Network & SSD"
-        case .processesSpecs: return isKo ? "프로세스 · 스펙" : "Processes & Specs"
+        case .overview: return L10n.t("stats.tab.overview", lang: lang)
+        case .coresPower: return L10n.t("stats.tab.cores_power", lang: lang)
+        case .networkDisk: return L10n.t("stats.tab.network_disk", lang: lang)
+        case .processesSpecs: return L10n.t("stats.tab.processes_specs", lang: lang)
         case .alertsMenuBar: return L10n.t("stats.tab.alerts_menubar", lang: lang)
         }
     }
@@ -29,11 +28,10 @@ enum StatsProcessSort: String, CaseIterable, Hashable {
     case energy
 
     func label(lang: ResolvedLanguage) -> String {
-        let isKo = lang == .ko
         switch self {
-        case .memory: return isKo ? "메모리순" : "Memory"
-        case .cpu: return isKo ? "CPU순" : "CPU"
-        case .energy: return isKo ? "에너지순" : "Energy"
+        case .memory: return L10n.t("stats.sort.memory", lang: lang)
+        case .cpu: return L10n.t("stats.sort.cpu", lang: lang)
+        case .energy: return L10n.t("stats.sort.energy", lang: lang)
         }
     }
 }
@@ -45,12 +43,11 @@ enum StatsMenuBarMetric: String, CaseIterable, Hashable {
     case netSpeed = "net_speed"
 
     func label(lang: ResolvedLanguage) -> String {
-        let isKo = lang == .ko
         switch self {
-        case .cpuMem: return isKo ? "CPU + 메모리" : "CPU + RAM"
-        case .cpuOnly: return isKo ? "CPU + P/E" : "CPU + P/E"
-        case .powerTemp: return isKo ? "전력 + 온도" : "Power + Temp"
-        case .netSpeed: return isKo ? "네트워크 속도" : "Network I/O"
+        case .cpuMem: return L10n.t("stats.menubar.metric_cpu_mem", lang: lang)
+        case .cpuOnly: return L10n.t("stats.menubar.metric_cpu_only", lang: lang)
+        case .powerTemp: return L10n.t("stats.menubar.metric_power_temp", lang: lang)
+        case .netSpeed: return L10n.t("stats.menubar.metric_net_speed", lang: lang)
         }
     }
 }
