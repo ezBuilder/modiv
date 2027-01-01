@@ -103,10 +103,12 @@ public struct ShelfFlagshipModule: FlagshipStudioModule {
         if NotchShelfBroker.shared.currentSettings().shakeToOpen {
             NotchShelfBroker.shared.startShakeMonitoring()
         }
+        NotchShelfBroker.shared.startWatchFolderIfEnabled()
     }
 
     public func suspend() {
         NotchShelfBroker.shared.stopShakeMonitoring()
+        NotchShelfBroker.shared.stopWatchFolder()
         NotchShelfBroker.shared.stopLANShare()
         MenuBarManagerBroker.shared.suspend()
         NotchOverlayController.shared.hide()
@@ -466,6 +468,45 @@ struct ShelfStudioView: View {
                         )
                     )
 
+                    FlagshipToggleRow(
+                        icon: "folder.badge.gearshape",
+                        tint: FlagshipPalette.primary,
+                        title: t("shelf.setting.watch_folder_title"),
+                        subtitle: t("shelf.setting.watch_folder_sub"),
+                        isOn: Binding(
+                            get: { settings.watchFolderEnabled },
+                            set: { v in
+                                if v && (settings.watchFolderPath?.isEmpty ?? true) {
+                                    chooseWatchFolder()
+                                } else {
+                                    updateShelfSettings { $0.watchFolderEnabled = v }
+                                }
+                            }
+                        )
+                    )
+
+                    HStack(spacing: 8) {
+                        Glyph("folder", 14)
+                            .foregroundStyle(settings.watchFolderEnabled ? FlagshipPalette.primary : M.quiet)
+                        Text(settings.watchFolderPath.flatMap { $0.isEmpty ? nil : $0 } ?? t("shelf.setting.watch_folder_none"))
+                            .font(M.Fonts.caption)
+                            .foregroundStyle(settings.watchFolderPath == nil ? M.quiet : M.sub)
+                            .lineLimit(1)
+                            .truncationMode(.middle)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                        if settings.watchFolderPath != nil {
+                            Tool("xmark.circle", t("shelf.setting.watch_folder_clear"), side: 26) {
+                                updateShelfSettings {
+                                    $0.watchFolderEnabled = false
+                                    $0.watchFolderPath = nil
+                                }
+                            }
+                        }
+                        Action("folder.badge.plus", t("shelf.setting.watch_folder_choose"), kind: .soft) {
+                            chooseWatchFolder()
+                        }
+                    }
+
                     // Slim HUD triggers + Media mini bar
                     HStack(spacing: 8) {
                         Action("speaker.wave.2", t("shelf.hud.volume_btn"), kind: .soft) {
@@ -702,6 +743,21 @@ struct ShelfStudioView: View {
         if panel.runModal() == .OK {
             _ = NotchShelfBroker.shared.addFileURLs(panel.urls)
             refreshAll()
+        }
+    }
+
+    private func chooseWatchFolder() {
+        let panel = NSOpenPanel()
+        panel.allowsMultipleSelection = false
+        panel.canChooseDirectories = true
+        panel.canChooseFiles = false
+        if panel.runModal() == .OK, let folderURL = panel.url {
+            let path = folderURL.standardizedFileURL.path
+            updateShelfSettings {
+                $0.watchFolderPath = path
+                $0.watchFolderEnabled = true
+            }
+            appState.showToast(L10n.tf("shelf.setting.watch_folder_toast_fmt", lang: appState.lang, folderURL.lastPathComponent))
         }
     }
 

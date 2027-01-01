@@ -180,7 +180,14 @@ public enum L10nShelfTables {
         "shelf.recent.reason_closed": "Closed",
         "shelf.recent.entry_count": "%1$d items",
         "shelf.recent.missing_count": "%1$d missing",
-        "shelf.recent.reopen_latest": "Reopen Recent Shelf"
+        "shelf.recent.reopen_latest": "Reopen Recent Shelf",
+        "shelf.setting.watch_folder_title": "Auto-add from watched folder",
+        "shelf.setting.watch_folder_sub": "Adds only newly created files as references; ignores existing, hidden, and partial downloads (off by default)",
+        "shelf.setting.watch_folder_choose": "Choose folder",
+        "shelf.setting.watch_folder_clear": "Clear watched folder",
+        "shelf.setting.watch_folder_none": "No watched folder selected",
+        "shelf.setting.watch_folder_active_fmt": "Watching: %@",
+        "shelf.setting.watch_folder_toast_fmt": "Watching folder: %@"
     ]
 
     static let ko: [String: String] = [
@@ -346,7 +353,14 @@ public enum L10nShelfTables {
         "shelf.recent.reason_closed": "닫음",
         "shelf.recent.entry_count": "항목 %1$d개",
         "shelf.recent.missing_count": "원본 없음 %1$d개",
-        "shelf.recent.reopen_latest": "최근 선반 다시 열기"
+        "shelf.recent.reopen_latest": "최근 선반 다시 열기",
+        "shelf.setting.watch_folder_title": "감시 폴더 자동 적재",
+        "shelf.setting.watch_folder_sub": "새로 생긴 파일만 참조로 선반에 올립니다. 기존·숨김·임시 다운로드 파일은 제외하며 기본은 꺼짐입니다",
+        "shelf.setting.watch_folder_choose": "폴더 선택",
+        "shelf.setting.watch_folder_clear": "감시 폴더 해제",
+        "shelf.setting.watch_folder_none": "선택된 감시 폴더 없음",
+        "shelf.setting.watch_folder_active_fmt": "감시 중: %@",
+        "shelf.setting.watch_folder_toast_fmt": "감시 폴더 설정됨: %@"
     ]
 
     static let ja: [String: String] = [
@@ -512,7 +526,14 @@ public enum L10nShelfTables {
         "shelf.recent.reason_closed": "終了",
         "shelf.recent.entry_count": "%1$d件",
         "shelf.recent.missing_count": "元ファイルなし %1$d件",
-        "shelf.recent.reopen_latest": "最近のシェルフを開き直す"
+        "shelf.recent.reopen_latest": "最近のシェルフを開き直す",
+        "shelf.setting.watch_folder_title": "監視フォルダから自動追加",
+        "shelf.setting.watch_folder_sub": "新しく作成されたファイルのみ参照として追加します（既存・隠し・一時ダウンロードは除外、既定でオフ）",
+        "shelf.setting.watch_folder_choose": "フォルダを選択",
+        "shelf.setting.watch_folder_clear": "監視フォルダを解除",
+        "shelf.setting.watch_folder_none": "監視フォルダは未選択です",
+        "shelf.setting.watch_folder_active_fmt": "監視中: %@",
+        "shelf.setting.watch_folder_toast_fmt": "監視フォルダを設定: %@"
     ]
 
     static let zhHans: [String: String] = [
@@ -678,7 +699,14 @@ public enum L10nShelfTables {
         "shelf.recent.reason_closed": "已关闭",
         "shelf.recent.entry_count": "%1$d 项",
         "shelf.recent.missing_count": "缺失 %1$d 项",
-        "shelf.recent.reopen_latest": "重新打开最近的暂存架"
+        "shelf.recent.reopen_latest": "重新打开最近的暂存架",
+        "shelf.setting.watch_folder_title": "监视文件夹自动添加",
+        "shelf.setting.watch_folder_sub": "仅将新建文件以引用方式添加到搁架；忽略已有、隐藏及临时下载文件（默认关闭）",
+        "shelf.setting.watch_folder_choose": "选择文件夹",
+        "shelf.setting.watch_folder_clear": "清除监视文件夹",
+        "shelf.setting.watch_folder_none": "未选择监视文件夹",
+        "shelf.setting.watch_folder_active_fmt": "正在监视：%@",
+        "shelf.setting.watch_folder_toast_fmt": "已设置监视文件夹：%@"
     ]
 
     static let zhHant: [String: String] = [
@@ -844,7 +872,14 @@ public enum L10nShelfTables {
         "shelf.recent.reason_closed": "已關閉",
         "shelf.recent.entry_count": "%1$d 項",
         "shelf.recent.missing_count": "遺失 %1$d 項",
-        "shelf.recent.reopen_latest": "重新開啟最近的暫存架"
+        "shelf.recent.reopen_latest": "重新開啟最近的暫存架",
+        "shelf.setting.watch_folder_title": "監視資料夾自動加入",
+        "shelf.setting.watch_folder_sub": "僅將新建檔案以參照方式加入層架；略過既有、隱藏及暫存下載檔案（預設關閉）",
+        "shelf.setting.watch_folder_choose": "選擇資料夾",
+        "shelf.setting.watch_folder_clear": "清除監視資料夾",
+        "shelf.setting.watch_folder_none": "尚未選擇監視資料夾",
+        "shelf.setting.watch_folder_active_fmt": "監視中：%@",
+        "shelf.setting.watch_folder_toast_fmt": "已設定監視資料夾：%@"
     ]
 
     static let es: [String: String] = [
@@ -1010,7 +1045,14 @@ public enum L10nShelfTables {
         "shelf.recent.reason_closed": "Cerrada",
         "shelf.recent.entry_count": "%1$d elementos",
         "shelf.recent.missing_count": "%1$d ausentes",
-        "shelf.recent.reopen_latest": "Reabrir bandeja reciente"
+        "shelf.recent.reopen_latest": "Reabrir bandeja reciente",
+        "shelf.setting.watch_folder_title": "Añadir automáticamente desde carpeta vigilada",
+        "shelf.setting.watch_folder_sub": "Añade solo archivos nuevos como referencia; omite existentes, ocultos y descargas parciales (desactivado por defecto)",
+        "shelf.setting.watch_folder_choose": "Elegir carpeta",
+        "shelf.setting.watch_folder_clear": "Quitar carpeta vigilada",
+        "shelf.setting.watch_folder_none": "Ninguna carpeta vigilada seleccionada",
+        "shelf.setting.watch_folder_active_fmt": "Vigilando: %@",
+        "shelf.setting.watch_folder_toast_fmt": "Carpeta vigilada: %@"
     ]
 
     static let de: [String: String] = [
@@ -1176,7 +1218,14 @@ public enum L10nShelfTables {
         "shelf.recent.reason_closed": "Geschlossen",
         "shelf.recent.entry_count": "%1$d Einträge",
         "shelf.recent.missing_count": "%1$d fehlen",
-        "shelf.recent.reopen_latest": "Letzte Ablage öffnen"
+        "shelf.recent.reopen_latest": "Letzte Ablage öffnen",
+        "shelf.setting.watch_folder_title": "Aus überwachtem Ordner automatisch hinzufügen",
+        "shelf.setting.watch_folder_sub": "Fügt nur neue Dateien als Verweis hinzu; ignoriert vorhandene, versteckte und unvollständige Downloads (standardmäßig aus)",
+        "shelf.setting.watch_folder_choose": "Ordner wählen",
+        "shelf.setting.watch_folder_clear": "Überwachten Ordner entfernen",
+        "shelf.setting.watch_folder_none": "Kein überwachter Ordner ausgewählt",
+        "shelf.setting.watch_folder_active_fmt": "Überwacht: %@",
+        "shelf.setting.watch_folder_toast_fmt": "Ordner wird überwacht: %@"
     ]
 
     static let fr: [String: String] = [
@@ -1342,7 +1391,14 @@ public enum L10nShelfTables {
         "shelf.recent.reason_closed": "Fermée",
         "shelf.recent.entry_count": "%1$d éléments",
         "shelf.recent.missing_count": "%1$d manquant(s)",
-        "shelf.recent.reopen_latest": "Rouvrir l'étagère récente"
+        "shelf.recent.reopen_latest": "Rouvrir l'étagère récente",
+        "shelf.setting.watch_folder_title": "Ajout automatique depuis un dossier surveillé",
+        "shelf.setting.watch_folder_sub": "Ajoute uniquement les nouveaux fichiers par référence ; ignore les fichiers existants, masqués et incomplets (désactivé par défaut)",
+        "shelf.setting.watch_folder_choose": "Choisir un dossier",
+        "shelf.setting.watch_folder_clear": "Retirer le dossier surveillé",
+        "shelf.setting.watch_folder_none": "Aucun dossier surveillé sélectionné",
+        "shelf.setting.watch_folder_active_fmt": "Surveillance : %@",
+        "shelf.setting.watch_folder_toast_fmt": "Dossier surveillé : %@"
     ]
 
     static let ptBR: [String: String] = [
@@ -1508,7 +1564,14 @@ public enum L10nShelfTables {
         "shelf.recent.reason_closed": "Fechada",
         "shelf.recent.entry_count": "%1$d itens",
         "shelf.recent.missing_count": "%1$d ausentes",
-        "shelf.recent.reopen_latest": "Reabrir prateleira recente"
+        "shelf.recent.reopen_latest": "Reabrir prateleira recente",
+        "shelf.setting.watch_folder_title": "Adicionar automaticamente da pasta monitorada",
+        "shelf.setting.watch_folder_sub": "Adiciona apenas arquivos novos como referência; ignora existentes, ocultos e downloads parciais (desativado por padrão)",
+        "shelf.setting.watch_folder_choose": "Escolher pasta",
+        "shelf.setting.watch_folder_clear": "Remover pasta monitorada",
+        "shelf.setting.watch_folder_none": "Nenhuma pasta monitorada selecionada",
+        "shelf.setting.watch_folder_active_fmt": "Monitorando: %@",
+        "shelf.setting.watch_folder_toast_fmt": "Pasta monitorada: %@"
     ]
 
     static let it: [String: String] = [
@@ -1674,6 +1737,13 @@ public enum L10nShelfTables {
         "shelf.recent.reason_closed": "Chiuso",
         "shelf.recent.entry_count": "%1$d elementi",
         "shelf.recent.missing_count": "%1$d mancanti",
-        "shelf.recent.reopen_latest": "Riapri ripiano recente"
+        "shelf.recent.reopen_latest": "Riapri ripiano recente",
+        "shelf.setting.watch_folder_title": "Aggiunta automatica da cartella monitorata",
+        "shelf.setting.watch_folder_sub": "Aggiunge solo i nuovi file come riferimento; ignora file esistenti, nascosti e download parziali (disattivato per impostazione predefinita)",
+        "shelf.setting.watch_folder_choose": "Scegli cartella",
+        "shelf.setting.watch_folder_clear": "Rimuovi cartella monitorata",
+        "shelf.setting.watch_folder_none": "Nessuna cartella monitorata selezionata",
+        "shelf.setting.watch_folder_active_fmt": "Monitoraggio: %@",
+        "shelf.setting.watch_folder_toast_fmt": "Cartella monitorata: %@"
     ]
 }

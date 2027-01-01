@@ -237,6 +237,8 @@ public struct ShelfSettings: Codable, Sendable, Equatable {
     public var dragTransferMode: ShelfDragTransferMode
     public var ignoredAppBundleIDs: [String]
     public var keepRecentShelves: Bool
+    public var watchFolderEnabled: Bool
+    public var watchFolderPath: String?
 
     private enum CodingKeys: String, CodingKey {
         case shakeToOpen
@@ -247,6 +249,8 @@ public struct ShelfSettings: Codable, Sendable, Equatable {
         case dragTransferMode
         case ignoredAppBundleIDs
         case keepRecentShelves
+        case watchFolderEnabled
+        case watchFolderPath
     }
 
     public init(
@@ -257,7 +261,9 @@ public struct ShelfSettings: Codable, Sendable, Equatable {
         shakeSensitivity: Double = 1.0,
         dragTransferMode: ShelfDragTransferMode = .copy,
         ignoredAppBundleIDs: [String] = [],
-        keepRecentShelves: Bool = true
+        keepRecentShelves: Bool = true,
+        watchFolderEnabled: Bool = false,
+        watchFolderPath: String? = nil
     ) {
         self.shakeToOpen = shakeToOpen
         self.notchHoverEnabled = notchHoverEnabled
@@ -267,6 +273,8 @@ public struct ShelfSettings: Codable, Sendable, Equatable {
         self.dragTransferMode = dragTransferMode
         self.ignoredAppBundleIDs = ignoredAppBundleIDs
         self.keepRecentShelves = keepRecentShelves
+        self.watchFolderEnabled = watchFolderEnabled
+        self.watchFolderPath = watchFolderPath
     }
 
     public init(from decoder: Decoder) throws {
@@ -279,6 +287,8 @@ public struct ShelfSettings: Codable, Sendable, Equatable {
         self.dragTransferMode = try c.decodeIfPresent(ShelfDragTransferMode.self, forKey: .dragTransferMode) ?? .copy
         self.ignoredAppBundleIDs = try c.decodeIfPresent([String].self, forKey: .ignoredAppBundleIDs) ?? []
         self.keepRecentShelves = try c.decodeIfPresent(Bool.self, forKey: .keepRecentShelves) ?? true
+        self.watchFolderEnabled = try c.decodeIfPresent(Bool.self, forKey: .watchFolderEnabled) ?? false
+        self.watchFolderPath = try c.decodeIfPresent(String.self, forKey: .watchFolderPath)
     }
 }
 
@@ -445,6 +455,11 @@ public final class NotchShelfBroker: @unchecked Sendable {
     private var lanDownloadCount: Int = 0
     private var lanRunning: Bool = false
 
+    // Watched Folder State (Reference-only auto-add)
+    private let watchQueue = DispatchQueue(label: "app.ezbuilder.modiv.shelf.watch", qos: .utility)
+    private var watchStream: FSEventStreamRef?
+    private var watchState = ShelfWatchFolderState()
+
     // Callbacks
     public var onItemsChanged: (@Sendable ([NotchShelfItem]) -> Void)?
     public var onBackupCorruptItems: (@Sendable (String) -> Bool)?
@@ -466,6 +481,7 @@ public final class NotchShelfBroker: @unchecked Sendable {
 
     deinit {
         stopShakeMonitoring()
+        stopWatchFolder()
         stopLANShare()
     }
 
@@ -489,6 +505,7 @@ public final class NotchShelfBroker: @unchecked Sendable {
         } else {
             stopShakeMonitoring()
         }
+        syncWatchFolder(for: copy)
         if let json = encodeJSON(copy) {
             persist?(json)
         }
@@ -1669,8 +1686,141 @@ public final class NotchShelfBroker: @unchecked Sendable {
         return UInt64((count + historyItemCount) * 512) + (running ? 196_608 : 32_768)
     }
 
+    // MARK: - Watched Folder Auto-Add (Reference Only, Default Off)
+
+    public var isWatchingFolder: Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        return watchStream != nil
+    }
+
+    public func startWatchFolderIfEnabled() {
+        let current = currentSettings()
+        syncWatchFolder(for: current)
+    }
+
+    @discardableResult
+    public func startWatchingFolder(at folderURL: URL) -> Bool {
+        let stdURL = folderURL.standardizedFileURL
+        var isDir: ObjCBool = false
+        guard FileManager.default.fileExists(atPath: stdURL.path, isDirectory: &isDir),
+              isDir.boolValue else {
+            stopWatchFolder()
+            return false
+        }
+
+        stopWatchFolder()
+        let existing = ShelfWatchFolderLogic.snapshotExistingPaths(in: stdURL)
+        lock.lock()
+        watchState.beginWatching(directory: stdURL, initialExistingPaths: existing)
+        lock.unlock()
+
+        var context = FSEventStreamContext(
+            version: 0,
+            info: Unmanaged.passUnretained(self).toOpaque(),
+            retain: nil,
+            release: nil,
+            copyDescription: nil
+        )
+        let paths = [stdURL.path] as CFArray
+        let flags = FSEventStreamCreateFlags(
+            kFSEventStreamCreateFlagFileEvents | kFSEventStreamCreateFlagUseCFTypes | kFSEventStreamCreateFlagNoDefer
+        )
+        guard let stream = FSEventStreamCreate(
+            kCFAllocatorDefault,
+            Self.watchFSEventsCallback,
+            &context,
+            paths,
+            FSEventStreamEventId(kFSEventStreamEventIdSinceNow),
+            0.35,
+            flags
+        ) else {
+            stopWatchFolder()
+            return false
+        }
+
+        FSEventStreamSetDispatchQueue(stream, watchQueue)
+        guard FSEventStreamStart(stream) else {
+            FSEventStreamInvalidate(stream)
+            FSEventStreamRelease(stream)
+            stopWatchFolder()
+            return false
+        }
+
+        lock.lock()
+        watchStream = stream
+        lock.unlock()
+        return true
+    }
+
+    public func stopWatchFolder() {
+        lock.lock()
+        let stream = watchStream
+        watchStream = nil
+        watchState.stopWatching()
+        lock.unlock()
+
+        if let stream {
+            FSEventStreamStop(stream)
+            FSEventStreamInvalidate(stream)
+            FSEventStreamRelease(stream)
+        }
+    }
+
+    private func syncWatchFolder(for config: ShelfSettings) {
+        guard config.watchFolderEnabled,
+              let rawPath = config.watchFolderPath?.trimmingCharacters(in: .whitespacesAndNewlines),
+              !rawPath.isEmpty else {
+            stopWatchFolder()
+            return
+        }
+        let targetURL = URL(fileURLWithPath: rawPath, isDirectory: true).standardizedFileURL
+        lock.lock()
+        let alreadyWatchingSame = watchStream != nil && watchState.watchedDirectoryPath == targetURL.path
+        lock.unlock()
+        if !alreadyWatchingSame {
+            _ = startWatchingFolder(at: targetURL)
+        }
+    }
+
+    /// Initializes watched-folder state without starting FSEvents (for deterministic unit tests).
+    func beginWatchSessionForTesting(directory: URL, existingPaths: Set<String>) {
+        lock.lock()
+        watchState.beginWatching(directory: directory, initialExistingPaths: existingPaths)
+        lock.unlock()
+    }
+
+    /// Processes candidate URLs from the watched folder and adds eligible new files by reference only.
+    @discardableResult
+    public func handleWatchFolderEvents(_ urls: [URL]) -> [NotchShelfItem] {
+        guard !urls.isEmpty else { return [] }
+        lock.lock()
+        let shelfPaths = Set(items.compactMap(\.path))
+        let eligible = watchState.acceptNewCandidates(urls, alreadyOnShelfPaths: shelfPaths)
+        lock.unlock()
+        guard !eligible.isEmpty else { return [] }
+        return addFileURLs(eligible)
+    }
+
+    private static let watchFSEventsCallback: FSEventStreamCallback = { _, info, numEvents, eventPaths, _, _ in
+        guard let info, numEvents > 0 else { return }
+        let broker = Unmanaged<NotchShelfBroker>.fromOpaque(info).takeUnretainedValue()
+        let cfArray = unsafeBitCast(eventPaths, to: CFArray.self)
+        let count = CFArrayGetCount(cfArray)
+        var urls: [URL] = []
+        urls.reserveCapacity(count)
+        for idx in 0..<count {
+            if let raw = CFArrayGetValueAtIndex(cfArray, idx) {
+                let path = unsafeBitCast(raw, to: CFString.self) as String
+                urls.append(URL(fileURLWithPath: path))
+            }
+        }
+        _ = broker.handleWatchFolderEvents(urls)
+    }
+
     public func teardown() {
         stopShakeMonitoring()
+        stopWatchFolder()
         stopLANShare()
         GlobalEventTapHub.shared.unregister(owner: Self.ownerID)
         DemandDrivenScheduler.shared.unregister(owner: Self.ownerID)
