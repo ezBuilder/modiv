@@ -136,7 +136,8 @@ public enum SmartMathUnitAlgebra {
     private static let nonSuffixKeywords: Set<String> = [
         "to", "in", "of", "off", "on", "as", "is", "what",
         "e", "pi", "prev", "last", "subtotal", "total", "sum", "avg", "average",
-        "min", "max", "sqrt", "abs", "round", "floor", "ceil", "sin", "cos", "tan", "log", "ln", "exp"
+        "min", "max", "sqrt", "abs", "round", "floor", "ceil", "sin", "cos", "tan", "log", "ln", "exp",
+        "compound", "fv", "pmt", "loan", "mortgage", "roi"
     ]
 
     public static func canonicalCurrency(_ raw: String) -> String {

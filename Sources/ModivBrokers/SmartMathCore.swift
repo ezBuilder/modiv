@@ -1392,6 +1392,10 @@ public enum SmartMathSheetEvaluator {
                         // Allow thousands separator only when followed by 3 digits and before decimal/exponent
                         if sawDot || sawExp { return .failure(.syntaxError) }
                         let next1 = s.index(after: end)
+                        // Inside parentheses a comma not followed by exactly 3 digits separates arguments.
+                        let digits = s[next1...].prefix(while: { $0.isNumber }).count
+                        let depth = tokens.reduce(0) { $0 + ($1 == .lparen ? 1 : ($1 == .rparen ? -1 : 0)) }
+                        if depth > 0 && digits != 3 { break }
                         guard next1 < s.endIndex, s[next1].isNumber else { return .failure(.syntaxError) }
                         end = next1
                     } else if ch == "." && !sawDot && !sawExp {
@@ -1732,6 +1736,10 @@ public enum SmartMathSheetEvaluator {
             return evaluateAggregate(lower, values: args, rates: resolver.rates)
         }
 
+        if let finResult = evaluateFinancialFunction(lower, args: args, rates: resolver.rates) {
+            return finResult
+        }
+
         guard let arg = args.first else { return .failure(.syntaxError) }
         let dv = arg.number.doubleValue
 
@@ -1829,5 +1837,96 @@ public enum SmartMathSheetEvaluator {
         default: return .failure(.undefinedIdentifier)
         }
         return SmartMathUnitAlgebra.aggregate(values, op: op, rates: rates)
+    }
+
+    /// Financial functions aligned with Soulver workflows:
+    /// - `compound(principal, rate, periods [, compoundsPerYear])` / `fv(...)`
+    /// - `pmt(principal, annualRate, months)` / `loan(...)` / `mortgage(...)`
+    /// - `roi(initialCost, finalValue)` -> percentage (`%`)
+    private static func evaluateFinancialFunction(
+        _ fn: String,
+        args: [CalcQuantity],
+        rates: [String: Double]
+    ) -> Result<CalcQuantity, CalcLineError>? {
+        switch fn {
+        case "compound", "fv":
+            guard args.count == 3 || args.count == 4 else { return .failure(.syntaxError) }
+            let principal = args[0].number.doubleValue
+            let rate = args[1].number.doubleValue
+            let periods = args[2].number.doubleValue
+            let freq = args.count == 4 ? args[3].number.doubleValue : 1.0
+            guard principal.isFinite, rate.isFinite, periods.isFinite, freq.isFinite else {
+                return .failure(.overflow)
+            }
+            guard principal >= 0, rate >= 0, periods >= 0, freq > 0 else {
+                return .failure(.domainError)
+            }
+            if principal == 0 {
+                return .success(CalcQuantity(number: .zero, unit: args[0].unit))
+            }
+            if rate == 0 || periods == 0 {
+                return .success(CalcQuantity(number: args[0].number, unit: args[0].unit))
+            }
+            let periodicRate = rate / freq
+            let totalPeriods = periods * freq
+            let base = 1.0 + periodicRate
+            guard base.isFinite, totalPeriods.isFinite else { return .failure(.overflow) }
+            let factor = pow(base, totalPeriods)
+            if factor.isNaN { return .failure(.domainError) }
+            guard factor.isFinite else { return .failure(.overflow) }
+            let result = principal * factor
+            guard result.isFinite else { return .failure(.overflow) }
+            return .success(CalcQuantity(number: CalcNumber.fromDouble(result) ?? .double(result), unit: args[0].unit))
+
+        case "pmt", "loan", "mortgage":
+            guard args.count == 3 else { return .failure(.syntaxError) }
+            let principal = args[0].number.doubleValue
+            let annualRate = args[1].number.doubleValue
+            let months = args[2].number.doubleValue
+            guard principal.isFinite, annualRate.isFinite, months.isFinite else {
+                return .failure(.overflow)
+            }
+            guard principal >= 0, annualRate >= 0, months > 0 else {
+                return .failure(.domainError)
+            }
+            if principal == 0 {
+                return .success(CalcQuantity(number: .zero, unit: args[0].unit))
+            }
+            if annualRate == 0 {
+                return CalcNumber.divide(args[0].number, args[2].number)
+                    .map { CalcQuantity(number: $0, unit: args[0].unit) }
+            }
+            let monthlyRate = annualRate / 12.0
+            let logFactor = months * log1p(monthlyRate)
+            guard logFactor.isFinite, logFactor <= 709.0 else { return .failure(.overflow) }
+            let factor = exp(logFactor)
+            let denom = expm1(logFactor)
+            guard factor.isFinite, denom.isFinite, denom != 0 else { return .failure(.overflow) }
+            let payment = principal * (monthlyRate * factor) / denom
+            if payment.isNaN { return .failure(.domainError) }
+            guard payment.isFinite else { return .failure(.overflow) }
+            return .success(CalcQuantity(number: CalcNumber.fromDouble(payment) ?? .double(payment), unit: args[0].unit))
+
+        case "roi":
+            guard args.count == 2 else { return .failure(.syntaxError) }
+            let cost = args[0].number.doubleValue
+            let finalValue = args[1].number.doubleValue
+            guard cost.isFinite, finalValue.isFinite else { return .failure(.overflow) }
+            if cost == 0 { return .failure(.divisionByZero) }
+            if cost < 0 { return .failure(.domainError) }
+            switch SmartMathUnitAlgebra.combineAddSub(args[1], args[0], isAdd: false, rates: rates) {
+            case .failure(let err): return .failure(err)
+            case .success(let gain):
+                switch SmartMathUnitAlgebra.combineMulDiv(gain, args[0], isMul: false, rates: rates) {
+                case .failure(let err): return .failure(err)
+                case .success(let ratio):
+                    return CalcNumber.multiply(ratio.number, .hundred)
+                        .map { CalcQuantity(number: $0, unit: "%") }
+                }
+            }
+
+        default:
+            return nil
+        }
     }
 }

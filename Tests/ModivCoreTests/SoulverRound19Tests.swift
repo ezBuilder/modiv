@@ -512,4 +512,56 @@ final class SoulverRound19Tests: XCTestCase {
         XCTAssertEqual(ev.summaryUnitLabel, "KRW")
         XCTAssertTrue((ev.grandTotalFormatted ?? "").hasSuffix(" KRW"))
     }
+
+    // MARK: - 6. Financial Functions (Compound, Loan Payment, ROI & Edge Cases)
+
+    func testFinancialFunctionsAndEdgeCases() {
+        let engine = SmartMathEngine()
+        let sheet = """
+        compound(1000, 5%, 10)
+        compound(1000, 5%, 10, 12)
+        fv(1000 USD, 0%, 10)
+        compound(1000, 10%, 0)
+        pmt(100000000 KRW, 5%, 360)
+        pmt(12000, 0%, 12)
+        loan(1000, 5%, 0)
+        mortgage(1000, -5%, 12)
+        roi(1000, 1250)
+        roi(1000 USD, 1400000 KRW)
+        roi(1000, 0)
+        roi(0, 100)
+        roi(-100, 100)
+        roi(1000 USD, 50 kg)
+        compound(-100, 5%, 10)
+        compound(1000, 100%, 2000)
+        pmt(100000, 100%, 20000)
+        compound(1000, 5%)
+        """
+        let ev = engine.evaluateSheet(content: sheet)
+        // 1) Compound annual & monthly
+        XCTAssertEqual(ev.lines[0].numericValue ?? 0, 1628.894626777442, accuracy: 1e-4)
+        XCTAssertEqual(ev.lines[1].numericValue ?? 0, 1647.00949769028, accuracy: 1e-4)
+        // 2) 0% rate & 0 periods preserve principal & unit
+        XCTAssertEqual(ev.lines[2].formatted, "1,000.00 USD")
+        XCTAssertEqual(ev.lines[3].numericValue ?? 0, 1000, accuracy: 1e-9)
+        // 3) Loan monthly payment (5% annual, 360 months) & 0% rate exact division
+        XCTAssertEqual(ev.lines[4].numericValue ?? 0, 536_821.623, accuracy: 1.0)
+        XCTAssertEqual(ev.lines[4].unitLabel, "KRW")
+        XCTAssertEqual(ev.lines[5].numericValue ?? 0, 1000, accuracy: 1e-9)
+        // 4) Loan 0 period & negative rate -> domainError
+        XCTAssertEqual(ev.lines[6].error, .domainError)
+        XCTAssertEqual(ev.lines[7].error, .domainError)
+        // 5) ROI (plain, cross-currency FX, 100% loss, edge errors)
+        XCTAssertEqual(ev.lines[8].formatted, "25%")
+        XCTAssertEqual(ev.lines[9].formatted, "0%")
+        XCTAssertEqual(ev.lines[10].formatted, "-100%")
+        XCTAssertEqual(ev.lines[11].error, .divisionByZero)
+        XCTAssertEqual(ev.lines[12].error, .domainError)
+        XCTAssertEqual(ev.lines[13].error, .incompatibleUnits)
+        // 6) Negative principal, overflow & arity errors
+        XCTAssertEqual(ev.lines[14].error, .domainError)
+        XCTAssertEqual(ev.lines[15].error, .overflow)
+        XCTAssertEqual(ev.lines[16].error, .overflow)
+        XCTAssertEqual(ev.lines[17].error, .syntaxError)
+    }
 }
