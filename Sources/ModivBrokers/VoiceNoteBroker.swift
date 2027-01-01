@@ -8,6 +8,7 @@ public enum VoiceLocaleOption: String, Codable, CaseIterable, Sendable, Identifi
     case korean = "ko-KR"
     case englishUS = "en-US"
     case japanese = "ja-JP"
+    case chineseSimplified = "zh-CN"
 
     public var id: String { rawValue }
 
@@ -16,21 +17,31 @@ public enum VoiceLocaleOption: String, Codable, CaseIterable, Sendable, Identifi
         case .korean: return "한국어 (ko-KR)"
         case .englishUS: return "English (en-US)"
         case .japanese: return "日本語 (ja-JP)"
+        case .chineseSimplified: return "简体中文 (zh-CN)"
+        }
+    }
+
+    public var shortNativeTitle: String {
+        switch self {
+        case .korean: return "한국어"
+        case .englishUS: return "English"
+        case .japanese: return "日本語"
+        case .chineseSimplified: return "简体中文"
         }
     }
 }
 
 public struct TranscriptSegment: Identifiable, Codable, Sendable, Equatable {
     public let id: UUID
-    public let startSeconds: Double
-    public let endSeconds: Double
-    public let text: String
-    public let confidence: Double
+    public var startSeconds: Double
+    public var endSeconds: Double
+    public var text: String
+    public var confidence: Double
 
     public init(id: UUID = UUID(), startSeconds: Double, endSeconds: Double, text: String, confidence: Double = 0.95) {
         self.id = id
         self.startSeconds = max(0, startSeconds)
-        self.endSeconds = max(startSeconds, endSeconds)
+        self.endSeconds = max(self.startSeconds, endSeconds)
         self.text = text
         self.confidence = confidence
     }
@@ -42,9 +53,9 @@ public struct VoiceTranscriptRecord: Identifiable, Codable, Sendable, Equatable 
     public let localeID: String
     public let sourceKind: String
     public let createdAt: Date
-    public let durationSeconds: Double
-    public let segments: [TranscriptSegment]
-    public let fullText: String
+    public var durationSeconds: Double
+    public var segments: [TranscriptSegment]
+    public var fullText: String
 
     public init(
         id: UUID = UUID(),
@@ -76,10 +87,10 @@ public enum SubtitleExportFormat: String, Codable, CaseIterable, Sendable, Ident
     public var id: String { rawValue }
     public var title: String {
         switch self {
-        case .srt: return "SRT 자막"
+        case .srt: return "SRT"
         case .vtt: return "WebVTT"
-        case .markdown: return "Markdown 노트"
-        case .plainText: return "일반 텍스트"
+        case .markdown: return "Markdown"
+        case .plainText: return "TXT"
         }
     }
     public var fileExtension: String {
@@ -116,21 +127,25 @@ public enum SubtitleFormatter {
     }
 
     public static func export(_ record: VoiceTranscriptRecord, format: SubtitleExportFormat) -> String {
+        let normalized = record.segments.isEmpty
+            ? []
+            : SubtitleCueBuilder.normalizeTimeline(record.segments, minDuration: 0.1)
+
         switch format {
         case .srt:
-            if record.segments.isEmpty {
+            if normalized.isEmpty {
                 return "1\n00:00:00,000 --> \(formatSRTTimestamp(max(1.0, record.durationSeconds)))\n\(record.fullText)\n"
             }
-            return record.segments.enumerated().map { idx, seg in
+            return normalized.enumerated().map { idx, seg in
                 "\(idx + 1)\n\(formatSRTTimestamp(seg.startSeconds)) --> \(formatSRTTimestamp(seg.endSeconds))\n\(seg.text)"
             }.joined(separator: "\n\n") + "\n"
 
         case .vtt:
             let body: String
-            if record.segments.isEmpty {
+            if normalized.isEmpty {
                 body = "00:00:00.000 --> \(formatVTTTimestamp(max(1.0, record.durationSeconds)))\n\(record.fullText)"
             } else {
-                body = record.segments.map { seg in
+                body = normalized.map { seg in
                     "\(formatVTTTimestamp(seg.startSeconds)) --> \(formatVTTTimestamp(seg.endSeconds))\n\(seg.text)"
                 }.joined(separator: "\n\n")
             }
@@ -138,17 +153,20 @@ public enum SubtitleFormatter {
 
         case .markdown:
             var lines: [String] = ["# \(record.title)", ""]
-            if record.segments.isEmpty {
+            if normalized.isEmpty {
                 lines.append(record.fullText)
             } else {
-                for seg in record.segments {
+                for seg in normalized {
                     lines.append("- **[\(formatShortMMSS(seg.startSeconds))]** \(seg.text)")
                 }
             }
             return lines.joined(separator: "\n") + "\n"
 
         case .plainText:
-            return record.fullText
+            if !record.fullText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                return record.fullText
+            }
+            return SubtitleCueBuilder.rebuildFullText(from: normalized, localeID: record.localeID)
         }
     }
 
@@ -159,28 +177,296 @@ public enum SubtitleFormatter {
     }
 }
 
+// MARK: - Production Apple Speech + AVAudioEngine Driver
+
+private final class AppleLiveSessionHandle: VoiceLiveSessionHandle, @unchecked Sendable {
+    private let lock = NSLock()
+    private var audioEngine: AVAudioEngine?
+    private var request: SFSpeechAudioBufferRecognitionRequest?
+    private var task: SFSpeechRecognitionTask?
+    private var audioStopped = false
+
+    init(
+        audioEngine: AVAudioEngine,
+        request: SFSpeechAudioBufferRecognitionRequest,
+        task: SFSpeechRecognitionTask
+    ) {
+        self.audioEngine = audioEngine
+        self.request = request
+        self.task = task
+    }
+
+    func stopAudioInput() {
+        lock.lock()
+        if audioStopped {
+            lock.unlock()
+            return
+        }
+        audioStopped = true
+        let engine = audioEngine
+        let req = request
+        audioEngine = nil
+        request = nil
+        lock.unlock()
+
+        engine?.inputNode.removeTap(onBus: 0)
+        if engine?.isRunning == true {
+            engine?.stop()
+        }
+        req?.endAudio()
+    }
+
+    func finishTask() {
+        stopAudioInput()
+        lock.lock()
+        let t = task
+        task = nil
+        lock.unlock()
+        t?.finish()
+    }
+
+    func cancelTask() {
+        stopAudioInput()
+        lock.lock()
+        let t = task
+        task = nil
+        lock.unlock()
+        t?.cancel()
+    }
+}
+
+private final class AppleFileTranscriptionHandle: VoiceFileTranscriptionHandle, @unchecked Sendable {
+    private let lock = NSLock()
+    private var task: SFSpeechRecognitionTask?
+
+    init(task: SFSpeechRecognitionTask) {
+        self.task = task
+    }
+
+    func cancel() {
+        lock.lock()
+        let t = task
+        task = nil
+        lock.unlock()
+        t?.cancel()
+    }
+}
+
+public final class AppleSpeechVoiceNoteDriver: VoiceNoteSpeechDriver, @unchecked Sendable {
+    public init() {}
+
+    public func requestAuthorization(_ completion: @escaping @Sendable (VoiceSpeechAuthStatus) -> Void) {
+        SFSpeechRecognizer.requestAuthorization { auth in
+            switch auth {
+            case .authorized: completion(.authorized)
+            case .denied: completion(.denied)
+            case .restricted: completion(.restricted)
+            case .notDetermined: completion(.notDetermined)
+            @unknown default: completion(.denied)
+            }
+        }
+    }
+
+    public func supportsOnDeviceRecognition(localeID: String) -> Bool {
+        SFSpeechRecognizer(locale: Locale(identifier: localeID))?.supportsOnDeviceRecognition ?? false
+    }
+
+    public func isRecognizerAvailable(localeID: String) -> Bool {
+        SFSpeechRecognizer(locale: Locale(identifier: localeID))?.isAvailable ?? false
+    }
+
+    public func audioDurationSeconds(url: URL) -> Double? {
+        guard let audioFile = try? AVAudioFile(forReading: url) else { return nil }
+        let sampleRate = audioFile.processingFormat.sampleRate
+        guard sampleRate > 0 else { return nil }
+        let duration = Double(audioFile.length) / sampleRate
+        return duration.isFinite && duration > 0 ? duration : nil
+    }
+
+    public func startLiveSession(
+        localeID: String,
+        requiresOnDevice: Bool,
+        onAudioLevel: @escaping @Sendable (Double) -> Void,
+        onResult: @escaping @Sendable (VoiceSpeechRecognitionUpdate) -> Void,
+        onError: @escaping @Sendable (String) -> Void
+    ) throws -> any VoiceLiveSessionHandle {
+        guard let recognizer = SFSpeechRecognizer(locale: Locale(identifier: localeID)), recognizer.isAvailable else {
+            throw VoiceNoteError.recognizerUnavailable(localeID: localeID)
+        }
+        if requiresOnDevice && !recognizer.supportsOnDeviceRecognition {
+            throw VoiceNoteError.onDeviceUnsupported(localeID: localeID)
+        }
+
+        let engine = AVAudioEngine()
+        let request = SFSpeechAudioBufferRecognitionRequest()
+        request.shouldReportPartialResults = true
+        request.requiresOnDeviceRecognition = true
+
+        let inputNode = engine.inputNode
+        let format = inputNode.outputFormat(forBus: 0)
+        inputNode.removeTap(onBus: 0)
+        inputNode.installTap(onBus: 0, bufferSize: 1024, format: format) { buffer, _ in
+            request.append(buffer)
+            var rms: Double = 0
+            if let ch = buffer.floatChannelData?[0] {
+                let frames = Int(buffer.frameLength)
+                var sum: Float = 0
+                for i in 0..<frames { sum += ch[i] * ch[i] }
+                rms = min(1.0, Double(sqrt(sum / max(1, Float(frames)))) * 6.0)
+            }
+            onAudioLevel(rms)
+        }
+
+        engine.prepare()
+        do {
+            try engine.start()
+        } catch {
+            // Always clean up tap and engine when start fails so microphone is never left active.
+            inputNode.removeTap(onBus: 0)
+            if engine.isRunning {
+                engine.stop()
+            }
+            request.endAudio()
+            throw VoiceNoteError.audioEngineStartFailed(error.localizedDescription)
+        }
+
+        let task = recognizer.recognitionTask(with: request) { result, error in
+            if let result {
+                let segs = result.bestTranscription.segments.map {
+                    TranscriptSegment(
+                        startSeconds: $0.timestamp,
+                        endSeconds: $0.timestamp + max(0.2, $0.duration),
+                        text: $0.substring,
+                        confidence: Double($0.confidence)
+                    )
+                }
+                onResult(
+                    VoiceSpeechRecognitionUpdate(
+                        text: result.bestTranscription.formattedString,
+                        segments: segs,
+                        isFinal: result.isFinal
+                    )
+                )
+            }
+            if let error {
+                onError(error.localizedDescription)
+            }
+        }
+
+        return AppleLiveSessionHandle(audioEngine: engine, request: request, task: task)
+    }
+
+    public func startFileTranscription(
+        url: URL,
+        localeID: String,
+        requiresOnDevice: Bool,
+        onResult: @escaping @Sendable (VoiceSpeechRecognitionUpdate) -> Void,
+        onError: @escaping @Sendable (String) -> Void
+    ) throws -> any VoiceFileTranscriptionHandle {
+        guard let recognizer = SFSpeechRecognizer(locale: Locale(identifier: localeID)), recognizer.isAvailable else {
+            throw VoiceNoteError.recognizerUnavailable(localeID: localeID)
+        }
+        if requiresOnDevice && !recognizer.supportsOnDeviceRecognition {
+            throw VoiceNoteError.onDeviceUnsupported(localeID: localeID)
+        }
+
+        let req = SFSpeechURLRecognitionRequest(url: url)
+        req.shouldReportPartialResults = true
+        req.requiresOnDeviceRecognition = true
+
+        let task = recognizer.recognitionTask(with: req) { result, error in
+            if let result {
+                let segs = result.bestTranscription.segments.map {
+                    TranscriptSegment(
+                        startSeconds: $0.timestamp,
+                        endSeconds: $0.timestamp + max(0.2, $0.duration),
+                        text: $0.substring,
+                        confidence: Double($0.confidence)
+                    )
+                }
+                onResult(
+                    VoiceSpeechRecognitionUpdate(
+                        text: result.bestTranscription.formattedString,
+                        segments: segs,
+                        isFinal: result.isFinal
+                    )
+                )
+            }
+            if let error {
+                onError(error.localizedDescription)
+            }
+        }
+
+        return AppleFileTranscriptionHandle(task: task)
+    }
+}
+
 // MARK: - VoiceNoteBroker (100% On-Device Apple Speech + AVAudioEngine)
 
 public final class VoiceNoteBroker: @unchecked Sendable {
     public static let shared = VoiceNoteBroker()
 
+    private struct ActiveFileJob {
+        let id: UUID
+        let fileName: String
+        let localeID: String
+        let totalDuration: Double?
+        var handle: (any VoiceFileTranscriptionHandle)?
+        var cancelled: Bool = false
+        var finished: Bool = false
+        var lastProgress: FileTranscriptionProgress
+        let onProgress: (@Sendable (FileTranscriptionProgress) -> Void)?
+        let completion: @Sendable (Result<VoiceTranscriptRecord, Error>) -> Void
+    }
+
     private let lock = NSLock()
+    private let finalizeQueue = DispatchQueue(label: "com.modiv.voicenote.finalize", qos: .userInitiated)
+    private let driver: any VoiceNoteSpeechDriver
+    private let finalizeTimeoutSeconds: Double
+    private let maxHistoryCount: Int
+
     private var history: [VoiceTranscriptRecord] = []
-    private var audioEngine: AVAudioEngine?
-    private var recognitionRequest: SFSpeechAudioBufferRecognitionRequest?
-    private var recognitionTask: SFSpeechRecognitionTask?
+    private var preservedCorruptedJSON: String?
+    private var storageProtectedByCorruption: Bool = false
+    private var lastTrimmedCount: Int = 0
+
+    // Live dictation session state guarded by monotonic sessionID
+    private var sessionCounter: UInt64 = 0
+    private var activeLiveSessionID: UInt64?
+    private var finalizingSessionID: UInt64?
+    private var liveHandle: (any VoiceLiveSessionHandle)?
     private var liveStartDate: Date?
     private var liveLocaleID: String = VoiceLocaleOption.korean.rawValue
     private var liveAccumulatedText: String = ""
-    private var liveSegments: [TranscriptSegment] = []
+    private var liveRawSegments: [TranscriptSegment] = []
+    private var liveOnPartial: (@Sendable (String, Double) -> Void)?
+    private var liveOnError: (@Sendable (String) -> Void)?
+    private var pendingFinalizeCompletion: (@Sendable (VoiceTranscriptRecord?) -> Void)?
+    private var pendingFinalizeTimer: DispatchWorkItem?
 
+    // Active file transcription jobs (cancellable + progress reporting)
+    private var activeFileJobs: [UUID: ActiveFileJob] = [:]
+
+    public var groupingConfig: SubtitleGroupingConfig = .default
     public var onPersistRecords: (@Sendable (String) -> Void)?
+    public var onBackupCorruptedJSON: (@Sendable (String) -> Void)?
+    public var onNotice: (@Sendable (VoiceNoteNotice) -> Void)?
 
-    public init() {}
+    public init(
+        driver: any VoiceNoteSpeechDriver = AppleSpeechVoiceNoteDriver(),
+        finalizeTimeoutSeconds: Double = 1.2,
+        maxHistoryCount: Int = VoiceNoteStorageGuard.defaultMaxHistoryCount
+    ) {
+        self.driver = driver
+        self.finalizeTimeoutSeconds = max(0.05, finalizeTimeoutSeconds)
+        self.maxHistoryCount = max(1, maxHistoryCount)
+    }
 
     deinit {
         teardown()
     }
+
+    // MARK: - Records & Storage Safety
 
     public func records() -> [VoiceTranscriptRecord] {
         lock.lock()
@@ -188,31 +474,225 @@ public final class VoiceNoteBroker: @unchecked Sendable {
         return history
     }
 
-    public func addRecord(_ record: VoiceTranscriptRecord) {
+    public func storageStatus() -> VoiceNoteStorageStatus {
         lock.lock()
-        history.insert(record, at: 0)
-        if history.count > 50 { history = Array(history.prefix(50)) }
+        defer { lock.unlock() }
+        return VoiceNoteStorageStatus(
+            hasCorruptedBackup: preservedCorruptedJSON != nil,
+            corruptedByteCount: preservedCorruptedJSON?.utf8.count ?? 0,
+            lastTrimmedCount: lastTrimmedCount,
+            maxHistoryCount: maxHistoryCount
+        )
+    }
+
+    public func corruptedOriginalJSON() -> String? {
+        lock.lock()
+        defer { lock.unlock() }
+        return preservedCorruptedJSON
+    }
+
+    /// Acknowledges that the corrupted JSON has been inspected/backed up and re-enables normal persistence.
+    public func acknowledgeCorruptedStorage() {
+        lock.lock()
+        preservedCorruptedJSON = nil
+        storageProtectedByCorruption = false
         let snapshot = history
         let cb = onPersistRecords
         lock.unlock()
         persist(snapshot, via: cb)
+    }
+
+    public func addRecord(_ record: VoiceTranscriptRecord) {
+        _ = addRecordWithTrimCount(record)
+    }
+
+    @discardableResult
+    public func addRecordWithTrimCount(_ record: VoiceTranscriptRecord) -> Int {
+        lock.lock()
+        let (updated, trimmed) = VoiceNoteStorageGuard.appendRecord(record, to: history, limit: maxHistoryCount)
+        history = updated
+        if trimmed > 0 {
+            lastTrimmedCount = trimmed
+        }
+        let snapshot = history
+        let cb = storageProtectedByCorruption ? nil : onPersistRecords
+        let noticeCB = onNotice
+        let limit = maxHistoryCount
+        lock.unlock()
+
+        persist(snapshot, via: cb)
+        if trimmed > 0 {
+            noticeCB?(.historyTrimmed(removedCount: trimmed, limit: limit))
+        }
+        return trimmed
     }
 
     public func deleteRecord(id: UUID) {
         lock.lock()
         history.removeAll { $0.id == id }
         let snapshot = history
-        let cb = onPersistRecords
+        let cb = storageProtectedByCorruption ? nil : onPersistRecords
         lock.unlock()
         persist(snapshot, via: cb)
     }
 
-    public func importRecordsJSON(_ json: String) {
-        guard let data = json.data(using: .utf8),
-              let decoded = try? JSONDecoder().decode([VoiceTranscriptRecord].self, from: data) else { return }
+    @discardableResult
+    public func updateRecordTitle(id: UUID, title: String) -> VoiceTranscriptRecord? {
+        let trimmed = title.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return nil }
         lock.lock()
-        history = decoded
+        guard let idx = history.firstIndex(where: { $0.id == id }) else {
+            lock.unlock()
+            return nil
+        }
+        history[idx].title = trimmed
+        let updated = history[idx]
+        let snapshot = history
+        let cb = storageProtectedByCorruption ? nil : onPersistRecords
         lock.unlock()
+        persist(snapshot, via: cb)
+        return updated
+    }
+
+    @discardableResult
+    public func updateSegment(
+        recordID: UUID,
+        segmentID: UUID,
+        text: String,
+        startSeconds: Double? = nil,
+        endSeconds: Double? = nil
+    ) -> VoiceTranscriptRecord? {
+        lock.lock()
+        guard let rIdx = history.firstIndex(where: { $0.id == recordID }),
+              let sIdx = history[rIdx].segments.firstIndex(where: { $0.id == segmentID }) else {
+            lock.unlock()
+            return nil
+        }
+        history[rIdx].segments[sIdx].text = text
+        if let start = startSeconds {
+            history[rIdx].segments[sIdx].startSeconds = max(0, start)
+        }
+        if let end = endSeconds {
+            history[rIdx].segments[sIdx].endSeconds = max(history[rIdx].segments[sIdx].startSeconds + 0.1, end)
+        }
+        history[rIdx].segments = SubtitleCueBuilder.normalizeTimeline(history[rIdx].segments, minDuration: 0.1)
+        history[rIdx].fullText = SubtitleCueBuilder.rebuildFullText(
+            from: history[rIdx].segments,
+            localeID: history[rIdx].localeID
+        )
+        if let lastEnd = history[rIdx].segments.last?.endSeconds {
+            history[rIdx].durationSeconds = max(history[rIdx].durationSeconds, lastEnd)
+        }
+        let updated = history[rIdx]
+        let snapshot = history
+        let cb = storageProtectedByCorruption ? nil : onPersistRecords
+        lock.unlock()
+        persist(snapshot, via: cb)
+        return updated
+    }
+
+    @discardableResult
+    public func deleteSegment(recordID: UUID, segmentID: UUID) -> VoiceTranscriptRecord? {
+        lock.lock()
+        guard let rIdx = history.firstIndex(where: { $0.id == recordID }) else {
+            lock.unlock()
+            return nil
+        }
+        history[rIdx].segments.removeAll { $0.id == segmentID }
+        history[rIdx].segments = SubtitleCueBuilder.normalizeTimeline(history[rIdx].segments, minDuration: 0.1)
+        history[rIdx].fullText = SubtitleCueBuilder.rebuildFullText(
+            from: history[rIdx].segments,
+            localeID: history[rIdx].localeID
+        )
+        let updated = history[rIdx]
+        let snapshot = history
+        let cb = storageProtectedByCorruption ? nil : onPersistRecords
+        lock.unlock()
+        persist(snapshot, via: cb)
+        return updated
+    }
+
+    @discardableResult
+    public func insertSegment(recordID: UUID, afterSegmentID: UUID?, text: String) -> VoiceTranscriptRecord? {
+        lock.lock()
+        guard let rIdx = history.firstIndex(where: { $0.id == recordID }) else {
+            lock.unlock()
+            return nil
+        }
+        var segs = history[rIdx].segments
+        let insertIndex: Int
+        let startSec: Double
+        if let afterID = afterSegmentID, let idx = segs.firstIndex(where: { $0.id == afterID }) {
+            insertIndex = idx + 1
+            startSec = segs[idx].endSeconds
+        } else {
+            insertIndex = segs.count
+            startSec = segs.last?.endSeconds ?? 0
+        }
+        let newSeg = TranscriptSegment(startSeconds: startSec, endSeconds: startSec + 1.0, text: text, confidence: 1.0)
+        segs.insert(newSeg, at: insertIndex)
+        history[rIdx].segments = SubtitleCueBuilder.normalizeTimeline(segs, minDuration: 0.1)
+        history[rIdx].fullText = SubtitleCueBuilder.rebuildFullText(
+            from: history[rIdx].segments,
+            localeID: history[rIdx].localeID
+        )
+        if let lastEnd = history[rIdx].segments.last?.endSeconds {
+            history[rIdx].durationSeconds = max(history[rIdx].durationSeconds, lastEnd)
+        }
+        let updated = history[rIdx]
+        let snapshot = history
+        let cb = storageProtectedByCorruption ? nil : onPersistRecords
+        lock.unlock()
+        persist(snapshot, via: cb)
+        return updated
+    }
+
+    @discardableResult
+    public func regroupRecordSegments(recordID: UUID, config: SubtitleGroupingConfig? = nil) -> VoiceTranscriptRecord? {
+        lock.lock()
+        guard let rIdx = history.firstIndex(where: { $0.id == recordID }) else {
+            lock.unlock()
+            return nil
+        }
+        let cfg = config ?? groupingConfig
+        let regrouped = SubtitleCueBuilder.group(history[rIdx].segments, localeID: history[rIdx].localeID, config: cfg)
+        history[rIdx].segments = regrouped
+        history[rIdx].fullText = SubtitleCueBuilder.rebuildFullText(from: regrouped, localeID: history[rIdx].localeID)
+        let updated = history[rIdx]
+        let snapshot = history
+        let cb = storageProtectedByCorruption ? nil : onPersistRecords
+        lock.unlock()
+        persist(snapshot, via: cb)
+        return updated
+    }
+
+    @discardableResult
+    public func importRecordsJSON(_ json: String) -> VoiceNoteDecodeResult {
+        let result = VoiceNoteStorageGuard.decodeRecords(from: json)
+        switch result {
+        case .empty:
+            lock.lock()
+            history = []
+            preservedCorruptedJSON = nil
+            storageProtectedByCorruption = false
+            lock.unlock()
+        case .decoded(let decoded):
+            lock.lock()
+            history = decoded
+            preservedCorruptedJSON = nil
+            storageProtectedByCorruption = false
+            lock.unlock()
+        case .corrupted(let originalJSON, _):
+            lock.lock()
+            preservedCorruptedJSON = originalJSON
+            storageProtectedByCorruption = true
+            let backupCB = onBackupCorruptedJSON
+            let noticeCB = onNotice
+            lock.unlock()
+            backupCB?(originalJSON)
+            noticeCB?(.corruptedStoragePreserved(byteCount: originalJSON.utf8.count))
+        }
+        return result
     }
 
     public func exportRecordsJSON() -> String {
@@ -221,163 +701,319 @@ public final class VoiceNoteBroker: @unchecked Sendable {
     }
 
     public func supportsOnDeviceRecognition(locale: VoiceLocaleOption) -> Bool {
-        SFSpeechRecognizer(locale: Locale(identifier: locale.rawValue))?.supportsOnDeviceRecognition ?? false
+        driver.supportsOnDeviceRecognition(localeID: locale.rawValue)
     }
+
+    public func isLiveDictationActive() -> Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        return activeLiveSessionID != nil
+    }
+
+    // MARK: - Live Dictation (On-Device Only, Session-Guarded, Graceful Finalize)
 
     public func startLiveDictation(
         locale: VoiceLocaleOption,
         onPartial: @escaping @Sendable (String, Double) -> Void,
         onError: @escaping @Sendable (String) -> Void
     ) {
-        stopLiveDictationInternal()
-        SFSpeechRecognizer.requestAuthorization { [weak self] auth in
+        // Cancel any previous live session cleanly before opening a new one.
+        cancelAndCleanupLiveSession(preserveTranscript: false)
+
+        lock.lock()
+        sessionCounter += 1
+        let mySession = sessionCounter
+        activeLiveSessionID = mySession
+        liveStartDate = Date()
+        liveLocaleID = locale.rawValue
+        liveAccumulatedText = ""
+        liveRawSegments = []
+        liveOnPartial = onPartial
+        liveOnError = onError
+        lock.unlock()
+
+        driver.requestAuthorization { [weak self] auth in
             guard let self else { return }
-            guard auth == .authorized else {
-                onError("음성 인식 권한이 필요합니다 (시스템 설정 > 개인정보 보호 > 음성 인식)")
-                return
-            }
-            guard let recognizer = SFSpeechRecognizer(locale: Locale(identifier: locale.rawValue)), recognizer.isAvailable else {
-                onError("선택한 언어의 온디바이스 음성 인식기를 사용할 수 없습니다")
-                return
-            }
 
-            let engine = AVAudioEngine()
-            let request = SFSpeechAudioBufferRecognitionRequest()
-            request.shouldReportPartialResults = true
-            if recognizer.supportsOnDeviceRecognition {
-                request.requiresOnDeviceRecognition = true
-            }
-
-            let inputNode = engine.inputNode
-            let format = inputNode.outputFormat(forBus: 0)
-            inputNode.removeTap(onBus: 0)
-            inputNode.installTap(onBus: 0, bufferSize: 1024, format: format) { buffer, _ in
-                request.append(buffer)
-                var rms: Double = 0
-                if let ch = buffer.floatChannelData?[0] {
-                    let frames = Int(buffer.frameLength)
-                    var sum: Float = 0
-                    for i in 0..<frames { sum += ch[i] * ch[i] }
-                    rms = min(1.0, Double(sqrt(sum / max(1, Float(frames)))) * 6.0)
-                }
-                self.lock.lock()
-                let curText = self.liveAccumulatedText
-                self.lock.unlock()
-                onPartial(curText, rms)
-            }
-
-            engine.prepare()
-            do {
-                try engine.start()
-            } catch {
-                onError("마이크 엔진 시작 실패: \(error.localizedDescription)")
-                return
-            }
-
-            let task = recognizer.recognitionTask(with: request) { [weak self] result, error in
-                guard let self else { return }
-                if let result {
-                    let text = result.bestTranscription.formattedString
-                    let segs = result.bestTranscription.segments.map {
-                        TranscriptSegment(startSeconds: $0.timestamp, endSeconds: $0.timestamp + max(0.2, $0.duration), text: $0.substring, confidence: Double($0.confidence))
-                    }
-                    self.lock.lock()
-                    self.liveAccumulatedText = text
-                    self.liveSegments = segs
-                    self.lock.unlock()
-                    onPartial(text, 0.25)
-                }
-                if let error {
-                    onError(error.localizedDescription)
-                }
-            }
-
+            // Guard against stop() or newer startLiveDictation() while awaiting authorization.
             self.lock.lock()
-            self.audioEngine = engine
-            self.recognitionRequest = request
-            self.recognitionTask = task
-            self.liveStartDate = Date()
-            self.liveLocaleID = locale.rawValue
-            self.liveAccumulatedText = ""
-            self.liveSegments = []
+            guard self.activeLiveSessionID == mySession else {
+                self.lock.unlock()
+                return
+            }
             self.lock.unlock()
+
+            guard auth == .authorized else {
+                self.failLiveSession(sessionID: mySession, error: VoiceNoteError.authorizationDenied)
+                return
+            }
+
+            guard self.driver.isRecognizerAvailable(localeID: locale.rawValue) else {
+                self.failLiveSession(sessionID: mySession, error: VoiceNoteError.recognizerUnavailable(localeID: locale.rawValue))
+                return
+            }
+
+            // Strictly enforce 100% on-device recognition; never fall back to Apple cloud servers.
+            guard self.driver.supportsOnDeviceRecognition(localeID: locale.rawValue) else {
+                self.failLiveSession(sessionID: mySession, error: VoiceNoteError.onDeviceUnsupported(localeID: locale.rawValue))
+                return
+            }
+
+            do {
+                let handle = try self.driver.startLiveSession(
+                    localeID: locale.rawValue,
+                    requiresOnDevice: true,
+                    onAudioLevel: { [weak self] rms in
+                        guard let self else { return }
+                        self.lock.lock()
+                        guard self.activeLiveSessionID == mySession else {
+                            self.lock.unlock()
+                            return
+                        }
+                        let curText = self.liveAccumulatedText
+                        let partialCB = self.liveOnPartial
+                        self.lock.unlock()
+                        partialCB?(curText, rms)
+                    },
+                    onResult: { [weak self] update in
+                        self?.handleLiveResult(sessionID: mySession, update: update)
+                    },
+                    onError: { [weak self] msg in
+                        self?.handleLiveError(sessionID: mySession, message: msg)
+                    }
+                )
+
+                self.lock.lock()
+                if self.activeLiveSessionID == mySession {
+                    self.liveHandle = handle
+                    self.liveStartDate = Date()
+                    self.lock.unlock()
+                } else {
+                    // Stopped or superseded while audio engine was starting.
+                    self.lock.unlock()
+                    handle.stopAudioInput()
+                    handle.cancelTask()
+                }
+            } catch {
+                self.failLiveSession(sessionID: mySession, error: error)
+            }
         }
     }
 
+    /// Gracefully stops microphone input (`endAudio`) and waits briefly off the main thread for
+    /// final recognition results before cancelling the task so trailing words are not dropped.
+    public func stopLiveDictation(
+        timeoutSeconds: Double? = nil,
+        completion: @escaping @Sendable (VoiceTranscriptRecord?) -> Void
+    ) {
+        let waitDuration = max(0.05, timeoutSeconds ?? finalizeTimeoutSeconds)
+
+        lock.lock()
+        guard let mySession = activeLiveSessionID else {
+            lock.unlock()
+            completion(nil)
+            return
+        }
+        let handle = liveHandle
+        activeLiveSessionID = nil
+
+        if let handle {
+            // Keep finalizingSessionID active so late isFinal callback can land.
+            finalizingSessionID = mySession
+            pendingFinalizeCompletion = completion
+
+            let timer = DispatchWorkItem { [weak self] in
+                self?.completeFinalizingSession(sessionID: mySession, forceCancel: true)
+            }
+            pendingFinalizeTimer?.cancel()
+            pendingFinalizeTimer = timer
+            lock.unlock()
+
+            // Immediately stop microphone capture and flush audio without calling task.cancel() yet.
+            handle.stopAudioInput()
+            finalizeQueue.asyncAfter(deadline: .now() + waitDuration, execute: timer)
+        } else {
+            // Stopped before authorization / engine start completed.
+            let record = buildLiveRecordLocked()
+            clearLiveStateLocked()
+            lock.unlock()
+            if let record {
+                addRecord(record)
+            }
+            completion(record)
+        }
+    }
+
+    /// Synchronous stop retained for compatibility; immediately stops microphone and saves accumulated text.
     @discardableResult
     public func stopLiveDictation() -> VoiceTranscriptRecord? {
-        lock.lock()
-        let text = liveAccumulatedText.trimmingCharacters(in: .whitespacesAndNewlines)
-        let segs = liveSegments
-        let started = liveStartDate ?? Date()
-        let loc = liveLocaleID
-        lock.unlock()
-
-        stopLiveDictationInternal()
-        guard !text.isEmpty else { return nil }
-        let dur = max(1.0, Date().timeIntervalSince(started))
-        let rec = VoiceTranscriptRecord(
-            title: "실시간 받아쓰기 \(SubtitleFormatter.formatShortMMSS(dur))",
-            localeID: loc,
-            sourceKind: "live",
-            durationSeconds: dur,
-            segments: segs,
-            fullText: text
-        )
-        addRecord(rec)
-        return rec
+        return cancelAndCleanupLiveSession(preserveTranscript: true)
     }
+
+    // MARK: - File Transcription (On-Device Only, Progress & Cancellation)
 
     public func transcribeAudioFile(
         url: URL,
         locale: VoiceLocaleOption,
         completion: @escaping @Sendable (Result<VoiceTranscriptRecord, Error>) -> Void
     ) {
-        SFSpeechRecognizer.requestAuthorization { [weak self] auth in
+        _ = transcribeAudioFile(url: url, locale: locale, onProgress: nil, completion: completion)
+    }
+
+    @discardableResult
+    public func transcribeAudioFile(
+        url: URL,
+        locale: VoiceLocaleOption,
+        onProgress: (@Sendable (FileTranscriptionProgress) -> Void)?,
+        completion: @escaping @Sendable (Result<VoiceTranscriptRecord, Error>) -> Void
+    ) -> UUID {
+        let jobID = UUID()
+        let fileName = url.lastPathComponent
+        let totalDuration = driver.audioDurationSeconds(url: url)
+        let initialProgress = FileTranscriptionProgress(
+            jobID: jobID,
+            fileName: fileName,
+            state: .preparing,
+            progress: 0,
+            partialText: "",
+            segmentCount: 0
+        )
+
+        lock.lock()
+        activeFileJobs[jobID] = ActiveFileJob(
+            id: jobID,
+            fileName: fileName,
+            localeID: locale.rawValue,
+            totalDuration: totalDuration,
+            handle: nil,
+            cancelled: false,
+            finished: false,
+            lastProgress: initialProgress,
+            onProgress: onProgress,
+            completion: completion
+        )
+        lock.unlock()
+        onProgress?(initialProgress)
+
+        driver.requestAuthorization { [weak self] auth in
             guard let self else { return }
-            guard auth == .authorized,
-                  let recognizer = SFSpeechRecognizer(locale: Locale(identifier: locale.rawValue)),
-                  recognizer.isAvailable else {
-                completion(.failure(NSError(domain: "ModivVoiceNote", code: 1, userInfo: [NSLocalizedDescriptionKey: "음성 인식 권한 또는 온디바이스 모델 확인 필요"])))
+
+            self.lock.lock()
+            guard let job = self.activeFileJobs[jobID], !job.cancelled, !job.finished else {
+                self.lock.unlock()
                 return
             }
-            let req = SFSpeechURLRecognitionRequest(url: url)
-            req.shouldReportPartialResults = false
-            if recognizer.supportsOnDeviceRecognition {
-                req.requiresOnDeviceRecognition = true
+            self.lock.unlock()
+
+            guard auth == .authorized else {
+                self.finishFileJob(jobID: jobID, result: .failure(VoiceNoteError.authorizationDenied))
+                return
             }
-            recognizer.recognitionTask(with: req) { [weak self] result, error in
-                if let error {
-                    completion(.failure(error))
-                    return
-                }
-                guard let result, result.isFinal else { return }
-                let segs = result.bestTranscription.segments.map {
-                    TranscriptSegment(startSeconds: $0.timestamp, endSeconds: $0.timestamp + max(0.2, $0.duration), text: $0.substring, confidence: Double($0.confidence))
-                }
-                let dur = segs.last?.endSeconds ?? 1.0
-                let rec = VoiceTranscriptRecord(
-                    title: url.deletingPathExtension().lastPathComponent,
+            guard self.driver.isRecognizerAvailable(localeID: locale.rawValue) else {
+                self.finishFileJob(jobID: jobID, result: .failure(VoiceNoteError.recognizerUnavailable(localeID: locale.rawValue)))
+                return
+            }
+            guard self.driver.supportsOnDeviceRecognition(localeID: locale.rawValue) else {
+                self.finishFileJob(jobID: jobID, result: .failure(VoiceNoteError.onDeviceUnsupported(localeID: locale.rawValue)))
+                return
+            }
+
+            do {
+                let handle = try self.driver.startFileTranscription(
+                    url: url,
                     localeID: locale.rawValue,
-                    sourceKind: "file",
-                    durationSeconds: dur,
-                    segments: segs,
-                    fullText: result.bestTranscription.formattedString
+                    requiresOnDevice: true,
+                    onResult: { [weak self] update in
+                        self?.handleFileResult(jobID: jobID, url: url, update: update)
+                    },
+                    onError: { [weak self] msg in
+                        self?.finishFileJob(jobID: jobID, result: .failure(VoiceNoteError.recognitionFailed(msg)))
+                    }
                 )
-                self?.addRecord(rec)
-                completion(.success(rec))
+
+                self.lock.lock()
+                if var current = self.activeFileJobs[jobID], !current.cancelled, !current.finished {
+                    current.handle = handle
+                    let running = FileTranscriptionProgress(
+                        jobID: jobID,
+                        fileName: fileName,
+                        state: .running,
+                        progress: 0.05,
+                        partialText: "",
+                        segmentCount: 0
+                    )
+                    current.lastProgress = running
+                    self.activeFileJobs[jobID] = current
+                    let progCB = current.onProgress
+                    self.lock.unlock()
+                    progCB?(running)
+                } else {
+                    self.lock.unlock()
+                    handle.cancel()
+                }
+            } catch {
+                self.finishFileJob(jobID: jobID, result: .failure(error))
             }
+        }
+
+        return jobID
+    }
+
+    public func cancelFileTranscription(jobID: UUID? = nil) {
+        var toCancel: [ActiveFileJob] = []
+        lock.lock()
+        if let jobID {
+            if var job = activeFileJobs[jobID], !job.finished {
+                job.cancelled = true
+                job.finished = true
+                activeFileJobs.removeValue(forKey: jobID)
+                toCancel.append(job)
+            }
+        } else {
+            for (id, var job) in activeFileJobs where !job.finished {
+                job.cancelled = true
+                job.finished = true
+                activeFileJobs.removeValue(forKey: id)
+                toCancel.append(job)
+            }
+        }
+        lock.unlock()
+
+        for job in toCancel {
+            job.handle?.cancel()
+            let cancelledProgress = FileTranscriptionProgress(
+                jobID: job.id,
+                fileName: job.fileName,
+                state: .cancelled,
+                progress: job.lastProgress.progress,
+                partialText: job.lastProgress.partialText,
+                segmentCount: job.lastProgress.segmentCount
+            )
+            job.onProgress?(cancelledProgress)
+            job.completion(.failure(VoiceNoteError.cancelled))
         }
     }
 
+    public func activeFileTranscriptionProgress() -> FileTranscriptionProgress? {
+        lock.lock()
+        defer { lock.unlock() }
+        return activeFileJobs.values.first(where: { !$0.finished && !$0.cancelled })?.lastProgress
+    }
+
+    // MARK: - Lifecycle
+
     public func stop() {
-        stopLiveDictationInternal()
+        _ = cancelAndCleanupLiveSession(preserveTranscript: true)
+        cancelFileTranscription(jobID: nil)
     }
 
     public func teardown() {
-        stopLiveDictationInternal()
+        _ = cancelAndCleanupLiveSession(preserveTranscript: false)
+        cancelFileTranscription(jobID: nil)
         lock.lock()
         history.removeAll()
+        preservedCorruptedJSON = nil
+        storageProtectedByCorruption = false
         lock.unlock()
     }
 
@@ -388,33 +1024,245 @@ public final class VoiceNoteBroker: @unchecked Sendable {
     public func execute(command: String, arguments: [String: String]) -> [String: Any] {
         switch command {
         case "voicenote.status":
+            let st = storageStatus()
             return [
                 "ok": true,
                 "records_count": records().count,
                 "on_device_ko": supportsOnDeviceRecognition(locale: .korean),
-                "on_device_en": supportsOnDeviceRecognition(locale: .englishUS)
+                "on_device_en": supportsOnDeviceRecognition(locale: .englishUS),
+                "on_device_ja": supportsOnDeviceRecognition(locale: .japanese),
+                "on_device_zh": supportsOnDeviceRecognition(locale: .chineseSimplified),
+                "is_recording": isLiveDictationActive(),
+                "corrupted_storage": st.hasCorruptedBackup
             ]
         default:
             return ["ok": false, "error": "unknown_voicenote_command", "command": command]
         }
     }
 
-    private func stopLiveDictationInternal() {
+    // MARK: - Internal Session Handlers
+
+    private func handleLiveResult(sessionID: UInt64, update: VoiceSpeechRecognitionUpdate) {
         lock.lock()
-        let engine = audioEngine
-        let req = recognitionRequest
-        let task = recognitionTask
-        audioEngine = nil
-        recognitionRequest = nil
-        recognitionTask = nil
+        let isActive = (activeLiveSessionID == sessionID)
+        let isFinalizing = (finalizingSessionID == sessionID)
+        guard isActive || isFinalizing else {
+            lock.unlock()
+            return
+        }
+
+        liveAccumulatedText = update.text
+        liveRawSegments = update.segments
+        let partialCB = isActive ? liveOnPartial : nil
         lock.unlock()
 
-        engine?.inputNode.removeTap(onBus: 0)
-        if engine?.isRunning == true {
-            engine?.stop()
+        partialCB?(update.text, 0.25)
+
+        if isFinalizing && update.isFinal {
+            completeFinalizingSession(sessionID: sessionID, forceCancel: false)
         }
-        req?.endAudio()
-        task?.cancel()
+    }
+
+    private func handleLiveError(sessionID: UInt64, message: String) {
+        lock.lock()
+        if finalizingSessionID == sessionID {
+            lock.unlock()
+            completeFinalizingSession(sessionID: sessionID, forceCancel: true)
+            return
+        }
+        guard activeLiveSessionID == sessionID else {
+            lock.unlock()
+            return
+        }
+
+        // Preserve any transcript accumulated before the error, and immediately shut down mic.
+        let preserved = buildLiveRecordLocked()
+        let handle = liveHandle
+        let errorCB = liveOnError
+        let noticeCB = onNotice
+        clearLiveStateLocked()
+        lock.unlock()
+
+        handle?.stopAudioInput()
+        handle?.cancelTask()
+
+        if let preserved {
+            addRecord(preserved)
+            noticeCB?(.partialTranscriptPreserved(recordID: preserved.id))
+        }
+        errorCB?(message)
+    }
+
+    private func failLiveSession(sessionID: UInt64, error: Error) {
+        lock.lock()
+        guard activeLiveSessionID == sessionID else {
+            lock.unlock()
+            return
+        }
+        let handle = liveHandle
+        let errorCB = liveOnError
+        clearLiveStateLocked()
+        lock.unlock()
+
+        handle?.stopAudioInput()
+        handle?.cancelTask()
+        errorCB?(error.localizedDescription)
+    }
+
+    private func completeFinalizingSession(sessionID: UInt64, forceCancel: Bool) {
+        lock.lock()
+        guard finalizingSessionID == sessionID else {
+            lock.unlock()
+            return
+        }
+        let handle = liveHandle
+        let completion = pendingFinalizeCompletion
+        let timer = pendingFinalizeTimer
+        let record = buildLiveRecordLocked()
+        clearLiveStateLocked()
+        lock.unlock()
+
+        timer?.cancel()
+        if forceCancel {
+            handle?.cancelTask()
+        } else {
+            handle?.finishTask()
+        }
+
+        if let record {
+            addRecord(record)
+        }
+        completion?(record)
+    }
+
+    @discardableResult
+    private func cancelAndCleanupLiveSession(preserveTranscript: Bool) -> VoiceTranscriptRecord? {
+        lock.lock()
+        let hasLive = (activeLiveSessionID != nil || finalizingSessionID != nil || liveHandle != nil)
+        let record = (preserveTranscript && hasLive) ? buildLiveRecordLocked() : nil
+        let handle = liveHandle
+        let completion = pendingFinalizeCompletion
+        let timer = pendingFinalizeTimer
+        clearLiveStateLocked()
+        lock.unlock()
+
+        timer?.cancel()
+        handle?.stopAudioInput()
+        handle?.cancelTask()
+
+        if let record {
+            addRecord(record)
+        }
+        completion?(record)
+        return record
+    }
+
+    private func buildLiveRecordLocked() -> VoiceTranscriptRecord? {
+        let text = liveAccumulatedText.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !text.isEmpty else { return nil }
+        let started = liveStartDate ?? Date()
+        let loc = liveLocaleID
+        let grouped = SubtitleCueBuilder.group(liveRawSegments, localeID: loc, config: groupingConfig)
+        let dur = max(1.0, max(Date().timeIntervalSince(started), grouped.last?.endSeconds ?? 0))
+        let finalText = grouped.isEmpty ? text : SubtitleCueBuilder.rebuildFullText(from: grouped, localeID: loc)
+        return VoiceTranscriptRecord(
+            title: "VoiceNote \(SubtitleFormatter.formatShortMMSS(dur))",
+            localeID: loc,
+            sourceKind: "live",
+            durationSeconds: dur,
+            segments: grouped,
+            fullText: finalText.isEmpty ? text : finalText
+        )
+    }
+
+    private func clearLiveStateLocked() {
+        activeLiveSessionID = nil
+        finalizingSessionID = nil
+        liveHandle = nil
+        liveStartDate = nil
+        liveAccumulatedText = ""
+        liveRawSegments = []
+        liveOnPartial = nil
+        liveOnError = nil
+        pendingFinalizeCompletion = nil
+        pendingFinalizeTimer = nil
+    }
+
+    private func handleFileResult(jobID: UUID, url: URL, update: VoiceSpeechRecognitionUpdate) {
+        lock.lock()
+        guard var job = activeFileJobs[jobID], !job.cancelled, !job.finished else {
+            lock.unlock()
+            return
+        }
+
+        let lastEnd = update.segments.last?.endSeconds ?? 0
+        let computedProgress: Double?
+        if update.isFinal {
+            computedProgress = 1.0
+        } else if let total = job.totalDuration, total > 0 {
+            computedProgress = min(0.98, max(0.05, lastEnd / total))
+        } else {
+            computedProgress = nil
+        }
+
+        let prog = FileTranscriptionProgress(
+            jobID: jobID,
+            fileName: job.fileName,
+            state: update.isFinal ? .completed : .running,
+            progress: computedProgress,
+            partialText: update.text,
+            segmentCount: update.segments.count
+        )
+        job.lastProgress = prog
+        activeFileJobs[jobID] = job
+        let progCB = job.onProgress
+        let locID = job.localeID
+        let cfg = groupingConfig
+        lock.unlock()
+
+        progCB?(prog)
+
+        if update.isFinal {
+            let grouped = SubtitleCueBuilder.group(update.segments, localeID: locID, config: cfg)
+            let dur = max(1.0, max(job.totalDuration ?? 0, grouped.last?.endSeconds ?? 0))
+            let fullText = update.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                ? SubtitleCueBuilder.rebuildFullText(from: grouped, localeID: locID)
+                : update.text
+            let rec = VoiceTranscriptRecord(
+                title: url.deletingPathExtension().lastPathComponent,
+                localeID: locID,
+                sourceKind: "file",
+                durationSeconds: dur,
+                segments: grouped,
+                fullText: fullText
+            )
+            addRecord(rec)
+            finishFileJob(jobID: jobID, result: .success(rec))
+        }
+    }
+
+    private func finishFileJob(jobID: UUID, result: Result<VoiceTranscriptRecord, Error>) {
+        lock.lock()
+        guard var job = activeFileJobs[jobID], !job.finished else {
+            lock.unlock()
+            return
+        }
+        job.finished = true
+        activeFileJobs.removeValue(forKey: jobID)
+        lock.unlock()
+
+        if case .failure = result {
+            let failed = FileTranscriptionProgress(
+                jobID: job.id,
+                fileName: job.fileName,
+                state: .failed,
+                progress: job.lastProgress.progress,
+                partialText: job.lastProgress.partialText,
+                segmentCount: job.lastProgress.segmentCount
+            )
+            job.onProgress?(failed)
+        }
+        job.completion(result)
     }
 
     private func persist(_ snapshot: [VoiceTranscriptRecord], via cb: (@Sendable (String) -> Void)?) {

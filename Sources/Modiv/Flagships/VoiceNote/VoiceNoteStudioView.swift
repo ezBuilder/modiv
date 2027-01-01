@@ -22,7 +22,7 @@ public struct VoiceNoteFlagshipModule: FlagshipStudioModule {
 
     public func liveMenuBarSummary() -> String {
         let count = VoiceNoteBroker.shared.records().count
-        return "음성 · \(count)건"
+        return L10n.tf("voicenote.menubar.summary_fmt", lang: .ko, count)
     }
 
     public func estimatedMemoryBytes() -> UInt64 {
@@ -34,6 +34,9 @@ public struct VoiceNoteFlagshipModule: FlagshipStudioModule {
         let pid = Self.pluginID
         VoiceNoteBroker.shared.onPersistRecords = { json in
             try? vault.setKV(pluginID: pid, key: "voicenote_records_json", value: json)
+        }
+        VoiceNoteBroker.shared.onBackupCorruptedJSON = { raw in
+            try? vault.setKV(pluginID: pid, key: "voicenote_records_corrupted_backup_json", value: raw)
         }
         if let json = try? vault.getKV(pluginID: pid, key: "voicenote_records_json"), !json.isEmpty {
             VoiceNoteBroker.shared.importRecordsJSON(json)
@@ -53,208 +56,563 @@ struct VoiceNoteStudioView: View {
 
     @State private var locale: VoiceLocaleOption = .korean
     @State private var isRecording: Bool = false
+    @State private var isFinalizing: Bool = false
     @State private var liveText: String = ""
     @State private var audioLevel: Double = 0
     @State private var records: [VoiceTranscriptRecord] = VoiceNoteBroker.shared.records()
     @State private var selectedRecordID: UUID?
+    @State private var selectedExportFormat: SubtitleExportFormat = .srt
     @State private var segmentQuery: String = ""
     @State private var statusText: String = ""
+    @State private var statusTone: StatusPill.Tone = .accent
+    @State private var storageStatus: VoiceNoteStorageStatus = VoiceNoteBroker.shared.storageStatus()
+    @State private var fileProgress: FileTranscriptionProgress?
+    @State private var editingTitle: String = ""
+    @State private var segmentDrafts: [UUID: String] = [:]
 
-    private var isKo: Bool { appState.lang == .ko }
+    private var lang: ResolvedLanguage { appState.lang }
     private var selectedRecord: VoiceTranscriptRecord? {
         records.first { $0.id == selectedRecordID } ?? records.first
+    }
+    private var onDeviceReady: Bool {
+        VoiceNoteBroker.shared.supportsOnDeviceRecognition(locale: locale)
+    }
+
+    private func t(_ key: String) -> String { L10n.t(key, lang: lang) }
+    private func tf(_ key: String, _ args: CVarArg...) -> String {
+        String(format: L10n.t(key, lang: lang), arguments: args)
     }
 
     var body: some View {
         ScrollView(.vertical, showsIndicators: false) {
             VStack(alignment: .leading, spacing: 14) {
-                HStack(spacing: 12) {
-                    FlagshipKPITile(
-                        icon: "waveform.and.mic",
-                        tint: M.accent,
-                        title: isKo ? "온디바이스 음성 엔진" : "On-Device Speech",
-                        value: VoiceNoteBroker.shared.supportsOnDeviceRecognition(locale: locale) ? (isKo ? "오프라인 준비" : "Ready") : "Apple Speech",
-                        subtitle: isKo ? "클라우드 전송 0 B · SRT/VTT" : "Zero cloud · SRT/VTT"
-                    )
-                    FlagshipKPITile(
-                        icon: "doc.text.fill",
-                        tint: M.ok,
-                        title: isKo ? "전사 · 자막 기록" : "Transcripts",
-                        value: "\(records.count)건",
-                        subtitle: locale.titleKo
-                    )
+                kpiHeader
+                if storageStatus.hasCorruptedBackup {
+                    corruptedStorageBanner
                 }
-
-                // 실시간 받아쓰기 + 오디오/비디오 파일 전사
-                FlagshipSectionCard(
-                    title: isKo ? "온디바이스 음성 받아쓰기 · 파일 전사 (MacWhisper 대체)" : "On-Device Dictation & File Transcription",
-                    icon: "mic.fill",
-                    tint: M.accent
-                ) {
-                    VStack(alignment: .leading, spacing: 10) {
-                        HStack(spacing: 6) {
-                            ForEach(VoiceLocaleOption.allCases) { opt in
-                                let active = locale == opt
-                                Button { locale = opt } label: {
-                                    Text(opt.titleKo)
-                                        .font(M.Fonts.label)
-                                        .fontWeight(.semibold)
-                                        .foregroundStyle(active ? .white : M.ink)
-                                        .frame(maxWidth: .infinity)
-                                        .frame(height: 28)
-                                        .background(active ? M.primaryFill : M.over, in: M.shape(8))
-                                }
-                                .buttonStyle(.plain)
-                            }
-                        }
-
-                        HStack(spacing: 8) {
-                            Action(
-                                isRecording ? "stop.circle.fill" : "mic.circle.fill",
-                                isRecording ? (isKo ? "받아쓰기 중지 및 저장" : "Stop & Save") : (isKo ? "실시간 받아쓰기 시작" : "Start Live Dictation"),
-                                kind: isRecording ? .soft : .primary,
-                                expand: true
-                            ) {
-                                if isRecording {
-                                    isRecording = false
-                                    audioLevel = 0
-                                    if let saved = VoiceNoteBroker.shared.stopLiveDictation() {
-                                        records = VoiceNoteBroker.shared.records()
-                                        selectedRecordID = saved.id
-                                        appState.showToast(isKo ? "전사 기록이 저장되었습니다" : "Saved transcript")
-                                    }
-                                } else {
-                                    isRecording = true
-                                    liveText = ""
-                                    VoiceNoteBroker.shared.startLiveDictation(
-                                        locale: locale,
-                                        onPartial: { txt, lvl in
-                                            DispatchQueue.main.async {
-                                                liveText = txt
-                                                audioLevel = lvl
-                                            }
-                                        },
-                                        onError: { msg in
-                                            DispatchQueue.main.async {
-                                                isRecording = false
-                                                statusText = msg
-                                                appState.showToast(msg)
-                                            }
-                                        }
-                                    )
-                                }
-                            }
-
-                            Action("waveform.badge.plus", isKo ? "오디오 · 비디오 파일 전사..." : "Transcribe Audio/Video...", kind: .soft, expand: true) {
-                                let panel = NSOpenPanel()
-                                panel.allowedContentTypes = [.audio, .movie]
-                                if panel.runModal() == .OK, let url = panel.url {
-                                    statusText = isKo ? "온디바이스 파일 전사 중: \(url.lastPathComponent)" : "Transcribing \(url.lastPathComponent)..."
-                                    VoiceNoteBroker.shared.transcribeAudioFile(url: url, locale: locale) { result in
-                                        DispatchQueue.main.async {
-                                            switch result {
-                                            case .success(let rec):
-                                                records = VoiceNoteBroker.shared.records()
-                                                selectedRecordID = rec.id
-                                                statusText = isKo ? "전사 완료: \(rec.segments.count)개 세그먼트" : "Transcribed \(rec.segments.count) segments"
-                                                appState.showToast(statusText)
-                                            case .failure(let err):
-                                                statusText = err.localizedDescription
-                                                appState.showToast(err.localizedDescription)
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        }
-
-                        if isRecording || !liveText.isEmpty {
-                            VStack(alignment: .leading, spacing: 6) {
-                                GeometryReader { geo in
-                                    ZStack(alignment: .leading) {
-                                        Capsule().fill(M.over)
-                                        Capsule().fill(M.primaryFill).frame(width: max(6, geo.size.width * audioLevel))
-                                    }
-                                }
-                                .frame(height: 5)
-                                Text(liveText.isEmpty ? (isKo ? "말씀하시면 실시간으로 텍스트가 표시됩니다..." : "Listening...") : liveText)
-                                    .font(M.Fonts.body)
-                                    .foregroundStyle(M.ink)
-                                    .textSelection(.enabled)
-                            }
-                            .padding(10)
-                            .background(M.over, in: M.shape(10))
-                        }
-
-                        if !statusText.isEmpty {
-                            StatusPill(label: statusText, tone: .accent)
-                        }
-                    }
-                }
-
-                // 선택된 전사 기록: 타임스탬프 검색 + SRT/VTT/MD 내보내기
+                captureCard
+                historyCard
                 if let rec = selectedRecord {
-                    let filtered = SubtitleFormatter.searchSegments(in: rec, query: segmentQuery)
-                    FlagshipSectionCard(
-                        title: isKo ? "자막 내보내기 · 타임스탬프 검색 (\(rec.title))" : "Subtitle Export & Search",
-                        icon: "captions.bubble.fill",
-                        tint: FlagshipPalette.indigo
-                    ) {
-                        VStack(alignment: .leading, spacing: 10) {
-                            HStack(spacing: 6) {
-                                ForEach(SubtitleExportFormat.allCases) { fmt in
-                                    Action("doc.on.clipboard", fmt.title, kind: .soft) {
-                                        let out = SubtitleFormatter.export(rec, format: fmt)
-                                        ClipboardProBroker.shared.copyPlainString(out)
-                                        appState.showToast(isKo ? "\(fmt.title) 복사 완료" : "Copied \(fmt.title)")
-                                    }
-                                }
-                                Spacer()
-                                Action("square.and.arrow.down", isKo ? "SRT 저장" : "Save SRT", kind: .primary) {
-                                    let panel = NSSavePanel()
-                                    panel.nameFieldStringValue = "\(rec.title).srt"
-                                    if panel.runModal() == .OK, let outURL = panel.url {
-                                        let srt = SubtitleFormatter.export(rec, format: .srt)
-                                        try? srt.write(to: outURL, atomically: true, encoding: .utf8)
-                                        appState.showToast(isKo ? "SRT 자막 파일 저장 완료" : "Saved SRT")
-                                    }
-                                }
-                            }
-
-                            TextField(isKo ? "타임스탬프 세그먼트 검색..." : "Search segments...", text: $segmentQuery)
-                                .textFieldStyle(.roundedBorder)
-
-                            VStack(spacing: 5) {
-                                ForEach(filtered.prefix(10)) { seg in
-                                    HStack(alignment: .top, spacing: 8) {
-                                        Text(SubtitleFormatter.formatShortMMSS(seg.startSeconds))
-                                            .font(M.Fonts.mono(10.5))
-                                            .foregroundStyle(M.accent)
-                                        Text(seg.text)
-                                            .font(M.Fonts.label)
-                                            .foregroundStyle(M.ink)
-                                        Spacer()
-                                    }
-                                    .padding(.horizontal, 10)
-                                    .padding(.vertical, 6)
-                                    .background(M.over, in: M.shape(8))
-                                }
-                            }
-                        }
-                    }
+                    editorAndExportCard(for: rec)
                 }
             }
             .padding(.bottom, 16)
         }
         .onAppear {
-            records = VoiceNoteBroker.shared.records()
-            if selectedRecordID == nil { selectedRecordID = records.first?.id }
+            syncFromBroker()
+            VoiceNoteBroker.shared.onNotice = { notice in
+                DispatchQueue.main.async {
+                    handleNotice(notice)
+                }
+            }
         }
         .onDisappear {
             if isRecording {
                 isRecording = false
+                isFinalizing = false
                 VoiceNoteBroker.shared.stop()
             }
+        }
+    }
+
+    // MARK: - KPI Header
+
+    private var kpiHeader: some View {
+        HStack(spacing: 12) {
+            FlagshipKPITile(
+                icon: "waveform.and.mic",
+                tint: onDeviceReady ? M.accent : M.warn,
+                title: t("voicenote.kpi.engine_title"),
+                value: onDeviceReady ? t("voicenote.kpi.engine_ready") : t("voicenote.kpi.engine_unsupported"),
+                subtitle: t("voicenote.kpi.engine_sub")
+            )
+            FlagshipKPITile(
+                icon: "doc.text.fill",
+                tint: M.ok,
+                title: t("voicenote.kpi.records_title"),
+                value: tf("voicenote.kpi.records_count_fmt", records.count),
+                subtitle: locale.titleKo
+            )
+        }
+    }
+
+    // MARK: - Corrupted JSON Backup Banner
+
+    private var corruptedStorageBanner: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 8) {
+                Glyph("exclamationmark.triangle.fill", 14).foregroundStyle(M.warn)
+                Text(t("voicenote.notice.corrupted_title"))
+                    .font(M.Fonts.label)
+                    .fontWeight(.semibold)
+                    .foregroundStyle(M.ink)
+                Spacer()
+            }
+            Text(tf("voicenote.notice.corrupted_body_fmt", storageStatus.corruptedByteCount))
+                .font(M.Fonts.caption)
+                .foregroundStyle(M.sub)
+            Action("checkmark.shield.fill", t("voicenote.notice.corrupted_ack"), kind: .soft) {
+                VoiceNoteBroker.shared.acknowledgeCorruptedStorage()
+                storageStatus = VoiceNoteBroker.shared.storageStatus()
+            }
+        }
+        .padding(12)
+        .background(M.over, in: M.shape(10))
+    }
+
+    // MARK: - Live Dictation & File Transcription Card
+
+    private var captureCard: some View {
+        FlagshipSectionCard(
+            title: t("voicenote.section.capture_title"),
+            icon: "mic.fill",
+            tint: M.accent
+        ) {
+            VStack(alignment: .leading, spacing: 10) {
+                HStack(spacing: 6) {
+                    ForEach(VoiceLocaleOption.allCases) { opt in
+                        let active = locale == opt
+                        Button { locale = opt } label: {
+                            Text(opt.shortNativeTitle)
+                                .font(M.Fonts.label)
+                                .fontWeight(.semibold)
+                                .foregroundStyle(active ? .white : M.ink)
+                                .frame(maxWidth: .infinity)
+                                .frame(height: 28)
+                                .background(active ? M.primaryFill : M.over, in: M.shape(8))
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+
+                HStack(spacing: 8) {
+                    Action(
+                        isRecording ? "stop.circle.fill" : "mic.circle.fill",
+                        isFinalizing
+                            ? t("voicenote.btn.finalizing")
+                            : (isRecording ? t("voicenote.btn.stop_live") : t("voicenote.btn.start_live")),
+                        kind: isRecording ? .soft : .primary,
+                        expand: true
+                    ) {
+                        toggleLiveDictation()
+                    }
+                    .disabled(isFinalizing)
+
+                    if let fp = fileProgress, fp.state == .preparing || fp.state == .running {
+                        Action("xmark.circle.fill", t("voicenote.btn.cancel_file"), kind: .soft, expand: true) {
+                            VoiceNoteBroker.shared.cancelFileTranscription(jobID: fp.jobID)
+                        }
+                    } else {
+                        Action("waveform.badge.plus", t("voicenote.btn.transcribe_file"), kind: .soft, expand: true) {
+                            pickAndTranscribeFile()
+                        }
+                    }
+                }
+
+                if isRecording || isFinalizing || !liveText.isEmpty {
+                    VStack(alignment: .leading, spacing: 6) {
+                        GeometryReader { geo in
+                            ZStack(alignment: .leading) {
+                                Capsule().fill(M.over)
+                                Capsule().fill(M.primaryFill).frame(width: max(6, geo.size.width * min(1, max(0, audioLevel))))
+                            }
+                        }
+                        .frame(height: 5)
+                        Text(
+                            isFinalizing
+                                ? (liveText.isEmpty ? t("voicenote.live.finalizing_hint") : liveText)
+                                : (liveText.isEmpty ? t("voicenote.live.listening") : liveText)
+                        )
+                        .font(M.Fonts.body)
+                        .foregroundStyle(M.ink)
+                        .textSelection(.enabled)
+                    }
+                    .padding(10)
+                    .background(M.over, in: M.shape(10))
+                }
+
+                if let fp = fileProgress, fp.state == .preparing || fp.state == .running {
+                    VStack(alignment: .leading, spacing: 6) {
+                        HStack {
+                            Text(
+                                fp.state == .preparing
+                                    ? tf("voicenote.file.preparing_fmt", fp.fileName)
+                                    : tf("voicenote.file.running_fmt", fp.fileName)
+                            )
+                            .font(M.Fonts.label)
+                            .foregroundStyle(M.ink)
+                            .lineLimit(1)
+                            Spacer()
+                            if let pct = fp.progress {
+                                Text("\(Int((pct * 100).rounded()))%")
+                                    .font(M.Fonts.mono(10.5))
+                                    .foregroundStyle(M.accent)
+                            }
+                        }
+                        GeometryReader { geo in
+                            ZStack(alignment: .leading) {
+                                Capsule().fill(M.over)
+                                Capsule()
+                                    .fill(M.primaryFill)
+                                    .frame(width: max(8, geo.size.width * min(1.0, max(0.08, fp.progress ?? 0.25))))
+                            }
+                        }
+                        .frame(height: 5)
+                        if !fp.partialText.isEmpty {
+                            Text(fp.partialText)
+                                .font(M.Fonts.caption)
+                                .foregroundStyle(M.sub)
+                                .lineLimit(2)
+                        }
+                    }
+                    .padding(10)
+                    .background(M.over, in: M.shape(10))
+                }
+
+                if !statusText.isEmpty {
+                    StatusPill(label: statusText, tone: statusTone)
+                }
+            }
+        }
+    }
+
+    // MARK: - Saved History Card
+
+    private var historyCard: some View {
+        FlagshipSectionCard(
+            title: t("voicenote.section.history_title"),
+            icon: "clock.arrow.circlepath",
+            tint: M.ok
+        ) {
+            if records.isEmpty {
+                Text(t("voicenote.history.empty"))
+                    .font(M.Fonts.caption)
+                    .foregroundStyle(M.sub)
+                    .padding(.vertical, 4)
+            } else {
+                VStack(spacing: 6) {
+                    ForEach(records.prefix(8)) { item in
+                        let selected = selectedRecord?.id == item.id
+                        Button {
+                            selectRecord(item)
+                        } label: {
+                            HStack(spacing: 8) {
+                                Glyph(item.sourceKind == "file" ? "waveform.circle.fill" : "mic.circle.fill", 13)
+                                    .foregroundStyle(selected ? M.selectedInk : M.accent)
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text(item.title)
+                                        .font(M.Fonts.label)
+                                        .fontWeight(.semibold)
+                                        .foregroundStyle(selected ? M.selectedInk : M.ink)
+                                        .lineLimit(1)
+                                    Text(item.fullText)
+                                        .font(M.Fonts.caption)
+                                        .foregroundStyle(M.sub)
+                                        .lineLimit(1)
+                                }
+                                Spacer()
+                                Text(item.sourceKind == "file" ? t("voicenote.history.source_file") : t("voicenote.history.source_live"))
+                                    .font(M.Fonts.caption)
+                                    .foregroundStyle(M.sub)
+                                Text(tf("voicenote.history.segments_fmt", item.segments.count))
+                                    .font(M.Fonts.mono(10.5))
+                                    .foregroundStyle(M.accent)
+                                Text(SubtitleFormatter.formatShortMMSS(item.durationSeconds))
+                                    .font(M.Fonts.mono(10.5))
+                                    .foregroundStyle(M.sub)
+                            }
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 7)
+                            .background(selected ? M.selectedRow : M.over, in: M.shape(8))
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+            }
+        }
+    }
+
+    // MARK: - Subtitle Editor & Export Card
+
+    private func editorAndExportCard(for rec: VoiceTranscriptRecord) -> some View {
+        let filtered = SubtitleFormatter.searchSegments(in: rec, query: segmentQuery)
+        return FlagshipSectionCard(
+            title: "\(t("voicenote.section.editor_title")) · \(rec.title)",
+            icon: "captions.bubble.fill",
+            tint: FlagshipPalette.indigo
+        ) {
+            VStack(alignment: .leading, spacing: 10) {
+                HStack(spacing: 8) {
+                    TextField(t("voicenote.editor.title_placeholder"), text: $editingTitle)
+                        .textFieldStyle(.roundedBorder)
+                        .onSubmit {
+                            if let updated = VoiceNoteBroker.shared.updateRecordTitle(id: rec.id, title: editingTitle) {
+                                refreshRecords(selecting: updated.id)
+                            }
+                        }
+                    Action("text.line.first.and.arrowtriangle.forward", t("voicenote.editor.regroup"), kind: .soft) {
+                        if let updated = VoiceNoteBroker.shared.regroupRecordSegments(recordID: rec.id) {
+                            refreshRecords(selecting: updated.id)
+                            appState.showToast(t("voicenote.toast.regrouped"))
+                        }
+                    }
+                    Action("trash", t("voicenote.editor.delete_record"), kind: .soft) {
+                        VoiceNoteBroker.shared.deleteRecord(id: rec.id)
+                        refreshRecords(selecting: nil)
+                        appState.showToast(t("voicenote.toast.deleted"))
+                    }
+                }
+
+                // Format selector (SRT / WebVTT / Markdown / TXT)
+                HStack(spacing: 6) {
+                    ForEach(SubtitleExportFormat.allCases) { fmt in
+                        let active = selectedExportFormat == fmt
+                        Button { selectedExportFormat = fmt } label: {
+                            Text(fmt.title)
+                                .font(M.Fonts.label)
+                                .fontWeight(.semibold)
+                                .foregroundStyle(active ? .white : M.ink)
+                                .frame(maxWidth: .infinity)
+                                .frame(height: 26)
+                                .background(active ? M.primaryFill : M.over, in: M.shape(7))
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+
+                HStack(spacing: 8) {
+                    Action("doc.on.clipboard", tf("voicenote.editor.copy_fmt", selectedExportFormat.title), kind: .soft, expand: true) {
+                        let out = SubtitleFormatter.export(rec, format: selectedExportFormat)
+                        ClipboardProBroker.shared.copyPlainString(out)
+                        appState.showToast(tf("voicenote.toast.copied_fmt", selectedExportFormat.title))
+                    }
+                    Action("square.and.arrow.down", tf("voicenote.editor.save_fmt", selectedExportFormat.title), kind: .primary, expand: true) {
+                        saveRecord(rec, format: selectedExportFormat)
+                    }
+                }
+
+                HStack(spacing: 8) {
+                    TextField(t("voicenote.editor.search_placeholder"), text: $segmentQuery)
+                        .textFieldStyle(.roundedBorder)
+                    Action("plus.circle.fill", t("voicenote.editor.add_cue"), kind: .soft) {
+                        if let updated = VoiceNoteBroker.shared.insertSegment(
+                            recordID: rec.id,
+                            afterSegmentID: rec.segments.last?.id,
+                            text: t("voicenote.editor.new_cue_placeholder")
+                        ) {
+                            refreshRecords(selecting: updated.id)
+                        }
+                    }
+                }
+
+                if filtered.isEmpty {
+                    Text(t("voicenote.editor.empty_search"))
+                        .font(M.Fonts.caption)
+                        .foregroundStyle(M.sub)
+                        .padding(.vertical, 4)
+                } else {
+                    VStack(spacing: 6) {
+                        ForEach(filtered) { seg in
+                            cueRow(recordID: rec.id, segment: seg)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    private func cueRow(recordID: UUID, segment: TranscriptSegment) -> some View {
+        let binding = Binding<String>(
+            get: { segmentDrafts[segment.id] ?? segment.text },
+            set: { newValue in
+                segmentDrafts[segment.id] = newValue
+                if let updated = VoiceNoteBroker.shared.updateSegment(recordID: recordID, segmentID: segment.id, text: newValue) {
+                    records = VoiceNoteBroker.shared.records()
+                    if selectedRecordID == nil { selectedRecordID = updated.id }
+                }
+            }
+        )
+        return HStack(alignment: .center, spacing: 8) {
+            Text("\(SubtitleFormatter.formatShortMMSS(segment.startSeconds))-\(SubtitleFormatter.formatShortMMSS(segment.endSeconds))")
+                .font(M.Fonts.mono(10.5))
+                .foregroundStyle(M.accent)
+                .frame(width: 74, alignment: .leading)
+            TextField("", text: binding)
+                .textFieldStyle(.plain)
+                .font(M.Fonts.label)
+                .foregroundStyle(M.ink)
+            Button {
+                if let updated = VoiceNoteBroker.shared.deleteSegment(recordID: recordID, segmentID: segment.id) {
+                    refreshRecords(selecting: updated.id)
+                }
+            } label: {
+                Glyph("minus.circle", 12).foregroundStyle(M.sub)
+            }
+            .buttonStyle(.plain)
+        }
+        .padding(.horizontal, 10)
+        .padding(.vertical, 6)
+        .background(M.over, in: M.shape(8))
+    }
+
+    // MARK: - Actions
+
+    private func toggleLiveDictation() {
+        if isRecording {
+            isFinalizing = true
+            audioLevel = 0
+            VoiceNoteBroker.shared.stopLiveDictation { saved in
+                DispatchQueue.main.async {
+                    isRecording = false
+                    isFinalizing = false
+                    refreshRecords(selecting: saved?.id)
+                    if saved != nil {
+                        appState.showToast(t("voicenote.toast.saved"))
+                    }
+                }
+            }
+        } else {
+            guard onDeviceReady else {
+                let msg = tf("voicenote.error.ondevice_unsupported_fmt", locale.rawValue)
+                statusText = msg
+                statusTone = .warn
+                appState.showToast(msg)
+                return
+            }
+            isRecording = true
+            isFinalizing = false
+            liveText = ""
+            statusText = ""
+            VoiceNoteBroker.shared.startLiveDictation(
+                locale: locale,
+                onPartial: { txt, lvl in
+                    DispatchQueue.main.async {
+                        liveText = txt
+                        audioLevel = lvl
+                    }
+                },
+                onError: { msg in
+                    DispatchQueue.main.async {
+                        isRecording = false
+                        isFinalizing = false
+                        audioLevel = 0
+                        statusText = msg
+                        statusTone = .warn
+                        refreshRecords(selecting: nil)
+                        appState.showToast(msg)
+                    }
+                }
+            )
+        }
+    }
+
+    private func pickAndTranscribeFile() {
+        guard onDeviceReady else {
+            let msg = tf("voicenote.error.ondevice_unsupported_fmt", locale.rawValue)
+            statusText = msg
+            statusTone = .warn
+            appState.showToast(msg)
+            return
+        }
+        let panel = NSOpenPanel()
+        panel.allowedContentTypes = [.audio, .movie]
+        if panel.runModal() == .OK, let url = panel.url {
+            statusText = tf("voicenote.file.preparing_fmt", url.lastPathComponent)
+            statusTone = .accent
+            VoiceNoteBroker.shared.transcribeAudioFile(
+                url: url,
+                locale: locale,
+                onProgress: { prog in
+                    DispatchQueue.main.async {
+                        fileProgress = prog
+                    }
+                },
+                completion: { result in
+                    DispatchQueue.main.async {
+                        fileProgress = nil
+                        switch result {
+                        case .success(let rec):
+                            refreshRecords(selecting: rec.id)
+                            statusText = tf("voicenote.file.done_fmt", rec.segments.count)
+                            statusTone = .ok
+                            appState.showToast(statusText)
+                        case .failure(let err):
+                            if let vnErr = err as? VoiceNoteError, vnErr == .cancelled {
+                                statusText = t("voicenote.file.cancelled")
+                                statusTone = .neutral
+                            } else {
+                                statusText = err.localizedDescription
+                                statusTone = .warn
+                            }
+                            appState.showToast(statusText)
+                        }
+                    }
+                }
+            )
+        }
+    }
+
+    private func saveRecord(_ rec: VoiceTranscriptRecord, format: SubtitleExportFormat) {
+        let panel = NSSavePanel()
+        panel.nameFieldStringValue = "\(rec.title).\(format.fileExtension)"
+        if panel.runModal() == .OK, let outURL = panel.url {
+            let content = SubtitleFormatter.export(rec, format: format)
+            do {
+                try content.write(to: outURL, atomically: true, encoding: .utf8)
+                appState.showToast(tf("voicenote.toast.saved_file_fmt", format.title))
+            } catch {
+                appState.showToast(t("voicenote.toast.save_failed"))
+            }
+        }
+    }
+
+    private func syncFromBroker() {
+        records = VoiceNoteBroker.shared.records()
+        storageStatus = VoiceNoteBroker.shared.storageStatus()
+        fileProgress = VoiceNoteBroker.shared.activeFileTranscriptionProgress()
+        if let first = selectedRecord ?? records.first {
+            selectRecord(first)
+        }
+    }
+
+    private func refreshRecords(selecting id: UUID?) {
+        records = VoiceNoteBroker.shared.records()
+        storageStatus = VoiceNoteBroker.shared.storageStatus()
+        if let id, let found = records.first(where: { $0.id == id }) {
+            selectRecord(found)
+        } else if let current = selectedRecord {
+            selectRecord(current)
+        } else {
+            selectedRecordID = nil
+            editingTitle = ""
+            segmentDrafts = [:]
+        }
+    }
+
+    private func selectRecord(_ rec: VoiceTranscriptRecord) {
+        selectedRecordID = rec.id
+        editingTitle = rec.title
+        var drafts: [UUID: String] = [:]
+        for seg in rec.segments {
+            drafts[seg.id] = seg.text
+        }
+        segmentDrafts = drafts
+    }
+
+    private func handleNotice(_ notice: VoiceNoteNotice) {
+        storageStatus = VoiceNoteBroker.shared.storageStatus()
+        switch notice {
+        case .corruptedStoragePreserved(let bytes):
+            statusText = tf("voicenote.notice.corrupted_body_fmt", bytes)
+            statusTone = .warn
+        case .historyTrimmed(let removed, let limit):
+            statusText = tf("voicenote.notice.trimmed_fmt", limit, removed)
+            statusTone = .neutral
+            appState.showToast(statusText)
+        case .partialTranscriptPreserved(let recordID):
+            statusText = t("voicenote.notice.partial_preserved")
+            statusTone = .ok
+            refreshRecords(selecting: recordID)
         }
     }
 }
@@ -263,19 +621,28 @@ struct VoiceNotePopoverCompactView: View {
     @ObservedObject var host: PluginHost
     @ObservedObject var appState: ModivAppState
 
-    private var isKo: Bool { appState.lang == .ko }
+    private var lang: ResolvedLanguage { appState.lang }
+    private func t(_ key: String) -> String { L10n.t(key, lang: lang) }
 
     var body: some View {
+        let count = VoiceNoteBroker.shared.records().count
+        let recording = VoiceNoteBroker.shared.isLiveDictationActive()
         VStack(alignment: .leading, spacing: 10) {
             HStack {
                 Glyph("waveform.and.mic", 15).foregroundStyle(M.accent)
-                Text(isKo ? "온디바이스 음성 · 자막" : "VoiceNote").font(M.Fonts.title).foregroundStyle(M.ink)
+                Text(t("voicenote.compact.title")).font(M.Fonts.title).foregroundStyle(M.ink)
                 Spacer()
-                StatusPill(label: "오프라인", tone: .ok)
+                StatusPill(
+                    label: recording ? t("voicenote.compact.badge_recording") : t("voicenote.compact.badge_offline"),
+                    tone: recording ? .accent : .ok
+                )
             }
-            Text(isKo ? "Apple Speech 온디바이스 엔진으로 받아쓰기 및 SRT/VTT 자막을 생성합니다." : "100% on-device dictation & SRT/VTT subtitle export.")
+            Text(t("voicenote.compact.desc"))
                 .font(M.Fonts.caption)
                 .foregroundStyle(M.sub)
+            Text(String(format: t("voicenote.compact.records_fmt"), count))
+                .font(M.Fonts.mono(10.5))
+                .foregroundStyle(M.accent)
         }
         .padding(14)
     }
