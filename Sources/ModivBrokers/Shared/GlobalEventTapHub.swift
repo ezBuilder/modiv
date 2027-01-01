@@ -34,8 +34,7 @@ public final class GlobalEventTapHub: @unchecked Sendable {
     private var subscriptions: [Subscription] = []
     private var tapPort: CFMachPort?
     private var runLoopSource: CFRunLoopSource?
-    private var tapThread: Thread?
-    private var tapRunLoop: CFRunLoop?
+    private var tapThread: EventTapThread?
     private var currentMask: CGEventMask = 0
     private var tapEnabled: Bool = false
 
@@ -178,29 +177,7 @@ public final class GlobalEventTapHub: @unchecked Sendable {
         tapEnabled = true
         CGEvent.tapEnable(tap: port, enable: true)
 
-        let ready = DispatchSemaphore(value: 0)
-        let thread = Thread { [weak self] in
-            guard let self else {
-                ready.signal()
-                return
-            }
-            let rl = CFRunLoopGetCurrent()
-            self.lock.lock()
-            self.tapRunLoop = rl
-            let activeSource = self.runLoopSource
-            self.lock.unlock()
-
-            if let activeSource {
-                CFRunLoopAddSource(rl, activeSource, .commonModes)
-            }
-            ready.signal()
-            CFRunLoopRun()
-        }
-        thread.name = "app.ezbuilder.modiv.eventtap"
-        thread.qualityOfService = .userInteractive
-        tapThread = thread
-        thread.start()
-        _ = ready.wait(timeout: .now() + 0.25)
+        tapThread = EventTapThread(source: source)
     }
 
     private func tearDownTapLocked() {
@@ -208,13 +185,11 @@ public final class GlobalEventTapHub: @unchecked Sendable {
             CGEvent.tapEnable(tap: port, enable: false)
             CFMachPortInvalidate(port)
         }
-        if let rl = tapRunLoop, let source = runLoopSource {
-            CFRunLoopRemoveSource(rl, source, .commonModes)
-            CFRunLoopStop(rl)
+        if let source = runLoopSource {
+            tapThread?.stop(removing: source)
         }
         tapPort = nil
         runLoopSource = nil
-        tapRunLoop = nil
         tapThread = nil
         currentMask = 0
         tapEnabled = false
@@ -255,5 +230,43 @@ public final class GlobalEventTapHub: @unchecked Sendable {
             }
         }
         return current
+    }
+}
+
+/// 이벤트 탭 소스 하나만 돌리는 전용 RunLoop 스레드.
+/// 소스는 생성 시점에 고정해 넘긴다. 스레드가 허브의 현재 소스를 뒤늦게 읽으면, 연속 재구성 때
+/// 두 스레드가 같은 탭 포트를 동시에 처리해 SkyLight 안에서 이중 해제로 죽는다.
+/// 스레드는 허브의 잠금을 잡지 않으므로, 잠금을 쥔 호출자가 준비를 기다려도 교착하지 않는다.
+final class EventTapThread: @unchecked Sendable {
+    private final class Box: @unchecked Sendable {
+        var runLoop: CFRunLoop?
+        let source: CFRunLoopSource
+        init(source: CFRunLoopSource) { self.source = source }
+    }
+
+    let runLoop: CFRunLoop
+    let thread: Thread
+
+    init(source: CFRunLoopSource) {
+        let box = Box(source: source)
+        let ready = DispatchSemaphore(value: 0)
+        thread = Thread {
+            let current: CFRunLoop = CFRunLoopGetCurrent()
+            CFRunLoopAddSource(current, box.source, .commonModes)
+            box.runLoop = current
+            ready.signal()
+            // 소스가 제거되면 RunLoop가 비어 스스로 반환한다.
+            CFRunLoopRun()
+        }
+        thread.name = "app.ezbuilder.modiv.eventtap"
+        thread.qualityOfService = .userInteractive
+        thread.start()
+        ready.wait()
+        runLoop = box.runLoop!
+    }
+
+    func stop(removing source: CFRunLoopSource) {
+        CFRunLoopRemoveSource(runLoop, source, .commonModes)
+        CFRunLoopStop(runLoop)
     }
 }
