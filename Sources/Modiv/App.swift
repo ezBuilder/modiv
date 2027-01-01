@@ -55,9 +55,12 @@ import SwiftUI
             CoreDaemonController.shared.refreshServiceStatuses()
             FlagshipStudioRouter.shared.isCoreDelegatedToDaemon = CoreDaemonController.shared.isCoreDaemonAlive
             FlagshipStudioRouter.shared.wireHost(host)
-            host.vault.onDidWriteKV = { pluginID, _ in
+            host.vault.onDidWriteKV = { pluginID, key in
                 Task { @MainActor in
-                    CoreDaemonController.shared.scheduleSyncNotification(pluginID: pluginID)
+                    // Coalesce built-in lifecycle writes with the router's full sync.
+                    let lifecycle = FlagshipCatalog.isFlagship(pluginID)
+                        && (key == "state" || key == "installed_version" || key == "installed_sha256")
+                    CoreDaemonController.shared.scheduleSyncNotification(pluginID: lifecycle ? "_all" : pluginID)
                 }
             }
             // 대시보드·커맨드 팔레트·스튜디오·팝오버 어디서 잠자기 방지를 켜고 꺼도 100% Vault 영속 저장

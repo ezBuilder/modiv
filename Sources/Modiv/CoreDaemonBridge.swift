@@ -78,7 +78,7 @@ final class CoreDaemonController: ObservableObject {
     @Published var coreServiceRequiresApproval: Bool = false
     @Published var runningDaemonStatus: ModivCoreDaemonStatus?
 
-    private var syncDebounceTask: Task<Void, Never>?
+    private var syncDebounceTasks: [String: Task<Void, Never>] = [:]
     private var readyObserver: NSObjectProtocol?
     private weak var wiredHost: PluginHost?
 
@@ -98,6 +98,8 @@ final class CoreDaemonController: ObservableObject {
                 self.refreshServiceStatuses()
                 if let host = self.wiredHost {
                     self.reconcileDelegation(host: host)
+                    // Recheck pauses saved before the daemon installed its observer.
+                    self.scheduleSyncNotification(pluginID: "_all")
                 }
             }
         }
@@ -317,10 +319,12 @@ final class CoreDaemonController: ObservableObject {
     /// Vault 설정/모듈 변경 시 상주 코어 데몬에 실시간 핫리로드 알림을 30ms 디바운스로 전송한다.
     func scheduleSyncNotification(pluginID: String) {
         guard isCoreDaemonAlive || FlagshipStudioRouter.shared.isCoreDelegatedToDaemon else { return }
-        syncDebounceTask?.cancel()
-        syncDebounceTask = Task { @MainActor in
+        // An unrelated preference change must not cancel a pending pause.
+        syncDebounceTasks[pluginID]?.cancel()
+        syncDebounceTasks[pluginID] = Task { @MainActor [weak self] in
             try? await Task.sleep(for: .milliseconds(30))
             guard !Task.isCancelled else { return }
+            self?.syncDebounceTasks[pluginID] = nil
             DistributedNotificationCenter.default().postNotificationName(
                 CoreDaemonIPC.syncNotification,
                 object: pluginID,
@@ -458,16 +462,7 @@ final class ModivCoreDaemonDelegate: NSObject, NSApplicationDelegate {
 
     private func reloadFromVault(pluginID: String?) {
         guard let host else { return }
-        if let pluginID, !pluginID.isEmpty, pluginID != "_host", pluginID != "_all" {
-            // 특정 모듈 KV 변경 시 해당 모듈만 즉시 재동기화 (Zero-Lag Hot Reload)
-            let isInstalledAndActive = host.installedPlugins[pluginID]?.state == .active
-            if isInstalledAndActive {
-                FlagshipStudioRouter.shared.handleLifecycle(pluginID: pluginID, event: .activate, host: host)
-                return
-            }
-        }
-        // 전체 모듈 설치/삭제/상태 변경 반영
-        host.reloadInstalledStatesFromVault()
+        host.reloadInstalledStatesFromVault(refreshing: pluginID)
         writeStatusSnapshot()
     }
 

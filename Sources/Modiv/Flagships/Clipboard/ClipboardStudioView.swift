@@ -126,6 +126,7 @@ final class ClipboardStudioStore: ObservableObject {
     }
 
     func ensureActivated(host: PluginHost) {
+        guard host.installedPlugins[FlagshipCatalog.clipboardID]?.state == .active else { return }
         if !isActive || boundHost !== host {
             activate(host: host)
         }
