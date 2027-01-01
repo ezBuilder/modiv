@@ -34,6 +34,12 @@ public struct PurgeAuditReport: Codable, Sendable, Equatable {
         totalRemainingBytes == 0 && remainingKVRows == 0 && remainingKeychainSecrets == 0
     }
 
+    public func removalSummary(lang: ResolvedLanguage) -> String {
+        if isZeroResidueVerified { return L10n.t("monitor.verified_zero", lang: lang) }
+        return L10n.tf("error.purge.verify_left", lang: lang,
+                       String(totalRemainingBytes), String(remainingKVRows), String(remainingKeychainSecrets))
+    }
+
     public init(
         pluginID: String,
         timestamp: Date = Date(),

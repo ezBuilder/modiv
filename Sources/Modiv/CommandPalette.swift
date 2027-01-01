@@ -282,11 +282,6 @@ struct CommandPaletteView: View {
                 _ = try? host.installFromMarketplace(pluginID: pluginID)
                 feedbackMessage = L10n.tf("shell.palette.fb_installed_fmt", lang: appState.lang, pluginID)
             }
-        case "purge_plugin":
-            if let pluginID = item.pluginID {
-                _ = try? host.purgePlugin(pluginID: pluginID, backupBeforeDelete: false)
-                feedbackMessage = L10n.tf("shell.palette.fb_purged_fmt", lang: appState.lang, pluginID)
-            }
         default:
             if let pluginID = item.pluginID {
                 if item.actionID == "copy_item", let text = item.payload["text"]?.stringValue {

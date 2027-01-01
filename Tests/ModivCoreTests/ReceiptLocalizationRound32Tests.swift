@@ -29,6 +29,24 @@ final class ReceiptLocalizationRound32Tests: XCTestCase {
         }
     }
 
+    func testRemovalSummaryUsesAllMeasuredCounts() {
+        func receipt(_ module: UInt64, _ vault: UInt64, _ settings: Int, _ credentials: Int) -> PurgeAuditReport {
+            PurgeAuditReport(
+                pluginID: "fixture.module", steps: [], remainingModuleBytes: module, remainingVaultBytes: vault,
+                remainingKVRows: settings, remainingKeychainSecrets: credentials, backupArchivePath: nil
+            )
+        }
+        for lang in ResolvedLanguage.allCases {
+            let clean = L10n.t("monitor.verified_zero", lang: lang)
+            XCTAssertEqual(receipt(0, 0, 0, 0).removalSummary(lang: lang), clean)
+            for report in [receipt(3, 4, 0, 0), receipt(0, 0, 1, 0), receipt(0, 0, 0, 2)] {
+                XCTAssertNotEqual(report.removalSummary(lang: lang), clean)
+            }
+            let summary = receipt(10, 11, 32, 43).removalSummary(lang: lang)
+            XCTAssertEqual(numbers(in: summary), ["21", "32", "43"], summary)
+        }
+    }
+
     func testBuiltInFolderRulesAreTranslatedAndUserRulesAreNot() {
         for lang in others {
             for rule in AutoFolderRule.builtInPresets() {

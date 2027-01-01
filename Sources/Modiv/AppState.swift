@@ -89,6 +89,7 @@ public enum ToolbarTier: Equatable {
     @Published public var windowWidth: CGFloat = 1280
     @Published public var windowHeight: CGFloat = 800
     @Published public var toastMessage: String?
+    @Published private(set) var toastIsError = false
     @Published public var toastActionLabel: String?
     public var toastAction: (() -> Void)?
     private var toastTask: Task<Void, Never>?
@@ -445,8 +446,15 @@ public enum ToolbarTier: Equatable {
         }
     }
 
-    public func showToast(_ message: String, actionLabel: String? = nil, action: (() -> Void)? = nil) {
+    func showRemovalReceipt(_ report: PurgeAuditReport, name: String? = nil) {
+        let summary = [name, report.removalSummary(lang: lang)].compactMap { $0 }.joined(separator: " · ")
+        let message = [summary, report.backupArchivePath].compactMap { $0 }.joined(separator: "\n")
+        showToast(message, isError: !report.isZeroResidueVerified)
+    }
+
+    public func showToast(_ message: String, isError: Bool = false, actionLabel: String? = nil, action: (() -> Void)? = nil) {
         toastTask?.cancel()
+        toastIsError = isError
         toastMessage = message
         toastActionLabel = actionLabel
         toastAction = action

@@ -353,9 +353,9 @@ struct MarketplaceView: View {
     private func removeEntry(_ entry: MarketplaceEntry, name: String) {
         do {
             let report = try host.purgePlugin(pluginID: entry.id, backupBeforeDelete: false)
-            appState.showToast("\(name) · \(report.totalRemainingBytes) Bytes")
+            appState.showRemovalReceipt(report, name: name)
         } catch {
-            appState.showToast(L10nErrorTables.message(error, lang: appState.lang))
+            appState.showToast(L10nErrorTables.message(error, lang: appState.lang), isError: true)
         }
     }
 }
@@ -472,6 +472,7 @@ private struct ModuleDetailSheet: View {
     @ObservedObject var host: PluginHost
     @ObservedObject var appState: ModivAppState
     let onDismiss: () -> Void
+    @State private var removalError: String?
 
     private var installed: Bool { host.installedPlugins[entry.id] != nil }
 
@@ -541,6 +542,10 @@ private struct ModuleDetailSheet: View {
             .frame(maxWidth: .infinity, alignment: .leading)
             .background(M.over, in: M.shape(14))
 
+            if let removalError {
+                Text(removalError).font(M.Fonts.label).foregroundStyle(M.danger)
+            }
+
             HStack(spacing: 10) {
                 if installed {
                     Primary(title: appState.t("common.open"), icon: "arrow.up.right") {
@@ -549,10 +554,13 @@ private struct ModuleDetailSheet: View {
                         onDismiss()
                     }
                     Action("trash", appState.t("hub.purge_zero_byte"), kind: .destructive) {
-                        if let report = try? host.purgePlugin(pluginID: entry.id, backupBeforeDelete: false) {
-                            appState.showToast("\(meta.name) · \(report.totalRemainingBytes) Bytes")
+                        do {
+                            let report = try host.purgePlugin(pluginID: entry.id, backupBeforeDelete: false)
+                            appState.showRemovalReceipt(report, name: meta.name)
+                            onDismiss()
+                        } catch {
+                            removalError = L10nErrorTables.message(error, lang: appState.lang)
                         }
-                        onDismiss()
                     }
                 } else {
                     Primary(title: appState.t("common.install"), icon: "arrow.down.circle") {

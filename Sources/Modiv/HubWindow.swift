@@ -120,6 +120,7 @@ struct HubView: View {
                         Spacer()
                         FloatingToast(
                             message: toast,
+                            isError: appState.toastIsError,
                             actionLabel: appState.toastActionLabel,
                             onAction: {
                                 let act = appState.toastAction
@@ -929,12 +930,12 @@ struct HubView: View {
                 pluginID: pluginID, backupBeforeDelete: backup, backupDestinationDir: destination,
                 waitForDaemonPause: CoreDaemonIPC.waitForBackupPause
             )
-            appState.showToast(report.backupArchivePath ?? "\(appState.t("common.zero_byte")): \(report.totalRemainingBytes) Bytes")
+            appState.showRemovalReceipt(report)
             if host.installedPlugins.isEmpty {
                 appState.selectedTab = .home
             }
         } catch {
-            appState.showToast(L10nErrorTables.message(error, lang: appState.lang))
+            appState.showToast(L10nErrorTables.message(error, lang: appState.lang), isError: true)
         }
     }
 }
