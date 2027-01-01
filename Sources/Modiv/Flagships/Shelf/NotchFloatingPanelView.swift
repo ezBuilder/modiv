@@ -304,7 +304,7 @@ struct NotchFloatingPanelView: View {
                     HStack(spacing: 6) {
                         ForEach(controller.shelves) { shelf in
                             let selected = shelf.id == controller.activeShelfID
-                            let dotColor = M.tint(shelf.color.hexValue)
+                            let dotColor = M.tint(Int(shelf.color.hexValue))
                             let label = (shelf.isDefault && shelf.name == ShelfGroup.defaultName) ? t("shelf.multi.default_name") : shelf.name
                             Button {
                                 _ = NotchShelfBroker.shared.switchShelf(id: shelf.id)

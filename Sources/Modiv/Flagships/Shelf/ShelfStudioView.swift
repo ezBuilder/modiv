@@ -1136,7 +1136,7 @@ private struct ShelfRecentShelvesCard: View {
                                         if let sName = entry.shelfName, !sName.isEmpty {
                                             HStack(spacing: 4) {
                                                 Circle()
-                                                    .fill(M.tint((entry.shelfColor ?? .blue).hexValue))
+                                                    .fill(M.tint(Int((entry.shelfColor ?? .blue).hexValue)))
                                                     .frame(width: 6, height: 6)
                                                 Text(sName == ShelfGroup.defaultName ? t("shelf.multi.default_name") : sName)
                                                     .font(M.Fonts.caption)
@@ -1211,7 +1211,7 @@ private struct ShelfSelectorBar: View {
                     HStack(spacing: 6) {
                         ForEach(shelves) { shelf in
                             let selected = shelf.id == activeShelfID
-                            let dot = M.tint(shelf.color.hexValue)
+                            let dot = M.tint(Int(shelf.color.hexValue))
                             Button { isCreating = false; isEditing = false; onSelect(shelf.id) } label: {
                                 HStack(spacing: 6) {
                                     Circle().fill(dot).frame(width: 8, height: 8)
@@ -1246,8 +1246,8 @@ private struct ShelfSelectorBar: View {
                                 draftColor = tag
                                 if isEditing, let active = activeShelf { onColorChange(active.id, tag) }
                             } label: {
-                                Circle().fill(M.tint(tag.hexValue)).frame(width: sel ? 18 : 13, height: sel ? 18 : 13)
-                                    .padding(2).background(sel ? M.tint(tag.hexValue).opacity(0.24) : Color.clear, in: Circle())
+                                Circle().fill(M.tint(Int(tag.hexValue))).frame(width: sel ? 18 : 13, height: sel ? 18 : 13)
+                                    .padding(2).background(sel ? M.tint(Int(tag.hexValue)).opacity(0.24) : Color.clear, in: Circle())
                             }
                             .buttonStyle(.plain).accessibilityLabel(t(tag.localizationKey))
                         }
