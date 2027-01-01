@@ -275,6 +275,177 @@ final class ClipboardRound2Tests: XCTestCase {
         XCTAssertEqual(broker.totalCount(), 0)
     }
 
+    @MainActor func testStorageReopenExpiresOnlyUnpinnedHistory() throws {
+        let fm = FileManager.default
+        let root = fm.temporaryDirectory.appendingPathComponent("modiv-clip-retention-\(UUID().uuidString)", isDirectory: true)
+        defer { try? fm.removeItem(at: root) }
+        let host = try PluginHost(vaultRootURL: root)
+        let (data, cache) = try host.vault.ensurePluginVault(pluginID: FlagshipCatalog.clipboardID)
+
+        let seed = ClipboardProBroker(vaultDataURL: data, vaultCacheURL: cache)
+        XCTAssertEqual(try host.openClipboardHistory(seed), 30)
+        let stale = try XCTUnwrap(seed.ingestText("stale fixture"))
+        let fresh = try XCTUnwrap(seed.ingestText("fresh fixture"))
+        let pinned = try XCTUnwrap(seed.ingestText("pinned fixture"))
+        let boardItem = try XCTUnwrap(seed.ingestText("board fixture"))
+        seed.togglePin(entryID: pinned.id)
+        let board = try XCTUnwrap(seed.createPinboard(name: "Saved fixture"))
+        seed.assign(entryID: boardItem.id, toPinboard: board.id, assigned: true)
+        seed.teardown()
+
+        try ageClipboardEntries([stale.id, pinned.id, boardItem.id], database: data.appendingPathComponent("clipboard.sqlite"))
+        let reopened = ClipboardProBroker(vaultDataURL: data, vaultCacheURL: cache)
+        defer { reopened.teardown() }
+        XCTAssertEqual(try host.openClipboardHistory(reopened), 30)
+        XCTAssertNil(reopened.entry(byID: stale.id))
+        XCTAssertNotNil(reopened.entry(byID: fresh.id))
+        XCTAssertEqual(reopened.entry(byID: pinned.id)?.isPinned, true)
+        XCTAssertTrue(try XCTUnwrap(reopened.entry(byID: boardItem.id)).pinboardIDs.contains(board.id))
+        XCTAssertEqual(reopened.totalCount(), 3)
+        reopened.togglePin(entryID: pinned.id)
+        reopened.assign(entryID: boardItem.id, toPinboard: board.id, assigned: false)
+        XCTAssertEqual(reopened.search().entries.map(\.id), [fresh.id])
+    }
+
+    @MainActor func testRetentionPreservesExistingHistoryUntilUserChooses() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let host = try PluginHost(vaultRootURL: root)
+        let id = FlagshipCatalog.clipboardID
+        let (data, cache) = try host.vault.ensurePluginVault(pluginID: id)
+        let broker = ClipboardProBroker(vaultDataURL: data, vaultCacheURL: cache)
+        defer { broker.teardown() }
+        broker.teardown()
+        XCTAssertNil(try host.openClipboardHistory(broker), "A pre-existing empty database is not a new installation")
+        let item = try XCTUnwrap(broker.ingestText("older than the new default"))
+        try ageClipboardEntries([item.id], database: data.appendingPathComponent("clipboard.sqlite"))
+
+        XCTAssertNil(try host.openClipboardHistory(broker))
+        XCTAssertNil(try host.vault.getKV(pluginID: id, key: "retention_days"))
+        XCTAssertEqual(broker.totalCount(), 1)
+        for setting in ["invalid", "0", "90", "365"] {
+            try host.vault.setKV(pluginID: id, key: "retention_days", value: setting)
+            _ = try host.openClipboardHistory(broker)
+            XCTAssertEqual(broker.totalCount(), 1, setting)
+        }
+        XCTAssertEqual(try host.openClipboardHistory(broker, choosing: 7), 7)
+        XCTAssertEqual(broker.totalCount(), 0)
+    }
+
+    func testRetentionCutoffUsesLastCaptureAndIncludesExactBoundary() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let data = root.appendingPathComponent("data")
+        let broker = ClipboardProBroker(vaultDataURL: data, vaultCacheURL: root.appendingPathComponent("cache"))
+        defer { broker.teardown() }
+        for days in [7, 30, 90, 365] {
+            broker.retentionDays = days
+            let item = try XCTUnwrap(broker.ingestText("recaptured"))
+            try ageClipboardEntries([item.id], database: data.appendingPathComponent("clipboard.sqlite"))
+            let latest = try XCTUnwrap(broker.ingestText(item.text))
+            XCTAssertEqual(item.id, latest.id)
+            let expiry = latest.updatedAt.addingTimeInterval(Double(days) * 86400)
+            XCTAssertEqual(broker.runRetentionMaintenance(at: expiry.addingTimeInterval(-1)), 0)
+            XCTAssertNotNil(broker.entry(byID: latest.id))
+            XCTAssertEqual(broker.runRetentionMaintenance(at: expiry, force: true), 1, "\(days) days")
+            XCTAssertNil(broker.entry(byID: latest.id))
+            XCTAssertEqual(broker.runRetentionMaintenance(at: expiry.addingTimeInterval(1), force: true), 0)
+        }
+    }
+
+    func testRetentionRollsBackOnDatabaseFailureThenCleansIndexAndMedia() throws {
+        let fm = FileManager.default
+        let root = fm.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? fm.removeItem(at: root) }
+        let data = root.appendingPathComponent("data")
+        let cache = root.appendingPathComponent("cache")
+        let broker = ClipboardProBroker(vaultDataURL: data, vaultCacheURL: cache)
+        defer { broker.teardown() }
+        broker.retentionDays = 7
+        let image = try XCTUnwrap(broker.ingestImage(data: XCTUnwrap(makeTinyPNG())))
+        broker.updateOCRText(entryID: image.id, ocrText: "expiredtoken")
+        XCTAssertNotNil(broker.thumbnailImage(for: image))
+        let source = root.appendingPathComponent("original.txt")
+        try Data("keep me".utf8).write(to: source)
+        let file = try XCTUnwrap(broker.ingestFile(url: source))
+        let database = data.appendingPathComponent("clipboard.sqlite")
+        try ageClipboardEntries([image.id, file.id], database: database)
+        var db: OpaquePointer?
+        XCTAssertEqual(sqlite3_open(database.path, &db), SQLITE_OK)
+        defer { sqlite3_close(db) }
+        let block = "CREATE TRIGGER fail_delete BEFORE DELETE ON clip_items BEGIN SELECT RAISE(ABORT, 'blocked'); END;"
+        XCTAssertEqual(sqlite3_exec(db, block, nil, nil, nil), SQLITE_OK)
+        let idle = Date().addingTimeInterval(3601)
+        XCTAssertEqual(broker.runRetentionMaintenance(at: idle), 0)
+        XCTAssertEqual(broker.search(query: "expiredtoken").entries.first?.id, image.id)
+        XCTAssertNotNil(broker.fullImageData(for: image))
+        XCTAssertEqual(sqlite3_exec(db, "DROP TRIGGER fail_delete;", nil, nil, nil), SQLITE_OK)
+        XCTAssertEqual(broker.runRetentionMaintenance(at: idle.addingTimeInterval(61)), 2)
+        XCTAssertEqual(broker.totalCount(), 0)
+        XCTAssertNil(broker.fullImageData(for: image))
+        XCTAssertNil(broker.thumbnailImage(for: image))
+        XCTAssertEqual(try Data(contentsOf: source), Data("keep me".utf8))
+        var stmt: OpaquePointer?
+        XCTAssertEqual(sqlite3_prepare_v2(db, "SELECT 1 FROM clip_fts LIMIT 1;", -1, &stmt, nil), SQLITE_OK)
+        defer { sqlite3_finalize(stmt) }
+        XCTAssertEqual(sqlite3_step(stmt), SQLITE_DONE)
+    }
+
+    func testRetentionRetriesPendingFilesWithoutDeletingRecapturedMedia() throws {
+        let fm = FileManager.default
+        let root = fm.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? fm.removeItem(at: root) }
+        let data = root.appendingPathComponent("data")
+        let cache = root.appendingPathComponent("cache")
+        let first = ClipboardProBroker(vaultDataURL: data, vaultCacheURL: cache)
+        let png = try XCTUnwrap(makeTinyPNG())
+        _ = try XCTUnwrap(first.ingestImage(data: png))
+        first.teardown()
+        let old = data.appendingPathComponent("images/old.png")
+        let outside = root.appendingPathComponent("outside.png")
+        try png.write(to: old)
+        try png.write(to: outside)
+
+        // Simulate quitting after the database commit, before the file cleanup.
+        var db: OpaquePointer?
+        XCTAssertEqual(sqlite3_open(data.appendingPathComponent("clipboard.sqlite").path, &db), SQLITE_OK)
+        defer { sqlite3_close(db) }
+        let pending = """
+            INSERT INTO clip_pending_media SELECT image_rel, thumb_rel FROM clip_items;
+            INSERT INTO clip_pending_media VALUES ('images/old.png',NULL), ('../outside.png',NULL);
+            DELETE FROM clip_items;
+            DELETE FROM clip_fts;
+            """
+        XCTAssertEqual(sqlite3_exec(db, pending, nil, nil, nil), SQLITE_OK)
+        let reopened = ClipboardProBroker(vaultDataURL: data, vaultCacheURL: cache)
+        defer { reopened.teardown() }
+        let recaptured = try XCTUnwrap(reopened.ingestImage(data: png))
+        reopened.retentionDays = 30
+        XCTAssertFalse(fm.fileExists(atPath: old.path))
+        XCTAssertEqual(try Data(contentsOf: outside), png)
+        XCTAssertNotNil(reopened.fullImageData(for: recaptured))
+        XCTAssertNotNil(reopened.thumbnailImage(for: recaptured))
+    }
+
+    private func ageClipboardEntries(_ ids: [String], database: URL) throws {
+        var handle: OpaquePointer?
+        XCTAssertEqual(sqlite3_open(database.path, &handle), SQLITE_OK)
+        let db = try XCTUnwrap(handle)
+        defer { sqlite3_close(db) }
+        var statement: OpaquePointer?
+        XCTAssertEqual(sqlite3_prepare_v2(db, "UPDATE clip_items SET updated_at = ?1 WHERE id = ?2", -1, &statement, nil), SQLITE_OK)
+        let stmt = try XCTUnwrap(statement)
+        defer { sqlite3_finalize(stmt) }
+        let transient = unsafeBitCast(-1, to: sqlite3_destructor_type.self)
+        for id in ids {
+            sqlite3_reset(stmt)
+            sqlite3_bind_double(stmt, 1, Date().addingTimeInterval(-40 * 86400).timeIntervalSince1970)
+            sqlite3_bind_text(stmt, 2, id, -1, transient)
+            XCTAssertEqual(sqlite3_step(stmt), SQLITE_DONE)
+            XCTAssertEqual(sqlite3_changes(db), 1)
+        }
+    }
+
     private func makeTinyPNG() -> Data? {
         guard let ctx = CGContext(
             data: nil,

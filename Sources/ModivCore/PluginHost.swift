@@ -913,6 +913,25 @@ public final class PluginHost: ObservableObject {
 
     // MARK: - Events, Actions & Central Timer
 
+    /// An existing history with no saved choice must stay intact until the user opts in.
+    public func openClipboardHistory(_ broker: ClipboardProBroker, choosing period: Int? = nil) throws -> Int? {
+        let id = FlagshipCatalog.clipboardID
+        let dirs = try vault.ensurePluginVault(pluginID: id)
+        broker.configureVault(dataDirectory: dirs.data, cacheDirectory: dirs.cache)
+        if let period, ClipboardProBroker.retentionPeriods.contains(period) {
+            try vault.setKV(pluginID: id, key: "retention_days", value: String(period))
+        } else if broker.hasNewHistory, try vault.allKV(for: id)["retention_days"] == nil {
+            try vault.setKV(pluginID: id, key: "retention_days", value: "30")
+        }
+        // Both the UI and the daemon may be open when the user changes the period.
+        broker.configureRetention { [vault] in
+            guard let value = try? vault.getKV(pluginID: id, key: "retention_days"),
+                  let days = Int(value), ClipboardProBroker.retentionPeriods.contains(days) else { return nil }
+            return days
+        }
+        return broker.retentionDays
+    }
+
     @discardableResult
     public func deliverClipboardEvent(
         text: String,
