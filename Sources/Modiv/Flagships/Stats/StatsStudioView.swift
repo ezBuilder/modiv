@@ -66,7 +66,6 @@ struct StatsStudioView: View {
     @ObservedObject var appState: ModivAppState
     let availableWidth: CGFloat
 
-    private var isKo: Bool { appState.lang == .ko }
     private var compact: Bool { availableWidth < 680 }
 
     var body: some View {
@@ -115,7 +114,7 @@ struct StatsStudioView: View {
             .map(\.deviceName)
             .joined(separator: " · ")
         let suspected = priv.suspectedProcesses.isEmpty
-            ? (isKo ? "실행 중인 미디어 프로세스 감지됨" : "Active media session detected")
+            ? L10n.t("stats.privacy.active_media_session", lang: appState.lang)
             : priv.suspectedProcesses.joined(separator: ", ")
         let isCam = priv.cameraActive
 
@@ -127,11 +126,13 @@ struct StatsStudioView: View {
 
             VStack(alignment: .leading, spacing: 2) {
                 HStack(spacing: 6) {
-                    Text(isKo ? "하드웨어 프라이버시 경보" : "Hardware Privacy Alert")
+                    Text(L10n.t("stats.privacy.alert_title", lang: appState.lang))
                         .font(M.Fonts.title)
                         .foregroundStyle(M.ink)
                     StatusPill(
-                        label: isCam ? (isKo ? "웹캠 점유" : "Camera Live") : (isKo ? "마이크 점유" : "Mic Live"),
+                        label: isCam
+                            ? L10n.t("stats.privacy.cam_live", lang: appState.lang)
+                            : L10n.t("stats.privacy.mic_live", lang: appState.lang),
                         tone: isCam ? .danger : .warn
                     )
                 }
@@ -143,7 +144,7 @@ struct StatsStudioView: View {
 
             Spacer(minLength: 6)
 
-            Tool("xmark", isKo ? "배너 닫기" : "Dismiss", side: 26) {
+            Tool("xmark", L10n.t("stats.privacy.dismiss", lang: appState.lang), side: 26) {
                 viewModel.privacyBannerDismissed = true
             }
         }
@@ -175,7 +176,7 @@ struct StatsStudioView: View {
                 )
             }
 
-            Tool("arrow.clockwise", isKo ? "지금 새로고침" : "Refresh Now", side: 30) {
+            Tool("arrow.clockwise", L10n.t("stats.action.refresh_now", lang: appState.lang), side: 30) {
                 viewModel.refreshFullSnapshotAsync()
             }
         }
@@ -199,18 +200,18 @@ struct StatsStudioView: View {
                 FlagshipKPITile(
                     icon: "cpu",
                     tint: FlagshipPalette.primary,
-                    title: isKo ? "CPU 사용률" : "CPU Load",
+                    title: L10n.t("stats.kpi.cpu_title", lang: appState.lang),
                     value: String(format: "%.1f%%", snap.cpuPercent),
                     subtitle: snap.pCores > 0
                         ? String(format: "P %.0f%% · E %.0f%%", snap.pClusterPercent, snap.eClusterPercent)
-                        : "\(snap.logicalCores) \(isKo ? "코어" : "cores")",
+                        : L10n.tf("stats.kpi.cores_fmt", lang: appState.lang, snap.logicalCores),
                     progress: snap.cpuPercent
                 )
 
                 FlagshipKPITile(
                     icon: "memorychip",
                     tint: FlagshipPalette.secondary,
-                    title: isKo ? "메모리 압박" : "Memory",
+                    title: L10n.t("stats.kpi.memory_title", lang: appState.lang),
                     value: String(format: "%.1f / %.0f GB", snap.memoryUsedGB, snap.memoryTotalGB),
                     subtitle: String(format: "Swap %.2f GB · %.0f%%", snap.swapUsedGB, snap.memoryPressurePercent),
                     progress: snap.memoryPressurePercent
@@ -219,7 +220,7 @@ struct StatsStudioView: View {
                 FlagshipKPITile(
                     icon: "bolt.fill",
                     tint: FlagshipPalette.amber,
-                    title: isKo ? "SoC 전력 · 열" : "Power & Thermal",
+                    title: L10n.t("stats.kpi.power_thermal_title", lang: appState.lang),
                     value: snap.powerThermal.isIOReportLive
                         ? String(format: "%.1f W", snap.powerThermal.packagePowerW)
                         : thermalBadgeText(snap.thermalState),
@@ -230,7 +231,7 @@ struct StatsStudioView: View {
                 FlagshipKPITile(
                     icon: "arrow.up.arrow.down",
                     tint: FlagshipPalette.indigo,
-                    title: isKo ? "네트워크 · SSD" : "Net & Disk",
+                    title: L10n.t("stats.kpi.net_disk_title", lang: appState.lang),
                     value: String(format: "%.1f MB/s", snap.network.downloadMBps + snap.network.uploadMBps),
                     subtitle: String(format: "SSD R %.1f · W %.1f MB/s", snap.diskIO.readMBps, snap.diskIO.writeMBps)
                 )
@@ -248,12 +249,12 @@ struct StatsStudioView: View {
 
             LazyVGrid(columns: twoCols, spacing: 12) {
                 FlagshipSectionCard(
-                    title: isKo ? "CPU · P/E 클러스터 추이" : "CPU & P/E Cluster History",
+                    title: L10n.t("stats.chart.cpu_history_title", lang: appState.lang),
                     icon: "waveform.path.ecg",
                     tint: FlagshipPalette.primary,
                     headerTrailing: {
                         HStack(spacing: 8) {
-                            legendDot(color: FlagshipPalette.primary, text: isKo ? "전체" : "Total")
+                            legendDot(color: FlagshipPalette.primary, text: L10n.t("stats.legend.total", lang: appState.lang))
                             if showPEOverlay {
                                 legendDot(color: FlagshipPalette.indigo, text: "P")
                                 legendDot(color: FlagshipPalette.secondary, text: "E")
@@ -278,7 +279,7 @@ struct StatsStudioView: View {
                 }
 
                 FlagshipSectionCard(
-                    title: isKo ? "메모리 4계층 분해 · 압박 추이" : "4-Tier Memory & Pressure Trend",
+                    title: L10n.t("stats.chart.memory_trend_title", lang: appState.lang),
                     icon: "memorychip.fill",
                     tint: FlagshipPalette.secondary,
                     headerTrailing: {
@@ -306,10 +307,10 @@ struct StatsStudioView: View {
     private func memorySplitBar(snap: MachTelemetrySnapshot) -> some View {
         let total = max(0.1, snap.memoryTotalGB)
         let tiers: [(String, Double, Color)] = [
-            (isKo ? "활성" : "Active", snap.memActiveGB, FlagshipPalette.primary),
-            (isKo ? "고정" : "Wired", snap.memWiredGB, FlagshipPalette.amber),
-            (isKo ? "압축" : "Compressed", snap.memCompressedGB, FlagshipPalette.indigo),
-            (isKo ? "여유" : "Free", snap.memFreeGB, M.over)
+            (L10n.t("stats.memory.active", lang: appState.lang), snap.memActiveGB, FlagshipPalette.primary),
+            (L10n.t("stats.memory.wired", lang: appState.lang), snap.memWiredGB, FlagshipPalette.amber),
+            (L10n.t("stats.memory.compressed", lang: appState.lang), snap.memCompressedGB, FlagshipPalette.indigo),
+            (L10n.t("stats.memory.free", lang: appState.lang), snap.memFreeGB, M.over)
         ]
 
         return VStack(alignment: .leading, spacing: 8) {
@@ -352,18 +353,22 @@ struct StatsStudioView: View {
     private var privacyMonitorSection: some View {
         let priv = viewModel.privacy
         return FlagshipSectionCard(
-            title: isKo ? "마이크 · 웹캠 실시간 프라이버시 감시 (OverSight)" : "Mic & Camera Privacy Monitor (OverSight)",
+            title: L10n.t("stats.privacy.monitor_title", lang: appState.lang),
             icon: "eye.trianglebadge.exclamationmark",
             tint: priv.isAnyActive ? M.danger : FlagshipPalette.secondary,
             headerTrailing: {
                 HStack(spacing: 6) {
                     StatusPill(
-                        label: priv.microphoneActive ? (isKo ? "마이크 활성" : "Mic Active") : (isKo ? "마이크 대기" : "Mic Idle"),
+                        label: priv.microphoneActive
+                            ? L10n.t("stats.privacy.mic_active", lang: appState.lang)
+                            : L10n.t("stats.privacy.mic_idle", lang: appState.lang),
                         icon: "mic.fill",
                         tone: priv.microphoneActive ? .warn : .ok
                     )
                     StatusPill(
-                        label: priv.cameraActive ? (isKo ? "웹캠 활성" : "Cam Active") : (isKo ? "웹캠 대기" : "Cam Idle"),
+                        label: priv.cameraActive
+                            ? L10n.t("stats.privacy.cam_active", lang: appState.lang)
+                            : L10n.t("stats.privacy.cam_idle", lang: appState.lang),
                         icon: "video.fill",
                         tone: priv.cameraActive ? .danger : .ok
                     )
@@ -373,10 +378,8 @@ struct StatsStudioView: View {
             FlagshipToggleRow(
                 icon: "shield.lefthalf.filled",
                 tint: FlagshipPalette.primary,
-                title: isKo ? "백그라운드 마이크·웹캠 점유 실시간 리스너" : "Real-Time CoreAudio / CoreMediaIO Hardware Listener",
-                subtitle: isKo
-                    ? "0-Polling 이벤트 기반으로 마이크·카메라 활성 순간을 기록하고 경보합니다."
-                    : "Zero-polling listener alerts immediately when mic or camera activates.",
+                title: L10n.t("stats.privacy.listener_title", lang: appState.lang),
+                subtitle: L10n.t("stats.privacy.listener_subtitle", lang: appState.lang),
                 isOn: Binding(
                     get: { viewModel.privacyAlertEnabled },
                     set: { viewModel.setPrivacyAlertEnabled($0) }
@@ -386,8 +389,7 @@ struct StatsStudioView: View {
             if priv.recentEvents.isEmpty {
                 HStack(spacing: 8) {
                     Glyph("checkmark.shield.fill", 13).foregroundStyle(M.ok)
-                    Text(isKo ? "감지된 하드웨어 점유 전환 기록이 없습니다. 입력 장치 \(priv.microphones.count)개 · 카메라 \(priv.cameras.count)개 감시 중."
-                         : "No recent transitions. Watching \(priv.microphones.count) microphones and \(priv.cameras.count) cameras.")
+                    Text(L10n.tf("stats.privacy.no_events_fmt", lang: appState.lang, priv.microphones.count, priv.cameras.count))
                         .font(M.Fonts.caption.monospacedDigit())
                         .foregroundStyle(M.sub)
                 }
@@ -406,7 +408,9 @@ struct StatsStudioView: View {
                                 .foregroundStyle(M.ink)
                                 .lineLimit(1)
                             StatusPill(
-                                label: ev.isActive ? (isKo ? "활성" : "ON") : (isKo ? "종료" : "OFF"),
+                                label: ev.isActive
+                                    ? L10n.t("stats.privacy.event_on", lang: appState.lang)
+                                    : L10n.t("stats.privacy.event_off", lang: appState.lang),
                                 tone: ev.isActive ? .danger : .neutral
                             )
                             Spacer()
@@ -441,7 +445,7 @@ struct StatsStudioView: View {
 
         return VStack(alignment: .leading, spacing: 14) {
             FlagshipSectionCard(
-                title: isKo ? "코어별 실시간 부하 매트릭스 (\(snap.logicalCores) 코어)" : "Per-Core Live Load Matrix (\(snap.logicalCores) Cores)",
+                title: L10n.tf("stats.cores.matrix_title_fmt", lang: appState.lang, snap.logicalCores),
                 icon: "cpu.fill",
                 tint: FlagshipPalette.primary,
                 headerTrailing: {
@@ -459,9 +463,9 @@ struct StatsStudioView: View {
                     .frame(height: 150)
 
                 HStack(spacing: 14) {
-                    legendDot(color: FlagshipPalette.primary, text: isKo ? "P-코어(성능)" : "P-Core (Perf)")
-                    legendDot(color: FlagshipPalette.secondary, text: isKo ? "E-코어(효율)" : "E-Core (Eff)")
-                    legendDot(color: FlagshipPalette.rose, text: isKo ? "시스템 커널" : "System Kernel")
+                    legendDot(color: FlagshipPalette.primary, text: L10n.t("stats.cores.legend_p", lang: appState.lang))
+                    legendDot(color: FlagshipPalette.secondary, text: L10n.t("stats.cores.legend_e", lang: appState.lang))
+                    legendDot(color: FlagshipPalette.rose, text: L10n.t("stats.cores.legend_kernel", lang: appState.lang))
                     Spacer()
                     Text(snap.chipName)
                         .font(M.Fonts.caption)
@@ -471,14 +475,14 @@ struct StatsStudioView: View {
 
             LazyVGrid(columns: twoCols, spacing: 12) {
                 FlagshipSectionCard(
-                    title: isKo ? "SoC 소비전력 분해 (IOReport)" : "SoC Power Breakdown (IOReport)",
+                    title: L10n.t("stats.power.breakdown_title", lang: appState.lang),
                     icon: "bolt.circle.fill",
                     tint: FlagshipPalette.amber,
                     headerTrailing: {
                         StatusPill(
                             label: pth.isIOReportLive
-                                ? (isKo ? "IOReport 실측" : "IOReport Live")
-                                : (isKo ? "안전 폴백" : "Safe Fallback"),
+                                ? L10n.t("stats.power.ioreport_live", lang: appState.lang)
+                                : L10n.t("stats.power.safe_fallback", lang: appState.lang),
                             tone: pth.isIOReportLive ? .ok : .neutral
                         )
                     }
@@ -488,7 +492,7 @@ struct StatsStudioView: View {
                         powerBarRow(label: "GPU", watts: pth.gpuPowerW, maxW: max(15, pth.packagePowerW), color: FlagshipPalette.indigo)
                         powerBarRow(label: "ANE", watts: pth.anePowerW, maxW: max(10, pth.packagePowerW), color: FlagshipPalette.cyan)
                         FlagshipMetricRow(
-                            label: isKo ? "패키지 총 소비전력" : "Package Power",
+                            label: L10n.t("stats.power.package_power", lang: appState.lang),
                             value: String(format: "%.2f W", pth.packagePowerW),
                             icon: "bolt.fill",
                             tint: FlagshipPalette.amber
@@ -507,7 +511,7 @@ struct StatsStudioView: View {
                 .frame(maxHeight: .infinity, alignment: .top)
 
                 FlagshipSectionCard(
-                    title: isKo ? "온도 센서 · 냉각 팬 RPM" : "Thermal Sensors & Fans",
+                    title: L10n.t("stats.thermal.title", lang: appState.lang),
                     icon: "thermometer.high",
                     tint: FlagshipPalette.rose,
                     headerTrailing: {
@@ -519,7 +523,7 @@ struct StatsStudioView: View {
                 ) {
                     if pth.sensors.isEmpty {
                         FlagshipMetricRow(
-                            label: isKo ? "macOS 열 스로틀링 상태" : "macOS Thermal State",
+                            label: L10n.t("stats.thermal.macos_state", lang: appState.lang),
                             value: thermalBadgeText(snap.thermalState),
                             icon: "thermometer.medium",
                             tint: FlagshipPalette.secondary
@@ -539,8 +543,8 @@ struct StatsStudioView: View {
 
                     if pth.fans.isEmpty {
                         FlagshipMetricRow(
-                            label: isKo ? "냉각 팬" : "Cooling Fans",
-                            value: isKo ? "팬리스 / 유휴 0 RPM" : "Fanless / 0 RPM",
+                            label: L10n.t("stats.thermal.cooling_fans", lang: appState.lang),
+                            value: L10n.t("stats.thermal.fanless_idle", lang: appState.lang),
                             icon: "fan.fill",
                             tint: FlagshipPalette.cyan
                         )
@@ -548,7 +552,7 @@ struct StatsStudioView: View {
                         VStack(spacing: 6) {
                             ForEach(pth.fans) { fan in
                                 FlagshipMetricRow(
-                                    label: isKo ? "팬 #\(fan.id + 1)" : "Fan #\(fan.id + 1)",
+                                    label: L10n.tf("stats.thermal.fan_fmt", lang: appState.lang, Int(fan.id + 1)),
                                     value: "\(fan.currentRPM) / \(fan.maxRPM) RPM",
                                     icon: "fan.fill",
                                     tint: FlagshipPalette.cyan
@@ -594,7 +598,7 @@ struct StatsStudioView: View {
 
         return VStack(alignment: .leading, spacing: 14) {
             FlagshipSectionCard(
-                title: isKo ? "실시간 네트워크 대역폭 (getifaddrs)" : "Live Network Throughput (getifaddrs)",
+                title: L10n.t("stats.network.throughput_title", lang: appState.lang),
                 icon: "network",
                 tint: FlagshipPalette.secondary,
                 headerTrailing: {
@@ -616,13 +620,13 @@ struct StatsStudioView: View {
 
                 HStack(spacing: 10) {
                     FlagshipMetricRow(
-                        label: isKo ? "누적 수신" : "Total Download",
+                        label: L10n.t("stats.network.total_download", lang: appState.lang),
                         value: formatByteSize(net.totalDownloadBytes),
                         icon: "arrow.down.circle.fill",
                         tint: FlagshipPalette.secondary
                     )
                     FlagshipMetricRow(
-                        label: isKo ? "누적 송신" : "Total Upload",
+                        label: L10n.t("stats.network.total_upload", lang: appState.lang),
                         value: formatByteSize(net.totalUploadBytes),
                         icon: "arrow.up.circle.fill",
                         tint: FlagshipPalette.indigo
@@ -637,10 +641,11 @@ struct StatsStudioView: View {
                                 value: iface.ipAddress,
                                 icon: "wifi",
                                 tint: FlagshipPalette.primary,
+                                lang: appState.lang,
                                 onCopy: {
                                     NSPasteboard.general.clearContents()
                                     NSPasteboard.general.setString(iface.ipAddress, forType: .string)
-                                    appState.showToast(isKo ? "IP 주소 복사됨: \(iface.ipAddress)" : "Copied IP: \(iface.ipAddress)")
+                                    appState.showToast(L10n.tf("stats.toast.ip_copied_fmt", lang: appState.lang, iface.ipAddress))
                                 }
                             )
                         }
@@ -649,7 +654,7 @@ struct StatsStudioView: View {
             }
 
             FlagshipSectionCard(
-                title: isKo ? "실시간 SSD 읽기/쓰기 I/O (IOBlockStorageDriver)" : "Live SSD Read/Write I/O (IOBlockStorageDriver)",
+                title: L10n.t("stats.disk.io_title", lang: appState.lang),
                 icon: "internaldrive.fill",
                 tint: FlagshipPalette.primary,
                 headerTrailing: {
@@ -671,11 +676,11 @@ struct StatsStudioView: View {
 
                 VStack(alignment: .leading, spacing: 6) {
                     HStack {
-                        Text(isKo ? "시동 디스크 사용량" : "Startup Disk Usage")
+                        Text(L10n.t("stats.disk.startup_usage", lang: appState.lang))
                             .font(M.Fonts.label)
                             .foregroundStyle(M.sub)
                         Spacer()
-                        Text(String(format: "%.1f GB %@ / %.0f GB", disk.diskFreeGB, isKo ? "여유" : "free", disk.diskTotalGB))
+                        Text(L10n.tf("stats.disk.free_ratio_fmt", lang: appState.lang, disk.diskFreeGB, disk.diskTotalGB))
                             .font(M.Fonts.metric)
                             .foregroundStyle(M.ink)
                     }
@@ -694,13 +699,13 @@ struct StatsStudioView: View {
 
                 HStack(spacing: 10) {
                     FlagshipMetricRow(
-                        label: isKo ? "부팅 후 누적 읽기" : "Boot Cumulative Read",
+                        label: L10n.t("stats.disk.boot_read", lang: appState.lang),
                         value: formatByteSize(disk.totalReadBytes),
                         icon: "arrow.down.doc.fill",
                         tint: FlagshipPalette.primary
                     )
                     FlagshipMetricRow(
-                        label: isKo ? "부팅 후 누적 쓰기" : "Boot Cumulative Write",
+                        label: L10n.t("stats.disk.boot_write", lang: appState.lang),
                         value: formatByteSize(disk.totalWriteBytes),
                         icon: "arrow.up.doc.fill",
                         tint: FlagshipPalette.amber
@@ -718,7 +723,7 @@ struct StatsStudioView: View {
 
         return VStack(alignment: .leading, spacing: 14) {
             FlagshipSectionCard(
-                title: isKo ? "상위 프로세스 · UID 안전 종료" : "Top Processes · UID-Guarded Signal",
+                title: L10n.t("stats.processes.title", lang: appState.lang),
                 icon: "list.bullet.rectangle.portrait",
                 tint: FlagshipPalette.primary,
                 headerTrailing: {
@@ -728,7 +733,7 @@ struct StatsStudioView: View {
                 }
             ) {
                 Field(
-                    hint: isKo ? "프로세스 이름 또는 PID 필터..." : "Filter by process name or PID...",
+                    hint: L10n.t("stats.processes.search_hint", lang: appState.lang),
                     value: $viewModel.processSearch
                 )
 
@@ -741,7 +746,7 @@ struct StatsStudioView: View {
                                     .fontWeight(.medium)
                                     .foregroundStyle(M.ink)
                                     .lineLimit(1)
-                                Text("PID \(proc.pid) · \(proc.threads) \(isKo ? "스레드" : "threads")")
+                                Text(L10n.tf("stats.processes.meta_fmt", lang: appState.lang, Int(proc.pid), proc.threads))
                                     .font(M.Fonts.caption.monospacedDigit())
                                     .foregroundStyle(M.quiet)
                             }
@@ -759,18 +764,18 @@ struct StatsStudioView: View {
                                 .frame(width: 72, alignment: .trailing)
 
                             if proc.isProtected {
-                                StatusPill(label: isKo ? "보호" : "Protected", tone: .neutral)
-                                    .frame(width: 76, alignment: .trailing)
+                                StatusPill(label: L10n.t("stats.processes.protected", lang: appState.lang), tone: .neutral)
+                                    .frame(minWidth: 76, alignment: .trailing)
                             } else {
-                                Action("xmark.circle", isKo ? "종료" : "End", kind: .destructive) {
+                                Action("xmark.circle", L10n.t("stats.processes.end", lang: appState.lang), kind: .destructive) {
                                     let res = viewModel.terminateProcess(proc)
                                     if res.ok {
-                                        appState.showToast(isKo ? "\(proc.name) (PID \(proc.pid)) 안전 종료 요청됨" : "Sent SIGTERM to \(proc.name)")
+                                        appState.showToast(L10n.tf("stats.toast.sigterm_sent_fmt", lang: appState.lang, proc.name, Int(proc.pid)))
                                     } else {
-                                        appState.showToast(isKo ? "종료 차단됨: \(res.detail)" : "Blocked: \(res.detail)")
+                                        appState.showToast(L10n.tf("stats.toast.kill_blocked_fmt", lang: appState.lang, res.detail))
                                     }
                                 }
-                                .frame(width: 76, alignment: .trailing)
+                                .frame(minWidth: 76, alignment: .trailing)
                             }
                         }
                         .padding(.horizontal, 12)
@@ -781,19 +786,19 @@ struct StatsStudioView: View {
             }
 
             FlagshipSectionCard(
-                title: isKo ? "하드웨어 · 시스템 스펙 및 메뉴바 설정" : "Hardware Specs & Menu Bar Preferences",
+                title: L10n.t("stats.specs.title", lang: appState.lang),
                 icon: "desktopcomputer",
                 tint: FlagshipPalette.secondary
             ) {
                 let specRows: [(String, String, String)] = [
-                    (isKo ? "프로세서 칩" : "Chip", snap.chipName, "cpu"),
-                    (isKo ? "하드웨어 모델" : "Model", snap.hardwareModel, "laptopcomputer"),
-                    (isKo ? "코어 구성" : "Cores", snap.pCores > 0 ? "\(snap.logicalCores) (\(snap.pCores)P + \(snap.eCores)E)" : "\(snap.logicalCores)", "square.grid.3x3"),
-                    (isKo ? "물리 메모리" : "Physical RAM", String(format: "%.0f GB", snap.memoryTotalGB), "memorychip"),
+                    (L10n.t("stats.specs.chip", lang: appState.lang), snap.chipName, "cpu"),
+                    (L10n.t("stats.specs.model", lang: appState.lang), snap.hardwareModel, "laptopcomputer"),
+                    (L10n.t("stats.specs.cores", lang: appState.lang), snap.pCores > 0 ? "\(snap.logicalCores) (\(snap.pCores)P + \(snap.eCores)E)" : "\(snap.logicalCores)", "square.grid.3x3"),
+                    (L10n.t("stats.specs.ram", lang: appState.lang), String(format: "%.0f GB", snap.memoryTotalGB), "memorychip"),
                     ("macOS", snap.osVersion, "apple.logo"),
-                    (isKo ? "가동 시간" : "Uptime", MachTelemetrySnapshot.formatUptime(snap.uptimeSeconds), "clock"),
-                    (isKo ? "Modiv 실측 메모리" : "Modiv Footprint", String(format: "%.2f MB", Double(snap.hostFootprintBytes) / 1_048_576.0), "gauge.with.dots.needle.33percent"),
-                    (isKo ? "기본 로컬 IP" : "Primary IP", snap.primaryIP, "network")
+                    (L10n.t("stats.specs.uptime", lang: appState.lang), MachTelemetrySnapshot.formatUptime(snap.uptimeSeconds), "clock"),
+                    (L10n.t("stats.specs.footprint", lang: appState.lang), String(format: "%.2f MB", Double(snap.hostFootprintBytes) / 1_048_576.0), "gauge.with.dots.needle.33percent"),
+                    (L10n.t("stats.specs.primary_ip", lang: appState.lang), snap.primaryIP, "network")
                 ]
 
                 let cols = Array(repeating: GridItem(.flexible(minimum: 0), spacing: 8), count: compact ? 1 : 2)
@@ -804,19 +809,21 @@ struct StatsStudioView: View {
                             value: row.1,
                             icon: row.2,
                             tint: FlagshipPalette.primary,
+                            lang: appState.lang,
                             onCopy: {
                                 NSPasteboard.general.clearContents()
                                 NSPasteboard.general.setString(row.1, forType: .string)
-                                appState.showToast(isKo ? "복사됨: \(row.1)" : "Copied: \(row.1)")
+                                appState.showToast(L10n.tf("stats.toast.copied_fmt", lang: appState.lang, row.1))
                             }
                         )
                     }
                 }
 
                 HStack(spacing: 10) {
-                    Text(isKo ? "상태바 고정 지표" : "Menu Bar Metric")
+                    Text(L10n.t("stats.specs.menubar_metric", lang: appState.lang))
                         .font(M.Fonts.label)
                         .foregroundStyle(M.sub)
+                        .lineLimit(2)
                     Spacer()
                     FlagshipTabBar(
                         items: StatsMenuBarMetric.allCases,
@@ -846,10 +853,10 @@ struct StatsStudioView: View {
 
     private func thermalBadgeText(_ raw: String) -> String {
         switch raw {
-        case "fair": return isKo ? "온도 약간 높음" : "Thermal Fair"
-        case "serious": return isKo ? "열 스로틀 주의" : "Thermal Serious"
-        case "critical": return isKo ? "임계 발열" : "Thermal Critical"
-        default: return isKo ? "열 상태 정상" : "Thermal Nominal"
+        case "fair": return L10n.t("stats.thermal.fair", lang: appState.lang)
+        case "serious": return L10n.t("stats.thermal.serious", lang: appState.lang)
+        case "critical": return L10n.t("stats.thermal.critical", lang: appState.lang)
+        default: return L10n.t("stats.thermal.nominal", lang: appState.lang)
         }
     }
 
@@ -1054,8 +1061,6 @@ struct StatsPopoverCompactView: View {
     @ObservedObject var host: PluginHost
     @ObservedObject var appState: ModivAppState
 
-    private var isKo: Bool { appState.lang == .ko }
-
     var body: some View {
         let snap = viewModel.snapshot
         let priv = viewModel.privacy
@@ -1064,17 +1069,21 @@ struct StatsPopoverCompactView: View {
             VStack(alignment: .leading, spacing: 10) {
                 HStack(spacing: 6) {
                     StatusPill(
-                        label: priv.microphoneActive ? (isKo ? "마이크 활성" : "Mic Live") : (isKo ? "마이크 대기" : "Mic Idle"),
+                        label: priv.microphoneActive
+                            ? L10n.t("stats.popover.mic_live", lang: appState.lang)
+                            : L10n.t("stats.privacy.mic_idle", lang: appState.lang),
                         icon: "mic.fill",
                         tone: priv.microphoneActive ? .warn : .ok
                     )
                     StatusPill(
-                        label: priv.cameraActive ? (isKo ? "웹캠 활성" : "Cam Live") : (isKo ? "웹캠 대기" : "Cam Idle"),
+                        label: priv.cameraActive
+                            ? L10n.t("stats.popover.cam_live", lang: appState.lang)
+                            : L10n.t("stats.privacy.cam_idle", lang: appState.lang),
                         icon: "video.fill",
                         tone: priv.cameraActive ? .danger : .ok
                     )
                     Spacer()
-                    Tool("arrow.clockwise", isKo ? "새로고침" : "Refresh", side: 24) {
+                    Tool("arrow.clockwise", L10n.t("stats.action.refresh", lang: appState.lang), side: 24) {
                         viewModel.refreshFullSnapshotAsync()
                     }
                 }
@@ -1092,7 +1101,7 @@ struct StatsPopoverCompactView: View {
 
                 compactSparkCard(
                     icon: "memorychip",
-                    title: isKo ? "메모리" : "Memory",
+                    title: L10n.t("stats.popover.memory", lang: appState.lang),
                     value: String(format: "%.1f / %.0f GB", snap.memoryUsedGB, snap.memoryTotalGB),
                     sub: String(format: "Swap %.1f GB · %.0f%%", snap.swapUsedGB, snap.memoryPressurePercent),
                     color: FlagshipPalette.secondary,
@@ -1103,7 +1112,7 @@ struct StatsPopoverCompactView: View {
 
                 compactSparkCard(
                     icon: "arrow.up.arrow.down",
-                    title: isKo ? "네트워크" : "Network",
+                    title: L10n.t("stats.popover.network", lang: appState.lang),
                     value: String(format: "D %.1f · U %.1f MB/s", snap.network.downloadMBps, snap.network.uploadMBps),
                     sub: String(format: "SSD R %.1f · W %.1f MB/s", snap.diskIO.readMBps, snap.diskIO.writeMBps),
                     color: FlagshipPalette.indigo,
@@ -1113,7 +1122,7 @@ struct StatsPopoverCompactView: View {
                 )
 
                 VStack(alignment: .leading, spacing: 6) {
-                    Text(isKo ? "상위 프로세스" : "Top Processes")
+                    Text(L10n.t("stats.popover.top_processes", lang: appState.lang))
                         .font(M.Fonts.caption)
                         .foregroundStyle(M.sub)
                     ForEach(snap.topProcesses.prefix(5)) { proc in
