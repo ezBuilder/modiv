@@ -788,6 +788,8 @@ struct StatsStudioView: View {
                     )
                 }
             }
+
+            StatsExternalVolumesCard(viewModel: viewModel, lang: appState.lang)
         }
     }
 

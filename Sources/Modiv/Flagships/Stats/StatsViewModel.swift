@@ -52,6 +52,16 @@ enum StatsMenuBarMetric: String, CaseIterable, Hashable {
     }
 }
 
+struct ExternalVolumeBannerMessage: Equatable {
+    enum Kind: Equatable {
+        case ejectedOne(name: String)
+        case batchResult(succeeded: Int, failed: Int)
+    }
+
+    let kind: Kind
+    let isWarning: Bool
+}
+
 /// `#2 시스템 모니터 프로(modiv.stats)` 메인 액터 뷰모델.
 /// DemandDrivenScheduler 3계층(foreground 1Hz, menuBar 3s, idle 0-Polling),
 /// 임계치 알림 엔진, 메뉴바 레이아웃 구성, 1h/24h 기록 저장소, 저부하 샘플링 게이트를 통합 관리한다.
@@ -75,6 +85,11 @@ final class StatsViewModel: ObservableObject {
     @Published var networkQualityRunning: Bool = false
     @Published var networkQualityError: NetworkQualityError?
     @Published var networkQualityHistory: [NetworkQualityResult] = []
+    @Published var externalVolumes: [ExternalVolumeInfo] = []
+    @Published var ejectingVolumePaths: Set<String> = []
+    @Published var externalVolumesEjectingAll: Bool = false
+    @Published var volumeEjectFailures: [String: ExternalVolumeEjectResult] = [:]
+    @Published var externalVolumesSummaryBanner: ExternalVolumeBannerMessage?
 
     let alertEngine: StatsAlertEngine
     let samplingController: StatsSamplingController
@@ -92,6 +107,7 @@ final class StatsViewModel: ObservableObject {
     private var alertWatchTimer: DispatchSourceTimer?
     private let networkQualityRunner: NetworkQualityRunner
     private var networkQualityStore = NetworkQualityHistoryStore()
+    private let externalVolumeBroker: ExternalVolumeBroker
 
     private static let pluginID = FlagshipCatalog.statsID
     private static let menuBarConfigKey = "stats_menubar_config_v2"
@@ -103,7 +119,8 @@ final class StatsViewModel: ObservableObject {
         scheduler: DemandDrivenScheduler = .shared,
         alertEngine: StatsAlertEngine = StatsAlertEngine(),
         samplingController: StatsSamplingController = StatsSamplingController(),
-        networkQualityRunner: NetworkQualityRunner = NetworkQualityRunner()
+        networkQualityRunner: NetworkQualityRunner = NetworkQualityRunner(),
+        externalVolumeBroker: ExternalVolumeBroker = ExternalVolumeBroker()
     ) {
         self.telemetry = telemetry
         self.privacyMonitor = privacyMonitor
@@ -111,6 +128,7 @@ final class StatsViewModel: ObservableObject {
         self.alertEngine = alertEngine
         self.samplingController = samplingController
         self.networkQualityRunner = networkQualityRunner
+        self.externalVolumeBroker = externalVolumeBroker
         let initial = telemetry.snapshot()
         self.snapshot = initial
         self.privacy = privacyMonitor.snapshot()
@@ -448,6 +466,73 @@ final class StatsViewModel: ObservableObject {
     private func persistNetworkQualityHistory() {
         guard let encoded = networkQualityStore.encodeJSONString() else { return }
         persistKV(key: NetworkQualityHistoryStore.vaultKey, value: encoded)
+    }
+
+    // MARK: - External Volumes (Public FileManager / NSWorkspace)
+
+    func refreshExternalVolumes() {
+        externalVolumeBroker.listExternalVolumesAsync { [weak self] volumes in
+            DispatchQueue.main.async {
+                guard let self else { return }
+                self.externalVolumes = volumes
+                let activePaths = Set(volumes.map(\.path))
+                self.volumeEjectFailures = self.volumeEjectFailures.filter { activePaths.contains($0.key) }
+            }
+        }
+    }
+
+    func ejectExternalVolume(_ volume: ExternalVolumeInfo) {
+        guard !ejectingVolumePaths.contains(volume.path), !externalVolumesEjectingAll else { return }
+        ejectingVolumePaths.insert(volume.path)
+        volumeEjectFailures.removeValue(forKey: volume.path)
+        externalVolumesSummaryBanner = nil
+
+        externalVolumeBroker.ejectAsync(volume: volume) { [weak self] result in
+            DispatchQueue.main.async {
+                guard let self else { return }
+                self.ejectingVolumePaths.remove(volume.path)
+                if result.succeeded {
+                    self.externalVolumes.removeAll { $0.path == volume.path }
+                    self.volumeEjectFailures.removeValue(forKey: volume.path)
+                    self.externalVolumesSummaryBanner = ExternalVolumeBannerMessage(
+                        kind: .ejectedOne(name: result.name),
+                        isWarning: false
+                    )
+                } else {
+                    self.volumeEjectFailures[volume.path] = result
+                }
+                self.refreshExternalVolumes()
+            }
+        }
+    }
+
+    func ejectAllExternalVolumes() {
+        let targets = externalVolumes
+        guard !targets.isEmpty, !externalVolumesEjectingAll, ejectingVolumePaths.isEmpty else { return }
+        externalVolumesEjectingAll = true
+        externalVolumesSummaryBanner = nil
+        volumeEjectFailures.removeAll()
+
+        externalVolumeBroker.ejectAllAsync(volumes: targets) { [weak self] outcome in
+            DispatchQueue.main.async {
+                guard let self else { return }
+                self.externalVolumesEjectingAll = false
+                let succeededPaths = outcome.succeededPaths
+                self.externalVolumes.removeAll { succeededPaths.contains($0.path) }
+                for failure in outcome.failures {
+                    self.volumeEjectFailures[failure.path] = failure
+                }
+                self.externalVolumesSummaryBanner = ExternalVolumeBannerMessage(
+                    kind: .batchResult(succeeded: outcome.succeededCount, failed: outcome.failedCount),
+                    isWarning: outcome.failedCount > 0
+                )
+                self.refreshExternalVolumes()
+            }
+        }
+    }
+
+    func dismissExternalVolumesBanner() {
+        externalVolumesSummaryBanner = nil
     }
 
     // MARK: - Private Helpers

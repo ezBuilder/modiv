@@ -169,7 +169,28 @@ public enum L10nStatsTables {
         "stats.netquality.cancelled": "Measurement cancelled.",
         "stats.netquality.timeout_fmt": "Measurement timed out after %d s.",
         "stats.netquality.unavailable": "networkQuality tool is not available on this system.",
-        "stats.netquality.failed_fmt": "Measurement failed: %@"
+        "stats.netquality.failed_fmt": "Measurement failed: %@",
+        "stats.volumes.title": "External Disks & Disk Images",
+        "stats.volumes.subtitle": "Shows mounted external, removable, and ejectable disk images. Internal and boot volumes are excluded.",
+        "stats.volumes.empty": "No external disks or disk images are currently mounted.",
+        "stats.volumes.refresh": "Refresh",
+        "stats.volumes.eject": "Eject",
+        "stats.volumes.ejecting": "Ejecting...",
+        "stats.volumes.eject_all": "Eject All",
+        "stats.volumes.kind.removable": "Removable",
+        "stats.volumes.kind.disk_image": "Disk Image",
+        "stats.volumes.kind.external": "External",
+        "stats.volumes.free_fmt": "%@ free",
+        "stats.volumes.free_unknown": "Capacity unavailable",
+        "stats.volumes.ejected_one_fmt": "Ejected %@.",
+        "stats.volumes.ejected_all_fmt": "Ejected %d volume(s).",
+        "stats.volumes.ejected_partial_fmt": "Ejected %d volume(s); %d failed.",
+        "stats.volumes.eject_failed_fmt": "Could not eject %@: %@",
+        "stats.volumes.err.in_use": "Volume is in use by another app or process.",
+        "stats.volumes.err.permission": "Permission denied.",
+        "stats.volumes.err.not_found": "Volume is no longer mounted.",
+        "stats.volumes.err.protected": "Internal or boot volumes cannot be ejected.",
+        "stats.volumes.err.failed": "Eject failed."
     ]
 
     static let ko: [String: String] = [
@@ -324,7 +345,28 @@ public enum L10nStatsTables {
         "stats.netquality.cancelled": "측정이 취소되었습니다.",
         "stats.netquality.timeout_fmt": "%d초 시간 제한을 초과했습니다.",
         "stats.netquality.unavailable": "이 시스템에서 networkQuality 도구를 찾을 수 없습니다.",
-        "stats.netquality.failed_fmt": "측정 실패: %@"
+        "stats.netquality.failed_fmt": "측정 실패: %@",
+        "stats.volumes.title": "외장 디스크 · 디스크 이미지",
+        "stats.volumes.subtitle": "마운트된 외장·이동식 볼륨과 디스크 이미지를 표시합니다. 내부·시동 볼륨은 제외됩니다.",
+        "stats.volumes.empty": "현재 마운트된 외장 디스크나 디스크 이미지가 없습니다.",
+        "stats.volumes.refresh": "새로 고침",
+        "stats.volumes.eject": "꺼내기",
+        "stats.volumes.ejecting": "꺼내는 중...",
+        "stats.volumes.eject_all": "모두 꺼내기",
+        "stats.volumes.kind.removable": "이동식",
+        "stats.volumes.kind.disk_image": "디스크 이미지",
+        "stats.volumes.kind.external": "외장",
+        "stats.volumes.free_fmt": "%@ 남음",
+        "stats.volumes.free_unknown": "용량 정보 없음",
+        "stats.volumes.ejected_one_fmt": "%@을(를) 꺼냈습니다.",
+        "stats.volumes.ejected_all_fmt": "%d개 볼륨을 꺼냈습니다.",
+        "stats.volumes.ejected_partial_fmt": "%d개 꺼냄, %d개 실패",
+        "stats.volumes.eject_failed_fmt": "%@ 꺼내기 실패: %@",
+        "stats.volumes.err.in_use": "다른 앱이나 프로세스에서 사용 중입니다.",
+        "stats.volumes.err.permission": "권한이 없습니다.",
+        "stats.volumes.err.not_found": "볼륨이 이미 해제되었습니다.",
+        "stats.volumes.err.protected": "내부 또는 시동 볼륨은 꺼낼 수 없습니다.",
+        "stats.volumes.err.failed": "꺼내기에 실패했습니다."
     ]
 
     static let ja: [String: String] = [
@@ -479,7 +521,28 @@ public enum L10nStatsTables {
         "stats.netquality.cancelled": "測定をキャンセルしました。",
         "stats.netquality.timeout_fmt": "%d秒でタイムアウトしました。",
         "stats.netquality.unavailable": "このシステムでは networkQuality を利用できません。",
-        "stats.netquality.failed_fmt": "測定に失敗しました: %@"
+        "stats.netquality.failed_fmt": "測定に失敗しました: %@",
+        "stats.volumes.title": "外付けディスク・ディスクイメージ",
+        "stats.volumes.subtitle": "マウント済みの外付け・リムーバブルボリュームとディスクイメージを表示します。内蔵・起動ボリュームは除外されます。",
+        "stats.volumes.empty": "現在マウントされている外付けディスクやディスクイメージはありません。",
+        "stats.volumes.refresh": "更新",
+        "stats.volumes.eject": "取り出し",
+        "stats.volumes.ejecting": "取り出し中...",
+        "stats.volumes.eject_all": "すべて取り出し",
+        "stats.volumes.kind.removable": "リムーバブル",
+        "stats.volumes.kind.disk_image": "ディスクイメージ",
+        "stats.volumes.kind.external": "外付け",
+        "stats.volumes.free_fmt": "空き %@",
+        "stats.volumes.free_unknown": "容量情報なし",
+        "stats.volumes.ejected_one_fmt": "%@ を取り出しました。",
+        "stats.volumes.ejected_all_fmt": "%d 個のボリュームを取り出しました。",
+        "stats.volumes.ejected_partial_fmt": "%d 個取り出し済み、%d 個失敗",
+        "stats.volumes.eject_failed_fmt": "%@ を取り出せません: %@",
+        "stats.volumes.err.in_use": "別のアプリまたはプロセスが使用中です。",
+        "stats.volumes.err.permission": "アクセス権がありません。",
+        "stats.volumes.err.not_found": "ボリュームはすでにマウント解除されています。",
+        "stats.volumes.err.protected": "内蔵または起動ボリュームは取り出せません。",
+        "stats.volumes.err.failed": "取り出しに失敗しました。"
     ]
 
     static let zhHans: [String: String] = [
@@ -634,7 +697,28 @@ public enum L10nStatsTables {
         "stats.netquality.cancelled": "测量已取消。",
         "stats.netquality.timeout_fmt": "测量在 %d 秒后超时。",
         "stats.netquality.unavailable": "此系统上不可用 networkQuality 工具。",
-        "stats.netquality.failed_fmt": "测量失败：%@"
+        "stats.netquality.failed_fmt": "测量失败：%@",
+        "stats.volumes.title": "外置磁盘与磁盘映像",
+        "stats.volumes.subtitle": "显示已装载的外置、可移动卷和磁盘映像。已排除内置和启动卷。",
+        "stats.volumes.empty": "当前没有已装载的外置磁盘或磁盘映像。",
+        "stats.volumes.refresh": "刷新",
+        "stats.volumes.eject": "推出",
+        "stats.volumes.ejecting": "正在推出...",
+        "stats.volumes.eject_all": "全部推出",
+        "stats.volumes.kind.removable": "可移动",
+        "stats.volumes.kind.disk_image": "磁盘映像",
+        "stats.volumes.kind.external": "外置",
+        "stats.volumes.free_fmt": "可用 %@",
+        "stats.volumes.free_unknown": "容量不可用",
+        "stats.volumes.ejected_one_fmt": "已推出 %@。",
+        "stats.volumes.ejected_all_fmt": "已推出 %d 个卷。",
+        "stats.volumes.ejected_partial_fmt": "已推出 %d 个，%d 个失败。",
+        "stats.volumes.eject_failed_fmt": "无法推出 %@: %@",
+        "stats.volumes.err.in_use": "其他应用或进程正在使用该卷。",
+        "stats.volumes.err.permission": "权限不足。",
+        "stats.volumes.err.not_found": "该卷已不在装载状态。",
+        "stats.volumes.err.protected": "不能推出内置或启动卷。",
+        "stats.volumes.err.failed": "推出失败。"
     ]
 
     static let zhHant: [String: String] = [
@@ -789,7 +873,28 @@ public enum L10nStatsTables {
         "stats.netquality.cancelled": "測量已取消。",
         "stats.netquality.timeout_fmt": "測量在 %d 秒後逾時。",
         "stats.netquality.unavailable": "此系統無法使用 networkQuality 工具。",
-        "stats.netquality.failed_fmt": "測量失敗：%@"
+        "stats.netquality.failed_fmt": "測量失敗：%@",
+        "stats.volumes.title": "外接磁碟與磁碟映像檔",
+        "stats.volumes.subtitle": "顯示已裝載的外接、卸除式卷宗與磁碟映像檔。已排除內建與開機卷宗。",
+        "stats.volumes.empty": "目前沒有已裝載的外接磁碟或磁碟映像檔。",
+        "stats.volumes.refresh": "重新整理",
+        "stats.volumes.eject": "退出",
+        "stats.volumes.ejecting": "正在退出...",
+        "stats.volumes.eject_all": "全部退出",
+        "stats.volumes.kind.removable": "卸除式",
+        "stats.volumes.kind.disk_image": "磁碟映像檔",
+        "stats.volumes.kind.external": "外接",
+        "stats.volumes.free_fmt": "可用 %@",
+        "stats.volumes.free_unknown": "無法取得容量",
+        "stats.volumes.ejected_one_fmt": "已退出 %@。",
+        "stats.volumes.ejected_all_fmt": "已退出 %d 個卷宗。",
+        "stats.volumes.ejected_partial_fmt": "已退出 %d 個，%d 個失敗。",
+        "stats.volumes.eject_failed_fmt": "無法退出 %@: %@",
+        "stats.volumes.err.in_use": "其他 App 或程序正在使用此卷宗。",
+        "stats.volumes.err.permission": "權限不足。",
+        "stats.volumes.err.not_found": "卷宗已卸載。",
+        "stats.volumes.err.protected": "無法退出內建或開機卷宗。",
+        "stats.volumes.err.failed": "退出失敗。"
     ]
 
     static let es: [String: String] = [
@@ -944,7 +1049,28 @@ public enum L10nStatsTables {
         "stats.netquality.cancelled": "Medición cancelada.",
         "stats.netquality.timeout_fmt": "La medición agotó el tiempo tras %d s.",
         "stats.netquality.unavailable": "La herramienta networkQuality no está disponible en este sistema.",
-        "stats.netquality.failed_fmt": "Error en la medición: %@"
+        "stats.netquality.failed_fmt": "Error en la medición: %@",
+        "stats.volumes.title": "Discos externos e imágenes de disco",
+        "stats.volumes.subtitle": "Muestra volúmenes externos, extraíbles e imágenes de disco montadas. Excluye volúmenes internos y de arranque.",
+        "stats.volumes.empty": "No hay discos externos ni imágenes de disco montados.",
+        "stats.volumes.refresh": "Actualizar",
+        "stats.volumes.eject": "Expulsar",
+        "stats.volumes.ejecting": "Expulsando...",
+        "stats.volumes.eject_all": "Expulsar todo",
+        "stats.volumes.kind.removable": "Extraíble",
+        "stats.volumes.kind.disk_image": "Imagen de disco",
+        "stats.volumes.kind.external": "Externo",
+        "stats.volumes.free_fmt": "%@ libres",
+        "stats.volumes.free_unknown": "Capacidad no disponible",
+        "stats.volumes.ejected_one_fmt": "Se expulsó %@.",
+        "stats.volumes.ejected_all_fmt": "Se expulsaron %d volumen(es).",
+        "stats.volumes.ejected_partial_fmt": "Se expulsaron %d; fallaron %d.",
+        "stats.volumes.eject_failed_fmt": "No se pudo expulsar %@: %@",
+        "stats.volumes.err.in_use": "El volumen está en uso por otra app o proceso.",
+        "stats.volumes.err.permission": "Permiso denegado.",
+        "stats.volumes.err.not_found": "El volumen ya no está montado.",
+        "stats.volumes.err.protected": "No se pueden expulsar volúmenes internos ni de arranque.",
+        "stats.volumes.err.failed": "Error al expulsar."
     ]
 
     static let de: [String: String] = [
@@ -1099,7 +1225,28 @@ public enum L10nStatsTables {
         "stats.netquality.cancelled": "Messung abgebrochen.",
         "stats.netquality.timeout_fmt": "Zeitüberschreitung nach %d s.",
         "stats.netquality.unavailable": "Das Tool networkQuality ist auf diesem System nicht verfügbar.",
-        "stats.netquality.failed_fmt": "Messung fehlgeschlagen: %@"
+        "stats.netquality.failed_fmt": "Messung fehlgeschlagen: %@",
+        "stats.volumes.title": "Externe Laufwerke & Disk-Images",
+        "stats.volumes.subtitle": "Zeigt aktivierte externe, entfernbare Volumes und Disk-Images. Interne und Startvolumes werden ausgeschlossen.",
+        "stats.volumes.empty": "Derzeit sind keine externen Laufwerke oder Disk-Images aktiviert.",
+        "stats.volumes.refresh": "Aktualisieren",
+        "stats.volumes.eject": "Auswerfen",
+        "stats.volumes.ejecting": "Wird ausgeworfen...",
+        "stats.volumes.eject_all": "Alle auswerfen",
+        "stats.volumes.kind.removable": "Wechselmedium",
+        "stats.volumes.kind.disk_image": "Disk-Image",
+        "stats.volumes.kind.external": "Extern",
+        "stats.volumes.free_fmt": "%@ frei",
+        "stats.volumes.free_unknown": "Kapazität nicht verfügbar",
+        "stats.volumes.ejected_one_fmt": "%@ wurde ausgeworfen.",
+        "stats.volumes.ejected_all_fmt": "%d Volume(s) ausgeworfen.",
+        "stats.volumes.ejected_partial_fmt": "%d ausgeworfen, %d fehlgeschlagen.",
+        "stats.volumes.eject_failed_fmt": "%@ konnte nicht ausgeworfen werden: %@",
+        "stats.volumes.err.in_use": "Das Volume wird von einer anderen App oder einem Prozess verwendet.",
+        "stats.volumes.err.permission": "Zugriff verweigert.",
+        "stats.volumes.err.not_found": "Das Volume ist nicht mehr aktiviert.",
+        "stats.volumes.err.protected": "Interne oder Startvolumes können nicht ausgeworfen werden.",
+        "stats.volumes.err.failed": "Auswerfen fehlgeschlagen."
     ]
 
     static let fr: [String: String] = [
@@ -1254,7 +1401,28 @@ public enum L10nStatsTables {
         "stats.netquality.cancelled": "Mesure annulée.",
         "stats.netquality.timeout_fmt": "Délai dépassé après %d s.",
         "stats.netquality.unavailable": "L'outil networkQuality n'est pas disponible sur ce système.",
-        "stats.netquality.failed_fmt": "Échec de la mesure : %@"
+        "stats.netquality.failed_fmt": "Échec de la mesure : %@",
+        "stats.volumes.title": "Disques externes et images disque",
+        "stats.volumes.subtitle": "Affiche les volumes externes, amovibles et images disque montés. Les volumes internes et de démarrage sont exclus.",
+        "stats.volumes.empty": "Aucun disque externe ni image disque n'est actuellement monté.",
+        "stats.volumes.refresh": "Actualiser",
+        "stats.volumes.eject": "Éjecter",
+        "stats.volumes.ejecting": "Éjection...",
+        "stats.volumes.eject_all": "Tout éjecter",
+        "stats.volumes.kind.removable": "Amovible",
+        "stats.volumes.kind.disk_image": "Image disque",
+        "stats.volumes.kind.external": "Externe",
+        "stats.volumes.free_fmt": "%@ libres",
+        "stats.volumes.free_unknown": "Capacité indisponible",
+        "stats.volumes.ejected_one_fmt": "%@ a été éjecté.",
+        "stats.volumes.ejected_all_fmt": "%d volume(s) éjecté(s).",
+        "stats.volumes.ejected_partial_fmt": "%d éjecté(s), %d échec(s).",
+        "stats.volumes.eject_failed_fmt": "Impossible d'éjecter %@ : %@",
+        "stats.volumes.err.in_use": "Le volume est utilisé par une autre app ou un processus.",
+        "stats.volumes.err.permission": "Autorisation refusée.",
+        "stats.volumes.err.not_found": "Le volume n'est plus monté.",
+        "stats.volumes.err.protected": "Les volumes internes ou de démarrage ne peuvent pas être éjectés.",
+        "stats.volumes.err.failed": "Échec de l'éjection."
     ]
 
     static let ptBR: [String: String] = [
@@ -1409,7 +1577,28 @@ public enum L10nStatsTables {
         "stats.netquality.cancelled": "Medição cancelada.",
         "stats.netquality.timeout_fmt": "Tempo limite excedido após %d s.",
         "stats.netquality.unavailable": "A ferramenta networkQuality não está disponível neste sistema.",
-        "stats.netquality.failed_fmt": "Falha na medição: %@"
+        "stats.netquality.failed_fmt": "Falha na medição: %@",
+        "stats.volumes.title": "Discos externos e imagens de disco",
+        "stats.volumes.subtitle": "Exibe volumes externos, removíveis e imagens de disco montadas. Volumes internos e de inicialização são excluídos.",
+        "stats.volumes.empty": "Nenhum disco externo ou imagem de disco está montado no momento.",
+        "stats.volumes.refresh": "Atualizar",
+        "stats.volumes.eject": "Ejetar",
+        "stats.volumes.ejecting": "Ejetando...",
+        "stats.volumes.eject_all": "Ejetar tudo",
+        "stats.volumes.kind.removable": "Removível",
+        "stats.volumes.kind.disk_image": "Imagem de disco",
+        "stats.volumes.kind.external": "Externo",
+        "stats.volumes.free_fmt": "%@ livres",
+        "stats.volumes.free_unknown": "Capacidade indisponível",
+        "stats.volumes.ejected_one_fmt": "%@ foi ejetado.",
+        "stats.volumes.ejected_all_fmt": "%d volume(s) ejetado(s).",
+        "stats.volumes.ejected_partial_fmt": "%d ejetado(s), %d falha(s).",
+        "stats.volumes.eject_failed_fmt": "Não foi possível ejetar %@: %@",
+        "stats.volumes.err.in_use": "O volume está em uso por outro app ou processo.",
+        "stats.volumes.err.permission": "Permissão negada.",
+        "stats.volumes.err.not_found": "O volume não está mais montado.",
+        "stats.volumes.err.protected": "Volumes internos ou de inicialização não podem ser ejetados.",
+        "stats.volumes.err.failed": "Falha ao ejetar."
     ]
 
     static let it: [String: String] = [
@@ -1564,6 +1753,27 @@ public enum L10nStatsTables {
         "stats.netquality.cancelled": "Misurazione annullata.",
         "stats.netquality.timeout_fmt": "Timeout della misurazione dopo %d s.",
         "stats.netquality.unavailable": "Lo strumento networkQuality non è disponibile su questo sistema.",
-        "stats.netquality.failed_fmt": "Misurazione non riuscita: %@"
+        "stats.netquality.failed_fmt": "Misurazione non riuscita: %@",
+        "stats.volumes.title": "Dischi esterni e immagini disco",
+        "stats.volumes.subtitle": "Mostra volumi esterni, rimovibili e immagini disco montate. I volumi interni e di avvio sono esclusi.",
+        "stats.volumes.empty": "Nessun disco esterno o immagine disco montato al momento.",
+        "stats.volumes.refresh": "Aggiorna",
+        "stats.volumes.eject": "Espelli",
+        "stats.volumes.ejecting": "Espulsione...",
+        "stats.volumes.eject_all": "Espelli tutto",
+        "stats.volumes.kind.removable": "Rimovibile",
+        "stats.volumes.kind.disk_image": "Immagine disco",
+        "stats.volumes.kind.external": "Esterno",
+        "stats.volumes.free_fmt": "%@ disponibili",
+        "stats.volumes.free_unknown": "Capacità non disponibile",
+        "stats.volumes.ejected_one_fmt": "%@ espulso.",
+        "stats.volumes.ejected_all_fmt": "%d volume(i) espulso(i).",
+        "stats.volumes.ejected_partial_fmt": "%d espulsi, %d non riusciti.",
+        "stats.volumes.eject_failed_fmt": "Impossibile espellere %@: %@",
+        "stats.volumes.err.in_use": "Il volume è in uso da un'altra app o processo.",
+        "stats.volumes.err.permission": "Permesso negato.",
+        "stats.volumes.err.not_found": "Il volume non è più montato.",
+        "stats.volumes.err.protected": "I volumi interni o di avvio non possono essere espulsi.",
+        "stats.volumes.err.failed": "Espulsione non riuscita."
     ]
 }
