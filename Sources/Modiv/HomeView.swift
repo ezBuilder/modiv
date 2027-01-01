@@ -45,8 +45,6 @@ struct HomeView: View {
         self.onOpenPalette = onOpenPalette
     }
 
-    private var isKo: Bool { appState.lang == .ko }
-
     var body: some View {
         let hPad: CGFloat = availableWidth < 660 ? 14 : 22
         let contentWidth = min(1120, max(300, availableWidth - hPad * 2))
@@ -242,7 +240,7 @@ struct HomeView: View {
                             .frame(width: 38, height: 38)
                         }
                         .frame(width: 38, height: 38)
-                        .help(isKo ? "드래그하여 크기 조절 · 클릭 시 다음 크기" : "Drag to resize · Click to cycle")
+                        .help(appState.t("shell.home.resize_grip_help"))
                     }
                 }
             }
@@ -299,7 +297,7 @@ struct HomeView: View {
         }
         .contextMenu {
             if item.kind != .studioDock {
-                Menu(isKo ? "크기 변경" : "Resize") {
+                Menu(appState.t("shell.home.resize")) {
                     ForEach(item.kind.allowedSizes, id: \.self) { sz in
                         Button {
                             withAnimation(.spring(response: 0.28, dampingFraction: 0.82)) {
@@ -314,25 +312,25 @@ struct HomeView: View {
                         }
                     }
                 }
-                Button(isKo ? "앞으로 이동" : "Move Earlier") {
+                Button(appState.t("shell.home.move_earlier")) {
                     withAnimation(.spring(response: 0.28, dampingFraction: 0.82)) {
                         store.moveByOffset(id: item.id, delta: -1)
                     }
                 }
-                Button(isKo ? "뒤로 이동" : "Move Later") {
+                Button(appState.t("shell.home.move_later")) {
                     withAnimation(.spring(response: 0.28, dampingFraction: 0.82)) {
                         store.moveByOffset(id: item.id, delta: 1)
                     }
                 }
                 Divider()
             }
-            Button(store.isEditing ? (isKo ? "편집 완료" : "Done Editing") : (isKo ? "대시보드 편집" : "Customize Dashboard")) {
+            Button(store.isEditing ? appState.t("home.edit_done") : appState.t("shell.home.customize_dashboard")) {
                 withAnimation(.spring(response: 0.28, dampingFraction: 0.84)) {
                     store.isEditing.toggle()
                 }
             }
             if item.kind != .studioDock && store.items.count > 1 {
-                Button(isKo ? "이 위젯 숨기기" : "Hide Widget", role: .destructive) {
+                Button(appState.t("shell.home.hide_widget"), role: .destructive) {
                     withAnimation(.spring(response: 0.28, dampingFraction: 0.84)) {
                         store.removeWidget(id: item.id)
                     }
@@ -417,7 +415,7 @@ struct HomeView: View {
                         .brightness(hovered ? 0.06 : 0)
                         .shadow(color: Color.black.opacity(0.10), radius: 3, y: 1)
                 }
-                .help(isKo ? "클릭하여 크기 전환" : "Click to cycle size")
+                .help(appState.t("shell.home.cycle_size_help"))
             }
 
             if store.items.count > 1 {
@@ -431,7 +429,7 @@ struct HomeView: View {
                         .frame(width: 22, height: 22)
                         .background(hovered ? M.danger : M.over, in: Circle())
                 }
-                .help(isKo ? "위젯 숨기기" : "Remove widget")
+                .help(appState.t("shell.home.remove_widget_help"))
             }
         }
         .padding(.horizontal, 9)
@@ -441,7 +439,7 @@ struct HomeView: View {
     private func dragPreviewPill(for item: DashboardWidgetItem) -> some View {
         HStack(spacing: 7) {
             Glyph(item.kind.iconSymbol, 12).foregroundStyle(.white)
-            Text(item.kind.title(isKo: isKo))
+            Text(item.kind.title(lang: appState.lang))
                 .font(M.Fonts.label)
                 .fontWeight(.semibold)
                 .foregroundStyle(.white)
@@ -596,7 +594,7 @@ struct HomeView: View {
         live.desktopHidden = (res["value"] as? Bool) ?? !live.desktopHidden
         HomeLiveCache.snapshot.desktopHidden = live.desktopHidden
         if (res["ok"] as? Bool) == false {
-            appState.showToast(isKo ? "데스크탑 폴더 접근 권한을 확인해 주세요" : "Check Desktop folder permission")
+            appState.showToast(appState.t("shell.home.err_desktop_perm"))
         }
     }
 
@@ -619,9 +617,9 @@ struct HomeView: View {
     private func snapPreset(_ preset: String) {
         let res = NativeBrokerHub.shared.window.execute(command: "window.snap", arguments: ["preset": preset])
         if (res["ok"] as? Bool) == true {
-            appState.showToast(isKo ? "창 배치 완료" : "Window snapped")
+            appState.showToast(appState.t("shell.home.toast_snapped"))
         } else {
-            appState.showToast(isKo ? "손쉬운 사용 권한 또는 대상 창을 확인해 주세요" : "Check Accessibility permission")
+            appState.showToast(appState.t("shell.home.err_accessibility"))
         }
     }
 

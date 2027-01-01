@@ -18,8 +18,6 @@ struct HubView: View {
     @State private var groupByCategory: Bool = false
     @State private var collapsedCategories: Set<String> = []
 
-    private var isKo: Bool { appState.lang == .ko }
-
     private var installedSorted: [InstalledPluginRecord] {
         Array(host.installedPlugins.values).sorted { a, b in
             let fa = host.isFavorite(a.id)
@@ -220,7 +218,7 @@ struct HubView: View {
                     if installedSorted.count >= 2 {
                         Tool(
                             "magnifyingglass",
-                            showToolFilter ? (isKo ? "도구 필터 닫기" : "Hide Tool Filter") : (isKo ? "내 도구 빠른 검색" : "Filter My Tools"),
+                            showToolFilter ? appState.t("shell.hub.filter_hide") : appState.t("shell.hub.filter_show"),
                             selected: showToolFilter || !toolFilterQuery.isEmpty,
                             side: 22
                         ) {
@@ -232,7 +230,7 @@ struct HubView: View {
 
                         Tool(
                             shouldGroupSidebarTools ? "folder.fill" : "list.bullet",
-                            shouldGroupSidebarTools ? (isKo ? "목록 보기로 전환" : "Switch to List View") : (isKo ? "카테고리별 보기로 전환" : "Group by Category"),
+                            shouldGroupSidebarTools ? appState.t("shell.hub.view_list") : appState.t("shell.hub.view_category"),
                             selected: shouldGroupSidebarTools,
                             side: 22
                         ) {
@@ -513,20 +511,20 @@ struct HubView: View {
 
             Options(label: meta.name, icon: "ellipsis") {
                 Button(fav
-                       ? (isKo ? "즐겨찾기 해제" : "Unfavorite")
-                       : (isKo ? "즐겨찾기 상단 고정" : "Pin to Favorites")) {
+                       ? appState.t("module.unfavorite")
+                       : appState.t("shell.hub.pin_favorite")) {
                     host.toggleFavorite(pluginID: rec.id)
                 }
                 Button(pinned
-                       ? (isKo ? "상태바 고정 해제" : "Unpin from Menu Bar")
-                       : (isKo ? "상태바에 표시" : "Show in Menu Bar")) {
+                       ? appState.t("shell.menubar.unpin")
+                       : appState.t("module.pin_bar")) {
                     host.toggleMenuBarPin(pluginID: rec.id)
                 }
                 if hasUpdate {
-                    Button(isKo ? "최신 버전으로 업데이트" : "Update to Latest") {
+                    Button(appState.t("shell.hub.update_latest")) {
                         Task { @MainActor in
                             if let updated = try? await host.updatePluginAsync(pluginID: rec.id) {
-                                appState.showToast(isKo ? "\(meta.name) v\(updated.manifest.version) 업데이트 완료" : "Updated \(meta.name) to v\(updated.manifest.version)")
+                                appState.showToast(L10n.tf("shell.hub.updated_name_fmt", lang: appState.lang, meta.name, updated.manifest.version))
                             }
                         }
                     }
@@ -597,7 +595,7 @@ struct HubView: View {
             Menu {
                 let favs = installedSorted.filter { host.isFavorite($0.id) }
                 if !favs.isEmpty {
-                    Section(isKo ? "즐겨찾기" : "Favorites") {
+                    Section(appState.t("sidebar.favorites")) {
                         ForEach(favs) { rec in
                             let meta = L10n.localizedModuleMeta(id: rec.id, lang: appState.lang, fallback: rec.manifest)
                             Button {
@@ -626,14 +624,14 @@ struct HubView: View {
                 Button {
                     appState.selectedTab = .marketplace
                 } label: {
-                    Label(isKo ? "스토어에서 도구 추가..." : "Add tools from Store...", systemImage: "plus.circle")
+                    Label(appState.t("sidebar.add_from_store"), systemImage: "plus.circle")
                 }
             } label: {
                 let activeName: String = {
                     if appState.selectedTab == .modules, let rec = activeRecord {
                         return L10n.localizedModuleMeta(id: rec.id, lang: appState.lang, fallback: rec.manifest).name
                     }
-                    return (isKo ? "내 도구 " : "My Tools ") + "(\(installedSorted.count))"
+                    return L10n.tf("shell.hub.my_tools_count_fmt", lang: appState.lang, installedSorted.count)
                 }()
                 HStack(spacing: 5) {
                     Glyph("square.grid.2x2.fill", 11.5)
@@ -723,12 +721,12 @@ struct HubView: View {
                         Button {
                             Task { @MainActor in
                                 if let updated = try? await host.updatePluginAsync(pluginID: rec.id) {
-                                    appState.showToast(isKo ? "\(meta.name) v\(updated.manifest.version) 업데이트 완료" : "Updated to v\(updated.manifest.version)")
+                                    appState.showToast(L10n.tf("shell.hub.updated_ver_fmt", lang: appState.lang, updated.manifest.version))
                                 }
                             }
                         } label: {
                             StatusPill(
-                                label: isKo ? "업데이트 v\(upd.latestVersion)" : "Update v\(upd.latestVersion)",
+                                label: L10n.tf("shell.hub.update_badge_fmt", lang: appState.lang, upd.latestVersion),
                                 icon: "arrow.down.circle.fill",
                                 tone: .ok
                             )

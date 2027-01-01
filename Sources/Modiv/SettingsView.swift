@@ -18,7 +18,6 @@ struct SettingsView: View {
 
     @Environment(\.colorScheme) private var scheme
     private let uninstaller = SelfUninstaller()
-    private var isKo: Bool { appState.lang == .ko }
     private var isCompact: Bool { availableWidth < 700 }
 
     var body: some View {
@@ -143,7 +142,7 @@ struct SettingsView: View {
                                 .foregroundStyle(M.ink)
                             Spacer()
                             if !host.pinnedMenuBarPluginIDs.isEmpty {
-                                Action("xmark.circle", isKo ? "고정 해제" : "Unpin", kind: .soft) {
+                                Action("xmark.circle", appState.t("shell.settings.unpin"), kind: .soft) {
                                     for id in host.pinnedMenuBarPluginIDs {
                                         host.toggleMenuBarPin(pluginID: id)
                                     }
@@ -152,18 +151,18 @@ struct SettingsView: View {
                         }
 
                         compactMetricRow(
-                            title: isKo ? "빠른 검색 팔레트" : "Command Palette",
+                            title: appState.t("shell.settings.palette_label"),
                             trailing: { KeyCap(label: "⌘K") }
                         )
                         compactMetricRow(
-                            title: isKo ? "서식 제거 Pure Paste" : "Plain Text Paste",
+                            title: appState.t("shell.settings.pure_paste_label"),
                             trailing: { KeyCap(label: "⌥⏎") }
                         )
                         compactMetricRow(
-                            title: isKo ? "상태바 고정 도구" : "Menu Bar Pinned",
+                            title: appState.t("shell.settings.menubar_pinned_label"),
                             trailing: {
                                 Text(host.pinnedMenuBarPluginIDs.isEmpty
-                                     ? (isKo ? "없음" : "None")
+                                     ? appState.t("shell.settings.none")
                                      : "\(host.pinnedMenuBarPluginIDs.count)/3")
                                     .font(M.Fonts.metric)
                                     .foregroundStyle(M.accent)
@@ -259,14 +258,14 @@ struct SettingsView: View {
                             trailing: {
                                 HStack(spacing: 6) {
                                     if coreCtrl.loginItemRequiresApproval {
-                                        Action("arrow.up.right", isKo ? "승인" : "Approve", kind: .soft) {
+                                        Action("arrow.up.right", appState.t("shell.settings.approve"), kind: .soft) {
                                             SMAppService.openSystemSettingsLoginItems()
                                         }
                                     }
                                     Button {
                                         let next = !coreCtrl.isLoginItemEnabled
                                         let res = coreCtrl.setLoginItemEnabled(next)
-                                        appState.showToast(isKo ? res.messageKo : res.messageEn)
+                                        appState.showToast(localizedServiceMessage(res, isLoginItem: true, enabled: next))
                                     } label: {
                                         ModivSwitch(isOn: coreCtrl.isLoginItemEnabled)
                                     }
@@ -282,7 +281,7 @@ struct SettingsView: View {
                                     if let daemon = coreCtrl.runningDaemonStatus {
                                         StatusPill(label: "PID \(daemon.pid)", tone: .ok)
                                     } else if coreCtrl.coreServiceRequiresApproval {
-                                        Action("arrow.up.right", isKo ? "승인" : "Approve", kind: .soft) {
+                                        Action("arrow.up.right", appState.t("shell.settings.approve"), kind: .soft) {
                                             SMAppService.openSystemSettingsLoginItems()
                                         }
                                     }
@@ -290,7 +289,7 @@ struct SettingsView: View {
                                         let next = !coreCtrl.isCoreServiceEnabled
                                         Task { @MainActor in
                                             let res = await coreCtrl.setCoreServiceEnabled(next, host: host)
-                                            appState.showToast(isKo ? res.messageKo : res.messageEn)
+                                            appState.showToast(localizedServiceMessage(res, isLoginItem: false, enabled: next))
                                         }
                                     } label: {
                                         ModivSwitch(isOn: coreCtrl.isCoreServiceEnabled)
@@ -301,12 +300,12 @@ struct SettingsView: View {
                         )
 
                         compactMetricRow(
-                            title: isKo ? "설치된 모듈 상태" : "Installed Modules",
+                            title: appState.t("shell.settings.installed_modules_label"),
                             trailing: {
                                 StatusPill(
                                     label: host.availableUpdates.isEmpty
-                                        ? (isKo ? "\(host.installedPlugins.count)개 최신" : "\(host.installedPlugins.count) Latest")
-                                        : (isKo ? "\(host.availableUpdates.count)개 대기" : "\(host.availableUpdates.count) Pending"),
+                                        ? L10n.tf("shell.settings.modules_latest_fmt", lang: appState.lang, host.installedPlugins.count)
+                                        : L10n.tf("shell.settings.modules_pending_fmt", lang: appState.lang, host.availableUpdates.count),
                                     tone: host.availableUpdates.isEmpty ? .ok : .accent
                                 )
                             }
@@ -356,20 +355,22 @@ struct SettingsView: View {
                                         .background((status.isGranted ? M.ok : M.warn).opacity(0.14), in: M.shape(9))
 
                                     VStack(alignment: .leading, spacing: 1.5) {
-                                        Text(isKo ? status.titleKo : status.titleEn)
+                                        Text(appState.t("shell.perm.\(status.kind.rawValue).title"))
                                             .font(M.Fonts.label)
                                             .fontWeight(.semibold)
                                             .foregroundStyle(M.ink)
-                                            .lineLimit(1)
-                                        Text(isKo ? status.detailKo : status.detailEn)
+                                            .lineLimit(2)
+                                            .fixedSize(horizontal: false, vertical: true)
+                                        Text(appState.t("shell.perm.\(status.kind.rawValue).detail"))
                                             .font(.system(size: 10.5))
                                             .foregroundStyle(M.sub)
-                                            .lineLimit(1)
+                                            .lineLimit(2)
+                                            .fixedSize(horizontal: false, vertical: true)
                                     }
 
                                     Spacer(minLength: 4)
 
-                                    Text(status.isGranted ? (isKo ? "허용" : "OK") : (isKo ? "열기" : "Set"))
+                                    Text(status.isGranted ? appState.t("shell.settings.perm_ok") : appState.t("shell.settings.perm_set"))
                                         .font(.system(size: 10.5, weight: .semibold))
                                         .foregroundStyle(status.isGranted ? M.ok : M.warn)
                                         .padding(.horizontal, 8)
@@ -471,7 +472,7 @@ struct SettingsView: View {
 
                         if showUninstallConfirm, let report = uninstallReport {
                             StatusPill(
-                                label: "\(report.bundleID) · " + (isKo ? "완전 제거 준비됨" : "Ready"),
+                                label: L10n.tf("shell.settings.uninstall_ready_fmt", lang: appState.lang, report.bundleID),
                                 icon: "checkmark.shield.fill",
                                 tone: .ok
                             )
@@ -625,10 +626,31 @@ struct SettingsView: View {
             let cnt = await host.checkForUpdates(includeRemote: true)
             if cnt > 0 && host.autoUpdateEnabled {
                 let applied = await host.updateAllPluginsAsync()
-                appState.showToast(isKo ? "\(applied)개 모듈 자동 업데이트 완료" : "Auto-updated \(applied) tools")
+                appState.showToast(L10n.tf("shell.settings.auto_updated_fmt", lang: appState.lang, applied))
             } else if cnt > 0 {
-                appState.showToast(isKo ? "업데이트 가능 \(cnt)개 발견" : "\(cnt) updates available")
+                appState.showToast(L10n.tf("shell.settings.updates_avail_fmt", lang: appState.lang, cnt))
             }
+        }
+    }
+
+    private func localizedServiceMessage(_ res: (ok: Bool, messageKo: String, messageEn: String), isLoginItem: Bool, enabled: Bool) -> String {
+        let lang = appState.lang
+        if lang == .ko { return res.messageKo }
+        if lang == .en { return res.messageEn }
+        if isLoginItem {
+            if !res.ok { return res.messageEn }
+            if !enabled { return appState.t("shell.settings.login_disabled") }
+            return coreCtrl.loginItemRequiresApproval
+                ? appState.t("shell.settings.login_needs_approval")
+                : appState.t("shell.settings.login_enabled")
+        } else {
+            if !enabled { return appState.t("shell.settings.daemon_disabled") }
+            if let daemon = coreCtrl.runningDaemonStatus {
+                return L10n.tf("shell.settings.daemon_active_fmt", lang: lang, daemon.pid)
+            }
+            return coreCtrl.coreServiceRequiresApproval
+                ? appState.t("shell.settings.daemon_needs_approval")
+                : appState.t("shell.settings.daemon_failed")
         }
     }
 }

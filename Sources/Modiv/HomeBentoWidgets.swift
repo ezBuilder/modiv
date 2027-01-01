@@ -52,7 +52,6 @@ struct HomeBentoWidgetContent: View {
     var onOpenPalette: () -> Void
 
     @Environment(\.colorScheme) private var scheme
-    private var isKo: Bool { appState.lang == .ko }
 
     var body: some View {
         switch item.kind {
@@ -212,9 +211,9 @@ struct HomeBentoWidgetContent: View {
                             .frame(height: 6)
 
                             HStack(spacing: 12) {
-                                legendDot(color: M.accent, text: String(format: isKo ? "활성 %.1fG" : "Active %.1fG", live.memActiveGB))
-                                legendDot(color: FlagshipPalette.amber, text: String(format: isKo ? "고정 %.1fG" : "Wired %.1fG", live.memWiredGB))
-                                legendDot(color: FlagshipPalette.indigo, text: String(format: isKo ? "압축 %.1fG" : "Comp %.1fG", live.memCompressedGB))
+                                legendDot(color: M.accent, text: L10n.tf("shell.bento.mem_active_fmt", lang: appState.lang, live.memActiveGB))
+                                legendDot(color: FlagshipPalette.amber, text: L10n.tf("shell.bento.mem_wired_fmt", lang: appState.lang, live.memWiredGB))
+                                legendDot(color: FlagshipPalette.indigo, text: L10n.tf("shell.bento.mem_comp_fmt", lang: appState.lang, live.memCompressedGB))
                                 Spacer()
                             }
                         }
@@ -530,10 +529,10 @@ struct HomeBentoWidgetContent: View {
                                 .foregroundStyle(M.ink)
                         }
                         VStack(alignment: .leading, spacing: spanRows >= 2 ? 6 : 3) {
-                            Text(isKo ? "APFS 저장 공간" : "APFS Storage")
+                            Text(appState.t("shell.bento.apfs_storage"))
                                 .font(M.Fonts.caption)
                                 .foregroundStyle(M.sub)
-                            Text(String(format: isKo ? "%.0f GB 여유" : "%.0f GB Free", live.diskFreeGB))
+                            Text(L10n.tf("shell.bento.gb_free_fmt", lang: appState.lang, live.diskFreeGB))
                                 .font(.system(size: spanRows >= 2 ? 24 : 19, weight: .bold, design: .rounded).monospacedDigit())
                                 .foregroundStyle(M.ink)
                             Text(String(format: "%.0f / %.0f GB", used, total))
@@ -664,10 +663,10 @@ struct HomeBentoWidgetContent: View {
 
     private var windowSnapWidget: some View {
         let presets: [(String, String, String)] = [
-            ("left", "rectangle.lefthalf.filled", isKo ? "좌 1/2" : "Left"),
-            ("right", "rectangle.righthalf.filled", isKo ? "우 1/2" : "Right"),
-            ("center", "rectangle.center.inset.filled", isKo ? "중앙" : "Center"),
-            ("maximize", "arrow.up.left.and.arrow.down.right", isKo ? "최대" : "Max")
+            ("left", "rectangle.lefthalf.filled", appState.t("shell.bento.snap_left")),
+            ("right", "rectangle.righthalf.filled", appState.t("shell.bento.snap_right")),
+            ("center", "rectangle.center.inset.filled", appState.t("shell.bento.snap_center")),
+            ("maximize", "arrow.up.left.and.arrow.down.right", appState.t("shell.bento.snap_max"))
         ]
         return VStack(alignment: .leading, spacing: 8) {
             widgetHeader(
@@ -684,7 +683,7 @@ struct HomeBentoWidgetContent: View {
                         VStack(spacing: 3) {
                             Glyph(icon, 13).foregroundStyle(M.accent)
                             if spanCols >= 2 {
-                                Text(label).font(.system(size: 10, weight: .medium)).foregroundStyle(M.sub)
+                                Text(label).font(.system(size: 10, weight: .medium)).foregroundStyle(M.sub).lineLimit(1).minimumScaleFactor(0.75)
                             }
                         }
                         .frame(maxWidth: .infinity, minHeight: spanRows >= 2 ? 120 : 62, maxHeight: spanRows >= 2 ? 120 : 62)
@@ -717,7 +716,7 @@ struct HomeBentoWidgetContent: View {
                         .foregroundStyle(M.ink)
                         .lineLimit(1)
                     if let mins = live.nextMeetingMinutes {
-                        Text(mins <= 0 ? (isKo ? "진행 중" : "Now") : (isKo ? "\(mins)분 후 시작" : "In \(mins)m"))
+                        Text(mins <= 0 ? appState.t("shell.bento.meeting_now") : L10n.tf("shell.bento.meeting_in_fmt", lang: appState.lang, mins))
                             .font(M.Fonts.caption.monospacedDigit())
                             .foregroundStyle(M.accent)
                     }
@@ -870,6 +869,8 @@ struct HomeBentoWidgetContent: View {
             Text(text)
                 .font(M.Fonts.caption.monospacedDigit())
                 .foregroundStyle(M.sub)
+                .lineLimit(1)
+                .minimumScaleFactor(0.8)
         }
     }
 }

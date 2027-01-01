@@ -14,7 +14,8 @@ import SwiftUI
         item.behavior = []
         item.isVisible = true
         if let button = item.button {
-            let label = "Modiv 모듈 호스트"
+            let lang = AppLanguage.system.resolved()
+            let label = L10n.t("shell.menubar.host_label", lang: lang)
             button.image = ModivMarkRenderer.menuBarTemplateImage(size: 18, accessibilityDescription: label)
             button.image?.isTemplate = true
             button.imagePosition = .imageOnly
@@ -22,7 +23,7 @@ import SwiftUI
             button.action = action
             button.target = target
             button.sendAction(on: [.leftMouseUp, .rightMouseUp])
-            button.toolTip = "Modiv · 단일 모듈형 네이티브 호스트"
+            button.toolTip = L10n.t("shell.menubar.host_tooltip", lang: lang)
         }
         item.length = 28
     }
@@ -235,22 +236,21 @@ struct MenuBarPopoverView: View {
                 Tool(
                     pinned ? "pin.fill" : "pin",
                     pinned
-                        ? (appState.lang == .ko ? "상태바 고정 해제" : "Unpin from Menu Bar")
-                        : (appState.lang == .ko ? "상태바에 고정" : "Pin to Menu Bar"),
+                        ? appState.t("shell.menubar.unpin")
+                        : appState.t("shell.menubar.pin"),
                     selected: pinned,
                     side: 28
                 ) {
                     host.toggleMenuBarPin(pluginID: rec.id)
                 }
             }
-            Tool("magnifyingglass", appState.lang == .ko ? "커맨드 팔레트 (⌘K)" : "Command Palette (⌘K)", side: 28) { onOpenPalette() }
-            Tool("macwindow", appState.lang == .ko ? "Modiv 허브 열기" : "Open Modiv Hub", side: 28) { onOpenHub() }
+            Tool("magnifyingglass", appState.t("shell.menubar.open_palette"), side: 28) { onOpenPalette() }
+            Tool("macwindow", appState.t("shell.menubar.open_hub"), side: 28) { onOpenHub() }
             Tool("gearshape", appState.t("tab.settings"), side: 28) { onOpenSettings() }
         }
     }
 
     private var moduleSwitcherStrip: some View {
-        let isKo = appState.lang == .ko
         let quickTwo = Array(installedList.prefix(2))
         let grouped: [(category: String, items: [InstalledPluginRecord])] = {
             var map: [String: [InstalledPluginRecord]] = [:]
@@ -299,7 +299,7 @@ struct MenuBarPopoverView: View {
                     }
                 } label: {
                     HStack(spacing: 4) {
-                        Text(isKo ? "전체 \(installedList.count)" : "All \(installedList.count)")
+                        Text(L10n.tf("shell.menubar.all_count_fmt", lang: appState.lang, installedList.count))
                             .font(M.Fonts.small)
                             .fontWeight(.semibold)
                         Glyph("chevron.down", 9)
@@ -392,7 +392,7 @@ struct MenuBarPopoverView: View {
         } else {
             VStack(spacing: 12) {
                 Glyph("doc.on.clipboard", 28).foregroundStyle(M.accent)
-                Text(appState.lang == .ko ? "설치된 도구가 없습니다" : "No Tools Installed")
+                Text(appState.t("hub.empty_title"))
                     .font(M.Fonts.title)
                 Primary(title: appState.t("common.install"), icon: "arrow.down.circle") {
                     _ = try? host.installFromMarketplace(pluginID: OfficialCatalog.clipboardID)
