@@ -151,10 +151,10 @@ public enum ModuleSecurityGate {
                 }
             }
             if let injectionError {
-                checks.append(SecurityGateCheck(id: "code_safety", titleKo: "코드 인젝션 · 탈출 차단", titleEn: "Code Injection & Escape Guard", status: .failed, detail: injectionError))
+                checks.append(SecurityGateCheck(id: "code_safety", titleKo: "스크립트 정적 검사", titleEn: "Static Script Scan", status: .failed, detail: injectionError))
                 blockers.append(injectionError)
             } else {
-                checks.append(SecurityGateCheck(id: "code_safety", titleKo: "코드 인젝션 · 탈출 차단", titleEn: "Code Injection & Escape Guard", status: .passed, detail: "eval · Function · __proto__ · 셸 호출 0건"))
+                checks.append(SecurityGateCheck(id: "code_safety", titleKo: "스크립트 정적 검사", titleEn: "Static Script Scan", status: .passed, detail: "eval · Function · __proto__ · 셸 호출 0건"))
             }
 
             // 3. 비밀 · API 키 하드코딩 유출 검사
@@ -166,10 +166,10 @@ public enum ModuleSecurityGate {
                 }
             }
             if let secretHit {
-                checks.append(SecurityGateCheck(id: "secret_hygiene", titleKo: "비밀키 · 자격증명 유출 방지", titleEn: "Secret & Credential Hygiene", status: .failed, detail: secretHit))
+                checks.append(SecurityGateCheck(id: "secret_hygiene", titleKo: "알려진 비밀키 패턴 검사", titleEn: "Known Secret Pattern Scan", status: .failed, detail: secretHit))
                 blockers.append(secretHit)
             } else {
-                checks.append(SecurityGateCheck(id: "secret_hygiene", titleKo: "비밀키 · 자격증명 유출 방지", titleEn: "Secret & Credential Hygiene", status: .passed, detail: "하드코딩 키·토큰·개인키 0건"))
+                checks.append(SecurityGateCheck(id: "secret_hygiene", titleKo: "알려진 비밀키 패턴 검사", titleEn: "Known Secret Pattern Scan", status: .passed, detail: "하드코딩 키·토큰·개인키 0건"))
             }
 
             // 4. 네트워크 · SSRF 정책 검증
@@ -194,7 +194,7 @@ public enum ModuleSecurityGate {
                     checks.append(SecurityGateCheck(id: "network_policy", titleKo: "네트워크 · SSRF 차단", titleEn: "Network & SSRF Policy", status: .passed, detail: "허용 도메인 \(net.allowedDomains.count)건 · 사설대역 차단"))
                 }
             } else {
-                checks.append(SecurityGateCheck(id: "network_policy", titleKo: "네트워크 · SSRF 차단", titleEn: "Network & SSRF Policy", status: .passed, detail: "100% 오프라인 격리 (외부 전송 차단)"))
+                checks.append(SecurityGateCheck(id: "network_policy", titleKo: "네트워크 · SSRF 차단", titleEn: "Network & SSRF Policy", status: .passed, detail: "매니페스트에 외부 연결 비활성화 선언됨"))
             }
 
             // 5. 최소 권한 · 브로커 명령 선언 일치 검증
@@ -215,15 +215,19 @@ public enum ModuleSecurityGate {
                     titleKo: "최소 권한 · 브로커 경계",
                     titleEn: "Capability & Broker Boundary",
                     status: .passed,
-                    detail: brokerCommands.isEmpty ? "시스템 브로커 미사용 (순수 격리)" : "선언 권한 \(brokerCommands.count)건 검증 일치"
+                    detail: brokerCommands.isEmpty ? "정적 검사에서 브로커 명령이 발견되지 않음" : "선언 권한 \(brokerCommands.count)건 검증 일치"
                 ))
             }
 
             // 6. 격리 샌드박스 드라이런 실행 및 성능 SLA 검증 (< 150ms)
             if blockers.isEmpty {
                 do {
-                    let state = try sandbox.initialState(script: src, manifest: package.manifest, deadlineMs: 500)
-                    let rendered = try sandbox.render(script: src, manifest: package.manifest, stateJSON: state, surface: .commandBar, deadlineMs: 500)
+                    // Assessment must not borrow any live module broker session.
+                    let assessment = ScriptSandbox(brokerDispatch: { _, _ in
+                        ["ok": false, "error": "assessment_broker_unavailable"]
+                    })
+                    let state = try assessment.initialState(script: src, manifest: package.manifest, deadlineMs: 500)
+                    let rendered = try assessment.render(script: src, manifest: package.manifest, stateJSON: state, surface: .commandBar, deadlineMs: 500)
                     measuredLatencyMs = rendered.latencyMs
                     if rendered.latencyMs > maxRenderLatencyMs {
                         let msg = String(format: "초기 렌더 지연 초과 (%.1f ms > %.0f ms)", rendered.latencyMs, maxRenderLatencyMs)
@@ -247,31 +251,32 @@ public enum ModuleSecurityGate {
                 checks.append(SecurityGateCheck(id: "sandbox_sla", titleKo: "샌드박스 실실행 · 속도 SLA", titleEn: "Sandbox Dry-Run & Speed SLA", status: .failed, detail: "선행 정적 보안 실패로 실행 차단"))
             }
         } else {
-            checks.append(SecurityGateCheck(id: "code_safety", titleKo: "런타임 바이너리 격리", titleEn: "Runtime Isolation", status: .passed, detail: "\(package.manifest.runtimeKind.rawValue) 검증"))
-            checks.append(SecurityGateCheck(id: "secret_hygiene", titleKo: "비밀키 · 자격증명 유출 방지", titleEn: "Secret Hygiene", status: .passed, detail: "볼트 키체인 격리"))
-            checks.append(SecurityGateCheck(id: "network_policy", titleKo: "네트워크 정책", titleEn: "Network Policy", status: .passed, detail: package.manifest.networkPolicy.allowOutbound ? "허용 도메인 제한" : "오프라인 격리"))
-            checks.append(SecurityGateCheck(id: "capability_boundary", titleKo: "최소 권한 경계", titleEn: "Capability Boundary", status: .passed, detail: "권한 \(package.manifest.capabilities.count)건 선언"))
-            checks.append(SecurityGateCheck(id: "sandbox_sla", titleKo: "실행 속도 SLA", titleEn: "Execution SLA", status: .passed, detail: "네이티브/WASI SLA 준수"))
+            // Native and WASI payloads are not examined by the script scanner.
+            for (id, name) in [("code_safety", "Runtime isolation"),
+                               ("secret_hygiene", "Credential handling"),
+                               ("network_policy", "Network behavior"),
+                               ("capability_boundary", "Capability boundary"),
+                               ("sandbox_sla", "Execution latency")] {
+                checks.append(SecurityGateCheck(id: id, titleKo: name, titleEn: name,
+                                                status: .warning, detail: "Not measured by this assessment"))
+            }
         }
 
-        // 7. SHA-256 무결성 · Zero-Residue 볼트 격리 확인
-        let hashValid = !sha.isEmpty && (package.sha256Hex.isEmpty || package.sha256Hex == sha)
-        if !hashValid {
-            let msg = "패키지 SHA-256 해시 불일치(변조 의심)"
-            checks.append(SecurityGateCheck(id: "crypto_sign", titleKo: "SHA-256 무결성 · 0-Byte 격리", titleEn: "SHA-256 Integrity & 0-Byte Vault", status: .failed, detail: msg))
+        // A computed digest by itself does not establish integrity or origin.
+        if package.sha256Hex.isEmpty {
+            checks.append(SecurityGateCheck(id: "crypto_sign", titleKo: "SHA-256", titleEn: "SHA-256",
+                                            status: .warning, detail: "No expected digest supplied"))
+        } else if package.sha256Hex != sha {
+            let msg = "Package SHA-256 mismatch"
+            checks.append(SecurityGateCheck(id: "crypto_sign", titleKo: "SHA-256", titleEn: "SHA-256", status: .failed, detail: msg))
             blockers.append(msg)
         } else {
-            checks.append(SecurityGateCheck(
-                id: "crypto_sign",
-                titleKo: "SHA-256 무결성 · 0-Byte 격리",
-                titleEn: "SHA-256 Integrity & 0-Byte Vault",
-                status: .passed,
-                detail: "SHA-256 \(sha.prefix(12))… · 삭제 시 0 Bytes"
-            ))
+            checks.append(SecurityGateCheck(id: "crypto_sign", titleKo: "SHA-256", titleEn: "SHA-256",
+                                            status: .passed, detail: "Matches the supplied digest"))
         }
 
         let passed = blockers.isEmpty
-        let grade = !passed ? "BLOCK" : (package.manifest.networkPolicy.allowOutbound ? "A" : "A+")
+        let grade = !passed ? "BLOCK" : "unknown"
         return SecurityGateReport(
             passed: passed,
             grade: grade,

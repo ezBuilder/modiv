@@ -4,101 +4,112 @@ import Foundation
 /// 모든 프로퍼티는 각 도메인 브로커의 `shared` 싱글턴과 동일 인스턴스를 가리킨다.
 public final class NativeBrokerHub: @unchecked Sendable {
     public static let shared = NativeBrokerHub()
+    private let sessions = BrokerSessions(onRevoke: { BrokerXPC.revoke(session: $0) })
+
+    /// Host-owned lifecycle. Never expose session registration to a plugin.
+    @discardableResult
+    public func registerSession(moduleID: String, runtime: String, allowedCommands: Set<String>) -> UUID? {
+        sessions.register(moduleID: moduleID, runtime: runtime, allowedCommands: allowedCommands)
+    }
+
+    public func sessionID(for moduleID: String) -> UUID? { sessions.sessionID(for: moduleID) }
+    public func revokeSession(moduleID: String) { sessions.revoke(moduleID: moduleID) }
+
+    public func perform(moduleID: String, command: String, arguments: [String: String] = [:]) -> [String: Any] {
+        guard let token = sessionID(for: moduleID) else {
+            return ["ok": false, "error": "broker_authorization_denied"]
+        }
+        return perform(session: token, moduleID: moduleID, command: command, arguments: arguments)
+    }
+
+    public func perform(session: UUID, moduleID: String, command: String,
+                        arguments: [String: String] = [:]) -> [String: Any] {
+        sessions.perform(moduleID: moduleID, sessionID: session, command: command, arguments: arguments) {
+            if BrokerXPC.supports(command) {
+                return BrokerXPC.perform(moduleID: moduleID, session: session, command: command, arguments: arguments)
+            }
+            return dispatchAuthorized(command: command, arguments: arguments)
+        }
+    }
+
+    /// Host-only bridge for effects pending migration to a separately signed
+    /// service. The effect still requires its own explicit operation grant.
+    public func performHostEffect(moduleID: String, command: String, action: () -> Void) -> Bool {
+        guard ["effect.copy_clipboard", "effect.system_toggle"].contains(command),
+              let token = sessionID(for: moduleID) else { return false }
+        let result = sessions.perform(moduleID: moduleID, sessionID: token, command: command, arguments: [:]) {
+            action()
+            return ["ok": true]
+        }
+        return result["ok"] as? Bool == true
+    }
+
+    public enum RoutingError: Error { case deniedOrMalformed }
+
+    public func performDecodable<T: Decodable>(moduleID: String, command: String,
+                                               arguments: [String: String] = [:], as: T.Type) throws -> T {
+        let result = perform(moduleID: moduleID, command: command, arguments: arguments)
+        guard result["ok"] as? Bool == true, let encoded = result["payload"] as? String,
+              let data = Data(base64Encoded: encoded) else { throw RoutingError.deniedOrMalformed }
+        return try JSONDecoder().decode(T.self, from: data)
+    }
 
     // #1 Clipboard Pro
-    public let clipboard: ClipboardProBroker
+    public var clipboard: ClipboardProBroker { ClipboardProBroker.shared }
     // #2 System Monitor & Privacy
-    public let telemetry: MachTelemetryBroker
-    public let privacy: HardwarePrivacyMonitor
+    public var telemetry: MachTelemetryBroker { MachTelemetryBroker.shared }
+    public var privacy: HardwarePrivacyMonitor { HardwarePrivacyMonitor.shared }
     // #3 Deep Cleaner & Disk Map
-    public let cleaner: CleanerAuditBroker
-    public let diskMap: DiskMapScanner
+    public var cleaner: CleanerAuditBroker { CleanerAuditBroker.shared }
+    public var diskMap: DiskMapScanner { DiskMapScanner.shared }
     // #4 Capture, OCR & Media Optimizer
-    public let capture: VisionCaptureBroker
-    public let mediaOptimizer: MediaOptimizerBroker
+    public var capture: VisionCaptureBroker { VisionCaptureBroker.shared }
+    public var mediaOptimizer: MediaOptimizerBroker { MediaOptimizerBroker.shared }
     // #5 Notch Hub, Drop Shelf & MenuBar Manager
-    public let shelf: NotchShelfBroker
-    public let menuBar: MenuBarManagerBroker
+    public var shelf: NotchShelfBroker { NotchShelfBroker.shared }
+    public var menuBar: MenuBarManagerBroker { MenuBarManagerBroker.shared }
     // #6 Display & DDC Pro
-    public let display: DisplayBroker
-    public let displayDDC: DisplayDDCAdapter
+    public var display: DisplayBroker { DisplayBroker.shared }
+    public var displayDDC: DisplayDDCAdapter { DisplayDDCAdapter.shared }
     // #7 Audio Mixer & AirPods Guard
-    public let audio: AudioBroker
-    public let audioProcessTap: AudioProcessTapEngine
+    public var audio: AudioBroker { AudioBroker.shared }
+    public var audioProcessTap: AudioProcessTapEngine { AudioProcessTapEngine.shared }
     // #8 Battery Guard & Power
-    public let power: PowerBroker
+    public var power: PowerBroker { PowerBroker.shared }
     // #9 Window Studio & Live Switcher
-    public let window: WindowBroker
-    public let windowSwitcher: WindowSwitcherEngine
+    public var window: WindowBroker { WindowBroker.shared }
+    public var windowSwitcher: WindowSwitcherEngine { WindowSwitcherEngine.shared }
     // #10 Calendar, MeetingBar & Soundscape
-    public let calendar: CalendarFocusBroker
-    public let soundscape: SoundscapeEngine
+    public var calendar: CalendarFocusBroker { CalendarFocusBroker.shared }
+    public var soundscape: SoundscapeEngine { SoundscapeEngine.shared }
     // #11 Input & Pointer Precision
-    public let input: InputSourceBroker
-    public let pointerInertia: PointerInertiaEngine
+    public var input: InputSourceBroker { InputSourceBroker.shared }
+    public var pointerInertia: PointerInertiaEngine { PointerInertiaEngine.shared }
     // #12 DevOps Local Control & Docker
-    public let devOps: DevOpsBroker
-    public let docker: DockerSocketClient
+    public var devOps: DevOpsBroker { DevOpsBroker.shared }
+    public var docker: DockerSocketClient { DockerSocketClient.shared }
     // #13 MX Master Pro & HID++ 2.0 (Logi Options+ Replacement)
-    public let logiHID: LogitechHIDPPBroker
-    public let mxMouse: MXPointerScrollEngine
+    public var logiHID: LogitechHIDPPBroker { LogitechHIDPPBroker.shared }
+    public var mxMouse: MXPointerScrollEngine { MXPointerScrollEngine.shared }
     // #14 ~ #26 Wave 1-4 Global Flagships
-    public let autoFolder: AutoFolderBroker
-    public let expander: TextExpanderBroker
-    public let soulver: SmartMathEngine
-    public let presenter: PresenterOverlayBroker
-    public let wellness: WellnessStudioBroker
-    public let timeTrack: TimeTrackerBroker
-    public let netGuard: NetGuardBroker
-    public let linkRouter: LinkRouterBroker
-    public let pdfStudio: PDFStudioBroker
-    public let mediaConv: MediaArchiveBroker
-    public let popActions: PopActionsBroker
-    public let voiceNote: VoiceNoteBroker
-    public let dialogJump: DialogJumpBroker
+    public var autoFolder: AutoFolderBroker { AutoFolderBroker.shared }
+    public var expander: TextExpanderBroker { TextExpanderBroker.shared }
+    public var soulver: SmartMathEngine { SmartMathEngine.shared }
+    public var presenter: PresenterOverlayBroker { PresenterOverlayBroker.shared }
+    public var wellness: WellnessStudioBroker { WellnessStudioBroker.shared }
+    public var timeTrack: TimeTrackerBroker { TimeTrackerBroker.shared }
+    public var netGuard: NetGuardBroker { NetGuardBroker.shared }
+    public var linkRouter: LinkRouterBroker { LinkRouterBroker.shared }
+    public var pdfStudio: PDFStudioBroker { PDFStudioBroker.shared }
+    public var mediaConv: MediaArchiveBroker { MediaArchiveBroker.shared }
+    public var popActions: PopActionsBroker { PopActionsBroker.shared }
+    public var voiceNote: VoiceNoteBroker { VoiceNoteBroker.shared }
+    public var dialogJump: DialogJumpBroker { DialogJumpBroker.shared }
     // Built-in Host Quick Toggles
-    public let system: SystemToggleBroker
+    public var system: SystemToggleBroker { Self.sharedSystem }
 
-    public init() {
-        self.clipboard = ClipboardProBroker.shared
-        self.telemetry = MachTelemetryBroker.shared
-        self.privacy = HardwarePrivacyMonitor.shared
-        self.cleaner = CleanerAuditBroker.shared
-        self.diskMap = DiskMapScanner.shared
-        self.capture = VisionCaptureBroker.shared
-        self.mediaOptimizer = MediaOptimizerBroker.shared
-        self.shelf = NotchShelfBroker.shared
-        self.menuBar = MenuBarManagerBroker.shared
-        self.display = DisplayBroker.shared
-        self.displayDDC = DisplayDDCAdapter.shared
-        self.audio = AudioBroker.shared
-        self.audioProcessTap = AudioProcessTapEngine.shared
-        self.power = PowerBroker.shared
-        self.window = WindowBroker.shared
-        self.windowSwitcher = WindowSwitcherEngine.shared
-        self.calendar = CalendarFocusBroker.shared
-        self.soundscape = SoundscapeEngine.shared
-        self.input = InputSourceBroker.shared
-        self.pointerInertia = PointerInertiaEngine.shared
-        self.devOps = DevOpsBroker.shared
-        self.docker = DockerSocketClient.shared
-        self.logiHID = LogitechHIDPPBroker.shared
-        self.mxMouse = MXPointerScrollEngine.shared
-        self.autoFolder = AutoFolderBroker.shared
-        self.expander = TextExpanderBroker.shared
-        self.soulver = SmartMathEngine.shared
-        self.presenter = PresenterOverlayBroker.shared
-        self.wellness = WellnessStudioBroker.shared
-        self.timeTrack = TimeTrackerBroker.shared
-        self.netGuard = NetGuardBroker.shared
-        self.linkRouter = LinkRouterBroker.shared
-        self.pdfStudio = PDFStudioBroker.shared
-        self.mediaConv = MediaArchiveBroker.shared
-        self.popActions = PopActionsBroker.shared
-        self.voiceNote = VoiceNoteBroker.shared
-        self.dialogJump = DialogJumpBroker.shared
-        self.system = SystemToggleBroker(powerBroker: PowerBroker.shared)
-    }
+    private static let sharedSystem = SystemToggleBroker(powerBroker: .shared)
+    public init() {}
 
     /// 현재 Modiv 프로세스의 실제 phys_footprint(바이트) 조회
     public func hostFootprintBytes() -> UInt64 {
@@ -106,7 +117,12 @@ public final class NativeBrokerHub: @unchecked Sendable {
     }
 
     /// 통합 명령 라우터 (Capability-Gated 샌드박스 브리지 및 호환 테스트 진입점)
+    @available(*, deprecated, message: "Use perform with an active host-issued module session")
     public func execute(command: String, arguments: [String: String] = [:]) -> [String: Any] {
+        ["ok": false, "error": "missing_broker_session"]
+    }
+
+    private func dispatchAuthorized(command: String, arguments: [String: String]) -> [String: Any] {
         if command.hasPrefix("telemetry.") {
             return telemetry.execute(command: command, arguments: arguments)
         }

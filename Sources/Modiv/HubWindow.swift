@@ -913,12 +913,38 @@ struct HubView: View {
     }
 
     private func purgePlugin(_ pluginID: String, backup: Bool) {
+        var destination: URL?
+        var secret: String?
+        if backup {
+            let panel = NSOpenPanel()
+            panel.canChooseFiles = false
+            panel.canChooseDirectories = true
+            panel.canCreateDirectories = true
+            panel.allowsMultipleSelection = false
+            panel.message = "Choose a lasting folder for the encrypted backup. It includes module files, data and settings. Credentials are excluded."
+            guard panel.runModal() == .OK, let selected = panel.url else { return }
+            let alert = NSAlert()
+            alert.messageText = "Choose a recovery secret"
+            alert.informativeText = "Keep this secret safe. It is required to open the backup and is not stored by Modiv. Credentials must be reauthorized after restoration."
+            alert.addButton(withTitle: "Continue")
+            alert.addButton(withTitle: "Cancel")
+            let input = NSSecureTextField(frame: NSRect(x: 0, y: 0, width: 300, height: 24))
+            alert.accessoryView = input
+            guard alert.runModal() == .alertFirstButtonReturn, !input.stringValue.isEmpty else { return }
+            destination = selected
+            secret = input.stringValue
+        }
         do {
-            let report = try host.purgePlugin(pluginID: pluginID, backupBeforeDelete: backup)
-            appState.showToast("\(appState.t("common.zero_byte")): \(report.totalRemainingBytes) Bytes")
-            if host.installedPlugins.isEmpty {
-                appState.selectedTab = .home
+            let report = try host.purgePlugin(pluginID: pluginID, backupBeforeDelete: backup,
+                                              backupDestinationDir: destination, backupRecoverySecret: secret)
+            if !report.isZeroResidueVerified {
+                appState.showToast(appState.t("monitor.purge_incomplete") + " · " + report.localizedRemainder(lang: appState.lang))
+            } else if let path = report.backupArchivePath {
+                appState.showToast("Backup saved to \(path)")
+            } else {
+                appState.showToast("Module removed")
             }
+            if host.installedPlugins.isEmpty { appState.selectedTab = .home }
         } catch {
             appState.showToast(L10nErrorTables.message(error, lang: appState.lang))
         }

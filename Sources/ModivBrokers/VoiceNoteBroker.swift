@@ -453,13 +453,17 @@ public final class VoiceNoteBroker: @unchecked Sendable {
     public var onNotice: (@Sendable (VoiceNoteNotice) -> Void)?
 
     public init(
-        driver: any VoiceNoteSpeechDriver = AppleSpeechVoiceNoteDriver(),
+        driver: (any VoiceNoteSpeechDriver)? = nil,
         finalizeTimeoutSeconds: Double = 1.2,
         maxHistoryCount: Int = VoiceNoteStorageGuard.defaultMaxHistoryCount
     ) {
-        self.driver = driver
+        self.driver = driver ?? VoiceSpeechSystemDriver(system: AppleVoiceSpeechSystem())
         self.finalizeTimeoutSeconds = max(0.05, finalizeTimeoutSeconds)
         self.maxHistoryCount = max(1, maxHistoryCount)
+    }
+
+    public convenience init(system: any VoiceSpeechSystem) {
+        self.init(driver: VoiceSpeechSystemDriver(system: system))
     }
 
     deinit {
@@ -759,43 +763,64 @@ public final class VoiceNoteBroker: @unchecked Sendable {
                 return
             }
 
-            do {
-                let handle = try self.driver.startLiveSession(
-                    localeID: locale.rawValue,
-                    requiresOnDevice: true,
-                    onAudioLevel: { [weak self] rms in
-                        guard let self else { return }
-                        self.lock.lock()
-                        guard self.activeLiveSessionID == mySession else {
-                            self.lock.unlock()
-                            return
-                        }
-                        let curText = self.liveAccumulatedText
-                        let partialCB = self.liveOnPartial
-                        self.lock.unlock()
-                        partialCB?(curText, rms)
-                    },
-                    onResult: { [weak self] update in
-                        self?.handleLiveResult(sessionID: mySession, update: update)
-                    },
-                    onError: { [weak self] msg in
-                        self?.handleLiveError(sessionID: mySession, message: msg)
-                    }
-                )
-
+            let begin: @Sendable (Bool) -> Void = { [weak self] microphoneAllowed in
+                guard let self else { return }
                 self.lock.lock()
-                if self.activeLiveSessionID == mySession {
-                    self.liveHandle = handle
-                    self.liveStartDate = Date()
-                    self.lock.unlock()
-                } else {
-                    // Stopped or superseded while audio engine was starting.
-                    self.lock.unlock()
-                    handle.stopAudioInput()
-                    handle.cancelTask()
+                let stillActive = self.activeLiveSessionID == mySession
+                self.lock.unlock()
+                guard stillActive else { return }
+                guard microphoneAllowed else {
+                    self.failLiveSession(sessionID: mySession, error: VoiceSpeechError.microphoneDenied)
+                    return
                 }
-            } catch {
-                self.failLiveSession(sessionID: mySession, error: error)
+                guard self.driver.isRecognizerAvailable(localeID: locale.rawValue),
+                      self.driver.supportsOnDeviceRecognition(localeID: locale.rawValue) else {
+                    self.failLiveSession(sessionID: mySession, error: VoiceSpeechError.unavailable)
+                    return
+                }
+                do {
+                    let handle = try self.driver.startLiveSession(
+                        localeID: locale.rawValue,
+                        requiresOnDevice: true,
+                        onAudioLevel: { [weak self] rms in
+                            guard let self else { return }
+                            self.lock.lock()
+                            guard self.activeLiveSessionID == mySession else {
+                                self.lock.unlock()
+                                return
+                            }
+                            let curText = self.liveAccumulatedText
+                            let partialCB = self.liveOnPartial
+                            self.lock.unlock()
+                            partialCB?(curText, rms)
+                        },
+                        onResult: { [weak self] update in
+                            self?.handleLiveResult(sessionID: mySession, update: update)
+                        },
+                        onError: { [weak self] msg in
+                            self?.handleLiveError(sessionID: mySession, message: msg)
+                        }
+                    )
+
+                    self.lock.lock()
+                    if self.activeLiveSessionID == mySession {
+                        self.liveHandle = handle
+                        self.liveStartDate = Date()
+                        self.lock.unlock()
+                    } else {
+                        // Stopped or superseded while audio engine was starting.
+                        self.lock.unlock()
+                        handle.stopAudioInput()
+                        handle.cancelTask()
+                    }
+                } catch {
+                    self.failLiveSession(sessionID: mySession, error: error)
+                }
+            }
+            if let microphoneDriver = self.driver as? any VoiceMicrophoneAuthorizingDriver {
+                microphoneDriver.requestMicrophoneAuthorization(begin)
+            } else {
+                begin(true)
             }
         }
     }
@@ -1252,6 +1277,7 @@ public final class VoiceNoteBroker: @unchecked Sendable {
         lock.unlock()
 
         if case .failure = result {
+            job.handle?.cancel()
             let failed = FileTranscriptionProgress(
                 jobID: job.id,
                 fileName: job.fileName,

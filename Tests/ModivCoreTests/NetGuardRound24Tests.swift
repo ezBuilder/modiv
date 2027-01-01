@@ -440,10 +440,13 @@ final class NetGuardRound24Tests: XCTestCase {
                     transmitRateMbps: 866,
                     securityLabel: "WPA3"
                 )
-            }
+            },
+            backgroundPersistenceDirectories: []
         )
 
-        broker.activate(refreshInterval: 60.0)
+        broker.activate(refreshInterval: 60.0, authorizedConnections: {
+            broker.scanActiveConnectionsDetailed(forceRefresh: true)
+        })
         XCTAssertTrue(broker.isMonitoringActive)
 
         DispatchQueue.global().async {
@@ -466,6 +469,38 @@ final class NetGuardRound24Tests: XCTestCase {
         XCTAssertFalse(broker.isMonitoringActive)
         broker.teardown()
         XCTAssertTrue(broker.cachedSnapshot().connectionsResult.connections.isEmpty)
+    }
+
+    func testSuspensionInvalidatesStaleBackgroundWorkAcrossRestart() {
+        let entered = expectation(description: "old generation began")
+        let restarted = expectation(description: "new generation read Wi-Fi")
+        let release = DispatchSemaphore(value: 0)
+        let broker = NetGuardBroker(snapshotStoreURL: nil,
+            commandRunner: { _, _, _ in XCTFail("Unexpected local command"); return NetGuardCommandOutput(exitCode: 1, stdout: "") },
+            wifiProvider: { restarted.fulfill(); return nil }, backgroundPersistenceDirectories: [])
+        let result = ConnectionScanResult(connections: [], status: .noConnections, scannedAt: Date())
+        broker.activate(refreshInterval: 60, authorizedConnections: {
+            entered.fulfill()
+            _ = release.wait(timeout: .now() + 5)
+            return result
+        })
+        wait(for: [entered], timeout: 3)
+        broker.suspend()
+        XCTAssertFalse(broker.isMonitoringActive)
+        broker.activate(refreshInterval: 60, authorizedConnections: { result })
+        release.signal()
+        wait(for: [restarted], timeout: 3)
+        broker.suspend()
+        XCTAssertFalse(broker.isMonitoringActive)
+    }
+
+    func testBackgroundMonitoringRequiresAuthorizedProvider() {
+        let broker = NetGuardBroker(snapshotStoreURL: nil,
+            commandRunner: { _, _, _ in XCTFail("Unexpected local command"); return NetGuardCommandOutput(exitCode: 1, stdout: "") },
+            wifiProvider: { XCTFail("Unexpected Wi-Fi read"); return nil }, backgroundPersistenceDirectories: [])
+        broker.activate(refreshInterval: 60)
+        XCTAssertFalse(broker.isMonitoringActive)
+        XCTAssertEqual(broker.completedBackgroundScanCount, 0)
     }
 
     // MARK: - 8. 10-Language Localization Parity

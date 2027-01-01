@@ -1,3 +1,4 @@
+import ModivBrokers
 import Foundation
 import CModivRuntime
 
@@ -17,7 +18,7 @@ public enum WasmBridgeError: Error, LocalizedError, Sendable {
     }
 }
 
-public struct WasmRenderResult: Sendable, Equatable {
+public struct WasmRenderResult: Codable, Sendable, Equatable {
     public let tree: UITree
     public let patch: [JSONPatchOp]
     public let fuelConsumed: UInt64
@@ -104,8 +105,13 @@ private struct RuntimePatchResponse: Decodable {
 public final class WasmBridge: @unchecked Sendable {
     private let lock = NSLock()
     private var handle: OpaquePointer?
+    private var remote: ServiceChannel?
 
     public init() throws {
+        if ServiceChannel.packagedHost {
+            remote = try ServiceChannel(.runtime)
+            return
+        }
         guard let h = modiv_runtime_create() else {
             throw WasmBridgeError.runtimeInitFailed
         }
@@ -152,6 +158,9 @@ public final class WasmBridge: @unchecked Sendable {
 
     @discardableResult
     public func loadPlugin(manifest: ModivManifest, wasmBytes: Data, expectedSHA256: String? = nil) throws -> String {
+        if let remote {
+            return try RuntimeCall.load(manifest, wasmBytes, expectedSHA256).invoke(on: remote)
+        }
         let manifestJSON = try manifest.toRuntimeManifestJSON()
         lock.lock()
         defer { lock.unlock() }
@@ -170,6 +179,10 @@ public final class WasmBridge: @unchecked Sendable {
     }
 
     public func unloadPlugin(pluginID: String) throws {
+        if let remote {
+            let _: Bool = try RuntimeCall.unload(pluginID).invoke(on: remote)
+            return
+        }
         lock.lock()
         defer { lock.unlock() }
         guard let handle else { throw WasmBridgeError.runtimeInitFailed }
@@ -181,6 +194,9 @@ public final class WasmBridge: @unchecked Sendable {
     }
 
     public func render(pluginID: String, surface: SurfaceKind, contextJSON: String = "{}") throws -> WasmRenderResult {
+        if let remote {
+            return try RuntimeCall.render(pluginID, surface, contextJSON).invoke(on: remote)
+        }
         let start = CFAbsoluteTimeGetCurrent()
         lock.lock()
         defer { lock.unlock() }
@@ -196,6 +212,9 @@ public final class WasmBridge: @unchecked Sendable {
         payload: [String: JSONValue] = [:],
         surface: SurfaceKind = .commandBar
     ) throws -> WasmRenderResult {
+        if let remote {
+            return try RuntimeCall.dispatch(pluginID, actionID, payload, surface).invoke(on: remote)
+        }
         struct ActionEnvelope: Encodable {
             let action_id: String
             let payload: [String: JSONValue]
@@ -221,6 +240,9 @@ public final class WasmBridge: @unchecked Sendable {
         timestampMs: Int64 = Int64(Date().timeIntervalSince1970 * 1000),
         surface: SurfaceKind = .commandBar
     ) throws -> WasmRenderResult {
+        if let remote {
+            return try RuntimeCall.clipboard(pluginID, text, plainText, sourceApp, pasteboardTypes, timestampMs, surface).invoke(on: remote)
+        }
         struct ClipboardEventEnvelope: Encodable {
             let kind: String
             let text: String
@@ -251,6 +273,9 @@ public final class WasmBridge: @unchecked Sendable {
     }
 
     public func metrics(for pluginID: String) throws -> WasmPluginMetrics? {
+        if let remote {
+            return try RuntimeCall.metrics(pluginID).invoke(on: remote)
+        }
         lock.lock()
         defer { lock.unlock() }
         guard let handle else { throw WasmBridgeError.runtimeInitFailed }

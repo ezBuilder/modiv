@@ -413,6 +413,35 @@ public enum ModivFeedbackRouter {
 
 // MARK: - 4. SemVer Comparison & GitHub Releases + Announcements Client
 
+/// Evidence that an asset matched its release checksum. This does not establish publisher identity.
+public struct VerifiedUpdateArtifact: Sendable {
+    public let localURL: URL
+    public let sha256: String
+    public let assetName: String
+    fileprivate init(localURL: URL, sha256: String, assetName: String) {
+        self.localURL = localURL
+        self.sha256 = sha256
+        self.assetName = assetName
+    }
+}
+
+/// Reject redirects before URLSession follows them. A checksum still does not authenticate a publisher.
+final class UpdateRedirectPolicy: NSObject, URLSessionTaskDelegate, @unchecked Sendable {
+    static func allows(_ url: URL) -> Bool {
+        guard url.scheme?.lowercased() == "https", url.user == nil, url.password == nil,
+              url.port == nil || url.port == 443, let host = url.host?.lowercased() else { return false }
+        return ["github.com", "api.github.com", "objects.githubusercontent.com",
+                "release-assets.githubusercontent.com"].contains(host)
+    }
+
+    func urlSession(_ session: URLSession, task: URLSessionTask,
+                    willPerformHTTPRedirection response: HTTPURLResponse, newRequest request: URLRequest,
+                    completionHandler: @escaping @Sendable (URLRequest?) -> Void) {
+        guard let url = request.url, Self.allows(url) else { completionHandler(nil); return }
+        completionHandler(request)
+    }
+}
+
 public final class ModivCommunityClient: @unchecked Sendable {
     public static let shared = ModivCommunityClient()
 
@@ -460,56 +489,45 @@ public final class ModivCommunityClient: @unchecked Sendable {
         return TimeInterval(hash % 600)
     }
 
-    /// GitHub Releases JSON 응답 파싱 (순수 함수 — 단위 테스트 가능).
+    #if arch(arm64)
+    public static let updateArchitecture = "arm64"
+    #else
+    public static let updateArchitecture = "x86_64"
+    #endif
+
+    private static func validVersion(_ version: String, tag: String) -> Bool {
+        tag == "v\(version)" && version.range(of: #"^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$"#, options: .regularExpression) != nil
+    }
+
+    private static func releaseURL(tag: String, filename: String? = nil) -> URL {
+        let base = "https://github.com/\(ModivCommunityConfig.githubOwner)/\(ModivCommunityConfig.githubRepo)/releases"
+        return URL(string: filename.map { "\(base)/download/\(tag)/\($0)" } ?? "\(base)/tag/\(tag)")!
+    }
+
+    /// Accept exactly one asset for the configured repository, platform and version.
     public static func parseGitHubReleaseJSON(_ data: Data) -> ModivAppReleaseInfo? {
         guard let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-              let tagName = obj["tag_name"] as? String,
-              let htmlStr = obj["html_url"] as? String,
-              let htmlURL = URL(string: htmlStr) else {
-            return nil
+              let tag = obj["tag_name"] as? String, tag.hasPrefix("v"),
+              let htmlString = obj["html_url"] as? String, let html = URL(string: htmlString) else { return nil }
+        let version = String(tag.dropFirst())
+        guard validVersion(version, tag: tag), html == releaseURL(tag: tag),
+              let assets = obj["assets"] as? [[String: Any]] else { return nil }
+        let names = ["Modiv-\(version)-\(updateArchitecture).dmg", "Modiv-\(version)-\(updateArchitecture).zip"]
+        let matches = assets.filter { names.contains(($0["name"] as? String) ?? "") }
+        guard matches.count == 1, let asset = matches.first, let name = asset["name"] as? String,
+              let urlString = asset["browser_download_url"] as? String,
+              let url = URL(string: urlString), url == releaseURL(tag: tag, filename: name) else { return nil }
+        let checksums = assets.filter { ($0["name"] as? String) == name + ".sha256" }
+        var checksumURL: URL?
+        if checksums.count == 1, let text = checksums[0]["browser_download_url"] as? String,
+           let candidate = URL(string: text), candidate == releaseURL(tag: tag, filename: name + ".sha256") {
+            checksumURL = candidate
         }
-        let version = tagName.replacingOccurrences(of: "^[vV]", with: "", options: .regularExpression)
-        let title = (obj["name"] as? String).flatMap { $0.isEmpty ? nil : $0 } ?? "Modiv \(tagName)"
-        let notes = (obj["body"] as? String) ?? ""
-        let publishedAt = (obj["published_at"] as? String) ?? ""
-
-        var downloadURL: URL?
-        var assetName: String?
-        var assetSize: Int64 = 0
-        var sha256URL: URL?
-
-        if let assets = obj["assets"] as? [[String: Any]] {
-            // 1순위: .dmg, 2순위: .zip
-            let preferred = assets.first(where: { (($0["name"] as? String) ?? "").lowercased().hasSuffix(".dmg") })
-                ?? assets.first(where: { (($0["name"] as? String) ?? "").lowercased().hasSuffix(".zip") })
-            if let asset = preferred,
-               let urlStr = asset["browser_download_url"] as? String,
-               let url = URL(string: urlStr) {
-                downloadURL = url
-                assetName = asset["name"] as? String
-                assetSize = (asset["size"] as? NSNumber)?.int64Value ?? 0
-            }
-            if let shaAsset = assets.first(where: {
-                let lower = (($0["name"] as? String) ?? "").lowercased()
-                return lower.hasSuffix(".sha256") || lower.contains("checksums")
-            }),
-               let shaStr = shaAsset["browser_download_url"] as? String {
-                sha256URL = URL(string: shaStr)
-            }
-        }
-
-        return ModivAppReleaseInfo(
-            version: version,
-            tagName: tagName,
-            title: title,
-            releaseNotes: notes,
-            publishedAt: publishedAt,
-            htmlURL: htmlURL,
-            downloadURL: downloadURL,
-            assetName: assetName,
-            assetSizeBytes: assetSize,
-            sha256URL: sha256URL
-        )
+        return ModivAppReleaseInfo(version: version, tagName: tag,
+            title: (obj["name"] as? String).flatMap { $0.isEmpty ? nil : $0 } ?? "Modiv \(tag)",
+            releaseNotes: (obj["body"] as? String) ?? "", publishedAt: (obj["published_at"] as? String) ?? "",
+            htmlURL: html, downloadURL: url, assetName: name,
+            assetSizeBytes: (asset["size"] as? NSNumber)?.int64Value ?? 0, sha256URL: checksumURL)
     }
 
     public static func defaultOfflineAnnouncements() -> [ModivAnnouncement] {
@@ -587,36 +605,69 @@ public final class ModivCommunityClient: @unchecked Sendable {
     }
 
     public func checkLatestAppRelease(from url: URL = ModivCommunityConfig.latestReleaseAPIURL) async -> Result<ModivAppReleaseInfo?, Error> {
+        guard url == ModivCommunityConfig.latestReleaseAPIURL else {
+            return .failure(NSError(domain: "ModivUpdater", code: 403, userInfo: [NSLocalizedDescriptionKey: "Unapproved release feed."]))
+        }
         var req = URLRequest(url: url)
         req.setValue("application/vnd.github+json", forHTTPHeaderField: "Accept")
         req.setValue("Modiv/\(ModivCommunityConfig.currentAppVersion)", forHTTPHeaderField: "User-Agent")
         do {
-            let (data, resp) = try await session.data(for: req)
+            let (data, resp) = try await session.data(for: req, delegate: UpdateRedirectPolicy())
             if let http = resp as? HTTPURLResponse, http.statusCode == 404 {
                 return .success(nil)
             }
-            guard let http = resp as? HTTPURLResponse, (200...299).contains(http.statusCode) else {
+            guard let http = resp as? HTTPURLResponse, let finalURL = http.url,
+                  UpdateRedirectPolicy.allows(finalURL), (200...299).contains(http.statusCode) else {
                 let code = (resp as? HTTPURLResponse)?.statusCode ?? -1
                 return .failure(NSError(domain: "ModivUpdater", code: code, userInfo: [NSLocalizedDescriptionKey: "GitHub Releases HTTP \(code)"]))
             }
-            return .success(Self.parseGitHubReleaseJSON(data))
+            guard let release = Self.parseGitHubReleaseJSON(data) else {
+                return .failure(NSError(domain: "ModivUpdater", code: 422,
+                    userInfo: [NSLocalizedDescriptionKey: "Invalid release response or no compatible release asset."]))
+            }
+            return .success(release)
         } catch {
             return .failure(error)
         }
     }
 
-    /// 릴리스 에셋(.dmg/.zip)을 임시 경로로 내려받고, HTTPS 강제·경로 탈출 차단·SHA-256 무결성(fail-closed)을 검증한다.
-    public func downloadReleaseAsset(_ release: ModivAppReleaseInfo) async throws -> (localURL: URL, sha256Verified: Bool) {
+    /// A checksum provides integrity evidence, not publisher authentication.
+    /// Reject ambiguous or malformed entries rather than searching for a digest substring.
+    public static func checksum(_ text: String, forFilename filename: String) -> String? {
+        guard !filename.isEmpty, filename == URL(fileURLWithPath: filename).lastPathComponent else { return nil }
+        var matches: [String] = []
+        for line in text.components(separatedBy: .newlines) {
+            let parts = line.split(maxSplits: 1, whereSeparator: { $0 == " " || $0 == "\t" })
+            guard parts.count == 2 else { continue }
+            let hash = String(parts[0])
+            let rawName = String(parts[1]).trimmingCharacters(in: .whitespaces)
+            let name = rawName.hasPrefix("*") ? String(rawName.dropFirst()) : rawName
+            guard name == filename else { continue }
+            guard hash.count == 64, hash.unicodeScalars.allSatisfy({
+                (48...57).contains($0.value) || (65...70).contains($0.value) || (97...102).contains($0.value)
+            }) else { return nil }
+            matches.append(hash.lowercased())
+        }
+        return matches.count == 1 ? matches[0] : nil
+    }
+
+    /// Downloads an asset only when its exact filename has one valid matching checksum.
+    public func downloadReleaseAsset(_ release: ModivAppReleaseInfo) async throws -> VerifiedUpdateArtifact {
         guard let downloadURL = release.downloadURL else {
             throw NSError(domain: "ModivUpdater", code: 404, userInfo: [NSLocalizedDescriptionKey: "Downloadable DMG/ZIP asset not attached to release."])
         }
-        guard downloadURL.scheme?.lowercased() == "https" else {
+        guard Self.validVersion(release.version, tag: release.tagName),
+              let name = release.assetName,
+              ["Modiv-\(release.version)-\(Self.updateArchitecture).dmg", "Modiv-\(release.version)-\(Self.updateArchitecture).zip"].contains(name),
+              release.htmlURL == Self.releaseURL(tag: release.tagName),
+              downloadURL == Self.releaseURL(tag: release.tagName, filename: name) else {
             throw NSError(domain: "ModivUpdater", code: 403, userInfo: [NSLocalizedDescriptionKey: "Blocked non-HTTPS update download URL."])
         }
         var req = URLRequest(url: downloadURL)
         req.setValue("Modiv/\(ModivCommunityConfig.currentAppVersion)", forHTTPHeaderField: "User-Agent")
-        let (tmpURL, resp) = try await session.download(for: req)
-        guard let http = resp as? HTTPURLResponse, (200...299).contains(http.statusCode) else {
+        let (tmpURL, resp) = try await session.download(for: req, delegate: UpdateRedirectPolicy())
+        guard let http = resp as? HTTPURLResponse, let finalURL = http.url,
+              UpdateRedirectPolicy.allows(finalURL), (200...299).contains(http.statusCode) else {
             throw NSError(domain: "ModivUpdater", code: 502, userInfo: [NSLocalizedDescriptionKey: "Failed downloading update package."])
         }
 
@@ -627,37 +678,42 @@ public final class ModivCommunityClient: @unchecked Sendable {
         // 경로 탈출(../) 방지를 위해 반드시 lastPathComponent만 사용
         let rawName = release.assetName ?? "Modiv-\(safeVersion).dmg"
         let safeFilename = URL(fileURLWithPath: rawName).lastPathComponent
-        guard !safeFilename.isEmpty, safeFilename != ".", safeFilename != ".." else {
+        guard !safeFilename.isEmpty, safeFilename != ".", safeFilename != "..",
+              rawName == safeFilename, downloadURL.lastPathComponent == safeFilename else {
             throw NSError(domain: "ModivUpdater", code: 400, userInfo: [NSLocalizedDescriptionKey: "Invalid update asset filename."])
         }
         let destURL = destDir.appendingPathComponent(safeFilename)
         try? fm.removeItem(at: destURL)
         try fm.moveItem(at: tmpURL, to: destURL)
 
-        var verified = false
-        if let shaURL = release.sha256URL {
-            guard shaURL.scheme?.lowercased() == "https" else {
+        guard let shaURL = release.sha256URL else {
+            try? fm.removeItem(at: destDir)
+            throw NSError(domain: "ModivUpdater", code: 422, userInfo: [NSLocalizedDescriptionKey: "Missing SHA-256 checksum."])
+        }
+        let actualHash: String
+        do {
+            guard shaURL == Self.releaseURL(tag: release.tagName, filename: safeFilename + ".sha256") else {
                 try? fm.removeItem(at: destURL)
                 throw NSError(domain: "ModivUpdater", code: 403, userInfo: [NSLocalizedDescriptionKey: "Blocked non-HTTPS SHA-256 checksum URL."])
             }
             // .sha256 에셋이 선언된 경우 조회 실패·불일치 모두 fail-closed 차단
-            let (shaData, shaResp) = try await session.data(from: shaURL)
-            guard let shaHTTP = shaResp as? HTTPURLResponse,
-                  (200...299).contains(shaHTTP.statusCode),
+            let (shaData, shaResp) = try await session.data(from: shaURL, delegate: UpdateRedirectPolicy())
+            guard let shaHTTP = shaResp as? HTTPURLResponse, let shaFinalURL = shaHTTP.url,
+                  UpdateRedirectPolicy.allows(shaFinalURL), (200...299).contains(shaHTTP.statusCode),
                   let shaText = String(data: shaData, encoding: .utf8) else {
                 try? fm.removeItem(at: destURL)
                 throw NSError(domain: "ModivUpdater", code: 422, userInfo: [NSLocalizedDescriptionKey: "Failed fetching advertised SHA-256 checksum."])
             }
             let fileData = try Data(contentsOf: destURL)
-            let actualHash = MarketplaceClient.sha256Hex(of: fileData).lowercased()
-            if shaText.lowercased().contains(actualHash) {
-                verified = true
-            } else {
-                try? fm.removeItem(at: destURL)
-                throw NSError(domain: "ModivUpdater", code: 422, userInfo: [NSLocalizedDescriptionKey: "SHA-256 integrity mismatch for update package."])
+            actualHash = MarketplaceClient.sha256Hex(of: fileData).lowercased()
+            guard Self.checksum(shaText, forFilename: safeFilename) == actualHash else {
+                throw NSError(domain: "ModivUpdater", code: 422, userInfo: [NSLocalizedDescriptionKey: "Missing, ambiguous, or mismatched SHA-256 checksum for update package."])
             }
+        } catch {
+            try? fm.removeItem(at: destDir)
+            throw error
         }
 
-        return (destURL, verified)
+        return VerifiedUpdateArtifact(localURL: destURL, sha256: actualHash, assetName: safeFilename)
     }
 }

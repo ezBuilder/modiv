@@ -32,7 +32,17 @@ public struct NetGuardFlagshipModule: FlagshipStudioModule {
     }
 
     public func activate(host: PluginHost) {
-        NetGuardBroker.shared.activate()
+        guard host.brokerGrants(pluginID: Self.pluginID).contains("netguard.connections") else {
+            NetGuardBroker.shared.suspend()
+            return
+        }
+        NetGuardBroker.shared.activate(authorizedConnections: { Self.connections(force: false) })
+    }
+
+    nonisolated static func connections(force: Bool) -> ConnectionScanResult? {
+        try? NativeBrokerHub.shared.performDecodable(
+            moduleID: FlagshipCatalog.netGuardID, command: "netguard.connections",
+            arguments: ["force": force ? "true" : "false"], as: ConnectionScanResult.self)
     }
 
     public func suspend() {
@@ -103,6 +113,13 @@ struct NetGuardStudioView: View {
 
     private var lang: ResolvedLanguage { appState.lang }
 
+    private var measuredConnections: Bool {
+        switch connectionsResult.status {
+        case .succeeded, .noConnections: return true
+        case .idle, .failed, .timedOut: return false
+        }
+    }
+
     private var externalCount: Int {
         connectionsResult.connections.filter(\.isExternal).count
     }
@@ -170,8 +187,10 @@ struct NetGuardStudioView: View {
                 icon: "network",
                 tint: M.accent,
                 title: L10n.t("netguard.kpi.external_title", lang: lang),
-                value: "\(externalCount)",
-                subtitle: L10n.tf("netguard.kpi.external_sub_fmt", lang: lang, connectionsResult.connections.count, privateCount)
+                value: measuredConnections ? "\(externalCount)" : "--",
+                subtitle: measuredConnections
+                    ? L10n.tf("netguard.kpi.external_sub_fmt", lang: lang, connectionsResult.connections.count, privateCount)
+                    : L10n.t("netguard.conn.idle_hint", lang: lang)
             )
             FlagshipKPITile(
                 icon: "shield.lefthalf.filled",
@@ -696,11 +715,18 @@ struct NetGuardStudioView: View {
 
     private func refreshAll(force: Bool) {
         isScanning = true
-        NetGuardBroker.shared.scanAllAsync(forceRefresh: force) { snapshot in
-            connectionsResult = snapshot.connectionsResult
-            persistenceResult = snapshot.persistenceResult
-            wifi = snapshot.wifi
-            isScanning = false
+        let denied = appState.t("privacy.operation_denied")
+        DispatchQueue.global(qos: .userInitiated).async {
+            let result = NetGuardFlagshipModule.connections(force: force)
+                ?? ConnectionScanResult(connections: [], status: .failed(denied))
+            let persistence = NetGuardBroker.shared.scanPersistenceDetailed()
+            let wireless = NetGuardBroker.shared.currentWiFiSnapshot()
+            DispatchQueue.main.async {
+                connectionsResult = result
+                persistenceResult = persistence
+                wifi = wireless
+                isScanning = false
+            }
         }
     }
 }
@@ -731,7 +757,7 @@ struct NetGuardPopoverCompactView: View {
         .padding(14)
         .onAppear {
             NetGuardBroker.shared.refreshWiFiAsync { snap in
-                wifi = snap
+                Task { @MainActor in wifi = snap }
             }
         }
     }

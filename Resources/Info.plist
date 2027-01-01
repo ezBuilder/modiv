@@ -48,9 +48,9 @@
 	<key>NSCameraUsageDescription</key>
 	<string>즉석 웹캠 거울 프리뷰(창이 닫히면 카메라 즉시 소등)를 제공하기 위해 카메라 접근 권한이 필요합니다.</string>
 	<key>NSMicrophoneUsageDescription</key>
-	<string>100% 온디바이스 음성 받아쓰기 기능을 제공하기 위해 마이크 접근 권한이 필요합니다.</string>
+	<string>VoiceNote에서 기기 내 받아쓰기를 시작할 때 마이크를 사용합니다.</string>
 	<key>NSSpeechRecognitionUsageDescription</key>
-	<string>100% 온디바이스 음성 전사 및 SRT/VTT 자막 생성을 위해 음성 인식 권한이 필요합니다.</string>
+	<string>VoiceNote에서 지원되는 언어의 음성을 기기에서 전사하려면 음성 인식 권한이 필요합니다.</string>
 	<key>NSCalendarsFullAccessUsageDescription</key>
 	<string>다음 회의 카운트다운, 1분 전 알림, 화상회의 원클릭 참가 및 미니 달력 동기화를 위해 캘린더 전체 접근 권한이 필요합니다.</string>
 	<key>NSCalendarsUsageDescription</key>

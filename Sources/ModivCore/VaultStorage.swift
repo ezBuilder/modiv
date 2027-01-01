@@ -1,5 +1,7 @@
+import ModivBrokers
 import Foundation
 import SQLite3
+import Darwin
 
 public enum VaultError: Error, LocalizedError, Sendable {
     case symlinkEscapeBlocked(String)
@@ -25,15 +27,20 @@ public struct VaultPluginUsage: Sendable, Equatable {
     public let dataBytes: UInt64
     public let cacheBytes: UInt64
     public let kvRowCount: Int
+    public let remainingItemCount: Int?
+    public let measurementComplete: Bool
 
     public var totalBytes: UInt64 { moduleBytes + dataBytes + cacheBytes }
 
-    public init(pluginID: String, moduleBytes: UInt64, dataBytes: UInt64, cacheBytes: UInt64, kvRowCount: Int) {
+    public init(pluginID: String, moduleBytes: UInt64, dataBytes: UInt64, cacheBytes: UInt64, kvRowCount: Int,
+                remainingItemCount: Int? = nil, measurementComplete: Bool = false) {
         self.pluginID = pluginID
         self.moduleBytes = moduleBytes
         self.dataBytes = dataBytes
         self.cacheBytes = cacheBytes
         self.kvRowCount = kvRowCount
+        self.remainingItemCount = remainingItemCount
+        self.measurementComplete = measurementComplete
     }
 }
 
@@ -58,7 +65,7 @@ public final class VaultStorage: @unchecked Sendable {
         } else {
             let appSupport = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
                 ?? URL(fileURLWithPath: NSHomeDirectory()).appendingPathComponent("Library/Application Support", isDirectory: true)
-            base = appSupport.appendingPathComponent("app.ezbuilder.modiv", isDirectory: true)
+            base = appSupport.appendingPathComponent(ModivIdentity.id, isDirectory: true)
         }
         self.rootURL = base.standardizedFileURL
         self.modulesRootURL = self.rootURL.appendingPathComponent("Modules", isDirectory: true)
@@ -93,7 +100,7 @@ public final class VaultStorage: @unchecked Sendable {
     public func allModuleDirectories(for pluginID: String) throws -> [URL] {
         try validatePluginID(pluginID)
         let prefix = "\(pluginID)@"
-        let entries = (try? fm.contentsOfDirectory(at: modulesRootURL, includingPropertiesForKeys: nil)) ?? []
+        let entries = try fm.contentsOfDirectory(at: modulesRootURL, includingPropertiesForKeys: nil)
         return entries.filter { $0.lastPathComponent.hasPrefix(prefix) }
     }
 
@@ -161,38 +168,75 @@ public final class VaultStorage: @unchecked Sendable {
 
     // MARK: - Byte Measurement
 
-    public func directorySizeBytes(at url: URL) -> UInt64 {
-        guard fm.fileExists(atPath: url.path) else { return 0 }
-        var total: UInt64 = 0
-        if let enumerator = fm.enumerator(
-            at: url,
-            includingPropertiesForKeys: [.fileSizeKey, .isRegularFileKey],
-            options: [.skipsHiddenFiles]
-        ) {
-            for case let fileURL as URL in enumerator {
-                if let values = try? fileURL.resourceValues(forKeys: [.fileSizeKey, .isRegularFileKey]),
-                   values.isRegularFile == true,
-                   let size = values.fileSize {
-                    total += UInt64(max(0, size))
-                }
+    private struct FileMeasurement {
+        var bytes: UInt64 = 0
+        var items: Int = 0
+    }
+
+    /// Counts the root and all descendants, including hidden entries, empty
+    /// files, directories and symlinks. Symlink targets are never followed.
+    private func measureItems(at root: URL) throws -> FileMeasurement {
+        var rootStat = stat()
+        if lstat(root.path, &rootStat) != 0 {
+            if errno == ENOENT { return FileMeasurement() }
+            throw VaultError.ioError("Cannot measure module storage")
+        }
+        var result = FileMeasurement()
+        func record(_ info: stat) throws {
+            guard result.items < Int.max else { throw VaultError.ioError("Storage item count overflow") }
+            result.items += 1
+            if (info.st_mode & S_IFMT) == S_IFREG {
+                let size = UInt64(max(0, info.st_size))
+                let (sum, overflow) = result.bytes.addingReportingOverflow(size)
+                guard !overflow else { throw VaultError.ioError("Storage size overflow") }
+                result.bytes = sum
             }
         }
-        return total
+        try record(rootStat)
+        guard (rootStat.st_mode & S_IFMT) == S_IFDIR else { return result }
+        var failure: Error?
+        guard let enumerator = fm.enumerator(at: root, includingPropertiesForKeys: nil, options: [], errorHandler: { _, error in
+            failure = error
+            return false
+        }) else { throw VaultError.ioError("Cannot enumerate module storage") }
+        for case let url as URL in enumerator {
+            var info = stat()
+            guard lstat(url.path, &info) == 0 else { throw VaultError.ioError("Cannot inspect module storage") }
+            try record(info)
+        }
+        if failure != nil { throw VaultError.ioError("Cannot enumerate module storage") }
+        return result
+    }
+
+    public func directorySizeBytes(at url: URL) -> UInt64 {
+        (try? measureItems(at: url).bytes) ?? 0
     }
 
     public func usage(for pluginID: String) throws -> VaultPluginUsage {
-        let modDirs = try allModuleDirectories(for: pluginID)
-        let modBytes = modDirs.reduce(UInt64(0)) { $0 + directorySizeBytes(at: $1) }
+        func isRealDirectory(_ url: URL) -> Bool {
+            var info = stat()
+            return lstat(url.path, &info) == 0 && (info.st_mode & S_IFMT) == S_IFDIR
+        }
+        // A missing or replaced storage root is not evidence of an empty module.
+        let modDirs = isRealDirectory(modulesRootURL) ? (try? allModuleDirectories(for: pluginID)) : nil
+        let moduleMeasurements = modDirs.flatMap { dirs in try? dirs.map { try measureItems(at: $0) } }
+        let modBytes = moduleMeasurements?.reduce(UInt64(0)) { $0 + $1.bytes } ?? 0
         let vaultDir = try vaultDirectory(for: pluginID)
-        let dataBytes = directorySizeBytes(at: vaultDir.appendingPathComponent("data"))
-        let cacheBytes = directorySizeBytes(at: vaultDir.appendingPathComponent("cache"))
-        let rows = try kvCount(for: pluginID)
+        let vaultMeasurement = isRealDirectory(vaultsRootURL) ? (try? measureItems(at: vaultDir)) : nil
+        let cacheMeasurement = isRealDirectory(vaultsRootURL) ? (try? measureItems(at: vaultDir.appendingPathComponent("cache"))) : nil
+        let cacheBytes = cacheMeasurement?.bytes ?? 0
+        let dataBytes = (vaultMeasurement?.bytes ?? 0) >= cacheBytes ? (vaultMeasurement?.bytes ?? 0) - cacheBytes : 0
+        let rows = try? kvCount(for: pluginID)
+        let complete = moduleMeasurements != nil && vaultMeasurement != nil && cacheMeasurement != nil && rows != nil
+        let itemCount = complete ? (moduleMeasurements!.reduce(0) { $0 + $1.items } + vaultMeasurement!.items) : nil
         return VaultPluginUsage(
             pluginID: pluginID,
             moduleBytes: modBytes,
             dataBytes: dataBytes,
             cacheBytes: cacheBytes,
-            kvRowCount: rows
+            kvRowCount: rows ?? 0,
+            remainingItemCount: itemCount,
+            measurementComplete: complete
         )
     }
 
@@ -253,7 +297,11 @@ public final class VaultStorage: @unchecked Sendable {
     }
 
     public func setKV(pluginID: String, key: String, value: String) throws {
-        try validatePluginID(pluginID)
+        if pluginID != "_host" { try validatePluginID(pluginID) }
+        let needsBarrier = pluginID == FlagshipCatalog.clipboardID && ["state", "history_consent", "excluded_app_bundle_ids"].contains(key)
+        let barrier = needsBarrier ? ProcessLease(rootURL.appendingPathComponent("capture.lock"), wait: true) : nil
+        guard !needsBarrier || barrier != nil else { throw VaultError.ioError("Clipboard policy lock unavailable.") }
+        defer { withExtendedLifetime(barrier) {} }
         var callback: (@Sendable (String, String) -> Void)?
         do {
             lock.lock()
@@ -279,7 +327,7 @@ public final class VaultStorage: @unchecked Sendable {
     }
 
     public func getKV(pluginID: String, key: String) throws -> String? {
-        try validatePluginID(pluginID)
+        if pluginID != "_host" { try validatePluginID(pluginID) }
         lock.lock()
         defer { lock.unlock() }
         guard let db else { throw VaultError.sqliteError("database closed") }

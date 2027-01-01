@@ -127,13 +127,16 @@ public final class MarketplaceClient: @unchecked Sendable {
     private let lock = NSLock()
     private let sandbox = ScriptSandbox()
     private let signingKey: Curve25519.Signing.PrivateKey
+    private let signer: (@Sendable (Data) throws -> (signatureHex: String, publicKeyHex: String))?
     private let session: URLSession
 
-    public init(vaultRootURL: URL, remoteRegistryURL: URL? = nil, session: URLSession = .shared) throws {
+    public init(vaultRootURL: URL, remoteRegistryURL: URL? = nil, session: URLSession = .shared,
+                signer: (@Sendable (Data) throws -> (signatureHex: String, publicKeyHex: String))? = nil) throws {
         self.registryDirURL = vaultRootURL.appendingPathComponent("Marketplace", isDirectory: true)
         self.registryFileURL = self.registryDirURL.appendingPathComponent("registry.json", isDirectory: false)
         self.remoteRegistryURL = remoteRegistryURL
         self.session = session
+        self.signer = signer
         self.signingKey = Curve25519.Signing.PrivateKey()
         try fm.createDirectory(at: self.registryDirURL, withIntermediateDirectories: true)
         try seedIfNeeded()
@@ -147,6 +150,7 @@ public final class MarketplaceClient: @unchecked Sendable {
     }
 
     public func signEd25519(_ data: Data) throws -> (signatureHex: String, publicKeyHex: String) {
+        if let signer { return try signer(data) }
         let sig = try signingKey.signature(for: data)
         let sigHex = sig.map { String(format: "%02x", $0) }.joined()
         let pubHex = signingKey.publicKey.rawRepresentation.map { String(format: "%02x", $0) }.joined()
@@ -164,31 +168,34 @@ public final class MarketplaceClient: @unchecked Sendable {
 
     public func auditPackage(_ pkg: ModivPackage, allowOfficialIDs: Bool = false) -> PackageAuditResult {
         let gate = ModuleSecurityGate.evaluate(pkg, sandbox: sandbox, allowOfficialIDs: allowOfficialIDs)
-        let checkLines = gate.checks.map { "\($0.titleKo): \($0.detail)" }
+        let checkLines = gate.checks.map { "[\($0.status.rawValue)] \($0.titleKo): \($0.detail)" }
         guard gate.passed else {
             return PackageAuditResult(
                 passed: false,
                 sha256Hex: gate.sha256Hex,
                 signatureHex: "",
                 publicKeyHex: "",
-                scorecard: pkg.manifest.scorecard,
+                scorecard: .unknown(),
                 checks: checkLines,
                 error: gate.blockingReasons.joined(separator: " / ")
             )
         }
 
         let payload = pkg.payloadData
-        let signed = (try? signEd25519(payload)) ?? (signatureHex: "", publicKeyHex: "")
+        let signed: (signatureHex: String, publicKeyHex: String)
+        do {
+            signed = try signEd25519(payload)
+        } catch {
+            return PackageAuditResult(
+                passed: false, sha256Hex: gate.sha256Hex, signatureHex: "", publicKeyHex: "",
+                scorecard: .unknown(), checks: checkLines, error: "Package signing failed"
+            )
+        }
         let allChecks = checkLines + ["Ed25519 패키지 서명 완료"]
-        let scorecard = SafetyScorecard(
-            grade: gate.grade,
-            offlineOnly: !pkg.manifest.networkPolicy.allowOutbound,
-            zeroResidueVerified: true,
-            reproducibleBuild: true,
-            memoryBudgetMB: max(8, pkg.manifest.resourceLimits.maxMemoryBytes / (1024 * 1024)),
-            summary: pkg.manifest.networkPolicy.allowOutbound
-                ? "7단계 필수 보안 게이트 통과 · 허용 HTTPS 도메인 한정 · 0-Byte 삭제 검증."
-                : "7단계 필수 보안 게이트 통과 · 100% 오프라인 격리 · 0-Byte 삭제 검증."
+        // Static checks and a signature do not establish offline operation,
+        // reproducible builds, or the outcome of a later removal.
+        let scorecard = SafetyScorecard.unknown(
+            memoryBudgetMB: max(8, pkg.manifest.resourceLimits.maxMemoryBytes / (1024 * 1024))
         )
 
         return PackageAuditResult(
@@ -411,7 +418,8 @@ public final class MarketplaceClient: @unchecked Sendable {
         return try decoder.decode([MarketplaceEntry].self, from: data)
     }
 
-    /// 원격 레지스트리에서 단일 플러그인 최신 패키지를 다운로드·7단계 보안 게이트 검증 후 로컬 레지스트리에 반영한다.
+    /// Download and assess a remote package without mutating the local registry.
+    /// The caller must validate update identity and permissions before publishing it.
     public func fetchRemotePackage(pluginID: String) async throws -> ModivPackage {
         guard let base = remoteRegistryURL else {
             if let local = try fetchPackage(pluginID: pluginID) {
@@ -426,10 +434,25 @@ public final class MarketplaceClient: @unchecked Sendable {
         }
         let decoder = JSONDecoder()
         decoder.dateDecodingStrategy = .iso8601
-        let pkg = try decoder.decode(ModivPackage.self, from: data)
-        _ = try ModuleSecurityGate.enforce(pkg, sandbox: sandbox)
-        _ = try publishPackage(pkg)
-        return pkg
+        // The caller validates identity, advertised digest and saved state before
+        // any assessment that can execute the candidate.
+        return try decoder.decode(ModivPackage.self, from: data)
+    }
+
+    /// Cache a candidate only after the host has validated and installed it.
+    /// Re-running the security gate here would execute a paused script or repeat
+    /// callbacks in an active module.
+    func cacheValidatedUpdate(_ package: ModivPackage) throws {
+        let entry = MarketplaceEntry(manifest: package.manifest, sha256Hex: package.sha256Hex,
+            signatureHex: package.signatureHex, publicKeyHex: package.publicKeyHex,
+            publishedAt: package.publishedAt, downloads: 0, isOfficial: false, hasEmbeddedPackage: true)
+        lock.lock()
+        defer { lock.unlock() }
+        var store = try loadStoreUnlocked()
+        store.entries.removeAll { $0.id == entry.id }
+        store.entries.insert(entry, at: 0)
+        store.packages[entry.id] = package
+        try saveStoreUnlocked(store)
     }
 
     public func uploadRemotePackage(_ package: ModivPackage) async throws {

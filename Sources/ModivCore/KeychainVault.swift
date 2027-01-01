@@ -1,3 +1,4 @@
+import ModivBrokers
 import Foundation
 import Security
 
@@ -23,7 +24,7 @@ public final class OSKeychainVault: KeychainStoring, @unchecked Sendable {
     public init() {}
 
     private func serviceName(for pluginID: String) -> String {
-        "modiv.plugin.\(pluginID)"
+        ModivIdentity.pluginServicePrefix() + "\(pluginID)"
     }
 
     public func setSecret(_ value: Data, pluginID: String, key: String) throws {
@@ -33,7 +34,9 @@ public final class OSKeychainVault: KeychainStoring, @unchecked Sendable {
             kSecAttrService as String: service,
             kSecAttrAccount as String: key
         ]
-        SecItemDelete(query as CFDictionary)
+        let updated = SecItemUpdate(query as CFDictionary, [kSecValueData as String: value] as CFDictionary)
+        if updated == errSecSuccess { return }
+        guard updated == errSecItemNotFound else { throw KeychainVaultError.osStatus(updated) }
         var addQuery = query
         addQuery[kSecValueData as String] = value
         addQuery[kSecAttrAccessible as String] = kSecAttrAccessibleWhenUnlockedThisDeviceOnly

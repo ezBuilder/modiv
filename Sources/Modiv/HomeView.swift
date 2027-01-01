@@ -602,12 +602,14 @@ struct HomeView: View {
         let audio = NativeBrokerHub.shared.audio
         if let muted {
             if audio.isOutputMuted() != muted {
-                _ = audio.toggleMute()
+                let result = NativeBrokerHub.shared.perform(moduleID: FlagshipCatalog.audioID, command: "audio.toggle_mute")
+                if result["ok"] as? Bool != true { appState.showToast(appState.t("privacy.operation_denied")) }
             }
             live.audioMuted = audio.isOutputMuted()
         } else {
-            _ = audio.setOutputVolume(Float(volume))
-            live.audioVolume = volume
+            let result = NativeBrokerHub.shared.perform(moduleID: FlagshipCatalog.audioID, command: "audio.set_volume", arguments: ["volume": String(volume)])
+            if result["ok"] as? Bool == true { live.audioVolume = volume }
+            else { appState.showToast(appState.t("privacy.operation_denied")) }
             live.audioMuted = audio.isOutputMuted()
         }
         HomeLiveCache.snapshot.audioVolume = live.audioVolume

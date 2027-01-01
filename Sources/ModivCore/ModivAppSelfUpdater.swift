@@ -16,6 +16,9 @@ public struct ModivBundleSignatureInfo: Sendable, Equatable {
 }
 
 public enum ModivSelfUpdateError: Error, LocalizedError, Sendable {
+    case installationUnavailable
+    case invalidTrustConfiguration
+    case versionMismatch(expected: String, actual: String)
     case invalidArchive(String)
     case appNotFoundInArchive
     case codesignVerificationFailed(String)
@@ -27,6 +30,12 @@ public enum ModivSelfUpdateError: Error, LocalizedError, Sendable {
 
     public var errorDescription: String? {
         switch self {
+        case .invalidTrustConfiguration:
+            return "The Developer ID team is not configured."
+        case .versionMismatch(let expected, let actual):
+            return "Update version mismatch: expected \(expected), found \(actual)."
+        case .installationUnavailable:
+            return "Automatic installation is unavailable until the signing identity and recovery-capable updater are configured and verified."
         case .invalidArchive(let detail):
             return "업데이트 패키지 압축 해제/마운트 실패: \(detail)"
         case .appNotFoundInArchive:
@@ -111,125 +120,119 @@ public enum ModivAppSelfUpdater {
         )
     }
 
-    /// 다운로드된 `.dmg` 또는 `.zip`에서 `Modiv.app`을 추출·서명 검증 후 대상 `.app`을 원자적으로 교체한다.
-    /// 교체 중 오류가 발생하면 기존 `.app` 백업에서 즉시 롤백한다.
+    /// This must be set to the application's Developer ID team in reviewed source before
+    /// enabling updates. A value supplied by the downloaded package is not trusted.
+    public static let teamIDInfoKey = "ModivUpdaterTeamID"
+    /// Only set true in reviewed source after trusted signing and recovery acceptance.
+    public static let signedAcceptanceComplete = false
+
+    public static func configuredTeamID(in appURL: URL) -> String? {
+        let infoURL = appURL.appendingPathComponent("Contents/Info.plist")
+        guard let data = try? Data(contentsOf: infoURL),
+              let plist = try? PropertyListSerialization.propertyList(from: data, format: nil) as? [String: Any],
+              let teamID = plist[teamIDInfoKey] as? String, teamID.count == 10,
+              teamID.unicodeScalars.allSatisfy({ (48...57).contains($0.value) || (65...90).contains($0.value) }) else { return nil }
+        return teamID
+    }
+    public static let distributionBundleID = "app.ezbuilder.modiv"
+    public static let updaterIdentifier = "app.ezbuilder.modiv.updater"
+
+    /// Validate an installed or staged app against the application's pinned Developer ID.
+    /// `--deep --strict` checks nested code integrity. The independently signed
+    /// updater helper is also checked against its own identifier and the same team.
+    public static func inspectTrustedDistribution(at appURL: URL, expectedTeamID: String) throws -> ModivBundleSignatureInfo {
+        guard expectedTeamID.count == 10,
+              expectedTeamID.unicodeScalars.allSatisfy({ (48...57).contains($0.value) || (65...90).contains($0.value) }) else {
+            throw ModivSelfUpdateError.invalidTrustConfiguration
+        }
+        let info = try inspectSignedBundle(at: appURL)
+        guard info.bundleID == distributionBundleID else {
+            throw ModivSelfUpdateError.bundleIDMismatch(expected: distributionBundleID, actual: info.bundleID)
+        }
+        guard info.teamID == expectedTeamID else {
+            throw ModivSelfUpdateError.teamIDMismatch(expected: expectedTeamID, actual: info.teamID ?? "none")
+        }
+        let requirement = "=anchor apple generic and certificate leaf[field.1.2.840.113635.100.6.1.13] exists and certificate leaf[subject.OU] = \"\(expectedTeamID)\" and identifier \"\(distributionBundleID)\""
+        let appVerify = runTool("/usr/bin/codesign", ["--verify", "--deep", "--strict", "-R", requirement, appURL.path])
+        guard appVerify.exitCode == 0 else {
+            throw ModivSelfUpdateError.codesignVerificationFailed(appVerify.stderr.trimmingCharacters(in: .whitespacesAndNewlines))
+        }
+        let helperURL = appURL.appendingPathComponent("Contents/Library/Helpers/ModivUpdater")
+        try inspectTrustedHelper(at: helperURL, expectedTeamID: expectedTeamID)
+        // Deep verification checks integrity; also require the configured Team ID on
+        // every nested code bundle and executable shipped in the standard locations.
+        let teamRequirement = "=anchor apple generic and certificate leaf[field.1.2.840.113635.100.6.1.13] exists and certificate leaf[subject.OU] = \"\(expectedTeamID)\""
+        let contents = appURL.appendingPathComponent("Contents", isDirectory: true)
+        for component in ["Frameworks", "PlugIns", "XPCServices", "Library"] {
+            let root = contents.appendingPathComponent(component, isDirectory: true)
+            guard FileManager.default.fileExists(atPath: root.path) else { continue }
+            guard let enumerator = FileManager.default.enumerator(at: root, includingPropertiesForKeys: [.isDirectoryKey, .isRegularFileKey, .isExecutableKey, .isSymbolicLinkKey], options: []) else {
+                throw ModivSelfUpdateError.codesignVerificationFailed("Cannot enumerate nested code")
+            }
+            for case let url as URL in enumerator {
+                let values = try url.resourceValues(forKeys: [.isDirectoryKey, .isRegularFileKey, .isExecutableKey, .isSymbolicLinkKey])
+                if values.isSymbolicLink == true { continue }
+                let extensionIsCode = ["app", "framework", "xpc", "appex", "dylib", "so"].contains(url.pathExtension.lowercased())
+                let helperExecutable = url.path.contains("/Helpers/") && values.isRegularFile == true && values.isExecutable == true
+                guard extensionIsCode || helperExecutable else { continue }
+                let nested = runTool("/usr/bin/codesign", ["--verify", "--strict", "-R", teamRequirement, url.path])
+                guard nested.exitCode == 0 else {
+                    throw ModivSelfUpdateError.codesignVerificationFailed("Nested code signature failed: \(url.lastPathComponent)")
+                }
+            }
+        }
+        return info
+    }
+
+    public static func inspectTrustedHelper(at helperURL: URL, expectedTeamID: String) throws {
+        guard expectedTeamID.count == 10,
+              expectedTeamID.unicodeScalars.allSatisfy({ (48...57).contains($0.value) || (65...90).contains($0.value) }) else {
+            throw ModivSelfUpdateError.invalidTrustConfiguration
+        }
+        let requirement = "=anchor apple generic and certificate leaf[field.1.2.840.113635.100.6.1.13] exists and certificate leaf[subject.OU] = \"\(expectedTeamID)\" and identifier \"\(updaterIdentifier)\""
+        let check = runTool("/usr/bin/codesign", ["--verify", "--strict", "-R", requirement, helperURL.path])
+        guard check.exitCode == 0 else { throw ModivSelfUpdateError.codesignVerificationFailed("Updater helper signature failed.") }
+    }
+
+    /// Check version and identity after cryptographic signature inspection.
+    public static func validateUpdateIdentities(current: ModivBundleSignatureInfo,
+                                                candidate: ModivBundleSignatureInfo,
+                                                expectedVersion: String,
+                                                expectedTeamID: String) throws {
+        guard expectedTeamID.count == 10,
+              expectedTeamID.unicodeScalars.allSatisfy({ (48...57).contains($0.value) || (65...90).contains($0.value) }) else {
+            throw ModivSelfUpdateError.invalidTrustConfiguration
+        }
+        for info in [current, candidate] {
+            guard info.codesignValid else { throw ModivSelfUpdateError.codesignVerificationFailed("Signature invalid") }
+            guard info.bundleID == distributionBundleID else {
+                throw ModivSelfUpdateError.bundleIDMismatch(expected: distributionBundleID, actual: info.bundleID)
+            }
+            guard info.teamID == expectedTeamID else {
+                throw ModivSelfUpdateError.teamIDMismatch(expected: expectedTeamID, actual: info.teamID ?? "none")
+            }
+        }
+        guard candidate.version == expectedVersion else {
+            throw ModivSelfUpdateError.versionMismatch(expected: expectedVersion, actual: candidate.version)
+        }
+        let pattern = #"^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$"#
+        guard current.version.range(of: pattern, options: .regularExpression) != nil,
+              expectedVersion.range(of: pattern, options: .regularExpression) != nil,
+              ModivCommunityClient.isNewerVersion(expectedVersion, than: current.version) else {
+            throw ModivSelfUpdateError.downgradeBlocked(current: current.version, incoming: expectedVersion)
+        }
+    }
+
+    /// Installation remains disabled until the application has a configured signing identity,
+    /// an independent updater, and recoverable atomic replacement.
     @discardableResult
     public static func applyDownloadedArchive(
-        _ archiveURL: URL,
+        _ artifact: VerifiedUpdateArtifact,
         replacing targetAppURL: URL,
         expectedBundleID: String,
-        expectedTeamID: String?,
-        sha256Verified: Bool = true,
-        allowDowngrade: Bool = false
+        expectedTeamID: String?
     ) throws -> ModivSelfUpdateReceipt {
-        let fm = FileManager.default
-        let parentDir = targetAppURL.deletingLastPathComponent()
-        guard fm.isWritableFile(atPath: parentDir.path) else {
-            throw ModivSelfUpdateError.targetNotWritable(targetAppURL)
-        }
-
-        let previousInfo = try? inspectSignedBundle(at: targetAppURL)
-        let workDir = fm.temporaryDirectory.appendingPathComponent("ModivSelfUpdate-\(UUID().uuidString)", isDirectory: true)
-        try fm.createDirectory(at: workDir, withIntermediateDirectories: true)
-        var mountedVolumeURL: URL?
-
-        defer {
-            if let vol = mountedVolumeURL {
-                _ = runTool("/usr/bin/hdiutil", ["detach", vol.path, "-quiet", "-force"])
-            }
-            try? fm.removeItem(at: workDir)
-        }
-
-        // 1. 아카이브 열기 (.dmg 마운트 또는 .zip 해제)
-        let ext = archiveURL.pathExtension.lowercased()
-        let sourceAppURL: URL
-        if ext == "dmg" {
-            let attach = runTool("/usr/bin/hdiutil", ["attach", "-nobrowse", "-readonly", "-plist", archiveURL.path])
-            guard attach.exitCode == 0,
-                  let plistData = attach.stdout.data(using: .utf8),
-                  let plist = try? PropertyListSerialization.propertyList(from: plistData, format: nil) as? [String: Any],
-                  let entities = plist["system-entities"] as? [[String: Any]],
-                  let mountPath = entities.compactMap({ $0["mount-point"] as? String }).first else {
-                throw ModivSelfUpdateError.invalidArchive(attach.stderr.isEmpty ? "hdiutil attach 실패" : attach.stderr)
-            }
-            let volURL = URL(fileURLWithPath: mountPath, isDirectory: true)
-            mountedVolumeURL = volURL
-            guard let found = findAppBundle(in: volURL) else {
-                throw ModivSelfUpdateError.appNotFoundInArchive
-            }
-            sourceAppURL = found
-        } else if ext == "zip" {
-            let unpackDir = workDir.appendingPathComponent("unpacked", isDirectory: true)
-            try fm.createDirectory(at: unpackDir, withIntermediateDirectories: true)
-            let unzip = runTool("/usr/bin/ditto", ["-xk", archiveURL.path, unpackDir.path])
-            guard unzip.exitCode == 0 else {
-                throw ModivSelfUpdateError.invalidArchive(unzip.stderr)
-            }
-            guard let found = findAppBundle(in: unpackDir) else {
-                throw ModivSelfUpdateError.appNotFoundInArchive
-            }
-            sourceAppURL = found
-        } else {
-            throw ModivSelfUpdateError.invalidArchive("지원하지 않는 형식: .\(ext)")
-        }
-
-        // 2. 스테이징 복사 후 코드 서명 + 번들 ID + 팀 ID 엄격 검증
-        let stagedAppURL = workDir.appendingPathComponent("Modiv.app", isDirectory: true)
-        let stageCopy = runTool("/usr/bin/ditto", [sourceAppURL.path, stagedAppURL.path])
-        guard stageCopy.exitCode == 0 else {
-            throw ModivSelfUpdateError.invalidArchive(stageCopy.stderr)
-        }
-
-        let newInfo = try inspectSignedBundle(at: stagedAppURL)
-        guard newInfo.bundleID == expectedBundleID else {
-            throw ModivSelfUpdateError.bundleIDMismatch(expected: expectedBundleID, actual: newInfo.bundleID)
-        }
-        if let expectedTeamID, !expectedTeamID.isEmpty {
-            guard newInfo.teamID == expectedTeamID else {
-                throw ModivSelfUpdateError.teamIDMismatch(expected: expectedTeamID, actual: newInfo.teamID ?? "none")
-            }
-        }
-        if !allowDowngrade,
-           let prev = previousInfo,
-           ModivCommunityClient.isNewerVersion(prev.version, than: newInfo.version) {
-            throw ModivSelfUpdateError.downgradeBlocked(current: prev.version, incoming: newInfo.version)
-        }
-
-        // 3. 원자적 교체 (기존 앱 백업 -> 신규 복사 -> 사후 서명 재검증 -> 실패 시 롤백)
-        let backupURL = parentDir.appendingPathComponent(".\(targetAppURL.lastPathComponent).update-backup-\(UUID().uuidString.prefix(8))")
-        let hadExisting = fm.fileExists(atPath: targetAppURL.path)
-        if hadExisting {
-            try fm.moveItem(at: targetAppURL, to: backupURL)
-        }
-
-        do {
-            let installCopy = runTool("/usr/bin/ditto", [stagedAppURL.path, targetAppURL.path])
-            guard installCopy.exitCode == 0 else {
-                throw ModivSelfUpdateError.atomicReplacementFailed(installCopy.stderr)
-            }
-            let verifiedAfter = try inspectSignedBundle(at: targetAppURL)
-            guard verifiedAfter.bundleID == expectedBundleID && verifiedAfter.version == newInfo.version else {
-                throw ModivSelfUpdateError.atomicReplacementFailed("교체 후 번들 재검증 불일치")
-            }
-            if hadExisting {
-                try? fm.removeItem(at: backupURL)
-            }
-            return ModivSelfUpdateReceipt(
-                targetAppURL: targetAppURL,
-                previousVersion: previousInfo?.version,
-                installedVersion: verifiedAfter.version,
-                bundleID: verifiedAfter.bundleID,
-                teamID: verifiedAfter.teamID,
-                sha256Verified: sha256Verified
-            )
-        } catch {
-            // 실패 시 즉시 기존 버전으로 자동 롤백
-            try? fm.removeItem(at: targetAppURL)
-            if hadExisting && fm.fileExists(atPath: backupURL.path) {
-                try? fm.moveItem(at: backupURL, to: targetAppURL)
-            }
-            throw error
-        }
+        throw ModivSelfUpdateError.installationUnavailable
     }
 
     private static func findAppBundle(in root: URL) -> URL? {

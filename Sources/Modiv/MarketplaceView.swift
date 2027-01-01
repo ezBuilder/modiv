@@ -353,7 +353,9 @@ struct MarketplaceView: View {
     private func removeEntry(_ entry: MarketplaceEntry, name: String) {
         do {
             let report = try host.purgePlugin(pluginID: entry.id, backupBeforeDelete: false)
-            appState.showToast("\(name) · \(report.totalRemainingBytes) Bytes")
+            let status = report.isZeroResidueVerified
+                ? appState.t("monitor.verified_zero") : appState.t("monitor.purge_incomplete")
+            appState.showToast("\(name) · \(status) · \(report.localizedRemainder(lang: appState.lang))")
         } catch {
             appState.showToast(L10nErrorTables.message(error, lang: appState.lang))
         }
@@ -477,6 +479,9 @@ private struct ModuleDetailSheet: View {
 
     var body: some View {
         let meta = L10n.localizedModuleMeta(id: entry.id, lang: appState.lang, fallback: entry.manifest)
+        // No independent evaluator or trusted evidence source is configured yet.
+        let safety = StoreSafetyPresentation(manifest: entry.manifest, buildSHA256: "", platform: "",
+                                             evidence: nil, trustedPublicKeys: [])
 
         VStack(alignment: .leading, spacing: 16) {
             ZStack(alignment: .topTrailing) {
@@ -498,7 +503,7 @@ private struct ModuleDetailSheet: View {
                 }
                 Spacer()
                 StatusPill(
-                    label: "v\(entry.manifest.version) · \(entry.manifest.scorecard.grade)",
+                    label: "v\(entry.manifest.version)",
                     tone: .accent
                 )
             }
@@ -517,29 +522,9 @@ private struct ModuleDetailSheet: View {
                 }
             }
 
-            VStack(alignment: .leading, spacing: 8) {
-                Text(appState.t("store.detail_safety"))
-                    .font(M.Fonts.small)
-                    .foregroundStyle(M.sub)
-
-                safetyRow(
-                    icon: "wifi.slash",
-                    text: entry.manifest.scorecard.offlineOnly
-                        ? appState.t("store.safety_offline")
-                        : appState.t("store.safety_https")
-                )
-                safetyRow(
-                    icon: "trash.slash",
-                    text: appState.t("store.safety_zero_byte")
-                )
-                safetyRow(
-                    icon: "memorychip",
-                    text: L10n.tf("store.safety_budget", lang: appState.lang, entry.manifest.scorecard.memoryBudgetMB)
-                )
+            if safety.showNetworkObservation {
+                safetyRow(icon: "checkmark.shield", text: appState.t("store.evidence_network_observation"))
             }
-            .padding(14)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .background(M.over, in: M.shape(14))
 
             HStack(spacing: 10) {
                 if installed {
@@ -549,8 +534,13 @@ private struct ModuleDetailSheet: View {
                         onDismiss()
                     }
                     Action("trash", appState.t("hub.purge_zero_byte"), kind: .destructive) {
-                        if let report = try? host.purgePlugin(pluginID: entry.id, backupBeforeDelete: false) {
-                            appState.showToast("\(meta.name) · \(report.totalRemainingBytes) Bytes")
+                        do {
+                            let report = try host.purgePlugin(pluginID: entry.id, backupBeforeDelete: false)
+                            let status = report.isZeroResidueVerified
+                                ? appState.t("monitor.verified_zero") : appState.t("monitor.purge_incomplete")
+                            appState.showToast(status + " · " + report.localizedRemainder(lang: appState.lang))
+                        } catch {
+                            appState.showToast(error.localizedDescription)
                         }
                         onDismiss()
                     }

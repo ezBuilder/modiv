@@ -53,7 +53,7 @@ struct ExtendedStoreStageArtwork: View {
         case FlagshipCatalog.netGuardID:
             VStack(spacing: 6) {
                 pillRow("WPA3 · 5GHz", "SNR 40dB", icon: "shield.lefthalf.filled")
-                pillRow("LaunchAgents", L10n.t("store.visual.signed", lang: lang), icon: "checkmark.shield")
+                pillRow("LaunchAgents", L10n.t("netguard.tab.persistence", lang: lang), icon: "magnifyingglass")
             }
         case FlagshipCatalog.linkRouterID:
             HStack(spacing: 6) {

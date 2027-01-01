@@ -205,7 +205,7 @@ import SwiftUI
         _ = ClipboardProBroker.shared.clearUnpinnedHistory()
 
         _ = try? host.deliverClipboardEvent(
-            text: "Modiv Zero-Residue Architecture — 26 Native Studios, Single Opaque Vault, 0-Byte Uninstall",
+            text: "Modiv — 26 Native Studios and a modular vault",
             sourceApp: "Notes"
         )
         _ = try? host.deliverClipboardEvent(text: "#2563EB", sourceApp: "Figma")
@@ -351,9 +351,9 @@ private struct ModivSocialPreviewCard: View {
                     .padding(.bottom, 28)
 
                 HStack(spacing: 10) {
-                    metricChip(title: "~47 MB", subtitle: "RAM Footprint")
-                    metricChip(title: "0 Bytes", subtitle: "Uninstall Residue")
-                    metricChip(title: "Swift + Rust", subtitle: "100% Native")
+                    metricChip(title: "macOS 14+", subtitle: "Deployment Target")
+                    metricChip(title: "26", subtitle: "Native Modules")
+                    metricChip(title: "Swift + Rust", subtitle: "WASM Support")
                 }
             }
             .padding(.leading, 62)

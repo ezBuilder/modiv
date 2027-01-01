@@ -63,26 +63,40 @@ import SwiftUI
         case "--smoke":
             try runSmoke()
         case "--ram-check":
+            try requireDisposableAccount()
             try runRAMCheck()
         case "--screens":
+            try requireDisposableAccount()
             let outDir = args.count >= 3 ? args[2] : ".ai/tmp/modiv-screens"
             try renderAllScreens(to: outDir)
         case "--studio-screens":
+            try requireDisposableAccount()
             guard args.count >= 4 else { throw Failure.invalidPath }
             try DiagnosticsStudioScreens.render(to: args[2], pluginIDs: Array(args.dropFirst(3)))
         case "--shell-screens":
+            try requireDisposableAccount()
             guard args.count == 3 else { throw Failure.invalidPath }
             try DiagnosticsShellScreens.render(to: args[2])
         case "--live-capture":
+            try requireDisposableAccount()
             let outDir = args.count >= 3 ? args[2] : ".ai/tmp/modiv-live"
             try renderLiveCapture(to: outDir)
         case "--github-showcase":
+            try requireDisposableAccount()
             let outDir = args.count >= 3 ? args[2] : "docs/assets"
             try GitHubShowcaseExporter.export(to: outDir)
         case "--cli":
             try runCLI(Array(args.dropFirst(2)))
         default:
             break
+        }
+    }
+
+    /// Showcase commands use shared brokers that can access account state.
+    /// Require an explicit acknowledgement until these paths have injected adapters.
+    private static func requireDisposableAccount() throws {
+        guard ProcessInfo.processInfo.environment["MODIV_DISPOSABLE_ACCOUNT"] == "1" else {
+            throw Failure.smokeFailed("Showcase requires a disposable macOS account. Set MODIV_DISPOSABLE_ACCOUNT=1 only in that account.")
         }
     }
 
@@ -277,7 +291,65 @@ import SwiftUI
         }
     }
 
+    /// Package-only smoke. This intentionally does not instantiate the host or
+    /// shared brokers, whose defaults can touch the signed-in user's state.
     private static func runSmoke() throws {
+        let ids = FlagshipCatalog.ids
+        guard ids.count == 26, Set(ids).count == ids.count else {
+            throw Failure.smokeFailed("Expected 26 distinct native modules")
+        }
+        guard let resources = Bundle.main.resourceURL else {
+            throw Failure.smokeFailed("Bundle resources unavailable")
+        }
+        let plugin = resources.appendingPathComponent("BundledPlugins/modiv.clipboard", isDirectory: true)
+        let data = try Data(contentsOf: plugin.appendingPathComponent("modiv_clipboard.wasm"))
+        let manifestData = try Data(contentsOf: plugin.appendingPathComponent("modiv.manifest.json"))
+        guard let manifest = try JSONSerialization.jsonObject(with: manifestData) as? [String: Any],
+              let pin = manifest["sha256_pin"] as? String,
+              pin == MarketplaceClient.sha256Hex(of: data) else {
+            throw Failure.smokeFailed("Bundled WASM digest mismatch")
+        }
+        print("Packaged smoke passed: catalog and bundled WASM digest")
+        var peers = Set<Int32>()
+        for domain in ServiceDomain.allCases {
+            let channel = try ServiceChannel(domain)
+            let response = try channel.request(Data("probe".utf8))
+            let fields = String(decoding: response, as: UTF8.self).split(separator: ":")
+            guard fields.count == 2, fields[0] == domain.rawValue,
+                  let pid = Int32(fields[1]), pid != getpid(), peers.insert(pid).inserted else {
+                throw Failure.smokeFailed("Invalid XPC identity")
+            }
+            channel.close()
+            if (try? channel.request(Data("probe".utf8), timeout: 1)) != nil {
+                throw Failure.smokeFailed("Closed service accepted a request")
+            }
+            print("Verified nested service: \(domain.rawValue)")
+        }
+        let sandbox = ScriptSandbox(brokerDispatch: { command, _ in
+            ["ok": command == "devports.list", "marker": "fixture-reply"]
+        })
+        guard let fixture = FlagshipCatalog.all.first(where: { $0.id == FlagshipCatalog.devportsID }) else {
+            throw Failure.smokeFailed("Missing broker fixture")
+        }
+        let callback = try sandbox.initialState(
+            script: "function initialState() { return modivBroker('devports.list', {}); }", manifest: fixture)
+        guard callback.contains("fixture-reply") else { throw Failure.smokeFailed("Runtime callback") }
+        let denied = try sandbox.initialState(
+            script: "function initialState() { return modivBroker('audio.set_volume', {volume: 1}); }", manifest: fixture)
+        guard denied.contains("broker_capability_denied") else { throw Failure.smokeFailed("Runtime denial") }
+        let state = try sandbox.initialState(script: "function initialState() { return {probe: 734}; }")
+        guard state.contains("734") else { throw Failure.smokeFailed("Script isolation") }
+        let runtime = try WasmBridge()
+        let loaded = try runtime.loadPlugin(manifest: FlagshipCatalog.clipboardManifest, wasmBytes: data, expectedSHA256: pin)
+        guard loaded == pin else { throw Failure.smokeFailed("Runtime digest mismatch") }
+        _ = try runtime.render(pluginID: FlagshipCatalog.clipboardID, surface: .commandBar)
+        try runtime.unloadPlugin(pluginID: FlagshipCatalog.clipboardID)
+        print("Verified sandboxed script and WASM execution")
+    }
+
+    // Retained for a future integration harness with injected system adapters.
+    // It is deliberately not called by the package smoke command.
+    private static func runLegacyIntegrationSmoke() throws {
         let tempVault = FileManager.default.temporaryDirectory
             .appendingPathComponent("ModivSmoke-\(UUID().uuidString)", isDirectory: true)
         defer {

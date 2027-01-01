@@ -20,13 +20,10 @@ Report vulnerabilities privately through one of these channels:
 
 Include reproduction steps, affected Modiv version, macOS version, and impact assessment. You will receive an acknowledgement within 72 hours.
 
-## Architectural Security Guarantees
+## Security boundaries in development
 
-Because Modiv integrates low-level macOS APIs (Accessibility, Input Monitoring, HID++, IOAVService, CoreAudio ProcessTap, and Full Disk Access), security boundaries are enforced in depth and regression-tested in `Tests/ModivCoreTests/SecurityGateAndPerfTests.swift` and `AutoUpdateE2ETests.swift`:
-
-- **100% Local Execution & Zero Telemetry**: No account login, no analytics SDK, no background cloud sync. All user data stays inside a single opaque Vault (`~/Library/Application Support/Modiv/Vault/`).
-- **Atomic Self-Updater Verification**: App updates enforce HTTPS-only GitHub Release URLs, fail-closed `.sha256` integrity checks, `codesign --verify --deep --strict`, Bundle ID + Developer ID Team ID matching, downgrade prevention, and atomic `.app` swap with automatic rollback.
-- **Module Sandbox & Anti-Escalation**: Remote module updates reject version downgrades and silent capability escalation, enforce private/obfuscated IPv4/IPv6 SSRF blocking, and clear script caches before re-rendering.
-- **Safe File & Archive Handling**: Trash/cleanup operations canonicalize symlinks (`resolvingSymlinksInPath`), reject control characters, and use safe argument delimiters (`--`). Archive extraction inspects ZIP entries via `unzip -Z` to block symlink entries and Zip-Slip traversal paths.
-- **Credential Hygiene**: Vault secrets use macOS Keychain with `kSecAttrAccessibleWhenUnlockedThisDeviceOnly`. Clipboard Pro automatically excludes concealed entries (`org.nspasteboard.ConcealedType`) from 11 password managers.
-- **Local LAN Shelf Hardening**: Temporary file sharing uses 24-character high-entropy tokens verified with constant-time comparison, strict CSP + `X-Content-Type-Options: nosniff` + `Cache-Control: no-store`, sanitized `Content-Disposition` headers, and a 256 MB transfer cap.
+- Clipboard history requires opt-in. SQLCipher protects the history database and AES-GCM protects stored images and thumbnails. The login Keychain holds the installation key. Other modules, settings and user exports have separate storage policies.
+- App updates, module checks and community feeds have separate automatic network settings. Explicit actions such as cloud AI requests and sharing may transmit data. See [permissions and network access](docs/PERMISSIONS.md).
+- The packaged app runs scripts and WebAssembly in a sandboxed service and checks selected operations against module grants. Some native features still use shared macOS permissions. See the [process inventory](docs/PERMISSION-PROCESS-MATRIX.md).
+- The installer is disabled while signing and rollback checks remain outstanding. The download digest checks integrity. Publisher authentication requires separate verification.
+- Removal receipts report the stores checked. Exports, macOS privacy grants and system-managed containers may remain. See [backup and recovery](docs/RECOVERY.md).

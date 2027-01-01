@@ -8,6 +8,13 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased] (`develop`)
 
+### Changed
+- Clipboard history and automatic app, module and community checks require opt-in. VoiceNote requires on-device recognition.
+- Enabling history converts existing clipboard data to encrypted storage. [Back up before upgrading](docs/RECOVERY.md).
+- Module removal supports encrypted backups, interrupted cleanup recovery and a receipt with measured results.
+- Selected operations require per-module grants. The packaged app runs scripts and WebAssembly in a sandboxed service.
+- Automatic app installation is disabled pending verification of signing and rollback. Manual release checks remain available.
+
 ---
 
 ## [1.0.2] - 2026-12-30

@@ -5,7 +5,24 @@ import Foundation
 final class NativeBrokersTests: XCTestCase {
     private let hub = NativeBrokerHub()
 
-    func testMachTelemetrySnapshotAndFootprint() {
+    private func requireDisposableAccount(packaged: Bool = false) throws {
+        guard ProcessInfo.processInfo.environment["MODIV_DISPOSABLE_ACCOUNT"] == "1" else {
+            throw XCTSkip("Requires a disposable macOS account")
+        }
+        if packaged && !ServiceChannel.packagedHost {
+            throw XCTSkip("Requires a packaged helper integration fixture")
+        }
+    }
+
+    private func routed(_ command: String, arguments: [String: String] = [:]) -> [String: Any] {
+        let id = "modiv.test.fixture"
+        _ = hub.registerSession(moduleID: id, runtime: "native_flagship", allowedCommands: [command])
+        defer { hub.revokeSession(moduleID: id) }
+        return hub.perform(moduleID: id, command: command, arguments: arguments)
+    }
+
+    func testMachTelemetrySnapshotAndFootprint() throws {
+        try requireDisposableAccount()
         let footprint = hub.hostFootprintBytes()
         XCTAssertGreaterThan(footprint, 0, "현재 프로세스 phys_footprint는 0보다 커야 함")
 
@@ -19,15 +36,16 @@ final class NativeBrokersTests: XCTestCase {
         XCTAssertGreaterThanOrEqual(snap.cpuHistory.count, 12)
         XCTAssertGreaterThanOrEqual(snap.swapUsedGB, 0)
 
-        let dict = hub.execute(command: "telemetry.snapshot")
+        let dict = routed("telemetry.snapshot")
         XCTAssertNotNil(dict["cpu_percent"])
         XCTAssertNotNil(dict["host_footprint_bytes"])
         XCTAssertNotNil(dict["chip_name"])
         XCTAssertNotNil(dict["cpu_history"])
     }
 
-    func testAudioBrokerSnapshot() {
-        let res = hub.execute(command: "audio.snapshot")
+    func testAudioBrokerSnapshot() throws {
+        try requireDisposableAccount(packaged: true)
+        let res = routed("audio.snapshot")
         XCTAssertNotNil(res["devices"])
         XCTAssertNotNil(res["outputs"])
         XCTAssertNotNil(res["inputs"])
@@ -39,29 +57,32 @@ final class NativeBrokersTests: XCTestCase {
         }
     }
 
-    func testDisplayBrokerListAndModes() {
-        let listRes = hub.execute(command: "display.list")
+    func testDisplayBrokerListAndModes() throws {
+        try requireDisposableAccount()
+        let listRes = routed("display.list")
         XCTAssertNotNil(listRes["displays"])
-        let modesRes = hub.execute(command: "display.modes")
+        let modesRes = routed("display.modes")
         XCTAssertNotNil(modesRes["modes"])
     }
 
-    func testPowerBrokerSnapshotAndKeepAwakeToggle() {
+    func testPowerBrokerSnapshotAndKeepAwakeToggle() throws {
+        try requireDisposableAccount()
         let snap = hub.power.snapshot()
         XCTAssertGreaterThanOrEqual(snap.percentage, 0)
         XCTAssertLessThanOrEqual(snap.percentage, 100)
 
-        let onRes = hub.execute(command: "power.awake", arguments: ["enabled": "true"])
+        let onRes = routed("power.awake", arguments: ["enabled": "true"])
         XCTAssertEqual(onRes["ok"] as? Bool, true)
         XCTAssertEqual(onRes["keep_awake_active"] as? Bool, true)
 
-        let offRes = hub.execute(command: "power.awake", arguments: ["enabled": "false"])
+        let offRes = routed("power.awake", arguments: ["enabled": "false"])
         XCTAssertEqual(offRes["ok"] as? Bool, true)
         XCTAssertEqual(offRes["keep_awake_active"] as? Bool, false)
     }
 
-    func testInputSourceBrokerSnapshot() {
-        let res = hub.execute(command: "input.snapshot")
+    func testInputSourceBrokerSnapshot() throws {
+        try requireDisposableAccount(packaged: true)
+        let res = routed("input.snapshot")
         let currentID = res["current_id"] as? String ?? ""
         XCTAssertFalse(currentID.isEmpty, "현재 Carbon 입력 소스 ID를 조회할 수 있어야 함")
         let sources = res["sources"] as? [[String: Any]] ?? []
@@ -69,6 +90,7 @@ final class NativeBrokersTests: XCTestCase {
     }
 
     func testCleanerBrokerTempFixtureAndProtection() throws {
+        try requireDisposableAccount()
         let fm = FileManager.default
         let tmpRoot = fm.temporaryDirectory.appendingPathComponent("modiv-cleaner-test-\(UUID().uuidString)")
         let tmpLib = tmpRoot.appendingPathComponent("Library")
@@ -134,19 +156,24 @@ final class NativeBrokersTests: XCTestCase {
         XCTAssertEqual(selfRes["ok"] as? Bool, false)
         XCTAssertEqual(selfRes["error"] as? String, "self_pid_blocked")
 
-        let quota = hub.execute(command: "aiquota.snapshot")
+    }
+
+    func testAIQuotaRouteOnDisposableAccount() throws {
+        try requireDisposableAccount()
+        let quota = routed("aiquota.snapshot")
         XCTAssertNotNil(quota["tools"])
     }
 
-    func testMeetingTransferAndLanIP() {
-        let transfer = hub.execute(command: "transfer.snapshot")
+    func testMeetingTransferAndLanIP() throws {
+        try requireDisposableAccount()
+        let transfer = routed("transfer.snapshot")
         XCTAssertNotNil(transfer["primary_ip"])
         XCTAssertNotNil(transfer["interfaces"])
 
-        let menubar = hub.execute(command: "menubar.snapshot")
+        let menubar = routed("menubar.snapshot")
         XCTAssertNotNil(menubar["right_safe_width"])
 
-        let shelfClear = hub.execute(command: "shelf.clear")
+        let shelfClear = routed("shelf.clear")
         XCTAssertEqual(shelfClear["ok"] as? Bool, true)
     }
 

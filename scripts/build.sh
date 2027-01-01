@@ -1,6 +1,7 @@
 #!/bin/bash
 set -euo pipefail
 cd "$(dirname "$0")/.."
+export MACOSX_DEPLOYMENT_TARGET=14.0
 
 export RUSTUP_HOME="${RUSTUP_HOME:-$HOME/.rustup}"
 export CARGO_HOME="${CARGO_HOME:-$HOME/.cargo}"
@@ -18,59 +19,75 @@ if [[ $# -ne 0 ]]; then
 fi
 
 echo "[1/5] Rust Wasm 런타임 및 modiv.clipboard 플러그인 빌드"
-cargo build --manifest-path rust/Cargo.toml --release -p modiv-runtime
-cargo build --manifest-path rust/Cargo.toml --release --target wasm32-unknown-unknown -p modiv-clipboard
+cargo build --locked --manifest-path rust/Cargo.toml --release -p modiv-runtime
+cargo build --locked --manifest-path rust/Cargo.toml --release --target wasm32-unknown-unknown -p modiv-clipboard
 
-echo "[2/5] BundledPlugins 동기화 및 SHA-256 핀 갱신"
-bundle_dir="Resources/BundledPlugins/modiv.clipboard"
-mkdir -p "$bundle_dir"
+echo "[2/5] Stage bundled WASM and verify its digest"
+mkdir -p .ai/tmp
+temp="$(mktemp -d "$PWD/.ai/tmp/modiv.XXXXXX")"
+trap 'rm -rf "$temp"' EXIT
+bundle_dir="$temp/BundledPlugins"
+cp -R Resources/BundledPlugins "$bundle_dir"
 wasm_src="rust/target/wasm32-unknown-unknown/release/modiv_clipboard.wasm"
 manifest_src="rust/plugins/modiv-clipboard/modiv.manifest.json"
-cp "$wasm_src" "$bundle_dir/modiv_clipboard.wasm"
-if [[ -f "$manifest_src" ]]; then
-  cp "$manifest_src" "$bundle_dir/modiv.manifest.json"
-fi
-wasm_sha="$(shasum -a 256 "$bundle_dir/modiv_clipboard.wasm" | awk '{print $1}')"
-if [[ -f "$bundle_dir/modiv.manifest.json" ]]; then
-  python3 - "$bundle_dir/modiv.manifest.json" "$wasm_sha" <<'PY'
-import json, sys
-path, sha = sys.argv[1], sys.argv[2]
-with open(path, "r", encoding="utf-8") as f:
-    data = json.load(f)
-data["sha256_pin"] = sha
-with open(path, "w", encoding="utf-8") as f:
-    json.dump(data, f, ensure_ascii=False, indent=2)
+cp "$wasm_src" "$bundle_dir/modiv.clipboard/modiv_clipboard.wasm"
+cp "$manifest_src" "$bundle_dir/modiv.clipboard/modiv.manifest.json"
+python3 - "$bundle_dir/modiv.clipboard/modiv.manifest.json" "$bundle_dir/modiv.clipboard/modiv_clipboard.wasm" <<'PYCODE'
+import hashlib, json, sys
+manifest_path, wasm_path = sys.argv[1:]
+with open(wasm_path, "rb") as f:
+    digest = hashlib.sha256(f.read()).hexdigest()
+with open(manifest_path, encoding="utf-8") as f:
+    manifest = json.load(f)
+manifest["sha256_pin"] = digest
+with open(manifest_path, "w", encoding="utf-8") as f:
+    json.dump(manifest, f, ensure_ascii=False, indent=2)
     f.write("\n")
-PY
-fi
+with open(manifest_path, encoding="utf-8") as f:
+    expected = json.load(f)["sha256_pin"]
+with open(wasm_path, "rb") as f:
+    actual = hashlib.sha256(f.read()).hexdigest()
+if actual != expected:
+    raise SystemExit("Staged WASM digest does not match its pin")
+PYCODE
 
 echo "[3/5] Swift 빌드 ($config)"
 swift build -c "$config" -j 4
 binary="$(swift build -c "$config" --show-bin-path)/Modiv"
 
 echo "[4/5] Modiv 앱 번들 조립 및 코드 서명"
-mkdir -p .ai/tmp
-temp="$(mktemp -d "$PWD/.ai/tmp/modiv.XXXXXX")"
-trap 'rm -rf "$temp"' EXIT
 app="$temp/Modiv.app"
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources/BundledPlugins" "$app/Contents/Library/LaunchAgents" "$temp/Modiv.iconset"
 
 cp "$binary" "$app/Contents/MacOS/Modiv"
 cp Resources/Info.plist "$app/Contents/Info.plist"
-cp -R Resources/BundledPlugins/. "$app/Contents/Resources/BundledPlugins/"
+cp -R "$bundle_dir"/. "$app/Contents/Resources/BundledPlugins/"
 if [[ -f catalog/announcements.json ]]; then
   cp catalog/announcements.json "$app/Contents/Resources/announcements.json"
 fi
-if [[ -f Resources/app.ezbuilder.modiv.core.plist ]]; then
-  cp Resources/app.ezbuilder.modiv.core.plist "$app/Contents/Library/LaunchAgents/app.ezbuilder.modiv.core.plist"
-  plutil -lint "$app/Contents/Library/LaunchAgents/app.ezbuilder.modiv.core.plist"
-fi
-
+bundle_id="app.ezbuilder.modiv"
 if [[ "$identity" == - ]]; then
-  plutil -replace CFBundleIdentifier -string app.ezbuilder.modiv.dev "$app/Contents/Info.plist"
+  bundle_id="app.ezbuilder.modiv.dev"
   plutil -replace CFBundleName -string "Modiv Dev" "$app/Contents/Info.plist"
   plutil -replace CFBundleDisplayName -string "Modiv 개발용" "$app/Contents/Info.plist"
 fi
+plutil -replace CFBundleIdentifier -string "$bundle_id" "$app/Contents/Info.plist"
+if [[ "$identity" != - && -n "${MODIV_UPDATER_TEAM_ID:-}" ]]; then
+  [[ "$MODIV_UPDATER_TEAM_ID" =~ ^[A-Z0-9]{10}$ && "$identity" == *"($MODIV_UPDATER_TEAM_ID)" ]] || exit 2
+  plutil -replace ModivUpdaterTeamID -string "$MODIV_UPDATER_TEAM_ID" "$app/Contents/Info.plist"
+fi
+agent="$app/Contents/Library/LaunchAgents/$bundle_id.core.plist"
+cp Resources/app.ezbuilder.modiv.core.plist "$agent"
+plutil -replace Label -string "$bundle_id.core" "$agent"
+plutil -replace AssociatedBundleIdentifiers -json "[\"$bundle_id\"]" "$agent"
+plutil -lint "$agent"
+[[ "$(plutil -extract AssociatedBundleIdentifiers raw "$agent")" == 1 &&
+   "$(plutil -extract AssociatedBundleIdentifiers.0 raw "$agent")" == "$bundle_id" &&
+   "$(plutil -extract Label raw "$agent")" == "$bundle_id.core" ]] || {
+  echo "Launch agent does not match the packaged app" >&2
+  exit 1
+}
+bash scripts/package-services.sh "$app" "$(dirname "$binary")" "$identity" "$bundle_id"
 
 "$binary" --icon "$temp/Modiv.iconset"
 iconutil --convert icns "$temp/Modiv.iconset" -o "$app/Contents/Resources/Modiv.icns"
@@ -85,7 +102,7 @@ else
   grep -Eq '^Timestamp=.+$' <<< "$details"
   grep -Eq '^CodeDirectory .*flags=.*runtime' <<< "$details"
 fi
-codesign --verify --strict --verbose=2 "$app"
+codesign --verify --deep --strict --verbose=2 "$app"
 
 echo "[5/5] 스모크 검증 실행"
 "$app/Contents/MacOS/Modiv" --smoke

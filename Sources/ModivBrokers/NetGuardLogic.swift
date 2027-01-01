@@ -28,7 +28,7 @@ public enum NetworkAddressScope: String, Codable, Sendable, Equatable, CaseItera
     }
 }
 
-public enum ConnectionScanStatus: Sendable, Equatable {
+public enum ConnectionScanStatus: Codable, Sendable, Equatable {
     case idle
     case succeeded
     case noConnections
@@ -36,7 +36,7 @@ public enum ConnectionScanStatus: Sendable, Equatable {
     case timedOut(Double)
 }
 
-public struct ConnectionScanResult: Sendable, Equatable {
+public struct ConnectionScanResult: Codable, Sendable, Equatable {
     public let connections: [NetworkConnectionRow]
     public let status: ConnectionScanStatus
     public let scannedAt: Date

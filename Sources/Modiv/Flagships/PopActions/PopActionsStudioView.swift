@@ -186,7 +186,7 @@ struct PopActionsStudioView: View {
                 HStack(spacing: 6) {
                     samplePresetChip(L10n.t("popactions.sandbox.preset_url", lang: lang), "https://modiv.ezbuilder.app/store?utm_source=demo&fbclid=abc123")
                     samplePresetChip(L10n.t("popactions.sandbox.preset_math", lang: lang), "199 USD to KRW")
-                    samplePresetChip(L10n.t("popactions.sandbox.preset_text", lang: lang), "modiv zero residue native macos studio")
+                    samplePresetChip(L10n.t("popactions.sandbox.preset_text", lang: lang), "modiv native macos studio")
                     Spacer()
                 }
 

@@ -238,8 +238,21 @@ final class ClipboardRound2Tests: XCTestCase {
         XCTAssertEqual(sqlite3_exec(rawDB, legacySQL, nil, nil, nil), SQLITE_OK)
         sqlite3_close(rawDB)
 
-        let broker = ClipboardProBroker(vaultDataURL: dataDir, vaultCacheURL: cacheDir)
+        let original = try Data(contentsOf: sqliteURL)
+        var keyRequests = 0
+        let broker = ClipboardProBroker(keyProvider: { _ in
+            keyRequests += 1
+            return Data(repeating: 42, count: 32)
+        })
         defer { broker.teardown() }
+        broker.configureVault(dataDirectory: dataDir, cacheDirectory: cacheDir, historyConsent: false)
+        broker.startRetentionMaintenance()
+        XCTAssertTrue(broker.hasLegacyHistory)
+        XCTAssertEqual(keyRequests, 0)
+        XCTAssertEqual(try Data(contentsOf: sqliteURL), original)
+        broker.teardown()
+        broker.configureVault(dataDirectory: dataDir, cacheDirectory: cacheDir, historyConsent: true)
+        XCTAssertFalse(broker.hasLegacyHistory)
 
         let legacyEntry = try XCTUnwrap(broker.entry(byID: "legacy-1"))
         XCTAssertEqual(legacyEntry.text, "preserved")
@@ -264,7 +277,7 @@ final class ClipboardRound2Tests: XCTestCase {
         let cacheDir = tmp.appendingPathComponent("cache", isDirectory: true)
         defer { try? fm.removeItem(at: tmp) }
 
-        let broker = ClipboardProBroker(vaultDataURL: dataDir, vaultCacheURL: cacheDir)
+        let broker = ClipboardProBroker(keyProvider: { _ in Data(repeating: 42, count: 32) }, vaultDataURL: dataDir, vaultCacheURL: cacheDir)
         defer { broker.teardown() }
 
         let png = try XCTUnwrap(makeTinyPNG())

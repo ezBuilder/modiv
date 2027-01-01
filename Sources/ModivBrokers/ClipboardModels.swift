@@ -1,0 +1,138 @@
+import Foundation
+
+// MARK: - Data Models
+
+public enum ClipboardItemKind: String, Codable, Sendable, CaseIterable, Identifiable {
+    case text
+    case code
+    case image
+    case color
+    case file
+    case link
+
+    public var id: String { rawValue }
+
+    public var iconSymbol: String {
+        switch self {
+        case .text: return "doc.text"
+        case .code: return "chevron.left.forwardslash.chevron.right"
+        case .image: return "photo"
+        case .color: return "paintpalette"
+        case .file: return "doc.fill"
+        case .link: return "link"
+        }
+    }
+
+    public var localizationKey: String {
+        switch self {
+        case .text: return "clipboard.kind.text"
+        case .code: return "clipboard.kind.code"
+        case .image: return "clipboard.kind.image"
+        case .color: return "clipboard.kind.color"
+        case .file: return "clipboard.kind.file"
+        case .link: return "clipboard.kind.link"
+        }
+    }
+}
+
+public struct ClipboardColorInfo: Codable, Sendable, Equatable {
+    public let hex: String
+    public let rgbString: String
+    public let hslString: String
+    public let r: Double
+    public let g: Double
+    public let b: Double
+
+    public init(hex: String, rgbString: String, hslString: String, r: Double, g: Double, b: Double) {
+        self.hex = hex
+        self.rgbString = rgbString
+        self.hslString = hslString
+        self.r = r
+        self.g = g
+        self.b = b
+    }
+}
+
+public struct ClipboardPinboard: Codable, Sendable, Equatable, Identifiable {
+    public let id: String
+    public var name: String
+    public var tintIndex: Int
+    public let createdAt: Date
+    public let isSystem: Bool
+
+    public static let allBoardID = "__all__"
+    public static let pinnedBoardID = "__pinned__"
+
+    public init(id: String, name: String, tintIndex: Int = 0, createdAt: Date = Date(), isSystem: Bool = false) {
+        self.id = id
+        self.name = name
+        self.tintIndex = tintIndex
+        self.createdAt = createdAt
+        self.isSystem = isSystem
+    }
+}
+
+public struct ClipboardEntry: Codable, Sendable, Equatable, Identifiable {
+    public let id: String
+    public let kind: ClipboardItemKind
+    public var text, rawText, previewTitle: String
+    public var codeLanguage: String?
+    public var colorInfo: ClipboardColorInfo?
+    public var imageRelativePath, thumbnailRelativePath: String?
+    public var imageWidth, imageHeight: Int?
+    public var ocrText, filePath: String?
+    public var fileSizeBytes: UInt64?
+    public var urlHost: String?
+    public var strippedTrackingParamsCount: Int
+    public var sourceAppBundleID, sourceAppName: String?
+    public var pinboardIDs: [String]
+    public var isPinned: Bool
+    public let contentHash: String
+    public var byteSize: Int
+    public var rtfData: Data?
+    public var htmlData: Data?
+    public let createdAt: Date
+    public var updatedAt: Date
+
+    public init(
+        id: String = UUID().uuidString, kind: ClipboardItemKind, text: String, rawText: String? = nil,
+        previewTitle: String = "", codeLanguage: String? = nil, colorInfo: ClipboardColorInfo? = nil,
+        imageRelativePath: String? = nil, thumbnailRelativePath: String? = nil,
+        imageWidth: Int? = nil, imageHeight: Int? = nil, ocrText: String? = nil,
+        filePath: String? = nil, fileSizeBytes: UInt64? = nil, urlHost: String? = nil,
+        strippedTrackingParamsCount: Int = 0, sourceAppBundleID: String? = nil, sourceAppName: String? = nil,
+        pinboardIDs: [String] = [], isPinned: Bool = false, contentHash: String, byteSize: Int,
+        rtfData: Data? = nil, htmlData: Data? = nil,
+        createdAt: Date = Date(), updatedAt: Date = Date()
+    ) {
+        self.id = id; self.kind = kind; self.text = text; self.rawText = rawText ?? text
+        self.previewTitle = previewTitle; self.codeLanguage = codeLanguage; self.colorInfo = colorInfo
+        self.imageRelativePath = imageRelativePath; self.thumbnailRelativePath = thumbnailRelativePath
+        self.imageWidth = imageWidth; self.imageHeight = imageHeight; self.ocrText = ocrText
+        self.filePath = filePath; self.fileSizeBytes = fileSizeBytes; self.urlHost = urlHost
+        self.strippedTrackingParamsCount = strippedTrackingParamsCount
+        self.sourceAppBundleID = sourceAppBundleID; self.sourceAppName = sourceAppName
+        self.pinboardIDs = pinboardIDs; self.isPinned = isPinned; self.contentHash = contentHash
+        self.byteSize = byteSize; self.rtfData = rtfData; self.htmlData = htmlData
+        self.createdAt = createdAt; self.updatedAt = updatedAt
+    }
+}
+
+public struct ClipboardSearchResult: Sendable {
+    public let entries: [ClipboardEntry]
+    public let elapsedMs: Double
+    public let totalCount: Int
+}
+
+public struct ClipboardPrivacyEvaluation: Sendable, Equatable {
+    public let isConcealed: Bool
+    public let isAutoGenerated: Bool
+    public let isTransient: Bool
+    public let isPasswordManager: Bool
+    public let isUserExcluded: Bool
+    public let blockedReason: String?
+
+    public var shouldBlock: Bool {
+        isConcealed || isAutoGenerated || isTransient || isPasswordManager || isUserExcluded
+    }
+}

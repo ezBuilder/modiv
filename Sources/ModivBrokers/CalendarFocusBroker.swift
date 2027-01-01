@@ -516,7 +516,7 @@ public final class CalendarFocusBroker: @unchecked Sendable {
         let appSupport = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
             ?? URL(fileURLWithPath: NSHomeDirectory()).appendingPathComponent("Library/Application Support", isDirectory: true)
         return appSupport
-            .appendingPathComponent("app.ezbuilder.modiv", isDirectory: true)
+            .appendingPathComponent(ModivIdentity.id, isDirectory: true)
             .appendingPathComponent("Vaults", isDirectory: true)
             .appendingPathComponent("modiv.meeting", isDirectory: true)
             .appendingPathComponent("data", isDirectory: true)

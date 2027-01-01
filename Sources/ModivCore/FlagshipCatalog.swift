@@ -64,7 +64,6 @@ public enum FlagshipCatalog {
 
     /// 신규 설치(v4) 시 유휴 RAM 25 MB SLA를 지키며 즉각 가치를 제공하는 기본 3종.
     public static let defaultBootstrapIDs: [String] = [
-        clipboardID,
         statsID,
         windowID
     ]
@@ -175,14 +174,7 @@ public enum FlagshipCatalog {
             PreferenceField(key: "strip_utm", label: "URL 추적 파라미터 자동 제거", type: .boolean, defaultValue: "true"),
             PreferenceField(key: "retention_days", label: "보관 기간(일)", type: .select, defaultValue: "30", options: ["7", "30", "90", "365"])
         ],
-        scorecard: SafetyScorecard(
-            grade: "A+",
-            offlineOnly: true,
-            zeroResidueVerified: true,
-            reproducibleBuild: true,
-            memoryBudgetMB: 16,
-            summary: "100% 오프라인 네이티브 스튜디오. ConcealedType 및 비밀번호 앱 11종 자동 차단."
-        ),
+        scorecard: SafetyScorecard.unknown(memoryBudgetMB: 16),
         replacesApps: ["Paste", "Pure Paste"],
         annualSavingsUSD: 30,
         replacesOSS: ["Maccy"]
@@ -207,14 +199,7 @@ public enum FlagshipCatalog {
             networkPolicy: .offline,
             resourceLimits: .standard,
             surfaces: [.menubarPill, .hubCard],
-            scorecard: SafetyScorecard(
-                grade: "A+",
-                offlineOnly: true,
-                zeroResidueVerified: true,
-                reproducibleBuild: true,
-                memoryBudgetMB: 16,
-                summary: "DemandDrivenScheduler 기반 저전력 계측. 백그라운드 폴링 최소화."
-            ),
+            scorecard: SafetyScorecard.unknown(memoryBudgetMB: 16),
             replacesApps: ["iStat Menus 7", "TG Pro"],
             annualSavingsUSD: 22,
             replacesOSS: ["Stats", "macmon", "OverSight"]
@@ -236,14 +221,7 @@ public enum FlagshipCatalog {
             networkPolicy: .offline,
             resourceLimits: .standard,
             surfaces: [.hubCard, .hud],
-            scorecard: SafetyScorecard(
-                grade: "A+",
-                offlineOnly: true,
-                zeroResidueVerified: true,
-                reproducibleBuild: true,
-                memoryBudgetMB: 16,
-                summary: "보호 경로(Group Containers/Documents/Desktop) 차단 및 안전한 휴지통 이동 기본."
-            ),
+            scorecard: SafetyScorecard.unknown(memoryBudgetMB: 16),
             replacesApps: ["CleanMyMac", "DaisyDisk"],
             annualSavingsUSD: 50,
             replacesOSS: ["Mole", "Pearcleaner", "Latest", "DevCleaner"]
@@ -265,14 +243,7 @@ public enum FlagshipCatalog {
             networkPolicy: .offline,
             resourceLimits: .media,
             surfaces: [.commandBar, .hud, .hubCard],
-            scorecard: SafetyScorecard(
-                grade: "A+",
-                offlineOnly: true,
-                zeroResidueVerified: true,
-                reproducibleBuild: true,
-                memoryBudgetMB: 64,
-                summary: "100% 온디바이스 Vision OCR·CoreImage 블러·원본 복원 볼트 격리."
-            ),
+            scorecard: SafetyScorecard.unknown(memoryBudgetMB: 64),
             replacesApps: ["CleanShot X", "TextSniper", "Clop"],
             annualSavingsUSD: 61,
             replacesOSS: ["Shottr", "ImageOptim", "Gifski"]
@@ -294,14 +265,7 @@ public enum FlagshipCatalog {
             networkPolicy: .offline,
             resourceLimits: .standard,
             surfaces: [.notchShelf, .menubarPill, .hud, .hubCard],
-            scorecard: SafetyScorecard(
-                grade: "A+",
-                offlineOnly: true,
-                zeroResidueVerified: true,
-                reproducibleBuild: true,
-                memoryBudgetMB: 16,
-                summary: "참조 전용 선반(SSD 중복 복사 0), 비노치 모니터 완벽 호환."
-            ),
+            scorecard: SafetyScorecard.unknown(memoryBudgetMB: 16),
             replacesApps: ["Dropover", "Yoink", "Alcove", "Bartender"],
             annualSavingsUSD: 48,
             replacesOSS: ["BoringNotch", "Ice", "Hidden Bar"]
@@ -323,14 +287,7 @@ public enum FlagshipCatalog {
             networkPolicy: .offline,
             resourceLimits: .standard,
             surfaces: [.menubarPill, .hud, .hubCard],
-            scorecard: SafetyScorecard(
-                grade: "A",
-                offlineOnly: true,
-                zeroResidueVerified: true,
-                reproducibleBuild: true,
-                memoryBudgetMB: 16,
-                summary: "PrivateAPIGuards로 Apple Silicon IOAVService 격리 및 감마 소프트웨어 디밍 폴백."
-            ),
+            scorecard: SafetyScorecard.unknown(memoryBudgetMB: 16),
             replacesApps: ["BetterDisplay Pro"],
             annualSavingsUSD: 22,
             replacesOSS: ["MonitorControl", "BetterDisplay"]
@@ -352,14 +309,7 @@ public enum FlagshipCatalog {
             networkPolicy: .offline,
             resourceLimits: .standard,
             surfaces: [.menubarPill, .hud, .hubCard],
-            scorecard: SafetyScorecard(
-                grade: "A+",
-                offlineOnly: true,
-                zeroResidueVerified: true,
-                reproducibleBuild: true,
-                memoryBudgetMB: 16,
-                summary: "가상 오디오 드라이버·커널 확장 없이 macOS 14.2+ 네이티브 ProcessTap 구동."
-            ),
+            scorecard: SafetyScorecard.unknown(memoryBudgetMB: 16),
             replacesApps: ["SoundSource", "ToothFairy"],
             annualSavingsUSD: 56,
             replacesOSS: ["CoreAudio ProcessTap"]
@@ -381,14 +331,7 @@ public enum FlagshipCatalog {
             networkPolicy: .offline,
             resourceLimits: .standard,
             surfaces: [.menubarPill, .hubCard],
-            scorecard: SafetyScorecard(
-                grade: "A",
-                offlineOnly: true,
-                zeroResidueVerified: true,
-                reproducibleBuild: true,
-                memoryBudgetMB: 16,
-                summary: "비특권 환경 안전 폴백(80% 알림·최적 충전 가이드) 및 IOPMAssertion 자동 해제."
-            ),
+            scorecard: SafetyScorecard.unknown(memoryBudgetMB: 16),
             replacesApps: ["AlDente Pro", "Lungo"],
             annualSavingsUSD: 19,
             replacesOSS: ["AlDente", "battery", "Amphetamine"]
@@ -410,14 +353,7 @@ public enum FlagshipCatalog {
             networkPolicy: .offline,
             resourceLimits: .standard,
             surfaces: [.commandBar, .hud, .hubCard],
-            scorecard: SafetyScorecard(
-                grade: "A",
-                offlineOnly: true,
-                zeroResidueVerified: true,
-                reproducibleBuild: true,
-                memoryBudgetMB: 16,
-                summary: "100% 무-SIP 공개 AXUIElement 제어 및 단일 GlobalEventTapHub 공유."
-            ),
+            scorecard: SafetyScorecard.unknown(memoryBudgetMB: 16),
             replacesApps: ["Rectangle Pro"],
             annualSavingsUSD: 10,
             replacesOSS: ["Rectangle", "AeroSpace", "AltTab", "Loop"]
@@ -439,14 +375,7 @@ public enum FlagshipCatalog {
             networkPolicy: .offline,
             resourceLimits: .standard,
             surfaces: [.menubarPill, .hud, .hubCard],
-            scorecard: SafetyScorecard(
-                grade: "A+",
-                offlineOnly: true,
-                zeroResidueVerified: true,
-                reproducibleBuild: true,
-                memoryBudgetMB: 16,
-                summary: "외부 음원 0 MB 실시간 온디바이스 DSP 합성, EventKit 로컬 동기화."
-            ),
+            scorecard: SafetyScorecard.unknown(memoryBudgetMB: 16),
             replacesApps: ["Dato", "Session Pro", "Endel"],
             annualSavingsUSD: 108,
             replacesOSS: ["MeetingBar", "Itsycal"]
@@ -468,14 +397,7 @@ public enum FlagshipCatalog {
             networkPolicy: .offline,
             resourceLimits: .standard,
             surfaces: [.menubarPill, .hud, .hubCard],
-            scorecard: SafetyScorecard(
-                grade: "A",
-                offlineOnly: true,
-                zeroResidueVerified: true,
-                reproducibleBuild: true,
-                memoryBudgetMB: 16,
-                summary: "단일 CGEventTap 공유 및 키스트로크 내용 로깅 원천 금지."
-            ),
+            scorecard: SafetyScorecard.unknown(memoryBudgetMB: 16),
             replacesApps: ["BetterMouse"],
             annualSavingsUSD: 8,
             replacesOSS: ["Mos", "Mac Mouse Fix", "LinearMouse", "Input Source Pro"]
@@ -497,14 +419,7 @@ public enum FlagshipCatalog {
             networkPolicy: .offline,
             resourceLimits: .standard,
             surfaces: [.menubarPill, .commandBar, .hubCard],
-            scorecard: SafetyScorecard(
-                grade: "A+",
-                offlineOnly: true,
-                zeroResidueVerified: true,
-                reproducibleBuild: true,
-                memoryBudgetMB: 16,
-                summary: "현재 UID 소유 프로세스 전용 종료 가드 및 로컬 Unix 소켓 전용 통신."
-            ),
+            scorecard: SafetyScorecard.unknown(memoryBudgetMB: 16),
             replacesApps: ["PortKiller"],
             annualSavingsUSD: 15,
             replacesOSS: ["Sloth", "LuLu", "OrbStack", "Homebrew Services"]
@@ -526,14 +441,7 @@ public enum FlagshipCatalog {
             networkPolicy: .offline,
             resourceLimits: .standard,
             surfaces: [.menubarPill, .hubCard],
-            scorecard: SafetyScorecard(
-                grade: "A+",
-                offlineOnly: true,
-                zeroResidueVerified: true,
-                reproducibleBuild: true,
-                memoryBudgetMB: 8,
-                summary: "100% 오프라인 네이티브 HID++ 2.0 드라이버. 백그라운드 상주 데몬 0개, 0-Byte 볼트 격리."
-            ),
+            scorecard: SafetyScorecard.unknown(memoryBudgetMB: 8),
             replacesApps: ["Logi Options+", "SteerMouse", "BetterMouse"],
             annualSavingsUSD: 30,
             replacesOSS: ["LinearMouse", "Mac Mouse Fix", "Mos", "logiops"]
@@ -555,14 +463,7 @@ public enum FlagshipCatalog {
             networkPolicy: .offline,
             resourceLimits: .standard,
             surfaces: [.menubarPill, .hubCard],
-            scorecard: SafetyScorecard(
-                grade: "A+",
-                offlineOnly: true,
-                zeroResidueVerified: true,
-                reproducibleBuild: true,
-                memoryBudgetMB: 16,
-                summary: "보호 경로 차단, 드라이런 미리보기 및 100% Undo 롤백 보장."
-            ),
+            scorecard: SafetyScorecard.unknown(memoryBudgetMB: 16),
             replacesApps: ["Hazel", "A Better Finder Rename"],
             annualSavingsUSD: 70,
             replacesOSS: ["Transnomino"]
@@ -584,14 +485,7 @@ public enum FlagshipCatalog {
             networkPolicy: .offline,
             resourceLimits: .standard,
             surfaces: [.menubarPill, .commandBar, .hubCard],
-            scorecard: SafetyScorecard(
-                grade: "A+",
-                offlineOnly: true,
-                zeroResidueVerified: true,
-                reproducibleBuild: true,
-                memoryBudgetMB: 12,
-                summary: "보안 입력(비밀번호) 및 비밀번호 앱 자동 제외, 키스트로크 디스크 미기록."
-            ),
+            scorecard: SafetyScorecard.unknown(memoryBudgetMB: 12),
             replacesApps: ["TextExpander", "Typinator"],
             annualSavingsUSD: 40,
             replacesOSS: ["Espanso"]
@@ -613,14 +507,7 @@ public enum FlagshipCatalog {
             networkPolicy: .offline,
             resourceLimits: .standard,
             surfaces: [.menubarPill, .commandBar, .hubCard],
-            scorecard: SafetyScorecard(
-                grade: "A+",
-                offlineOnly: true,
-                zeroResidueVerified: true,
-                reproducibleBuild: true,
-                memoryBudgetMB: 12,
-                summary: "100% 오프라인 재귀 하강 자연어 수식·단위·환율 평가기."
-            ),
+            scorecard: SafetyScorecard.unknown(memoryBudgetMB: 12),
             replacesApps: ["Soulver 3", "Calca"],
             annualSavingsUSD: 35,
             replacesOSS: ["Numi"]
@@ -642,14 +529,7 @@ public enum FlagshipCatalog {
             networkPolicy: .offline,
             resourceLimits: .standard,
             surfaces: [.menubarPill, .hud, .hubCard],
-            scorecard: SafetyScorecard(
-                grade: "A+",
-                offlineOnly: true,
-                zeroResidueVerified: true,
-                reproducibleBuild: true,
-                memoryBudgetMB: 16,
-                summary: "단축키 전용 필터 및 보안 입력 자동 차단, 클릭-스루 멀티 모니터 디밍."
-            ),
+            scorecard: SafetyScorecard.unknown(memoryBudgetMB: 16),
             replacesApps: ["HazeOver", "Presentify", "Keystroke Pro"],
             annualSavingsUSD: 45,
             replacesOSS: ["KeyCastr"]
@@ -671,14 +551,7 @@ public enum FlagshipCatalog {
             networkPolicy: .offline,
             resourceLimits: .standard,
             surfaces: [.menubarPill, .hud, .hubCard],
-            scorecard: SafetyScorecard(
-                grade: "A+",
-                offlineOnly: true,
-                zeroResidueVerified: true,
-                reproducibleBuild: true,
-                memoryBudgetMB: 16,
-                summary: "창 닫힘 시 카메라 즉시 소등, 외부 음원 0 MB 실시간 PCM 합성."
-            ),
+            scorecard: SafetyScorecard.unknown(memoryBudgetMB: 16),
             replacesApps: ["Hand Mirror", "LookAway", "Klack"],
             annualSavingsUSD: 26,
             replacesOSS: ["Time Out"]
@@ -686,7 +559,7 @@ public enum FlagshipCatalog {
         ModivManifest(
             id: timeTrackID,
             name: "자동 타임 트래커 · 집중 분석",
-            subtitle: "100% 로컬 전면 앱 자동 시간 추적, 유휴 절단, 집중 점수 분석 및 CSV 리포트",
+            subtitle: "전면 앱 자동 시간 추적, 유휴 절단, 집중 점수 분석 및 CSV 리포트",
             version: "3.0.0",
             author: "Modiv Official",
             category: "생산성",
@@ -700,14 +573,7 @@ public enum FlagshipCatalog {
             networkPolicy: .offline,
             resourceLimits: .standard,
             surfaces: [.menubarPill, .hubCard],
-            scorecard: SafetyScorecard(
-                grade: "A+",
-                offlineOnly: true,
-                zeroResidueVerified: true,
-                reproducibleBuild: true,
-                memoryBudgetMB: 12,
-                summary: "클라우드 전송 0 B, 단일 SQLite 볼트 격리 및 저전력 5초 샘플링."
-            ),
+            scorecard: SafetyScorecard.unknown(memoryBudgetMB: 12),
             replacesApps: ["Timing", "Rize"],
             annualSavingsUSD: 108,
             replacesOSS: ["ActivityWatch"]
@@ -729,14 +595,7 @@ public enum FlagshipCatalog {
             networkPolicy: .offline,
             resourceLimits: .standard,
             surfaces: [.menubarPill, .hubCard],
-            scorecard: SafetyScorecard(
-                grade: "A+",
-                offlineOnly: true,
-                zeroResidueVerified: true,
-                reproducibleBuild: true,
-                memoryBudgetMB: 16,
-                summary: "읽기 전용 보안 감사, 커널 확장 없이 SecStaticCode 및 CoreWLAN 정밀 진단."
-            ),
+            scorecard: SafetyScorecard.unknown(memoryBudgetMB: 16),
             replacesApps: ["Little Snitch", "WiFi Explorer", "TripMode"],
             annualSavingsUSD: 96,
             replacesOSS: ["LuLu", "KnockKnock", "BlockBlock"]
@@ -758,14 +617,7 @@ public enum FlagshipCatalog {
             networkPolicy: .offline,
             resourceLimits: .standard,
             surfaces: [.menubarPill, .hubCard],
-            scorecard: SafetyScorecard(
-                grade: "A+",
-                offlineOnly: true,
-                zeroResidueVerified: true,
-                reproducibleBuild: true,
-                memoryBudgetMB: 12,
-                summary: "100% 로컬 URL 세탁 및 브라우저 라우팅, 외부 리다이렉트 추적 없음."
-            ),
+            scorecard: SafetyScorecard.unknown(memoryBudgetMB: 12),
             replacesApps: ["OpenIn", "Choosy"],
             annualSavingsUSD: 22,
             replacesOSS: ["Velja", "Finicky"]
@@ -787,14 +639,7 @@ public enum FlagshipCatalog {
             networkPolicy: .offline,
             resourceLimits: .media,
             surfaces: [.menubarPill, .hubCard],
-            scorecard: SafetyScorecard(
-                grade: "A+",
-                offlineOnly: true,
-                zeroResidueVerified: true,
-                reproducibleBuild: true,
-                memoryBudgetMB: 64,
-                summary: "100% 온디바이스 PDFKit·CoreGraphics 처리, 민감 문서 외부 업로드 0 B."
-            ),
+            scorecard: SafetyScorecard.unknown(memoryBudgetMB: 64),
             replacesApps: ["PDF Squeezer", "PDF Expert"],
             annualSavingsUSD: 90,
             replacesOSS: ["PDFgear"]
@@ -816,14 +661,7 @@ public enum FlagshipCatalog {
             networkPolicy: .offline,
             resourceLimits: .media,
             surfaces: [.menubarPill, .hubCard],
-            scorecard: SafetyScorecard(
-                grade: "A+",
-                offlineOnly: true,
-                zeroResidueVerified: true,
-                reproducibleBuild: true,
-                memoryBudgetMB: 32,
-                summary: "EXIF GPS 자동 제거, Zip-Slip 경로 탈출 사전 차단 및 화이트리스트 Mac 트윅."
-            ),
+            scorecard: SafetyScorecard.unknown(memoryBudgetMB: 32),
             replacesApps: ["Permute", "BetterZip", "Supercharge"],
             annualSavingsUSD: 56,
             replacesOSS: ["Keka", "OnyX"]
@@ -845,14 +683,7 @@ public enum FlagshipCatalog {
             networkPolicy: .offline,
             resourceLimits: .standard,
             surfaces: [.menubarPill, .hud, .hubCard],
-            scorecard: SafetyScorecard(
-                grade: "A+",
-                offlineOnly: true,
-                zeroResidueVerified: true,
-                reproducibleBuild: true,
-                memoryBudgetMB: 14,
-                summary: "비밀번호 입력 및 보안 앱 자동 제외, 100% 로컬 AXUIElement 기반."
-            ),
+            scorecard: SafetyScorecard.unknown(memoryBudgetMB: 14),
             replacesApps: ["PopClip"],
             annualSavingsUSD: 24,
             replacesOSS: ["Easydict"]
@@ -860,7 +691,7 @@ public enum FlagshipCatalog {
         ModivManifest(
             id: voiceNoteID,
             name: "온디바이스 음성 · 자막",
-            subtitle: "100% 오프라인 Apple Speech 받아쓰기, 오디오/비디오 파일 전사 및 SRT·VTT·Markdown 내보내기",
+            subtitle: "온디바이스 Apple Speech 받아쓰기, 오디오/비디오 파일 전사 및 SRT·VTT·Markdown 내보내기",
             version: "3.0.0",
             author: "Modiv Official",
             category: "미디어",
@@ -874,14 +705,7 @@ public enum FlagshipCatalog {
             networkPolicy: .offline,
             resourceLimits: .media,
             surfaces: [.menubarPill, .hubCard],
-            scorecard: SafetyScorecard(
-                grade: "A+",
-                offlineOnly: true,
-                zeroResidueVerified: true,
-                reproducibleBuild: true,
-                memoryBudgetMB: 32,
-                summary: "100% 온디바이스 음성 인식, 외부 서버 음성 업로드 0 B."
-            ),
+            scorecard: SafetyScorecard.unknown(memoryBudgetMB: 32),
             replacesApps: ["MacWhisper", "Superwhisper"],
             annualSavingsUSD: 96,
             replacesOSS: ["Whisper.cpp"]
@@ -903,14 +727,7 @@ public enum FlagshipCatalog {
             networkPolicy: .offline,
             resourceLimits: .standard,
             surfaces: [.menubarPill, .hud, .hubCard],
-            scorecard: SafetyScorecard(
-                grade: "A+",
-                offlineOnly: true,
-                zeroResidueVerified: true,
-                reproducibleBuild: true,
-                memoryBudgetMB: 14,
-                summary: "100% 무-SIP 공개 AXUIElement 기반, 파일 시스템 비파괴 이동 전용."
-            ),
+            scorecard: SafetyScorecard.unknown(memoryBudgetMB: 14),
             replacesApps: ["Default Folder X"],
             annualSavingsUSD: 40,
             replacesOSS: ["Finder Favorites"]

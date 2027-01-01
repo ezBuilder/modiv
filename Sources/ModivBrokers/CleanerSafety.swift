@@ -214,7 +214,7 @@ public struct SystemCleanerAppTerminator: CleanerAppTerminator {
 
     public func terminateAppAndHelpers(bundleID: String, targetPaths: [String]) {
         let lowerID = bundleID.lowercased()
-        guard lowerID != "app.ezbuilder.modiv" else { return }
+        guard !ModivIdentity.protectedIDs.contains(lowerID) else { return }
         let myPID = getpid()
         let uid = getuid()
 

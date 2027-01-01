@@ -148,8 +148,8 @@ public enum L10n {
 
         // Home Bento & Controls
         "home.greeting": "26종 네이티브 플래그십으로 Mac을 한곳에서",
-        "home.subtitle": "필요한 플래그십 스튜디오만 가볍게 설치하고, 삭제할 때는 0 Byte로 완벽 정리됩니다",
-        "home.health_ok": "Mac 상태 양호 · 잔여 파일 없음",
+        "home.subtitle": "필요한 도구를 설치하고 관리하세요",
+        "home.health_ok": "도구 현황",
         "home.starter_packs": "추천 번들 팩",
         "home.my_tools": "설치된 도구 바로 열기",
         "home.quick_controls": "내장 시스템 빠른 제어",
@@ -204,7 +204,7 @@ public enum L10n {
         "common.resume": "다시 켜기",
         "common.close": "닫기",
         "common.zero_byte": "0-Byte",
-        "common.clean": "안전 · 잔여 0B",
+        "common.clean": "준비됨",
         "common.installed": "설치됨",
         "common.installs_count": "설치 %d회",
         "common.add_tool": "새 도구 추가",
@@ -235,7 +235,7 @@ public enum L10n {
         "hub.memory": "메모리",
         "hub.latency": "지연",
         "hub.vault": "저장소",
-        "hub.purge_zero_byte": "흔적 없이 삭제",
+        "hub.purge_zero_byte": "모듈 삭제",
         "hub.backup_and_purge": "백업 후 삭제",
 
         // Marketplace & Curated Packs
@@ -253,11 +253,11 @@ public enum L10n {
         "marketplace.empty": "검색 결과가 없습니다",
         "marketplace.empty_hint": "다른 검색어를 선택하거나 공식 스토어에 새 모듈을 신청해 보세요",
         "store.detail_replaces": "대체하는 상용 · 오픈소스 앱",
-        "store.detail_safety": "보안 및 안전성 검증",
-        "store.safety_offline": "100% 오프라인 실행 — 외부 서버 전송 없음",
-        "store.safety_https": "허용된 HTTPS 도메인만 제한적으로 통신",
-        "store.safety_zero_byte": "삭제 시 볼트·캐시·설정 0 Bytes 완전 소거",
-        "store.safety_budget": "최대 메모리 예산 %d MB 단일 볼트 격리",
+        "store.detail_safety": "보안 및 안전성 검증", "store.evidence_network_observation": "검사 범위에서 네트워크 요청이 관찰되지 않음",
+        "store.safety_offline": "네트워크 동작 미검증",
+        "store.safety_https": "네트워크 동작 미검증",
+        "store.safety_zero_byte": "제거 후 결과 확인",
+        "store.safety_budget": "선언된 메모리 제한 %d MB",
         "store.pack_install": "팩 일괄 설치",
         "store.pack_installed": "모두 설치됨",
         "store.saves_yr": "연 $%d 절감",
@@ -314,7 +314,7 @@ public enum L10n {
 
         // Monitor & Vault
         "monitor.title": "성능 · 정리",
-        "monitor.subtitle": "설치된 도구별 메모리와 저장소 청정 상태를 실시간으로 확인합니다",
+        "monitor.subtitle": "도구별 메모리 및 저장소 사용량",
         "monitor.optimize_ram": "메모리 즉시 최적화",
         "monitor.host_memory": "Modiv 메모리 사용량",
         "monitor.host_memory_sub": "호스트 실측 메모리",
@@ -324,9 +324,11 @@ public enum L10n {
         "monitor.plist_clean_sub": "~/Library/Preferences 오염 없음",
         "monitor.per_module": "도구별 실시간 리소스",
         "monitor.no_installed": "설치된 도구 없음 (0 B)",
-        "monitor.purge_receipt": "최근 0-Byte 완전 삭제 기록",
+        "monitor.removal_conflict": "%@ 정리를 일시 중지하고 자격 증명을 보존했습니다. 다시 설치하기 전에 이전 제거 기록을 확인하세요.",
+        "monitor.purge_receipt": "최근 모듈 제거 기록",
         "monitor.no_purge_yet": "아직 삭제 기록이 없습니다",
-        "monitor.verified_zero": "0 Bytes 검증",
+        "monitor.purge_items": "남은 항목 %d개", "monitor.purge_unknown": "측정할 수 없음", "monitor.purge_known_settings": "남은 설정 %d개", "monitor.purge_known_bytes": "남은 파일 크기 %llu 바이트", "monitor.purge_known_credentials": "남은 자격 증명 %d개",
+        "monitor.verified_zero": "확인된 범위에서 잔여 없음", "monitor.purge_remaining": "남은 파일 크기 %llu 바이트 · 설정 %d개 · 자격 증명 %d개", "monitor.purge_incomplete": "제거 불완전",
 
         // Settings & Onboarding
         "settings.title": "설정",
@@ -353,8 +355,8 @@ public enum L10n {
         "settings.setup_tutorial": "권한 설정 튜토리얼",
         "settings.community_card_title": "공지사항 · 피드백 · 오픈소스",
         "settings.community_card_desc": "모든 기능은 무료 오픈소스입니다. 버그 신고나 신규 모듈 신청은 GitHub에서 검토 후 공식 스토어에 반영합니다.",
-        "settings.self_uninstall": "Modiv 완전 제거",
-        "settings.self_uninstall_desc": "단일 볼트 구조로 삭제 시 Mac에 찌꺼기 파일이나 plist를 남기지 않습니다.",
+        "settings.self_uninstall": "Modiv 제거",
+        "settings.self_uninstall_desc": "제거 범위를 미리 보고 남은 항목을 확인하세요.",
         "settings.copy_tcc": "권한 초기화 명령 복사",
         "settings.dry_run_purge": "제거 점검",
         "onboarding.title": "Modiv 초기 시스템 권한 설정",
@@ -374,7 +376,7 @@ public enum L10n {
         "star.already_starred": "이미 눌렀어요",
         "star.thanks_toast": "GitHub 페이지가 열렸습니다 · 우측 상단 Star 버튼으로 응원해 주세요",
         "star.hero_title": "무료 오픈소스 Modiv 응원하기",
-        "star.hero_sub": "계정 없음 · 광고 없음 · 삭제 0 Bytes — 도움이 되셨다면 GitHub Star 한 번 눌러주세요.",
+        "star.hero_sub": "Modiv가 유용하다면 GitHub에서 별표를 눌러 주세요.",
         "star.starred_badge": "Star 응원 감사해요",
 
         // Support & Announcements Split
@@ -418,8 +420,8 @@ public enum L10n {
 
         // Home Bento & Controls
         "home.greeting": "26 Native Flagship Studios, cleanly in one place",
-        "home.subtitle": "Install only the flagship studios you need and remove them anytime with 0 Bytes left behind",
-        "home.health_ok": "Mac healthy · Zero leftover files",
+        "home.subtitle": "Install and manage the tools you need",
+        "home.health_ok": "Tools overview",
         "home.starter_packs": "Curated Starter Packs",
         "home.my_tools": "Quick Launch",
         "home.quick_controls": "Built-in Quick Controls",
@@ -474,7 +476,7 @@ public enum L10n {
         "common.resume": "Resume",
         "common.close": "Close",
         "common.zero_byte": "0-Byte",
-        "common.clean": "Clean · 0B",
+        "common.clean": "Ready",
         "common.installed": "Installed",
         "common.installs_count": "%d installs",
         "common.add_tool": "Add Tool",
@@ -505,7 +507,7 @@ public enum L10n {
         "hub.memory": "Memory",
         "hub.latency": "Latency",
         "hub.vault": "Storage",
-        "hub.purge_zero_byte": "Clean Uninstall",
+        "hub.purge_zero_byte": "Remove module",
         "hub.backup_and_purge": "Backup & Remove",
 
         // Marketplace & Curated Packs
@@ -523,11 +525,11 @@ public enum L10n {
         "marketplace.empty": "No matching tools",
         "marketplace.empty_hint": "Try another keyword or request a new module for the official store",
         "store.detail_replaces": "Replaces Commercial & OSS Apps",
-        "store.detail_safety": "Privacy & Safety Check",
-        "store.safety_offline": "100% offline — zero cloud tracking",
-        "store.safety_https": "Scoped HTTPS to allowlisted domains only",
-        "store.safety_zero_byte": "0 Bytes left behind on uninstall",
-        "store.safety_budget": "Single-vault isolated within %d MB budget",
+        "store.detail_safety": "Privacy & Safety Check", "store.evidence_network_observation": "No network requests observed in the tested scope",
+        "store.safety_offline": "Network behavior unverified",
+        "store.safety_https": "Network behavior unverified",
+        "store.safety_zero_byte": "Removal outcome checked after removal",
+        "store.safety_budget": "Declared memory limit %d MB",
         "store.pack_install": "Install Pack",
         "store.pack_installed": "All Installed",
         "store.saves_yr": "Saves $%d/yr",
@@ -584,7 +586,7 @@ public enum L10n {
 
         // Monitor & Vault
         "monitor.title": "Performance",
-        "monitor.subtitle": "Real-time per-tool memory and zero-residue storage audit",
+        "monitor.subtitle": "Per-tool memory and storage usage",
         "monitor.optimize_ram": "Optimize RAM",
         "monitor.host_memory": "Modiv Memory Footprint",
         "monitor.host_memory_sub": "Live host footprint",
@@ -594,9 +596,11 @@ public enum L10n {
         "monitor.plist_clean_sub": "Zero ~/Library/Preferences clutter",
         "monitor.per_module": "Per-Tool Resources",
         "monitor.no_installed": "No installed tools (0 B)",
-        "monitor.purge_receipt": "Last 0-Byte Clean Removal Receipt",
+        "monitor.removal_conflict": "Cleanup paused for %@. Credentials were preserved. Review the earlier removal before reinstalling.",
+        "monitor.purge_receipt": "Last module removal receipt",
         "monitor.no_purge_yet": "No removal receipts yet",
-        "monitor.verified_zero": "0 Bytes Verified",
+        "monitor.purge_items": "%d remaining items", "monitor.purge_unknown": "Measurement unavailable", "monitor.purge_known_settings": "Remaining settings %d", "monitor.purge_known_bytes": "Remaining file bytes %llu", "monitor.purge_known_credentials": "Remaining credentials %d",
+        "monitor.verified_zero": "No residue found in checked scope", "monitor.purge_remaining": "Remaining file bytes %llu · settings %d · credentials %d", "monitor.purge_incomplete": "Removal incomplete",
 
         // Settings & Onboarding
         "settings.title": "Settings",
@@ -623,8 +627,8 @@ public enum L10n {
         "settings.setup_tutorial": "Setup Tutorial",
         "settings.community_card_title": "Announcements & Community",
         "settings.community_card_desc": "100% free & open source. Submit bugs or request new modules on GitHub for review and store release.",
-        "settings.self_uninstall": "Clean Uninstall Modiv",
-        "settings.self_uninstall_desc": "Single-vault architecture leaves zero leftover files or plists.",
+        "settings.self_uninstall": "Remove Modiv",
+        "settings.self_uninstall_desc": "Preview the removal scope and check for remaining items.",
         "settings.copy_tcc": "Copy Reset Command",
         "settings.dry_run_purge": "Dry-Run Purge",
         "onboarding.title": "Modiv Permission Setup",
@@ -644,7 +648,7 @@ public enum L10n {
         "star.already_starred": "Already Starred",
         "star.thanks_toast": "Opened GitHub · Click Star at the top right to support Modiv",
         "star.hero_title": "Support Free Open-Source Modiv",
-        "star.hero_sub": "No accounts, no ads, 0-byte uninstall — drop a GitHub Star if Modiv saves you time or RAM.",
+        "star.hero_sub": "If Modiv helps you, consider starring it on GitHub.",
         "star.starred_badge": "Thanks for Starring",
 
         // Support & Announcements Split
@@ -721,6 +725,7 @@ public enum L10n {
 
     public static func t(_ key: String, lang: ResolvedLanguage) -> String {
         // Runs for every label on every render, so look tables up directly instead of merging them.
+        if let hit = PrivacyControlStrings.table(for: lang)[key] { return hit }
         if let hit = L10nMeetingTables.table(for: lang)[key] { return hit }
         if let hit = L10nDevOpsTables.table(for: lang)[key] { return hit }
         if let hit = L10nInputTables.table(for: lang)[key] { return hit }
@@ -903,5 +908,30 @@ public enum L10n {
             subtitle: fallback?.subtitle ?? "",
             category: fallback?.category ?? t("marketplace.community", lang: lang)
         )
+    }
+}
+
+extension PurgeAuditReport {
+    public func localizedRemainder(lang: ResolvedLanguage) -> String {
+        guard measurementComplete == true, let remainingItemCount else {
+            var parts = [L10n.t("monitor.purge_unknown", lang: lang)]
+            // A recorded item count is present only after storage and settings
+            // measurement succeeded. Credentials can still be unavailable.
+            if let items = remainingItemCount {
+                parts.append(L10n.tf("monitor.purge_items", lang: lang, items))
+                parts.append(L10n.tf("monitor.purge_known_bytes", lang: lang, totalRemainingBytes))
+            }
+            // In older or incomplete receipts, zero can mean unavailable. A
+            // positive count is still actionable evidence of remaining data.
+            if remainingKVRows > 0 || remainingItemCount != nil {
+                parts.append(L10n.tf("monitor.purge_known_settings", lang: lang, remainingKVRows))
+            }
+            if remainingKeychainSecrets > 0 {
+                parts.append(L10n.tf("monitor.purge_known_credentials", lang: lang, remainingKeychainSecrets))
+            }
+            return parts.joined(separator: " · ")
+        }
+        return L10n.tf("monitor.purge_items", lang: lang, remainingItemCount) + " · " +
+            L10n.tf("monitor.purge_remaining", lang: lang, totalRemainingBytes, remainingKVRows, remainingKeychainSecrets)
     }
 }

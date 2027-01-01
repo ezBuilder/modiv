@@ -575,10 +575,7 @@ public final class AIPluginGenerator: @unchecked Sendable {
             iconSymbol: icon, phase: .p0, bundledInstallable: true, sha256Pin: sha,
             capabilities: [.clipboardReadWrite], networkPolicy: .offline,
             surfaces: [.commandBar, .menubarPill, .hubCard],
-            scorecard: SafetyScorecard(
-                grade: "A+", offlineOnly: true, zeroResidueVerified: true, reproducibleBuild: true, memoryBudgetMB: 8,
-                summary: "AI 스튜디오 생성 + 정적 보안 감사 및 샌드박스 드라이런 통과."
-            ),
+            scorecard: SafetyScorecard.unknown(memoryBudgetMB: 8),
             replacesApps: []
         )
         return ModivPackage(manifest: manifest, scriptSource: script, sha256Hex: sha)

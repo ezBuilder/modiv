@@ -1,6 +1,6 @@
 # Modiv Architecture
 
-Modiv consolidates 26 native macOS utilities into a single lightweight Swift + Rust application (~47 MB typical `phys_footprint`) while maintaining strict storage isolation and zero-residue removal.
+The SwiftUI and AppKit host registers 26 native modules. The optional Core Engine runs the same executable under a separate process ID. Both use shared broker code. See the [process inventory](PERMISSION-PROCESS-MATRIX.md) for the access this implies.
 
 ## System Topology
 
@@ -14,36 +14,21 @@ flowchart LR
     Brokers --> DDC["IOAVService & ColorSync\nDisplay DDC Pro"]
     Brokers --> Audio["CoreAudio ProcessTap\nAudio Mixer Pro"]
     Brokers --> Input["GlobalEventTapHub & AXUIElement\nWindow · Input · Expander"]
-    Router --> Sandbox["Rust Wasmtime / JS Sandbox\n(Community Modules)"]
-    UI --> Vault[("Single Opaque Vault\nSQLite WAL + FTS5 + Scoped Plugins\n(0-Byte Uninstall)")]
+    Router --> Grants["Operation grants and module sessions"]
+    Grants --> Services["Input, audio, capture, cleaner and network XPC services"]
+    Router -->|Packaged runtime XPC| Sandbox["Rust wasmi / JS Sandbox\n(Community Modules)"]
+    UI --> Vault[("Modiv vault\nSQLite WAL + FTS5 + Scoped Plugins")]
     Core --> Vault
 ```
 
-## Core Principles
+## State and activation
 
-### 1. Single Opaque Vault (Zero-Residue 0-Byte Uninstall)
-Every module stores all preferences, caches, databases, and binary assets strictly under:
+The host resolves stored state before activating installed modules. Missing or malformed state is treated as restricted on restore. Clipboard history also requires a separate consent record. The broker acquires an exclusive file lock before starting a monitor and records the initial change counter. Each poll checks committed consent and state under a second lock shared with policy writes. Stale timer generations are discarded. Distributed notifications prompt the daemon to reload. Notifications do not authenticate a sender or guarantee an acknowledged handoff.
 
-```text
-~/Library/Application Support/Modiv/Vault/
-├── vault.sqlite             # Unified WAL store (KV settings, FTS5 clipboard index, telemetry)
-└── plugins/<plugin_id>/     # Per-module sandboxed directory (0 Bytes after purge)
-```
+## Data and recovery
 
-When a user removes a module, `PurgeEngine` executes a 6-stage atomic cleanup (stop active hooks -> clear memory caches -> purge KV rows -> remove scoped directory -> incremental SQLite vacuum -> audit remaining bytes) and verifies `0 Bytes` remaining.
+The settings database, module directories and encrypted clipboard database have distinct roles. The clipboard key and module credentials live in per-module Keychain services. A purge stages module files and records settings before deleting credentials. See [storage and recovery](RECOVERY.md) for the boundaries and failure modes.
 
-### 2. Separated Core Engine (`Modiv --core-daemon`)
-Users can close the main Hub window completely without losing active desktop workflows. When enabled from Settings, `SMAppService` runs `Modiv --core-daemon` as a minimal background engine that keeps:
-- Window Studio drag-to-edge snapping (with configurable dwell delay) and global shortcuts
-- MX Mouse Pro HID++ 2.0 DPI, SmartShift, low-speed scroll boost, and thumb gestures
-- Battery Guard persistent `IOPMAssertion` keep-awake
-- Clipboard Pro background history capture and password-manager exclusion
+## Extensions and updates
 
-The Hub UI automatically detects whether the Core Daemon is active and delegates low-level hooks cleanly to avoid duplicate event taps.
-
-### 3. Atomic Signed Self-Updater
-`ModivAppSelfUpdater` checks GitHub Releases over HTTPS, verifies the companion `.sha256` digest (fail-closed), mounts the DMG or extracts the archive, validates `codesign --verify --deep --strict` along with Bundle ID and Developer ID Team ID, blocks downgrades, swaps the `.app` bundle atomically with rollback protection, and cycles any stale Core Daemon process upon relaunch.
-
-### 4. Dual-Runtime Extensibility
-- **Official 26 Flagships**: Compiled directly into Swift + Apple native frameworks (`IOKit`, `CoreGraphics`, `CoreAudio`, `Vision`, `ScreenCaptureKit`, `PDFKit`, `AVFoundation`, `SFSpeechRecognizer`) for zero-latency hardware responsiveness.
-- **Sandboxed Runtime**: Embedded Rust `wasmtime` (`rust/modiv-runtime`) and constrained JS sandbox (`ScriptSandbox`) with strict capability manifests, private/obfuscated IP SSRF protection, and anti-escalation upgrade checks.
+Rust wasmi enforces WASM resource limits. The JavaScript bridge checks individual commands against manifest capabilities. Packaged scripts and WASM run in the sandboxed runtime service. Script broker requests return to the host over a callback bound to its session. The host checks grants before dispatching supported operations. Direct native calls still share OS access. Marketplace declarations cannot establish independent safety evidence. Download selection and checksums are separate from publisher authentication. Self-installation stays disabled pending signed acceptance and rollback compatibility checks.

@@ -8,142 +8,6 @@ import SQLite3
 import UniformTypeIdentifiers
 import Vision
 
-// MARK: - Data Models
-
-public enum ClipboardItemKind: String, Codable, Sendable, CaseIterable, Identifiable {
-    case text
-    case code
-    case image
-    case color
-    case file
-    case link
-
-    public var id: String { rawValue }
-
-    public var iconSymbol: String {
-        switch self {
-        case .text: return "doc.text"
-        case .code: return "chevron.left.forwardslash.chevron.right"
-        case .image: return "photo"
-        case .color: return "paintpalette"
-        case .file: return "doc.fill"
-        case .link: return "link"
-        }
-    }
-
-    public var localizationKey: String {
-        switch self {
-        case .text: return "clipboard.kind.text"
-        case .code: return "clipboard.kind.code"
-        case .image: return "clipboard.kind.image"
-        case .color: return "clipboard.kind.color"
-        case .file: return "clipboard.kind.file"
-        case .link: return "clipboard.kind.link"
-        }
-    }
-}
-
-public struct ClipboardColorInfo: Codable, Sendable, Equatable {
-    public let hex: String
-    public let rgbString: String
-    public let hslString: String
-    public let r: Double
-    public let g: Double
-    public let b: Double
-
-    public init(hex: String, rgbString: String, hslString: String, r: Double, g: Double, b: Double) {
-        self.hex = hex
-        self.rgbString = rgbString
-        self.hslString = hslString
-        self.r = r
-        self.g = g
-        self.b = b
-    }
-}
-
-public struct ClipboardPinboard: Codable, Sendable, Equatable, Identifiable {
-    public let id: String
-    public var name: String
-    public var tintIndex: Int
-    public let createdAt: Date
-    public let isSystem: Bool
-
-    public static let allBoardID = "__all__"
-    public static let pinnedBoardID = "__pinned__"
-
-    public init(id: String, name: String, tintIndex: Int = 0, createdAt: Date = Date(), isSystem: Bool = false) {
-        self.id = id
-        self.name = name
-        self.tintIndex = tintIndex
-        self.createdAt = createdAt
-        self.isSystem = isSystem
-    }
-}
-
-public struct ClipboardEntry: Codable, Sendable, Equatable, Identifiable {
-    public let id: String
-    public let kind: ClipboardItemKind
-    public var text, rawText, previewTitle: String
-    public var codeLanguage: String?
-    public var colorInfo: ClipboardColorInfo?
-    public var imageRelativePath, thumbnailRelativePath: String?
-    public var imageWidth, imageHeight: Int?
-    public var ocrText, filePath: String?
-    public var fileSizeBytes: UInt64?
-    public var urlHost: String?
-    public var strippedTrackingParamsCount: Int
-    public var sourceAppBundleID, sourceAppName: String?
-    public var pinboardIDs: [String]
-    public var isPinned: Bool
-    public let contentHash: String
-    public var byteSize: Int
-    public var rtfData: Data?
-    public var htmlData: Data?
-    public let createdAt: Date
-    public var updatedAt: Date
-
-    public init(
-        id: String = UUID().uuidString, kind: ClipboardItemKind, text: String, rawText: String? = nil,
-        previewTitle: String = "", codeLanguage: String? = nil, colorInfo: ClipboardColorInfo? = nil,
-        imageRelativePath: String? = nil, thumbnailRelativePath: String? = nil,
-        imageWidth: Int? = nil, imageHeight: Int? = nil, ocrText: String? = nil,
-        filePath: String? = nil, fileSizeBytes: UInt64? = nil, urlHost: String? = nil,
-        strippedTrackingParamsCount: Int = 0, sourceAppBundleID: String? = nil, sourceAppName: String? = nil,
-        pinboardIDs: [String] = [], isPinned: Bool = false, contentHash: String, byteSize: Int,
-        rtfData: Data? = nil, htmlData: Data? = nil,
-        createdAt: Date = Date(), updatedAt: Date = Date()
-    ) {
-        self.id = id; self.kind = kind; self.text = text; self.rawText = rawText ?? text
-        self.previewTitle = previewTitle; self.codeLanguage = codeLanguage; self.colorInfo = colorInfo
-        self.imageRelativePath = imageRelativePath; self.thumbnailRelativePath = thumbnailRelativePath
-        self.imageWidth = imageWidth; self.imageHeight = imageHeight; self.ocrText = ocrText
-        self.filePath = filePath; self.fileSizeBytes = fileSizeBytes; self.urlHost = urlHost
-        self.strippedTrackingParamsCount = strippedTrackingParamsCount
-        self.sourceAppBundleID = sourceAppBundleID; self.sourceAppName = sourceAppName
-        self.pinboardIDs = pinboardIDs; self.isPinned = isPinned; self.contentHash = contentHash
-        self.byteSize = byteSize; self.rtfData = rtfData; self.htmlData = htmlData
-        self.createdAt = createdAt; self.updatedAt = updatedAt
-    }
-}
-
-public struct ClipboardSearchResult: Sendable {
-    public let entries: [ClipboardEntry]
-    public let elapsedMs: Double
-    public let totalCount: Int
-}
-
-public struct ClipboardPrivacyEvaluation: Sendable, Equatable {
-    public let isConcealed: Bool
-    public let isAutoGenerated: Bool
-    public let isTransient: Bool
-    public let isPasswordManager: Bool
-    public let blockedReason: String?
-
-    public var shouldBlock: Bool {
-        isConcealed || isAutoGenerated || isTransient || isPasswordManager
-    }
-}
-
 // MARK: - Clipboard Pro Broker
 
 /// Flagship #1 Clipboard Pro native broker.
@@ -211,26 +75,110 @@ public final class ClipboardProBroker: @unchecked Sendable {
     ]
 
     private let lock = NSLock()
+    // Serializes a polling capture with stop, so no poll can finish writing after stop returns.
+    private let pollingLock = NSLock()
     private var db: OpaquePointer?
+    private var storageGeneration = UUID()
     private var dataDirURL: URL
     private var cacheDirURL: URL
     private var sqliteURL: URL
     private let fm = FileManager.default
     private let thumbCache = NSCache<NSString, NSImage>()
 
-    private var monitorTimer: DispatchSourceTimer?
+    private var maintenanceTimer: DispatchSourceTimer?
+    private var wakeObserver: NSObjectProtocol?
+    private let now: () -> Date
     private var selfWriteTracker = ClipboardSelfWriteTracker()
     private var workspaceObserver: NSObjectProtocol?
     private var lastExternalApp: ClipboardPasteTargetApp?
+    public struct MonitorInput {
+        public let changeCount: () -> Int
+        public let capture: () -> Void
+        public let schedule: (@escaping () -> Void) -> () -> Void
+
+        public init(changeCount: @escaping () -> Int, capture: @escaping () -> Void,
+                    schedule: @escaping (@escaping () -> Void) -> () -> Void) {
+            self.changeCount = changeCount
+            self.capture = capture
+            self.schedule = schedule
+        }
+    }
+    private var generation = UUID()
+    private var cancelPolling: (() -> Void)?
+    private var owner: ProcessLease?
+    private var captureBarrier: URL?
+    private var policy: (() -> Bool)?
     private var isMonitoring: Bool = false
     private var onDidChange: (() -> Void)?
+    private var excludedAppIDs: Set<String> = []
+    private var exclusionProvider: (() -> Set<String>?)?
+
+    /// Read the committed policy at capture time, including changes made by the other process.
+    public func setExclusionProvider(_ provider: (() -> Set<String>?)?) {
+        lock.lock()
+        exclusionProvider = provider
+        lock.unlock()
+    }
+
+    public func setExcludedAppBundleIDs(_ ids: Set<String>) {
+        lock.lock()
+        excludedAppIDs = Set(ids.map { $0.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() }.filter { !$0.isEmpty })
+        lock.unlock()
+    }
+
+    private func privacyEvaluation(types: [String], bundleID: String?) -> ClipboardPrivacyEvaluation {
+        lock.lock()
+        let localExclusions = excludedAppIDs
+        let provider = exclusionProvider
+        lock.unlock()
+        let exclusions: Set<String>
+        if let provider {
+            guard let current = provider() else {
+                return ClipboardPrivacyEvaluation(isConcealed: false, isAutoGenerated: false, isTransient: false,
+                                                  isPasswordManager: false, isUserExcluded: true,
+                                                  blockedReason: "exclusion_policy_unavailable")
+            }
+            exclusions = current
+        } else {
+            exclusions = localExclusions
+        }
+        return Self.evaluatePrivacy(pasteboardTypeRawValues: types, sourceAppBundleID: bundleID, excludedAppBundleIDs: exclusions)
+    }
 
     public var purePasteDefault: Bool = true
     public var autoStripTrackingParams: Bool = true
-    public var retentionDays: Int = 30
+    private var storedRetentionDays: Int = 30
+    public var retentionDays: Int {
+        get {
+            lock.lock()
+            defer { lock.unlock() }
+            return storedRetentionDays
+        }
+        set {
+            lock.lock()
+            storedRetentionDays = newValue
+            let maintenanceStarted = maintenanceTimer != nil
+            lock.unlock()
+            if maintenanceStarted { _ = purgeExpired() }
+        }
+    }
     public private(set) var blockedCaptureCount: Int = 0
 
-    public init(vaultDataURL: URL? = nil, vaultCacheURL: URL? = nil) {
+    private let keyProvider: (Bool) throws -> Data
+    private var mediaKey: Data?
+    private var allowCreationAndMigration: Bool
+
+    public var hasLegacyHistory: Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        return (try? ClipboardCipher.isLegacyDatabase(sqliteURL)) == true
+    }
+
+    public init(keyProvider: ((Bool) throws -> Data)? = nil, vaultDataURL: URL? = nil, vaultCacheURL: URL? = nil, now: @escaping () -> Date = Date.init) {
+        self.keyProvider = keyProvider ?? ClipboardCipher.installationKey
+        // Only explicitly supplied fixture stores can open before configureVault.
+        allowCreationAndMigration = vaultDataURL != nil && keyProvider != nil
+        self.now = now
         let defaultRoot = Self.defaultVaultRoot()
         let dataDir = (vaultDataURL ?? defaultRoot.appendingPathComponent("data", isDirectory: true)).standardizedFileURL
         let cacheDir = (vaultCacheURL ?? defaultRoot.appendingPathComponent("cache", isDirectory: true)).standardizedFileURL
@@ -239,11 +187,13 @@ public final class ClipboardProBroker: @unchecked Sendable {
         self.sqliteURL = dataDir.appendingPathComponent("clipboard.sqlite", isDirectory: false)
         self.thumbCache.countLimit = 80
         self.thumbCache.totalCostLimit = 6 * 1024 * 1024
-        try? prepareStorageLocked()
+        if vaultDataURL != nil { try? prepareStorageLocked() }
     }
 
     deinit {
         stopMonitoring()
+        maintenanceTimer?.cancel()
+        if let wakeObserver { NSWorkspace.shared.notificationCenter.removeObserver(wakeObserver) }
         closeDatabase()
     }
 
@@ -251,15 +201,16 @@ public final class ClipboardProBroker: @unchecked Sendable {
         let appSupport = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
             ?? URL(fileURLWithPath: NSHomeDirectory()).appendingPathComponent("Library/Application Support", isDirectory: true)
         return appSupport
-            .appendingPathComponent("app.ezbuilder.modiv", isDirectory: true)
+            .appendingPathComponent(ModivIdentity.id, isDirectory: true)
             .appendingPathComponent("Vaults", isDirectory: true)
             .appendingPathComponent("modiv.clipboard", isDirectory: true)
     }
 
     /// Rebinds isolated vault directories (called by ClipboardFlagshipModule.activate with PluginHost's vault).
-    public func configureVault(dataDirectory: URL, cacheDirectory: URL) {
+    public func configureVault(dataDirectory: URL, cacheDirectory: URL, historyConsent: Bool) {
         lock.lock()
         defer { lock.unlock() }
+        allowCreationAndMigration = historyConsent
         let newData = dataDirectory.standardizedFileURL
         let newCache = cacheDirectory.standardizedFileURL
         if newData == dataDirURL && newCache == cacheDirURL && db != nil {
@@ -273,6 +224,26 @@ public final class ClipboardProBroker: @unchecked Sendable {
         try? prepareStorageLocked()
     }
 
+    /// Start maintenance only after the persisted retention policy has been loaded.
+    /// This timer is independent of clipboard monitoring and never reads the pasteboard.
+    public func startRetentionMaintenance() {
+        _ = purgeExpired()
+        lock.lock()
+        guard maintenanceTimer == nil else {
+            lock.unlock()
+            return
+        }
+        let timer = DispatchSource.makeTimerSource(queue: DispatchQueue.global(qos: .utility))
+        timer.schedule(deadline: .now() + 3600, repeating: 3600, leeway: .seconds(60))
+        timer.setEventHandler { [weak self] in _ = self?.purgeExpired() }
+        maintenanceTimer = timer
+        timer.resume()
+        lock.unlock()
+        wakeObserver = NSWorkspace.shared.notificationCenter.addObserver(
+            forName: NSWorkspace.didWakeNotification, object: nil, queue: nil
+        ) { [weak self] _ in _ = self?.purgeExpired() }
+    }
+
     public func setChangeHandler(_ handler: (() -> Void)?) {
         lock.lock()
         onDidChange = handler
@@ -281,17 +252,50 @@ public final class ClipboardProBroker: @unchecked Sendable {
 
     // MARK: - Monitoring Lifecycle
 
-    public func startMonitoring(captureInitial: Bool = true) {
+    public var isMonitoringActive: Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        return isMonitoring
+    }
+
+    public func startMonitoring(vaultRoot: URL, permitted: @escaping () -> Bool) {
+        startMonitoring(vaultRoot: vaultRoot, permitted: permitted, input: MonitorInput(
+            changeCount: { NSPasteboard.general.changeCount },
+            capture: { [weak self] in _ = self?.captureCurrentPasteboard() },
+            schedule: { [weak self] tick in
+                self?.observeForegroundApplicationLocked()
+                let timer = DispatchSource.makeTimerSource(queue: DispatchQueue.global(qos: .utility))
+                timer.schedule(deadline: .now() + 0.65, repeating: 0.65, leeway: .milliseconds(250))
+                timer.setEventHandler(handler: tick)
+                timer.resume()
+                return { timer.cancel() }
+            }))
+    }
+
+    public func startMonitoring(vaultRoot: URL, permitted: @escaping () -> Bool, input: MonitorInput) {
         lock.lock()
         if db == nil {
             try? prepareStorageLocked()
         }
-        guard !isMonitoring else {
+        guard db != nil, !isMonitoring,
+              let lease = ProcessLease(vaultRoot.appendingPathComponent("monitor.lock")),
+              permitted() else {
             lock.unlock()
             return
         }
+        owner = lease
+        policy = permitted
+        captureBarrier = vaultRoot.appendingPathComponent("capture.lock")
         isMonitoring = true
-        selfWriteTracker.recordObservedChange(changeCount: NSPasteboard.general.changeCount)
+        selfWriteTracker.recordObservedChange(changeCount: input.changeCount())
+        generation = UUID()
+        cancelPolling = input.schedule { [weak self, generation] in
+            self?.pollPasteboardIfChanged(generation: generation, input: input)
+        }
+        lock.unlock()
+    }
+
+    private func observeForegroundApplicationLocked() {
         if let front = NSWorkspace.shared.frontmostApplication {
             recordFrontmostApplicationLocked(front)
         }
@@ -305,29 +309,18 @@ public final class ClipboardProBroker: @unchecked Sendable {
                 self?.recordFrontmostApplication(app)
             }
         }
-        lock.unlock()
-
-        if captureInitial {
-            _ = captureCurrentPasteboard()
-        }
-
-        let timer = DispatchSource.makeTimerSource(queue: DispatchQueue.global(qos: .utility))
-        timer.schedule(deadline: .now() + 0.65, repeating: 0.65, leeway: .milliseconds(250))
-        timer.setEventHandler { [weak self] in
-            self?.pollPasteboardIfChanged()
-        }
-        lock.lock()
-        monitorTimer = timer
-        lock.unlock()
-        timer.resume()
     }
 
     public func stopMonitoring() {
+        pollingLock.lock()
+        defer { pollingLock.unlock() }
         lock.lock()
         isMonitoring = false
-        monitorTimer?.setEventHandler {}
-        monitorTimer?.cancel()
-        monitorTimer = nil
+        owner = nil
+        policy = nil
+        captureBarrier = nil
+        cancelPolling?()
+        cancelPolling = nil
         if let obs = workspaceObserver {
             NSWorkspace.shared.notificationCenter.removeObserver(obs)
             workspaceObserver = nil
@@ -369,6 +362,10 @@ public final class ClipboardProBroker: @unchecked Sendable {
         stopMonitoring()
         lock.lock()
         onDidChange = nil
+        maintenanceTimer?.cancel()
+        maintenanceTimer = nil
+        if let wakeObserver { NSWorkspace.shared.notificationCenter.removeObserver(wakeObserver) }
+        wakeObserver = nil
         thumbCache.removeAllObjects()
         closeDatabaseLocked()
         lock.unlock()
@@ -386,7 +383,8 @@ public final class ClipboardProBroker: @unchecked Sendable {
 
     public static func evaluatePrivacy(
         pasteboardTypeRawValues: [String],
-        sourceAppBundleID: String?
+        sourceAppBundleID: String?,
+        excludedAppBundleIDs: Set<String> = []
     ) -> ClipboardPrivacyEvaluation {
         let lowerTypes = pasteboardTypeRawValues.map { $0.lowercased() }
         let isConcealed = lowerTypes.contains { t in
@@ -407,8 +405,13 @@ public final class ClipboardProBroker: @unchecked Sendable {
             allBlockedPasswordBundlesLowercased.contains($0.lowercased())
         } ?? false
 
+        let isUserExcluded = sourceAppBundleID.map { id in
+            excludedAppBundleIDs.contains { $0.caseInsensitiveCompare(id) == .orderedSame }
+        } ?? false
         var reason: String?
-        if isPasswordApp {
+        if isUserExcluded {
+            reason = "user_excluded_app"
+        } else if isPasswordApp {
             reason = "password_manager:\(sourceAppBundleID ?? "")"
         } else if isConcealed {
             reason = "concealed_type"
@@ -423,6 +426,7 @@ public final class ClipboardProBroker: @unchecked Sendable {
             isAutoGenerated: isAutoGenerated,
             isTransient: isTransient,
             isPasswordManager: isPasswordApp,
+            isUserExcluded: isUserExcluded,
             blockedReason: reason
         )
     }
@@ -601,13 +605,22 @@ public final class ClipboardProBroker: @unchecked Sendable {
 
     // MARK: - Pasteboard Capture & Synthetic Ingest
 
-    private func pollPasteboardIfChanged() {
-        let current = NSPasteboard.general.changeCount
+    private func pollPasteboardIfChanged(generation: UUID, input: MonitorInput) {
+        pollingLock.lock()
+        defer { pollingLock.unlock() }
         lock.lock()
+        guard isMonitoring, self.generation == generation, let captureBarrier, let barrier = ProcessLease(captureBarrier),
+              policy?() == true else {
+            lock.unlock()
+            return
+        }
+        defer { withExtendedLifetime(barrier) {} }
+        let current = input.changeCount()
         let shouldIgnore = selfWriteTracker.shouldIgnoreChange(currentChangeCount: current)
+        if !shouldIgnore { selfWriteTracker.recordObservedChange(changeCount: current) }
         lock.unlock()
         guard !shouldIgnore else { return }
-        _ = captureCurrentPasteboard()
+        input.capture()
     }
 
     @discardableResult
@@ -627,7 +640,7 @@ public final class ClipboardProBroker: @unchecked Sendable {
         let bundleID = frontApp?.bundleIdentifier
         let appName = frontApp?.localizedName
 
-        let privacy = Self.evaluatePrivacy(pasteboardTypeRawValues: rawTypes, sourceAppBundleID: bundleID)
+        let privacy = privacyEvaluation(types: rawTypes, bundleID: bundleID)
         if privacy.shouldBlock {
             lock.lock()
             blockedCaptureCount += 1
@@ -636,7 +649,7 @@ public final class ClipboardProBroker: @unchecked Sendable {
         }
 
         if let fileURL = pb.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true])?.first as? URL, fileURL.isFileURL {
-            return ingestFile(url: fileURL, sourceAppBundleID: bundleID, sourceAppName: appName)
+            return ingestFile(url: fileURL, sourceAppBundleID: bundleID, sourceAppName: appName, pasteboardTypes: rawTypes)
         }
         let hasPlainText = (pb.string(forType: .string)?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false)
         if !hasPlainText, let imageData = pb.data(forType: .png) ?? pb.data(forType: .tiff) {
@@ -670,7 +683,7 @@ public final class ClipboardProBroker: @unchecked Sendable {
         rtfData: Data? = nil,
         htmlData: Data? = nil
     ) -> ClipboardEntry? {
-        let privacy = Self.evaluatePrivacy(pasteboardTypeRawValues: pasteboardTypes, sourceAppBundleID: sourceAppBundleID)
+        let privacy = privacyEvaluation(types: pasteboardTypes, bundleID: sourceAppBundleID)
         if privacy.shouldBlock {
             lock.lock()
             blockedCaptureCount += 1
@@ -748,7 +761,7 @@ public final class ClipboardProBroker: @unchecked Sendable {
         sourceAppName: String? = nil,
         pasteboardTypes: [String] = []
     ) -> ClipboardEntry? {
-        let privacy = Self.evaluatePrivacy(pasteboardTypeRawValues: pasteboardTypes, sourceAppBundleID: sourceAppBundleID)
+        let privacy = privacyEvaluation(types: pasteboardTypes, bundleID: sourceAppBundleID)
         if privacy.shouldBlock {
             lock.lock()
             blockedCaptureCount += 1
@@ -764,56 +777,131 @@ public final class ClipboardProBroker: @unchecked Sendable {
         let width = cgImage.width
         let height = cgImage.height
         let hash = sha256Hex(data)
-        let shortHash = String(hash.prefix(24))
-        let imgRel = "images/\(shortHash).png"
-        let thumbRel = "thumbs/\(shortHash).jpg"
 
+        // Coordinate file creation with cleanup in both host processes. The lock file
+        // lives beside the database and is never removed during a handoff.
         lock.lock()
-        let imgURL = dataDirURL.appendingPathComponent(imgRel)
-        let thumbURL = cacheDirURL.appendingPathComponent(thumbRel)
+        guard let key = mediaKey, let db else { lock.unlock(); return nil }
+        let dataDir = dataDirURL
+        let cacheDir = cacheDirURL
+        let generation = storageGeneration
         lock.unlock()
+        guard let lease = ProcessLease(dataDir.appendingPathComponent(".media.lock"), wait: true) else { return nil }
+        defer { withExtendedLifetime(lease) {} }
 
-        try? fm.createDirectory(at: imgURL.deletingLastPathComponent(), withIntermediateDirectories: true)
-        try? fm.createDirectory(at: thumbURL.deletingLastPathComponent(), withIntermediateDirectories: true)
-
-        var storedBytes = data.count
-        if let pngData = encodePNG(cgImage: cgImage) {
-            try? pngData.write(to: imgURL, options: .atomic)
-            storedBytes = pngData.count
-        } else {
-            try? data.write(to: imgURL, options: .atomic)
+        // Existing entries own their files. Recapture only updates metadata, so a
+        // failed second write cannot damage a previously saved image.
+        lock.lock()
+        guard storageGeneration == generation, self.db == db else { lock.unlock(); return nil }
+        var existingID: String?
+        var lookup: OpaquePointer?
+        var lookupSucceeded = false
+        if sqlite3_prepare_v2(db, "SELECT id FROM clip_items WHERE content_hash = ?1 LIMIT 1;", -1, &lookup, nil) == SQLITE_OK {
+            let transient = unsafeBitCast(-1, to: sqlite3_destructor_type.self)
+            sqlite3_bind_text(lookup, 1, hash, -1, transient)
+            let result = sqlite3_step(lookup)
+            if result == SQLITE_ROW { existingID = columnText(lookup, 0) }
+            lookupSucceeded = result == SQLITE_ROW || result == SQLITE_DONE
+        }
+        sqlite3_finalize(lookup)
+        lock.unlock()
+        guard lookupSucceeded else { return nil }
+        if let existingID, let existing = entry(byID: existingID) {
+            var refreshed = existing
+            refreshed.updatedAt = Date()
+            refreshed.sourceAppBundleID = sourceAppBundleID
+            refreshed.sourceAppName = sourceAppName
+            return upsertEntry(refreshed, expectedStorageGeneration: generation)
         }
 
-        if let thumbData = createThumbnailJPEG(from: source, maxPixelSize: 360) {
-            try? thumbData.write(to: thumbURL, options: .atomic)
+        let imgRel = "images/\(hash).png"
+        let thumbRel = "thumbs/\(hash).jpg"
+        let imgURL = dataDir.appendingPathComponent(imgRel)
+        let thumbURL = cacheDir.appendingPathComponent(thumbRel)
+        let thumbnail = createThumbnailJPEG(from: source, maxPixelSize: 360)
+
+        // Persist cleanup intent before creating either file. Reopening can replay it
+        // after a failed write, failed insert, or process termination.
+        lock.lock()
+        guard storageGeneration == generation, self.db == db, dataDirURL == dataDir, cacheDirURL == cacheDir,
+              (try? execUnlocked("BEGIN IMMEDIATE")) != nil else { lock.unlock(); return nil }
+        var queued = false
+        do {
+            // Never overwrite a path referenced by another record, even if the
+            // database has been modified outside the normal ingestion path.
+            var refs: OpaquePointer?
+            guard sqlite3_prepare_v2(db, "SELECT 1 FROM clip_items WHERE image_rel = ?1 OR thumb_rel = ?2 LIMIT 1;", -1, &refs, nil) == SQLITE_OK else {
+                throw NSError(domain: "ClipboardMedia", code: 3)
+            }
+            let transient = unsafeBitCast(-1, to: sqlite3_destructor_type.self)
+            sqlite3_bind_text(refs, 1, imgRel, -1, transient)
+            sqlite3_bind_text(refs, 2, thumbRel, -1, transient)
+            let refResult = sqlite3_step(refs)
+            sqlite3_finalize(refs)
+            guard refResult == SQLITE_DONE else { throw NSError(domain: "ClipboardMedia", code: 4) }
+            var stmt: OpaquePointer?
+            guard sqlite3_prepare_v2(db, "INSERT INTO media_cleanup(path, thumbnail) VALUES (?1, ?2);", -1, &stmt, nil) == SQLITE_OK else {
+                throw NSError(domain: "ClipboardMedia", code: 1)
+            }
+            defer { sqlite3_finalize(stmt) }
+            for (path, isThumb) in [(imgRel, false), (thumbRel, true)] {
+                sqlite3_reset(stmt)
+                sqlite3_bind_text(stmt, 1, path, -1, transient)
+                sqlite3_bind_int(stmt, 2, isThumb ? 1 : 0)
+                guard sqlite3_step(stmt) == SQLITE_DONE else { throw NSError(domain: "ClipboardMedia", code: 2) }
+            }
+            try execUnlocked("COMMIT")
+            queued = true
+        } catch {
+            try? execUnlocked("ROLLBACK")
+        }
+        lock.unlock()
+        guard queued else { return nil }
+
+        let imageData = encodePNG(cgImage: cgImage) ?? data
+        do {
+            try fm.createDirectory(at: imgURL.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try fm.createDirectory(at: thumbURL.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try ClipboardCipher.seal(imageData, key: key).write(to: imgURL, options: .atomic)
+            if let thumbnail {
+                try ClipboardCipher.seal(thumbnail, key: key).write(to: thumbURL, options: .atomic)
+            }
+        } catch {
+            lock.lock()
+            if storageGeneration == generation, self.db == db { drainMediaQueueLocked(db, leaseHeld: true) }
+            lock.unlock()
+            return nil
         }
 
         let now = Date()
         let entry = ClipboardEntry(
-            kind: .image,
-            text: "Image \(width)x\(height)",
-            rawText: "Image \(width)x\(height)",
-            previewTitle: "\(width) x \(height) px",
-            imageRelativePath: imgRel,
-            thumbnailRelativePath: thumbRel,
-            imageWidth: width,
-            imageHeight: height,
-            sourceAppBundleID: sourceAppBundleID,
-            sourceAppName: sourceAppName,
-            contentHash: hash,
-            byteSize: storedBytes,
-            createdAt: now,
-            updatedAt: now
+            kind: .image, text: "Image \(width)x\(height)", rawText: "Image \(width)x\(height)",
+            previewTitle: "\(width) x \(height) px", imageRelativePath: imgRel,
+            thumbnailRelativePath: thumbnail == nil ? nil : thumbRel,
+            imageWidth: width, imageHeight: height, sourceAppBundleID: sourceAppBundleID,
+            sourceAppName: sourceAppName, contentHash: hash, byteSize: imageData.count,
+            createdAt: now, updatedAt: now
         )
-        return upsertEntry(entry)
+        let stored = upsertEntry(entry, expectedStorageGeneration: generation)
+        lock.lock()
+        if storageGeneration == generation, self.db == db { drainMediaQueueLocked(db, leaseHeld: true) }
+        lock.unlock()
+        return stored
     }
 
     @discardableResult
     public func ingestFile(
         url: URL,
         sourceAppBundleID: String? = nil,
-        sourceAppName: String? = nil
+        sourceAppName: String? = nil,
+        pasteboardTypes: [String] = []
     ) -> ClipboardEntry? {
+        if privacyEvaluation(types: pasteboardTypes, bundleID: sourceAppBundleID).shouldBlock {
+            lock.lock()
+            blockedCaptureCount += 1
+            lock.unlock()
+            return nil
+        }
         let path = url.standardizedFileURL.path
         let attrs = try? fm.attributesOfItem(atPath: path)
         let fileSize = (attrs?[.size] as? NSNumber)?.uint64Value ?? 0
@@ -848,8 +936,9 @@ public final class ClipboardProBroker: @unchecked Sendable {
         let url = entry.thumbnailRelativePath != nil
             ? cacheDirURL.appendingPathComponent(rel)
             : dataDirURL.appendingPathComponent(rel)
+        let key = mediaKey
         lock.unlock()
-        guard let img = NSImage(contentsOf: url) else { return nil }
+        guard let key, let bytes = try? ClipboardCipher.read(url, key: key), let img = NSImage(data: bytes) else { return nil }
         let cost = Int(img.size.width * img.size.height * 4)
         thumbCache.setObject(img, forKey: rel as NSString, cost: max(1, cost))
         return img
@@ -859,8 +948,10 @@ public final class ClipboardProBroker: @unchecked Sendable {
         guard let rel = entry.imageRelativePath else { return nil }
         lock.lock()
         let url = dataDirURL.appendingPathComponent(rel)
+        let key = mediaKey
         lock.unlock()
-        return try? Data(contentsOf: url)
+        guard let key else { return nil }
+        return try? ClipboardCipher.read(url, key: key)
     }
 
     // MARK: - Vision On-Device OCR (Korean + English)
@@ -1125,6 +1216,7 @@ public final class ClipboardProBroker: @unchecked Sendable {
         lock.lock()
         if let db { execTextSQL("UPDATE clip_items SET is_pinned = CASE WHEN is_pinned = 1 THEN 0 ELSE 1 END WHERE id = ?1;", bindings: [entryID], db: db) }
         lock.unlock()
+        _ = purgeExpired()
         notifyChanged()
     }
 
@@ -1204,26 +1296,13 @@ public final class ClipboardProBroker: @unchecked Sendable {
     // MARK: - Deletion & Retention
 
     public func deleteEntry(id: String) {
-        var files: [(String?, String?)] = []
         lock.lock()
         if let db {
-            var fStmt: OpaquePointer?
-            let transient = unsafeBitCast(-1, to: sqlite3_destructor_type.self)
-            if sqlite3_prepare_v2(db, "SELECT image_rel, thumb_rel FROM clip_items WHERE id = ?1;", -1, &fStmt, nil) == SQLITE_OK {
-                defer { sqlite3_finalize(fStmt) }
-                sqlite3_bind_text(fStmt, 1, id, -1, transient)
-                if sqlite3_step(fStmt) == SQLITE_ROW {
-                    files.append((optionalColumnText(fStmt, 0), optionalColumnText(fStmt, 1)))
-                }
-            }
-            execTextSQL("DELETE FROM pinboard_items WHERE entry_id = ?1;", bindings: [id], db: db)
-            execTextSQL("DELETE FROM clip_fts WHERE entry_id = ?1;", bindings: [id], db: db)
             execTextSQL("DELETE FROM clip_items WHERE id = ?1;", bindings: [id], db: db)
+            drainMediaQueueLocked(db)
+            thumbCache.removeAllObjects()
         }
-        let dURL = dataDirURL
-        let cURL = cacheDirURL
         lock.unlock()
-        removeMediaFiles(files, dataDir: dURL, cacheDir: cURL)
         notifyChanged()
     }
 
@@ -1234,7 +1313,7 @@ public final class ClipboardProBroker: @unchecked Sendable {
 
     @discardableResult
     public func purgeExpired(olderThanDays days: Int? = nil) -> Int {
-        let cutoff = Date().timeIntervalSince1970 - Double(max(1, days ?? retentionDays)) * 86400.0
+        let cutoff = now().timeIntervalSince1970 - Double(max(1, days ?? retentionDays)) * 86400.0
         return deleteMatchingUnpinned(cutoffTimestamp: cutoff)
     }
 
@@ -1242,41 +1321,98 @@ public final class ClipboardProBroker: @unchecked Sendable {
         lock.lock()
         guard let db else { lock.unlock(); return 0 }
         let sql = cutoffTimestamp == nil
-            ? "SELECT id, image_rel, thumb_rel FROM clip_items WHERE is_pinned = 0 AND id NOT IN (SELECT entry_id FROM pinboard_items);"
-            : "SELECT id, image_rel, thumb_rel FROM clip_items WHERE is_pinned = 0 AND updated_at < ?1 AND id NOT IN (SELECT entry_id FROM pinboard_items);"
-        var ids: [String] = []
-        var files: [(String?, String?)] = []
+            ? "DELETE FROM clip_items WHERE is_pinned = 0 AND id NOT IN (SELECT entry_id FROM pinboard_items);"
+            : "DELETE FROM clip_items WHERE is_pinned = 0 AND updated_at <= ?1;"
+        var count = 0
         var stmt: OpaquePointer?
         if sqlite3_prepare_v2(db, sql, -1, &stmt, nil) == SQLITE_OK {
             defer { sqlite3_finalize(stmt) }
             if let cutoff = cutoffTimestamp { sqlite3_bind_double(stmt, 1, cutoff) }
-            while sqlite3_step(stmt) == SQLITE_ROW {
-                ids.append(columnText(stmt, 0))
-                files.append((optionalColumnText(stmt, 1), optionalColumnText(stmt, 2)))
-            }
+            if sqlite3_step(stmt) == SQLITE_DONE { count = Int(sqlite3_changes(db)) }
         }
-        for id in ids {
-            execTextSQL("DELETE FROM clip_fts WHERE entry_id = ?1;", bindings: [id], db: db)
-            execTextSQL("DELETE FROM clip_items WHERE id = ?1;", bindings: [id], db: db)
+        drainMediaQueueLocked(db)
+        if count > 0 {
+            thumbCache.removeAllObjects()
+            try? execUnlocked("PRAGMA incremental_vacuum;")
         }
-        if !ids.isEmpty { _ = try? execUnlocked("PRAGMA incremental_vacuum;") }
-        let dURL = dataDirURL
-        let cURL = cacheDirURL
         lock.unlock()
-
-        removeMediaFiles(files, dataDir: dURL, cacheDir: cURL)
-        if !ids.isEmpty { notifyChanged() }
-        return ids.count
+        if count > 0 { notifyChanged() }
+        return count
     }
 
-    private func removeMediaFiles(_ files: [(String?, String?)], dataDir: URL, cacheDir: URL) {
-        for (img, thumb) in files {
-            if let img { try? fm.removeItem(at: dataDir.appendingPathComponent(img)) }
-            if let thumb {
-                try? fm.removeItem(at: cacheDir.appendingPathComponent(thumb))
-                thumbCache.removeObject(forKey: thumb as NSString)
+    // A crash after unlinking a file but before committing the queue deletion is safe to replay.
+    private func drainMediaQueueLocked(_ db: OpaquePointer, leaseHeld: Bool = false) {
+        // Never wait under the broker lock, because a writer holding this lease may
+        // need the same lock to commit its database row.
+        let lease = leaseHeld ? nil : ProcessLease(dataDirURL.appendingPathComponent(".media.lock"))
+        guard leaseHeld || lease != nil else { return }
+        defer { withExtendedLifetime(lease) {} }
+        guard (try? execUnlocked("BEGIN IMMEDIATE")) != nil else { return }
+        defer { if sqlite3_get_autocommit(db) == 0 { try? execUnlocked("ROLLBACK") } }
+        // A committed capture owns its files. Future deletion of the row will
+        // enqueue them again, so retire its provisional cleanup records now.
+        guard (try? execUnlocked("""
+            DELETE FROM media_cleanup
+            WHERE EXISTS (SELECT 1 FROM clip_items WHERE image_rel = path OR thumb_rel = path)
+            """)) != nil else { return }
+        let sql = """
+            SELECT rowid, path, thumbnail FROM media_cleanup
+            WHERE NOT EXISTS (SELECT 1 FROM clip_items WHERE image_rel = path OR thumb_rel = path)
+            """
+        var stmt: OpaquePointer?
+        guard sqlite3_prepare_v2(db, sql, -1, &stmt, nil) == SQLITE_OK else { return }
+        var finished: [Int64] = []
+        while sqlite3_step(stmt) == SQLITE_ROW {
+            let relative = columnText(stmt, 1)
+            let thumb = sqlite3_column_int(stmt, 2) != 0
+            let base = thumb ? cacheDirURL : dataDirURL
+            let directory = base.appendingPathComponent(thumb ? "thumbs" : "images", isDirectory: true)
+            let file = base.appendingPathComponent(relative).standardizedFileURL
+            guard file.deletingLastPathComponent().path == directory.path,
+                  directory.resolvingSymlinksInPath().path == base.resolvingSymlinksInPath().appendingPathComponent(directory.lastPathComponent).path
+            else { continue }
+            if unlink(file.path) == 0 || errno == ENOENT { finished.append(sqlite3_column_int64(stmt, 0)) }
+        }
+        sqlite3_finalize(stmt)
+        for row in finished {
+            guard (try? execUnlocked("DELETE FROM media_cleanup WHERE rowid = \(row)")) != nil else { return }
+        }
+        try? execUnlocked("COMMIT")
+    }
+
+    /// Reconcile files produced by older versions that had no cleanup journal.
+    /// Only generated hash filenames inside the owned media directories qualify.
+    private func sweepOrphanMediaLocked(_ db: OpaquePointer) {
+        guard let lease = ProcessLease(dataDirURL.appendingPathComponent(".media.lock")) else { return }
+        defer { withExtendedLifetime(lease) {} }
+        guard (try? execUnlocked("BEGIN IMMEDIATE")) != nil else { return }
+        defer { if sqlite3_get_autocommit(db) == 0 { try? execUnlocked("ROLLBACK") } }
+        var references = Set<String>()
+        var stmt: OpaquePointer?
+        guard sqlite3_prepare_v2(db, "SELECT image_rel, thumb_rel FROM clip_items;", -1, &stmt, nil) == SQLITE_OK else { return }
+        var result = sqlite3_step(stmt)
+        while result == SQLITE_ROW {
+            if let path = optionalColumnText(stmt, 0) { references.insert(path) }
+            if let path = optionalColumnText(stmt, 1) { references.insert(path) }
+            result = sqlite3_step(stmt)
+        }
+        sqlite3_finalize(stmt)
+        guard result == SQLITE_DONE else { return }
+        for (base, name, ext) in [(dataDirURL, "images", "png"), (cacheDirURL, "thumbs", "jpg")] {
+            let directory = base.appendingPathComponent(name, isDirectory: true)
+            guard (try? directory.resourceValues(forKeys: [.isSymbolicLinkKey]).isSymbolicLink) == false,
+                  let files = try? fm.contentsOfDirectory(at: directory, includingPropertiesForKeys: [.isRegularFileKey, .isSymbolicLinkKey]) else { continue }
+            for file in files {
+                let fileName = file.lastPathComponent
+                let pattern = "^(?:[0-9a-f]{24}|[0-9a-f]{64})\\.\(ext)$"
+                guard fileName.range(of: pattern, options: .regularExpression) != nil,
+                      !references.contains("\(name)/\(fileName)"),
+                      let attributes = try? file.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey]),
+                      attributes.isRegularFile == true, attributes.isSymbolicLink == false else { continue }
+                _ = unlink(file.path)
             }
         }
+        try? execUnlocked("COMMIT")
     }
 
     // MARK: - SQLite3 Internals
@@ -1291,10 +1427,12 @@ public final class ClipboardProBroker: @unchecked Sendable {
     private func prepareStorageLocked() throws {
         try fm.createDirectory(at: dataDirURL, withIntermediateDirectories: true)
         try fm.createDirectory(at: cacheDirURL, withIntermediateDirectories: true)
-        if sqlite3_open(sqliteURL.path, &db) != SQLITE_OK {
-            closeDatabaseLocked()
-            return
-        }
+        let opened = try ClipboardCipher.open(sqliteURL, cache: cacheDirURL, provider: keyProvider,
+                                              allowCreationAndMigration: allowCreationAndMigration)
+        db = opened.0
+        mediaKey = opened.1
+        var ready = false
+        defer { if !ready { closeDatabaseLocked() } }
         try execUnlocked("PRAGMA journal_mode = WAL; PRAGMA auto_vacuum = INCREMENTAL; PRAGMA cache_size = -1000; PRAGMA foreign_keys = ON;")
         try execUnlocked("""
             CREATE TABLE IF NOT EXISTS clip_items (
@@ -1312,7 +1450,21 @@ public final class ClipboardProBroker: @unchecked Sendable {
             CREATE TABLE IF NOT EXISTS pinboards (id TEXT PRIMARY KEY, name TEXT NOT NULL, tint_index INTEGER NOT NULL DEFAULT 0, created_at REAL NOT NULL);
             CREATE TABLE IF NOT EXISTS pinboard_items (pinboard_id TEXT NOT NULL, entry_id TEXT NOT NULL, added_at REAL NOT NULL, PRIMARY KEY (pinboard_id, entry_id));
             """)
+        try execUnlocked("""
+            CREATE TABLE IF NOT EXISTS media_cleanup(path TEXT NOT NULL, thumbnail INTEGER NOT NULL);
+            CREATE TRIGGER IF NOT EXISTS cleanup_clip AFTER DELETE ON clip_items BEGIN
+                DELETE FROM pinboard_items WHERE entry_id = OLD.id;
+                DELETE FROM clip_fts WHERE entry_id = OLD.id;
+                INSERT INTO media_cleanup SELECT OLD.image_rel, 0 WHERE OLD.image_rel IS NOT NULL;
+                INSERT INTO media_cleanup SELECT OLD.thumb_rel, 1 WHERE OLD.thumb_rel IS NOT NULL;
+            END;
+            """)
+        if let db {
+            drainMediaQueueLocked(db)
+            sweepOrphanMediaLocked(db)
+        }
         migrateRichDataColumnsLocked()
+        ready = true
     }
 
     private func migrateRichDataColumnsLocked() {
@@ -1340,6 +1492,8 @@ public final class ClipboardProBroker: @unchecked Sendable {
     }
 
     private func closeDatabaseLocked() {
+        storageGeneration = UUID()
+        mediaKey = nil
         if let db {
             sqlite3_close(db)
             self.db = nil
@@ -1356,8 +1510,12 @@ public final class ClipboardProBroker: @unchecked Sendable {
         }
     }
 
-    private func upsertEntry(_ entry: ClipboardEntry) -> ClipboardEntry? {
+    private func upsertEntry(_ entry: ClipboardEntry, expectedStorageGeneration: UUID? = nil) -> ClipboardEntry? {
         lock.lock()
+        if let expectedStorageGeneration, storageGeneration != expectedStorageGeneration {
+            lock.unlock()
+            return nil
+        }
         if db == nil {
             try? prepareStorageLocked()
         }

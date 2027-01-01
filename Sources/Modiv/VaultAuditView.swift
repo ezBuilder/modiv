@@ -45,7 +45,7 @@ struct VaultAuditView: View {
                 // 상단 3개 균일 높이 KPI 카드
                 let kpiCols = availableWidth < 560
                     ? [GridItem(.flexible(minimum: 0), spacing: 12)]
-                    : Array(repeating: GridItem(.flexible(minimum: 0), spacing: 12), count: 3)
+                    : Array(repeating: GridItem(.flexible(minimum: 0), spacing: 12), count: 2)
                 LazyVGrid(columns: kpiCols, spacing: 12) {
                     statCard(
                         icon: "memorychip",
@@ -60,15 +60,6 @@ struct VaultAuditView: View {
                         title: appState.t("monitor.vault_size"),
                         value: M.formatBytes(Int64(summary.totalVaultBytes)),
                         subtitle: host.vaultAudit.rootPath
-                    )
-                    statCard(
-                        icon: "checkmark.shield.fill",
-                        tint: host.vaultAudit.userPreferencesPluginPlistCount == 0 ? M.ok : M.danger,
-                        title: appState.t("monitor.plist_count"),
-                        value: host.vaultAudit.userPreferencesPluginPlistCount == 0
-                            ? appState.t("monitor.plist_zero")
-                            : "\(host.vaultAudit.userPreferencesPluginPlistCount)",
-                        subtitle: appState.t("monitor.plist_clean_sub")
                     )
                 }
 
@@ -138,15 +129,32 @@ struct VaultAuditView: View {
                     StatusPill(
                         label: report.isZeroResidueVerified
                             ? appState.t("monitor.verified_zero")
-                            : appState.t("store.vault.residue_found"),
+                            : appState.t("monitor.purge_incomplete"),
                         icon: report.isZeroResidueVerified ? "checkmark.shield.fill" : "exclamationmark.triangle",
                         tone: report.isZeroResidueVerified ? .ok : .danger
                     )
                 }
             }
 
+            if !host.removalConflicts.isEmpty {
+                Label {
+                    Text(L10n.tf("monitor.removal_conflict", lang: appState.lang,
+                                 host.removalConflicts.joined(separator: ", ")))
+                        .font(M.Fonts.caption)
+                } icon: {
+                    Image(systemName: "exclamationmark.triangle.fill")
+                }
+                .foregroundStyle(M.danger)
+                .padding(12)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .elevatedCard(14)
+            }
+
             if let report = host.vaultAudit.lastPurgeReport {
                 VStack(alignment: .leading, spacing: 8) {
+                    Text(report.localizedRemainder(lang: appState.lang))
+                        .font(M.Fonts.caption)
+                        .foregroundStyle(M.sub)
                     ForEach(report.steps) { step in
                         HStack(alignment: .top, spacing: 10) {
                             Glyph(step.succeeded ? "checkmark.circle.fill" : "xmark.circle.fill", 14)
@@ -169,10 +177,6 @@ struct VaultAuditView: View {
                     Glyph("checkmark.shield", 28).foregroundStyle(M.ok)
                     Text(appState.t("monitor.no_purge_yet"))
                         .font(M.Fonts.title)
-                    Text(appState.t("store.vault.no_purge_hint"))
-                        .font(M.Fonts.caption)
-                        .foregroundStyle(M.sub)
-                        .multilineTextAlignment(.center)
                 }
                 .padding(24)
                 .frame(maxWidth: .infinity)

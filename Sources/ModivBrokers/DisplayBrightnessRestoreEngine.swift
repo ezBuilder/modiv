@@ -172,11 +172,11 @@ public enum DisplayRestoreDecisionEngine {
 /// 실측 DDC VCP 0x10을 확인하고 저장된 밝기(및 선택적 화질 값)를 자동 복원·검증하는 네이티브 엔진.
 public final class DisplayBrightnessRestoreEngine: @unchecked Sendable {
     public static let shared = DisplayBrightnessRestoreEngine()
-    public static let restoredDistributedNotification = Notification.Name("app.ezbuilder.modiv.display.restored")
+    public static let restoredDistributedNotification = Notification.Name(ModivIdentity.id + ".display.restored")
 
     private let ddc: DisplayDDCAdapter
     private let lock = NSLock()
-    private let workQueue = DispatchQueue(label: "app.ezbuilder.modiv.display.restore", qos: .utility)
+    private let workQueue = DispatchQueue(label: ModivIdentity.id + ".display.restore", qos: .utility)
 
     private var config: DisplayAutoRestoreConfig = .defaultConfig
     private var isStarted: Bool = false

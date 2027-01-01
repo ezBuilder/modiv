@@ -13,7 +13,8 @@ struct SettingsView: View {
 
     @State private var copiedTCC = false
     @State private var showUninstallConfirm = false
-    @State private var uninstallReport: SelfUninstallReport?
+    @State private var uninstallPreview: SelfUninstallPreview?
+    @State private var uninstallMessage: String?
     @State private var permissionStatuses: [TCCPermissionStatus] = PermissionCenter.shared.allStatuses()
 
     @Environment(\.colorScheme) private var scheme
@@ -126,6 +127,8 @@ struct SettingsView: View {
                     }
                 }
 
+                BrokerGrantsSettingsView(host: host, lang: appState.lang)
+
                 // 2. 핵심 제어 2열 벤토 (단축키·메뉴바 | 자동 업데이트·자동 실행)
                 LazyVGrid(
                     columns: isCompact
@@ -206,10 +209,9 @@ struct SettingsView: View {
                                     Primary(title: L10n.tf("community.update_download", lang: appState.lang, rel.version), icon: "arrow.down.circle") {
                                         appState.downloadAndOpenUpdate(rel)
                                     }
-                                case .downloaded(let fileURL, _):
-                                    Primary(title: appState.t("community.update_open_installer"), icon: "folder.fill") {
-                                        NSWorkspace.shared.open(fileURL)
-                                    }
+                                case .downloaded:
+                                    Text(updateInstallationUnavailable)
+                                        .font(.caption).foregroundStyle(.secondary)
                                 default:
                                     Action("arrow.clockwise", appState.t("community.update_check"), kind: .soft) {
                                         runUpdateCheck()
@@ -242,16 +244,31 @@ struct SettingsView: View {
                         )
 
                         compactMetricRow(
+                            title: appState.t("privacy.auto_feeds"),
+                            trailing: {
+                                Button { appState.autoRefreshCommunityFeeds.toggle() } label: {
+                                    ModivSwitch(isOn: appState.autoRefreshCommunityFeeds)
+                                }
+                                .buttonStyle(.plain)
+                            }
+                        )
+
+                        compactMetricRow(
                             title: appState.t("settings.auto_update_modules"),
                             trailing: {
                                 Button {
-                                    host.setAutoUpdateEnabled(!host.autoUpdateEnabled)
+                                    if !host.setAutoUpdateEnabled(!host.autoUpdateEnabled) {
+                                        appState.showToast(appState.t("privacy.consent_save_failed"))
+                                    }
                                 } label: {
                                     ModivSwitch(isOn: host.autoUpdateEnabled)
                                 }
                                 .buttonStyle(.plain)
                             }
                         )
+
+                        Text(appState.t("privacy.network_disclosure"))
+                            .font(.caption).foregroundStyle(.secondary)
 
                         compactMetricRow(
                             title: appState.t("settings.launch_at_login"),
@@ -438,10 +455,10 @@ struct SettingsView: View {
                                 .font(M.Fonts.title)
                                 .foregroundStyle(M.ink)
                             Spacer()
-                            StatusPill(label: "0 Bytes", tone: .ok)
+                            StatusPill(label: appState.t("privacy.preview"), tone: .neutral)
                         }
 
-                        Text(appState.t("settings.self_uninstall_desc"))
+                        Text(appState.t("privacy.remove_desc"))
                             .font(M.Fonts.caption)
                             .foregroundStyle(M.sub)
 
@@ -464,18 +481,28 @@ struct SettingsView: View {
                                 onCopyPlain(uninstaller.tccResetSnippet)
                                 copiedTCC = true
                             }
-                            Action("xmark.bin", appState.t("settings.dry_run_purge"), kind: .destructive) {
-                                uninstallReport = uninstaller.prepareCleanUninstall(vaultRootURL: host.vault.rootURL, dryRun: true)
+                            Action("magnifyingglass", appState.t("settings.dry_run_purge"), kind: .soft) {
+                                uninstallPreview = uninstaller.preview(vaultRootURL: host.vault.rootURL)
+                                uninstallMessage = nil
+                            }
+                            Action("trash", appState.t("settings.self_uninstall"), kind: .destructive) {
                                 showUninstallConfirm = true
                             }
                         }
 
-                        if showUninstallConfirm, let report = uninstallReport {
-                            StatusPill(
-                                label: L10n.tf("shell.settings.uninstall_ready_fmt", lang: appState.lang, report.bundleID),
-                                icon: "checkmark.shield.fill",
-                                tone: .ok
-                            )
+                        if let preview = uninstallPreview {
+                            Text(preview.vaultExists
+                                 ? (preview.vaultBytes.map { $0 > 0 ? L10n.tf("privacy.vault_bytes", lang: appState.lang, $0) : appState.t("privacy.vault_empty") } ?? appState.t("privacy.vault_unmeasured"))
+                                 : appState.t("privacy.vault_notfound"))
+                                .font(M.Fonts.caption)
+                                .foregroundStyle(M.sub)
+                            Text(appState.t("privacy.unverified"))
+                                .font(M.Fonts.caption)
+                                .foregroundStyle(M.sub)
+                        }
+                        if let uninstallMessage {
+                            Text(uninstallMessage).font(M.Fonts.caption).foregroundStyle(M.danger)
+
                         }
                     }
                     .padding(15)
@@ -488,6 +515,20 @@ struct SettingsView: View {
             .padding(.bottom, 22)
             .frame(maxWidth: 960, alignment: .leading)
             .frame(maxWidth: .infinity, alignment: .center)
+        }
+        .alert(appState.t("privacy.confirm"), isPresented: $showUninstallConfirm) {
+            Button(appState.t("common.cancel"), role: .cancel) {}
+            Button(appState.t("common.remove"), role: .destructive) {
+                Task { @MainActor in
+                    do {
+                        try await SelfUninstallRunner.start(host: host)
+                    } catch {
+                        uninstallMessage = error.localizedDescription
+                    }
+                }
+            }
+        } message: {
+            Text(appState.t("privacy.confirm_detail"))
         }
         .onAppear {
             if appState.marketplaceRegistryURL.isEmpty {
@@ -601,6 +642,21 @@ struct SettingsView: View {
         .background(M.over, in: M.shape(10))
     }
 
+    private var updateInstallationUnavailable: String {
+        switch appState.lang {
+        case .ko: return "자동 설치를 사용할 수 없습니다."
+        case .en: return "Automatic installation is unavailable."
+        case .ja: return "自動インストールを利用できません。"
+        case .zhHans: return "自动安装不可用。"
+        case .zhHant: return "自動安裝無法使用。"
+        case .es: return "La instalación automática no está disponible."
+        case .de: return "Die automatische Installation ist nicht verfügbar."
+        case .fr: return "L’installation automatique est indisponible."
+        case .ptBR: return "A instalação automática está indisponível."
+        case .it: return "L’installazione automatica non è disponibile."
+        }
+    }
+
     private var appUpdateStatusLine: String {
         switch appState.updateState {
         case .idle:
@@ -613,8 +669,8 @@ struct SettingsView: View {
             return L10n.tf("community.update_available", lang: appState.lang, rel.version)
         case .downloading:
             return appState.t("community.update_downloading")
-        case .downloaded(_, let verified):
-            return "\(appState.t("community.update_open_installer"))\(verified ? " (SHA-256 OK)" : "")"
+        case .downloaded:
+            return updateInstallationUnavailable
         case .failed(let msg):
             return msg
         }

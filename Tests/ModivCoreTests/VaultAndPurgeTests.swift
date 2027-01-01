@@ -63,11 +63,11 @@ final class VaultAndPurgeTests: XCTestCase {
         XCTAssertNil(try vault.getKV(pluginID: pluginID, key: "pure_paste"))
     }
 
-    func testSixStepAtomicZeroBytePurgeAndBackupZip() throws {
-        let vault = try VaultStorage(rootURL: tempRoot)
+    func testEncryptedBackupBeforeRemoval() throws {
+        let vault = try VaultStorage(rootURL: tempRoot.appendingPathComponent("installation"))
         let keychain = InMemoryKeychainVault()
         let mux = Multiplexer()
-        let engine = PurgeEngine(vault: vault, keychain: keychain)
+        let engine = PurgeEngine(vault: vault, keychain: keychain, allowTemporaryBackupDestinations: true)
         let pluginID = "modiv.clipboard"
 
         // Populate module, vault data/cache, KV, keychain, multiplexer
@@ -88,10 +88,12 @@ final class VaultAndPurgeTests: XCTestCase {
 
         var workerTerminated = false
         let backupDest = tempRoot.appendingPathComponent("backups", isDirectory: true)
+        try FileManager.default.createDirectory(at: backupDest, withIntermediateDirectories: true)
         let report = try engine.purge(
             pluginID: pluginID,
             backupBeforeDelete: true,
             backupDestinationDir: backupDest,
+            backupRecoverySecret: "fixture recovery secret",
             terminateWorker: { workerTerminated = true },
             unbindMultiplexer: { mux.unbindAll(for: pluginID) }
         )
@@ -105,26 +107,88 @@ final class VaultAndPurgeTests: XCTestCase {
         XCTAssertEqual(report.remainingKeychainSecrets, 0)
         XCTAssertEqual(mux.activeBindingCount(for: pluginID), 0)
 
-        // Verify backup ZIP exists and contains Restore-Info.json
-        let zipPath = try XCTUnwrap(report.backupArchivePath)
-        XCTAssertTrue(FileManager.default.fileExists(atPath: zipPath))
+        let path = try XCTUnwrap(report.backupArchivePath)
+        let protected = try Data(contentsOf: URL(fileURLWithPath: path))
+        XCTAssertNil(protected.range(of: Data("clip-data".utf8)))
+        XCTAssertNil(protected.range(of: Data("token-123".utf8)))
+        XCTAssertThrowsError(try PortableBackup.open(protected, secret: "wrong secret"))
+        let zip = try PortableBackup.open(protected, secret: "fixture recovery secret")
+        let zipURL = tempRoot.appendingPathComponent("verified.zip")
+        try zip.write(to: zipURL)
         let proc = Process()
         let pipe = Pipe()
         proc.executableURL = URL(fileURLWithPath: "/usr/bin/unzip")
-        proc.arguments = ["-l", zipPath]
+        proc.arguments = ["-l", zipURL.path]
         proc.standardOutput = pipe
         try proc.run()
         proc.waitUntilExit()
         let listing = String(decoding: pipe.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
-        XCTAssertTrue(listing.contains("Restore-Info.json"), "Backup ZIP must contain Restore-Info.json")
+        XCTAssertTrue(listing.contains("Restore-Info.json"))
+        XCTAssertTrue(listing.contains("clips.json"))
+        let restoredVault = try VaultStorage(rootURL: tempRoot.appendingPathComponent("fresh-install"))
+        let restoreEngine = PurgeEngine(vault: restoredVault, keychain: InMemoryKeychainVault())
+        XCTAssertThrowsError(try restoreEngine.restoreBackup(at: URL(fileURLWithPath: path), recoverySecret: "wrong"))
+        XCTAssertEqual(try restoreEngine.restoreBackup(at: URL(fileURLWithPath: path), recoverySecret: "fixture recovery secret"), pluginID)
+        XCTAssertEqual(try restoredVault.getKV(pluginID: pluginID, key: "pure_paste"), "true")
+        XCTAssertEqual(try restoredVault.readVaultData(pluginID: pluginID, bucket: "data", relativePath: "clips.json"), Data("clip-data".utf8))
+        XCTAssertEqual(try restoredVault.allModuleDirectories(for: pluginID).count, 1)
+        XCTAssertThrowsError(try restoreEngine.restoreBackup(at: URL(fileURLWithPath: path), recoverySecret: "fixture recovery secret"))
     }
 
-    func testSelfUninstallerSnippet() {
-        let uninstaller = SelfUninstaller()
-        XCTAssertEqual(uninstaller.tccResetSnippet, "tccutil reset All app.ezbuilder.modiv")
-        let report = uninstaller.prepareCleanUninstall(vaultRootURL: tempRoot, dryRun: true)
-        XCTAssertTrue(report.loginItemUnregistered)
-        XCTAssertTrue(report.cfprefsdDomainCleared)
-        XCTAssertEqual(report.tccResetCommand, "tccutil reset All app.ezbuilder.modiv")
+    func testMissingBackupDestinationDoesNotModifyModule() throws {
+        let vault = try VaultStorage(rootURL: tempRoot)
+        let keychain = InMemoryKeychainVault()
+        let engine = PurgeEngine(vault: vault, keychain: keychain)
+        let pluginID = "modiv.clipboard"
+        try vault.setKV(pluginID: pluginID, key: "setting", value: "value")
+        try keychain.setSecret(Data("credential".utf8), pluginID: pluginID, key: "token")
+        var terminated = false
+        XCTAssertThrowsError(try engine.purge(pluginID: pluginID, backupBeforeDelete: true,
+            terminateWorker: { terminated = true }, unbindMultiplexer: {}))
+        XCTAssertFalse(terminated)
+        XCTAssertEqual(try vault.getKV(pluginID: pluginID, key: "setting"), "value")
+        XCTAssertEqual(try keychain.secretCount(for: pluginID), 1)
+    }
+
+    func testFailedPurgeStepCannotBeVerified() {
+        let report = PurgeAuditReport(pluginID: "fixture", steps: [
+            PurgeStepReceipt(step: 1, title: "Remove", succeeded: false, detail: "denied")
+        ], remainingModuleBytes: 0, remainingVaultBytes: 0, remainingKVRows: 0,
+           remainingKeychainSecrets: 0, backupArchivePath: nil)
+        XCTAssertFalse(report.isZeroResidueVerified)
+    }
+
+    func testSelfUninstallerPreviewAndConfirmedFixtureRemoval() throws {
+        let uninstaller = SelfUninstaller(bundleID: "fixture.modiv")
+        let vault = tempRoot.appendingPathComponent("vault", isDirectory: true)
+        let neighbour = tempRoot.appendingPathComponent("neighbour", isDirectory: true)
+        try FileManager.default.createDirectory(at: vault, withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: neighbour, withIntermediateDirectories: true)
+        try Data("fixture".utf8).write(to: vault.appendingPathComponent("data"))
+        let preview = uninstaller.preview(vaultRootURL: vault)
+        XCTAssertEqual(preview.vaultBytes, 7)
+        XCTAssertEqual(preview.tccResetCommand, "tccutil reset All fixture.modiv")
+        XCTAssertTrue(FileManager.default.fileExists(atPath: vault.path))
+
+        var steps: [String] = []
+        XCTAssertThrowsError(try uninstaller.removeConfirmed(
+            confirmed: false, vaultRootURL: vault, approvedVaultRootURL: vault,
+            quiesce: { steps.append("quiesce") }, unregisterServices: {},
+            removeCredentials: {}, clearPreferences: {}))
+        XCTAssertTrue(steps.isEmpty)
+        XCTAssertThrowsError(try uninstaller.removeConfirmed(
+            confirmed: true, vaultRootURL: vault, approvedVaultRootURL: vault,
+            quiesce: { throw SelfUninstaller.RemovalError.incomplete("blocked") },
+            unregisterServices: {}, removeCredentials: {}, clearPreferences: {}))
+        XCTAssertTrue(FileManager.default.fileExists(atPath: vault.path))
+        try uninstaller.removeConfirmed(
+            confirmed: true, vaultRootURL: vault, approvedVaultRootURL: vault,
+            quiesce: { steps.append("quiesce") },
+            unregisterServices: { steps.append("unregister") },
+            removeCredentials: { steps.append("credentials") },
+            clearPreferences: { steps.append("preferences") })
+        XCTAssertEqual(steps, ["quiesce", "unregister", "preferences", "credentials"])
+        XCTAssertFalse(FileManager.default.fileExists(atPath: vault.path))
+        XCTAssertTrue(FileManager.default.fileExists(atPath: neighbour.path))
     }
 }

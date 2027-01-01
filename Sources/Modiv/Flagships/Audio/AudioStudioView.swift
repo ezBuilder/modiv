@@ -3,6 +3,13 @@ import ModivBrokers
 import ModivCore
 import SwiftUI
 
+@MainActor private func requestAudioOperation(_ command: String, arguments: [String: String] = [:], appState: ModivAppState) {
+    let result = NativeBrokerHub.shared.perform(moduleID: FlagshipCatalog.audioID, command: command, arguments: arguments)
+    if result["ok"] as? Bool != true {
+        appState.showToast(appState.t("privacy.operation_denied"))
+    }
+}
+
 /// #7 오디오 믹서·에어팟 가드 공식 네이티브 플래그십 모듈 계약 구현.
 @MainActor
 public struct AudioFlagshipModule: FlagshipStudioModule {
@@ -260,7 +267,7 @@ struct AudioStudioView: View {
                     ) {
                         guard previewFixture == nil else { return }
                         coordinator.recordManualChange()
-                        _ = AudioBroker.shared.toggleInputMute()
+                        requestAudioOperation("audio.toggle_input_mute", appState: appState)
                         refreshMaster()
                     }
                 }
@@ -362,7 +369,7 @@ struct AudioStudioView: View {
                 ) {
                     guard previewFixture == nil else { return }
                     coordinator.recordManualChange()
-                    _ = AudioBroker.shared.toggleMute()
+                    requestAudioOperation("audio.toggle_mute", appState: appState)
                     refreshMaster()
                 }
             }
@@ -379,7 +386,7 @@ struct AudioStudioView: View {
             .onChange(of: outputVolume) { _, next in
                 guard previewFixture == nil, !isSyncingUI else { return }
                 coordinator.recordManualChange()
-                _ = AudioBroker.shared.setOutputVolume(Float(next / 100.0))
+                requestAudioOperation("audio.set_volume", arguments: ["volume": String(next / 100.0)], appState: appState)
             }
 
             FlowChipLayout(spacing: 6, rowSpacing: 6) {
@@ -391,7 +398,7 @@ struct AudioStudioView: View {
                     ) {
                         guard previewFixture == nil else { return }
                         coordinator.recordManualChange()
-                        _ = AudioBroker.shared.setDefaultDevice(dev.id, isInput: false)
+                        requestAudioOperation("audio.set_output", arguments: ["id": String(dev.id)], appState: appState)
                         if btGuardEnabled && dev.isBluetooth {
                             _ = AudioBroker.shared.enforceBluetoothMicGuard()
                         }
@@ -434,7 +441,7 @@ struct AudioStudioView: View {
             .onChange(of: inputVolume) { _, next in
                 guard previewFixture == nil, !isSyncingUI else { return }
                 coordinator.recordManualChange()
-                _ = AudioBroker.shared.setInputVolume(Float(next / 100.0))
+                requestAudioOperation("audio.set_input_volume", arguments: ["volume": String(next / 100.0)], appState: appState)
             }
 
             FlowChipLayout(spacing: 6, rowSpacing: 6) {
@@ -446,7 +453,7 @@ struct AudioStudioView: View {
                     ) {
                         guard previewFixture == nil else { return }
                         coordinator.recordManualChange()
-                        _ = AudioBroker.shared.setDefaultDevice(dev.id, isInput: true)
+                        requestAudioOperation("audio.set_input", arguments: ["id": String(dev.id)], appState: appState)
                         refreshMaster()
                     }
                 }
@@ -1236,7 +1243,7 @@ struct AudioPopoverCompactView: View {
                     kind: snap.inputMuted ? .destructive : .soft
                 ) {
                     AudioAutoApplyCoordinator.shared.recordManualChange()
-                    _ = AudioBroker.shared.toggleInputMute()
+                    requestAudioOperation("audio.toggle_input_mute", appState: appState)
                     snap = AudioBroker.shared.masterSnapshot()
                 }
             }
@@ -1252,7 +1259,7 @@ struct AudioPopoverCompactView: View {
             )
             .onChange(of: volume) { _, next in
                 AudioAutoApplyCoordinator.shared.recordManualChange()
-                _ = AudioBroker.shared.setOutputVolume(Float(next / 100.0))
+                requestAudioOperation("audio.set_volume", arguments: ["volume": String(next / 100.0)], appState: appState)
             }
 
             FlagshipToggleRow(

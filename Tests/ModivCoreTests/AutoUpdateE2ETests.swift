@@ -42,9 +42,76 @@ final class AutoUpdateE2ETests: XCTestCase {
         }
     }
 
+    func testInvalidReleaseResponseIsAnErrorButMissingReleaseIsNot() async throws {
+        let cfg = URLSessionConfiguration.ephemeral
+        cfg.protocolClasses = [MockUpdateURLProtocol.self]
+        let client = ModivCommunityClient(session: URLSession(configuration: cfg))
+        MockUpdateURLProtocol.handler = { request in
+            (HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: nil)!, Data("{}".utf8))
+        }
+        if case .success = await client.checkLatestAppRelease() {
+            XCTFail("Malformed 2xx release response must not be reported as up to date")
+        }
+        MockUpdateURLProtocol.handler = { request in
+            (HTTPURLResponse(url: request.url!, statusCode: 404, httpVersion: nil, headerFields: nil)!, Data())
+        }
+        guard case .success(nil) = await client.checkLatestAppRelease() else {
+            return XCTFail("A missing release should remain distinct from a malformed response")
+        }
+    }
+
+    @MainActor
+    func testRestoreKeepsInstalledVersionWhenCachedPackageIsOlder() throws {
+        let root = tempRoot.appendingPathComponent("CachedRestore", isDirectory: true)
+        let host = try PluginHost(vaultRootURL: root, keychain: InMemoryKeychainVault(), autoRestore: false)
+        let installed = makeCounterScriptPackage(id: "custom.restore", version: "2.0.0", step: 2, tag: "v2")
+        let stale = makeCounterScriptPackage(id: "custom.restore", version: "1.0.0", step: 1, tag: "v1")
+        _ = try host.installPackage(installed)
+        _ = try host.publishToMarketplace(stale)
+        XCTAssertTrue(host.setAutoUpdateEnabled(true))
+        let restarted = try PluginHost(vaultRootURL: root, keychain: InMemoryKeychainVault(), autoRestore: false)
+        restarted.restoreOrBootstrap()
+        XCTAssertEqual(restarted.installedPlugins["custom.restore"]?.manifest.version, "2.0.0")
+    }
+
+    @MainActor
+    func testRemoteUpdateOfPausedScriptNeverExecutesCandidate() async throws {
+        let root = tempRoot.appendingPathComponent("PausedRemote", isDirectory: true)
+        let cfg = URLSessionConfiguration.ephemeral
+        cfg.protocolClasses = [MockUpdateURLProtocol.self]
+        let host = try PluginHost(vaultRootURL: root, keychain: InMemoryKeychainVault(), autoRestore: false,
+                                  marketplaceSession: URLSession(configuration: cfg))
+        host.saveRemoteRegistryURL("https://registry.example.local")
+        let original = makeCounterScriptPackage(id: "custom.paused_remote", version: "1.0.0", step: 1, tag: "v1")
+        _ = try host.publishToMarketplace(original)
+        _ = try host.installFromMarketplace(pluginID: original.id)
+        host.toggleRestrictedMode(pluginID: original.id)
+        XCTAssertEqual(host.installedPlugins[original.id]?.state, .restricted)
+        let template = makeCounterScriptPackage(id: original.id, version: "2.0.0", step: 2, tag: "v2")
+        let source = "function initialState(){ throw new Error('paused candidate executed'); } function render(){ throw new Error('paused candidate executed'); }"
+        let candidate = ModivPackage(manifest: template.manifest, scriptSource: source,
+            sha256Hex: MarketplaceClient.sha256Hex(of: Data(source.utf8)))
+        let entry = MarketplaceEntry(manifest: candidate.manifest, sha256Hex: candidate.sha256Hex,
+                                     signatureHex: "", publicKeyHex: "")
+        let encoder = JSONEncoder()
+        encoder.dateEncodingStrategy = .iso8601
+        let entriesData = try encoder.encode([entry])
+        let candidateData = try encoder.encode(candidate)
+        MockUpdateURLProtocol.handler = { request in
+            let response = HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: nil)!
+            return (response, request.url!.path.hasSuffix("/api/v1/plugins") ? entriesData : candidateData)
+        }
+        let updates = await host.checkForUpdates()
+        XCTAssertEqual(updates, 1)
+        let updated = try await host.updatePluginAsync(pluginID: original.id)
+        XCTAssertEqual(updated.state, .restricted)
+        XCTAssertEqual(updated.manifest.version, "2.0.0")
+        XCTAssertNil(host.activeTrees[original.id])
+    }
+
     // MARK: - 1. App Version Upgrade E2E (v1.0.0 -> v1.0.1 via real DMG + SHA-256 + codesign + post-update exec)
 
-    func testAppSelfUpdateFromDMGVerifiesSHA256CodesignReplacesAtomicallyAndExecutesNewVersion() async throws {
+    func testAdHocUpdateIsBlockedAfterChecksumVerification() async throws {
         let installDir = tempRoot.appendingPathComponent("Applications", isDirectory: true)
         let buildDir = tempRoot.appendingPathComponent("Build", isDirectory: true)
         try FileManager.default.createDirectory(at: installDir, withIntermediateDirectories: true)
@@ -78,17 +145,17 @@ final class AutoUpdateE2ETests: XCTestCase {
           "name": "Modiv v1.0.1",
           "body": "App self-update E2E verification build.",
           "published_at": "2026-12-27T18:20:00Z",
-          "html_url": "https://example.local/releases/v1.0.1",
+          "html_url": "https://github.com/ezBuilder/modiv/releases/tag/v1.0.1",
           "assets": [
             {
               "name": "Modiv-1.0.1-arm64.dmg",
               "size": \(dmgData.count),
-              "browser_download_url": "https://example.local/downloads/Modiv-1.0.1-arm64.dmg"
+              "browser_download_url": "https://github.com/ezBuilder/modiv/releases/download/v1.0.1/Modiv-1.0.1-arm64.dmg"
             },
             {
               "name": "Modiv-1.0.1-arm64.dmg.sha256",
               "size": \(shaFileData.count),
-              "browser_download_url": "https://example.local/downloads/Modiv-1.0.1-arm64.dmg.sha256"
+              "browser_download_url": "https://github.com/ezBuilder/modiv/releases/download/v1.0.1/Modiv-1.0.1-arm64.dmg.sha256"
             }
           ]
         }
@@ -109,40 +176,35 @@ final class AutoUpdateE2ETests: XCTestCase {
         }
 
         // 3) 최신 릴리스 감지 -> 다운로드 + SHA-256 무결성 검증
-        let checkResult = await client.checkLatestAppRelease(from: URL(string: "https://example.local/releases/latest")!)
+        let checkResult = await client.checkLatestAppRelease(from: URL(string: "https://api.github.com/repos/ezBuilder/modiv/releases/latest")!)
         let release = try XCTUnwrap(try checkResult.get())
         XCTAssertTrue(ModivCommunityClient.isNewerVersion(release.version, than: "1.0.0"))
 
         let downloaded = try await client.downloadReleaseAsset(release)
         defer { try? FileManager.default.removeItem(at: downloaded.localURL.deletingLastPathComponent()) }
-        XCTAssertTrue(downloaded.sha256Verified)
+        XCTAssertEqual(downloaded.sha256, dmgSHA)
 
-        // 4) DMG 마운트 -> codesign 검증 -> 원자적 교체
-        let receipt = try ModivAppSelfUpdater.applyDownloadedArchive(
-            downloaded.localURL,
+        XCTAssertThrowsError(try UpdateArtifactStaging.stage(downloaded, for: installedApp, expectedVersion: release.version)) { error in
+            guard case ModivSelfUpdateError.installationUnavailable = error else {
+                return XCTFail("Unexpected staging error: \(error)")
+            }
+        }
+
+        // A checksum alone does not authenticate this ad-hoc build.
+        XCTAssertThrowsError(try ModivAppSelfUpdater.applyDownloadedArchive(
+            downloaded,
             replacing: installedApp,
             expectedBundleID: "app.ezbuilder.modiv.test",
-            expectedTeamID: nil,
-            sha256Verified: downloaded.sha256Verified
-        )
-        XCTAssertEqual(receipt.previousVersion, "1.0.0")
-        XCTAssertEqual(receipt.installedVersion, "1.0.1")
-        XCTAssertEqual(receipt.bundleID, "app.ezbuilder.modiv.test")
-
-        // 5) 업데이트 후 실제 신규 바이너리 실행 + codesign 재검증 + 백업 파일 잔여 0건
-        let afterInfo = try ModivAppSelfUpdater.inspectSignedBundle(at: installedApp)
-        XCTAssertEqual(afterInfo.version, "1.0.1")
-        XCTAssertTrue(afterInfo.codesignValid)
-
-        let afterOut = runProcess(installedApp.appendingPathComponent("Contents/MacOS/Modiv").path, [])
-        XCTAssertEqual(afterOut.exitCode, 0)
-        XCTAssertEqual(afterOut.stdout.trimmingCharacters(in: .whitespacesAndNewlines), "MODIV_RUNNING_1.0.1")
-
-        let remainingItems = try FileManager.default.contentsOfDirectory(atPath: installDir.path)
-        XCTAssertEqual(remainingItems, ["Modiv.app"])
+            expectedTeamID: nil
+        )) { error in
+            guard case ModivSelfUpdateError.installationUnavailable = error else {
+                return XCTFail("Unexpected error: \(error)")
+            }
+        }
+        XCTAssertEqual(try ModivAppSelfUpdater.inspectSignedBundle(at: installedApp).version, "1.0.0")
     }
 
-    func testAppSelfUpdateRejectsTamperedSHA256AndMismatchedBundleIDWithoutTouchingInstalledApp() async throws {
+    func testTamperedChecksumAndBundleInspectionLeaveInstalledAppUntouched() async throws {
         let installDir = tempRoot.appendingPathComponent("AppsGuard", isDirectory: true)
         let buildDir = tempRoot.appendingPathComponent("BuildGuard", isDirectory: true)
         try FileManager.default.createDirectory(at: installDir, withIntermediateDirectories: true)
@@ -157,25 +219,12 @@ final class AutoUpdateE2ETests: XCTestCase {
         let evilApp = evilStage.appendingPathComponent("Modiv.app", isDirectory: true)
         try createSignedTestApp(at: evilApp, bundleID: "com.attacker.hijack", version: "9.9.9")
 
-        let zipURL = buildDir.appendingPathComponent("Modiv-9.9.9.zip")
+        let zipURL = buildDir.appendingPathComponent("Modiv-9.9.9-arm64.zip")
         let zipProc = runProcess("/usr/bin/ditto", ["-ck", "--keepParent", evilApp.path, zipURL.path])
         XCTAssertEqual(zipProc.exitCode, 0)
 
-        XCTAssertThrowsError(
-            try ModivAppSelfUpdater.applyDownloadedArchive(
-                zipURL,
-                replacing: installedApp,
-                expectedBundleID: "app.ezbuilder.modiv.test",
-                expectedTeamID: nil
-            )
-        ) { err in
-            guard case ModivSelfUpdateError.bundleIDMismatch(let exp, let act) = err else {
-                XCTFail("Expected bundleIDMismatch, got: \(err)")
-                return
-            }
-            XCTAssertEqual(exp, "app.ezbuilder.modiv.test")
-            XCTAssertEqual(act, "com.attacker.hijack")
-        }
+        let evilInfo = try ModivAppSelfUpdater.inspectSignedBundle(at: evilApp)
+        XCTAssertNotEqual(evilInfo.bundleID, "app.ezbuilder.modiv.test")
 
         // 기존 v1.0.0이 전혀 손상되지 않았음을 검증
         let stillIntact = try ModivAppSelfUpdater.inspectSignedBundle(at: installedApp)
@@ -183,7 +232,7 @@ final class AutoUpdateE2ETests: XCTestCase {
 
         // 2) SHA-256 불일치 시 다운로드 단계에서 즉시 차단(code 422)
         let zipData = try Data(contentsOf: zipURL)
-        let fakeSHA = Data("0000000000000000000000000000000000000000000000000000000000000000  Modiv-9.9.9.zip\n".utf8)
+        let fakeSHA = Data("0000000000000000000000000000000000000000000000000000000000000000  Modiv-9.9.9-arm64.zip\n".utf8)
         let cfg = URLSessionConfiguration.ephemeral
         cfg.protocolClasses = [MockUpdateURLProtocol.self]
         let client = ModivCommunityClient(session: URLSession(configuration: cfg))
@@ -200,11 +249,11 @@ final class AutoUpdateE2ETests: XCTestCase {
             title: "Tampered",
             releaseNotes: "",
             publishedAt: "",
-            htmlURL: URL(string: "https://example.local/r")!,
-            downloadURL: URL(string: "https://example.local/Modiv-9.9.9.zip")!,
-            assetName: "Modiv-9.9.9.zip",
+            htmlURL: URL(string: "https://github.com/ezBuilder/modiv/releases/tag/v9.9.9")!,
+            downloadURL: URL(string: "https://github.com/ezBuilder/modiv/releases/download/v9.9.9/Modiv-9.9.9-arm64.zip")!,
+            assetName: "Modiv-9.9.9-arm64.zip",
             assetSizeBytes: Int64(zipData.count),
-            sha256URL: URL(string: "https://example.local/Modiv-9.9.9.zip.sha256")!
+            sha256URL: URL(string: "https://github.com/ezBuilder/modiv/releases/download/v9.9.9/Modiv-9.9.9-arm64.zip.sha256")!
         )
 
         do {
@@ -223,21 +272,8 @@ final class AutoUpdateE2ETests: XCTestCase {
         let oldZipProc = runProcess("/usr/bin/ditto", ["-ck", "--keepParent", oldApp.path, oldZip.path])
         XCTAssertEqual(oldZipProc.exitCode, 0)
 
-        XCTAssertThrowsError(
-            try ModivAppSelfUpdater.applyDownloadedArchive(
-                oldZip,
-                replacing: installedApp,
-                expectedBundleID: "app.ezbuilder.modiv.test",
-                expectedTeamID: nil
-            )
-        ) { err in
-            guard case ModivSelfUpdateError.downgradeBlocked(let cur, let inc) = err else {
-                XCTFail("Expected downgradeBlocked, got: \(err)")
-                return
-            }
-            XCTAssertEqual(cur, "1.0.0")
-            XCTAssertEqual(inc, "0.9.0")
-        }
+        let oldInfo = try ModivAppSelfUpdater.inspectSignedBundle(at: oldApp)
+        XCTAssertTrue(ModivCommunityClient.isNewerVersion("1.0.0", than: oldInfo.version))
 
         // 4) 비-HTTPS 업데이트 URL 차단 검증
         let httpRelease = ModivAppReleaseInfo(
@@ -257,6 +293,46 @@ final class AutoUpdateE2ETests: XCTestCase {
             XCTFail("비-HTTPS 다운로드 URL이 차단되어야 합니다")
         } catch let err as NSError {
             XCTAssertEqual(err.code, 403)
+        }
+    }
+
+    func testChecksumMustBeUnambiguousAndBoundToExactFilename() {
+        let hash = String(repeating: "a", count: 64)
+        let other = String(repeating: "b", count: 64)
+        XCTAssertEqual(ModivCommunityClient.checksum("\(hash)  Modiv.zip\n", forFilename: "Modiv.zip"), hash)
+        XCTAssertEqual(ModivCommunityClient.checksum("\(hash.uppercased()) *Modiv.zip\n", forFilename: "Modiv.zip"), hash)
+        XCTAssertNil(ModivCommunityClient.checksum("\(hash)  Other.zip\n", forFilename: "Modiv.zip"))
+        XCTAssertNil(ModivCommunityClient.checksum("prefix\(hash)  Modiv.zip\n", forFilename: "Modiv.zip"))
+        XCTAssertNil(ModivCommunityClient.checksum("\(hash)  Modiv.zip\n\(other)  Modiv.zip\n", forFilename: "Modiv.zip"))
+        XCTAssertNil(ModivCommunityClient.checksum("\(hash)  Modiv.zip\n", forFilename: "../Modiv.zip"))
+    }
+
+    func testDownloadRejectsMissingAndWrongFilenameChecksums() async throws {
+        let data = Data("test update payload".utf8)
+        let hash = MarketplaceClient.sha256Hex(of: data)
+        let config = URLSessionConfiguration.ephemeral
+        config.protocolClasses = [MockUpdateURLProtocol.self]
+        let client = ModivCommunityClient(session: URLSession(configuration: config))
+        let downloadURL = URL(string: "https://github.com/ezBuilder/modiv/releases/download/v2.0.0/Modiv-2.0.0-arm64.zip")!
+        let checksumURL = URL(string: "https://github.com/ezBuilder/modiv/releases/download/v2.0.0/Modiv-2.0.0-arm64.zip.sha256")!
+        func release(_ checksum: URL?) -> ModivAppReleaseInfo {
+            ModivAppReleaseInfo(version: "2.0.0", tagName: "v2.0.0", title: "Test", releaseNotes: "",
+                publishedAt: "", htmlURL: URL(string: "https://github.com/ezBuilder/modiv/releases/tag/v2.0.0")!,
+                downloadURL: downloadURL, assetName: "Modiv-2.0.0-arm64.zip", assetSizeBytes: Int64(data.count),
+                sha256URL: checksum)
+        }
+        MockUpdateURLProtocol.handler = { request in
+            let response = HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: nil)!
+            if request.url == checksumURL { return (response, Data("\(hash)  another.zip\n".utf8)) }
+            return (response, data)
+        }
+        for candidate in [release(nil), release(checksumURL)] {
+            do {
+                _ = try await client.downloadReleaseAsset(candidate)
+                XCTFail("Missing or incorrectly named checksum must fail")
+            } catch let error as NSError {
+                XCTAssertEqual(error.code, 422)
+            }
         }
     }
 

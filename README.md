@@ -49,9 +49,9 @@
 
 1. **Download**: Open the **[Latest Releases Page](https://github.com/ezBuilder/modiv/releases/latest)** and click **`Modiv-1.0.2-arm64.dmg`** under **Assets** *(do not download `Source code (zip)` or `.sha256`)*.
 2. **Install**: Double-click the downloaded `.dmg` file and drag **Modiv** into your **Applications** folder.
-3. **Launch**: Open **Modiv** from Applications and follow the built-in 1-click permission setup. Future updates install automatically inside **Settings -> Updates**.
+3. **Launch**: Open **Modiv** from Applications and grant the permissions you need. Automatic app installation is currently disabled pending signed update and recovery verification. See [update recovery](docs/RECOVERY.md).
 
-> **macOS First-Launch Note**: Modiv is signed with an Apple Developer ID. If macOS displays a first-launch prompt, open **System Settings -> Privacy & Security** and click **Open Anyway** once.
+> **macOS First-Launch Note**: Check the signature of the release you install. Development builds may be ad hoc signed. See [permissions](docs/PERMISSIONS.md).
 
 ---
 
@@ -75,18 +75,18 @@ Most macOS power users install **10 to 20 separate resident utilities and backgr
 | --- | ---: | ---: |
 | **Background Daemons** | 12–20+ (Logi Options+ alone: 829 MB) | **1 optional Core Engine** (UI can close safely) |
 | **Measured Memory (`phys_footprint`)** | 1.5 GB – 3.0 GB+ | **~47 MB** |
-| **Uninstall Residue** | Scattered `~/Library/Preferences` & caches | **0 Bytes** (Single opaque Vault) |
-| **Network & Privacy** | Forced accounts & telemetry | **100% Local & Open-Source Auditable** |
+| **Uninstall Residue** | Scattered `~/Library/Preferences` & caches | **Measured removal receipt** ([recovery](docs/RECOVERY.md)) |
+| **Network & Privacy** | Forced accounts & telemetry | **App, module and community checks require consent** |
 | **Annual Software Cost** | **$1,227 / yr** | **$0 Forever (GNU GPL-3.0)** |
-| **Updates & Integrity** | Fragmented background updaters | **Signed DMG + Fail-Closed SHA-256 Atomic Updater** |
+| **Updates & Integrity** | Fragmented background updaters | **Manual release checks · installation disabled** |
 
 ---
 
 ## Official Curated Store & 1-Click Starter Packs
 
-Install only the studios you need in one click, or pick a curated starter pack (**Mac Essentials**, **Developer Pro**, **Hardware & Desk Setup**, **Creator & Focus**). Every module uninstalls cleanly down to verified **0 Bytes**.
+Install only the studios you need in one click, or pick a curated starter pack (**Mac Essentials**, **Developer Pro**, **Hardware & Desk Setup**, **Creator & Focus**). Removal reports measured remaining items and any incomplete cleanup. See [backup and recovery](docs/RECOVERY.md).
 
-- **Built-In Atomic Auto-Updater**: Checks GitHub Releases over HTTPS with mandatory `.sha256` verification, `codesign --verify --deep --strict` + Team ID checks, atomic `.app` swap, and automatic stale Core Daemon cycling.
+- **App updates** can be checked manually. Automatic installation remains disabled pending signing and recovery verification.
 - **Paginated Announcements & Changelog Board**: Built-in 2-pane bulletin board with category filters, search, and long-form release notes right from the titlebar.
 - **1-Click Feedback & New Module Requests**: Report module bugs (with auto-filled macOS/chip/module metadata) or request new official store modules directly from Modiv.
 
@@ -97,6 +97,8 @@ Install only the studios you need in one click, or pick a curated starter pack (
   <img src="docs/assets/store-26-dark.png" alt="Modiv Official 26 Flagship Store" width="100%" />
 </picture>
 </div>
+
+Screenshots show the interface and do not establish independent security verification.
 
 ---
 
@@ -116,7 +118,7 @@ Install only the studios you need in one click, or pick a curated starter pack (
   <tr>
     <td width="50%">
       <img src="docs/assets/studio-clipboard.png" alt="Clipboard Pro Studio" width="100%" />
-      <p align="center"><strong>#1 Clipboard Pro (SQLite FTS5 & Vision OCR)</strong><br />Multi-UTI pinboards, sub-millisecond FTS5 search, Pure Paste, UTM stripper, on-device Vision OCR, and automatic filtering for 11 password managers</p>
+      <p align="center"><strong>#1 Clipboard Pro (SQLite FTS5 & Vision OCR)</strong><br />Multi-UTI pinboards, sub-millisecond FTS5 search, Pure Paste, UTM stripper, on-device Vision OCR, and filtering for supported password managers. Clipboard history is off until explicitly enabled.</p>
     </td>
     <td width="50%">
       <img src="docs/assets/studio-stats.png" alt="System Monitor Pro Studio" width="100%" />
@@ -183,7 +185,7 @@ Install only the studios you need in one click, or pick a curated starter pack (
 
 ---
 
-## Architecture, Security & Zero-Residue Vault
+## Architecture, Security & Vault
 
 ```mermaid
 flowchart LR
@@ -192,12 +194,12 @@ flowchart LR
     Core --> Brokers["Low-Level Apple Brokers\n(HID++ · IOAVService · ProcessTap · AXUIElement)"]
     Studios --> Brokers
     Studios --> Sandbox["Rust Wasmtime / JS Sandbox"]
-    UI --> Vault[("Single Opaque Vault\n0-Byte Verified Uninstall")]
+    UI --> Vault[("Vault storage\nMeasured removal receipt")]
     Core --> Vault
 ```
 
-- **Single-Vault 0-Byte Isolation**: No module scatters files into `~/Library/Preferences` or caches. Uninstalling a module runs a 6-stage atomic purge verified to **0 Bytes**.
-- **Separated Core Engine (`Modiv --core-daemon`)**: Close the main Hub window completely while Window Snap, MX Mouse, Keep-Awake, and Clipboard stay active with zero interruption.
+- **Vault and removal** reports cover the scope measured and any incomplete work. Exports and macOS-managed records require separate review. See [recovery](docs/RECOVERY.md).
+- **Separated Core Engine (`Modiv --core-daemon`)**: Close the main Hub window completely while supported background modules can continue running. Clipboard history requires explicit consent.
 - **Full Transparency**: Read [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md), [docs/PERMISSIONS.md](docs/PERMISSIONS.md), [docs/DESIGN_SYSTEM.md](docs/DESIGN_SYSTEM.md), and [SECURITY.md](SECURITY.md).
 
 ---
@@ -219,7 +221,7 @@ shasum -a 256 -c Modiv-1.0.2-arm64.dmg.sha256
 cargo test --manifest-path rust/Cargo.toml
 swift test
 
-# 2. Build development bundle + 26-flagship & 1px Bento smoke test
+# 2. Build a development bundle and run the packaged smoke check
 bash scripts/build.sh
 
 # 3. Build Developer ID signed release bundle

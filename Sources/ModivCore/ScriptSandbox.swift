@@ -53,7 +53,7 @@ public struct ScriptEffect: Codable, Sendable, Equatable {
     }
 }
 
-public struct ScriptActionResult: Sendable, Equatable {
+public struct ScriptActionResult: Codable, Sendable, Equatable {
     public let stateJSON: String
     public let tree: UITree
     public let effects: [ScriptEffect]
@@ -84,7 +84,7 @@ public final class ScriptSandbox: @unchecked Sendable {
 
     public static let maxCachedContexts: Int = 6
     public static let maxScriptBytes: Int = 256 * 1024
-    private let brokerHub: NativeBrokerHub
+    private let brokerDispatchFactory: (String?) -> (String, [String: String]) -> [String: Any]
     private let cacheLock = NSLock()
     private var contextCache: [String: JSContext] = [:]
     private var cacheOrder: [String] = []
@@ -97,7 +97,21 @@ public final class ScriptSandbox: @unchecked Sendable {
     }
 
     public init(brokerHub: NativeBrokerHub = .shared) {
-        self.brokerHub = brokerHub
+        self.brokerDispatchFactory = { moduleID in
+            let session = moduleID.flatMap { brokerHub.sessionID(for: $0) }
+            return { command, arguments in
+                guard let moduleID, let session else {
+                    return ["ok": false, "error": "broker_authorization_denied"]
+                }
+                return brokerHub.perform(session: session, moduleID: moduleID, command: command, arguments: arguments)
+            }
+        }
+    }
+
+    /// Used by the isolated runtime service. The host must bind this closure to
+    /// an authenticated connection and the session captured for that invocation.
+    public init(brokerDispatch: @escaping (String, [String: String]) -> [String: Any]) {
+        self.brokerDispatchFactory = { _ in brokerDispatch }
     }
 
     public func evictCache(pluginID: String? = nil) {
@@ -162,40 +176,98 @@ public final class ScriptSandbox: @unchecked Sendable {
         }
     }
 
+    /// Requirements are defined for individual operations. An empty result means
+    /// the operation is not exposed to scripts. New broker commands are denied
+    /// until their effects and argument handling have been reviewed.
+    private static let nativeCommandOwners: [String: String] = [
+        "mxmouse.status": FlagshipCatalog.mxMouseID,
+        "autofolder.status": FlagshipCatalog.autoFolderID,
+        "expander.status": FlagshipCatalog.expanderID,
+        "soulver.eval": FlagshipCatalog.soulverID,
+        "presenter.status": FlagshipCatalog.presenterID,
+        "wellness.status": FlagshipCatalog.wellnessID,
+        "timetrack.status": FlagshipCatalog.timeTrackID,
+        "linkrouter.clean": FlagshipCatalog.linkRouterID,
+        "pdfstudio.status": FlagshipCatalog.pdfStudioID,
+        "mediaconv.status": FlagshipCatalog.mediaConvID,
+        "popactions.status": FlagshipCatalog.popActionsID,
+        "voicenote.status": FlagshipCatalog.voiceNoteID,
+        "dialogjump.status": FlagshipCatalog.dialogJumpID
+    ]
+
     public static func requiredCapabilities(forBrokerCommand command: String) -> [Capability] {
-        let prefix = command.split(separator: ".").first.map(String.init) ?? ""
-        switch prefix {
-        case "window": return [.windowAccessibility]
-        case "menubar": return [.menubarManage, .windowAccessibility]
-        case "shelf": return [.notchSurface, .pointerGesture]
-        case "display": return [.displayDDC, .displayVirtual]
-        case "audio": return [.audioProcessTap, .audioDevice]
-        case "system": return [.systemAppearance, .powerAssertion]
-        case "power": return [.powerAssertion, .powerSMC]
-        case "capture": return [.screenCapture, .visionOCR, .mediaTranscode]
-        case "telemetry":
-            if command == "telemetry.kill_own" { return [.processSignalOwn] }
-            return [.telemetryRead]
-        case "input": return [.inputIMESwitch, .inputEventTap]
-        case "cleaner": return [.fsLibraryAudit]
-        case "aiquota": return [.cliStatusProbe]
-        case "devports": return [.processPortInspect, .processSignalOwn]
-        case "meeting": return [.calendarRead, .cameraEphemeralPreview]
-        case "transfer": return [.netLANDiscovery, .urlHandler, .screenColorPick]
+        switch command {
+        case "window.access_status", "window.list", "window.focus", "window.snap",
+             "window.move_monitor", "window.stash", "window.unstash":
+            return [.windowAccessibility]
+        case "menubar.snapshot": return [.menubarManage]
+        case "shelf.snapshot", "shelf.clear": return [.notchSurface]
+        case "display.list", "display.set_brightness", "display.modes", "display.switch_input",
+             "display.set_main", "display.factory_reset", "display.raw_vcp_read":
+            return [.displayDDC]
+        case "audio.snapshot", "audio.set_output", "audio.set_input", "audio.set_volume",
+             "audio.toggle_mute", "audio.toggle_input_mute", "audio.set_input_volume": return [.audioDevice]
+        case "audio.bt_mic_guard": return [.audioDevice, .bluetoothConnect]
+        case "system.state": return [.systemAppearance]
+        // The toggle command selects multiple operations by argument, so require
+        // both available grants until it is split into separately authorized calls.
+        case "system.toggle": return [.systemAppearance, .powerAssertion]
+        case "power.snapshot", "power.awake": return [.powerAssertion]
+        case "power.charge_limit": return [.powerSMC]
+        case "capture.ocr_clipboard": return [.visionOCR, .clipboardRead]
+        case "capture.snap_ocr": return [.screenCapture, .visionOCR, .clipboardReadWrite]
+        case "capture.compress_clipboard": return [.mediaTranscode, .clipboardReadWrite]
+        case "capture.color_convert": return [.screenColorPick]
+        case "telemetry.snapshot", "telemetry.footprint": return [.telemetryRead]
+        case "telemetry.kill_own": return [.processSignalOwn]
+        case "input.snapshot", "input.select": return [.inputIMESwitch]
+        case "input.natural_scroll": return [.pointerGesture]
+        case "cleaner.scan_apps", "cleaner.scan_junk", "cleaner.inspect_app", "cleaner.reveal":
+            return [.fsLibraryAudit]
+        // A read-only audit capability must never authorize trash operations.
+        case "cleaner.trash_caches": return [.fsLibraryAudit]
+        case "netguard.connections", "netguard.status": return [.processPortInspect]
+        case "aiquota.snapshot": return [.cliStatusProbe]
+        case "devports.list": return [.processPortInspect]
+        case "devports.kill_own": return [.processSignalOwn]
+        case "meeting.snapshot": return [.calendarRead]
+        case "transfer.snapshot": return [.netLANDiscovery]
+        case "clipboard.snapshot": return [.clipboardRead]
+        case "effect.copy_clipboard": return [.clipboardReadWrite]
+        case "effect.system_toggle": return [.systemAppearance, .powerAssertion]
         default: return []
         }
     }
 
     public static func isBrokerCommandAllowed(_ command: String, manifest: ModivManifest) -> Bool {
+        if let owner = nativeCommandOwners[command] {
+            return manifest.runtimeKind == .nativeFlagship && manifest.id == owner
+        }
+        if command == "cleaner.trash_caches" && (manifest.runtimeKind != .nativeFlagship || manifest.id != FlagshipCatalog.cleanerID) { return false }
+        if ["netguard.connections", "netguard.status"].contains(command) && (manifest.runtimeKind != .nativeFlagship || manifest.id != FlagshipCatalog.netGuardID) { return false }
         let required = requiredCapabilities(forBrokerCommand: command)
         guard !required.isEmpty else { return false }
-        return required.contains { manifest.capabilities.contains($0) }
+        return required.allSatisfy { capability in
+            manifest.capabilities.contains(capability) ||
+                (capability == .clipboardRead && manifest.capabilities.contains(.clipboardReadWrite))
+        }
+    }
+
+    public static func allowedBrokerCommands(for manifest: ModivManifest) -> Set<String> {
+        let commands = [
+            "window.access_status", "window.list", "window.focus", "window.snap", "window.move_monitor", "window.stash", "window.unstash",
+            "menubar.snapshot", "shelf.snapshot", "shelf.clear", "display.list", "display.set_brightness", "display.modes", "display.switch_input", "display.set_main", "display.factory_reset", "display.raw_vcp_read",
+            "audio.snapshot", "audio.set_output", "audio.set_input", "audio.set_volume", "audio.set_input_volume", "audio.toggle_mute", "audio.toggle_input_mute", "audio.bt_mic_guard", "system.state", "system.toggle",
+            "power.snapshot", "power.awake", "power.charge_limit", "capture.ocr_clipboard", "capture.snap_ocr", "capture.compress_clipboard", "capture.color_convert", "telemetry.snapshot", "telemetry.footprint", "telemetry.kill_own",
+            "input.snapshot", "input.select", "input.natural_scroll", "cleaner.scan_apps", "cleaner.scan_junk", "cleaner.inspect_app", "cleaner.reveal", "cleaner.trash_caches", "netguard.connections", "netguard.status", "aiquota.snapshot", "devports.list", "devports.kill_own", "meeting.snapshot", "transfer.snapshot", "clipboard.snapshot", "effect.copy_clipboard", "effect.system_toggle"
+        ]
+        return Set((commands + Array(nativeCommandOwners.keys)).filter { isBrokerCommandAllowed($0, manifest: manifest) })
     }
 
     public static func validateEffect(_ effect: ScriptEffect, manifest: ModivManifest) throws -> ScriptEffect {
         switch effect.kind {
         case "copy_clipboard":
-            guard manifest.capabilities.contains(.clipboardReadWrite) || manifest.capabilities.contains(.clipboardRead) else {
+            guard manifest.capabilities.contains(.clipboardReadWrite) else {
                 throw ScriptSandboxError.capabilityDenied(Capability.clipboardReadWrite.rawValue)
             }
             return effect
@@ -276,6 +348,11 @@ public final class ScriptSandbox: @unchecked Sendable {
     }
 
     public func initialState(script: String, manifest: ModivManifest? = nil, lang: ResolvedLanguage = .ko, deadlineMs: Int = 500) throws -> String {
+        if ServiceChannel.packagedHost {
+            try Self.auditScript(script)
+            let call = RuntimeCall.initial(script, manifest, lang, deadlineMs)
+            return try call.script(deadline: deadlineMs, dispatch: brokerDispatchFactory(manifest?.id))
+        }
         try Self.auditScript(script)
         return try runWithWatchdog(deadlineMs: deadlineMs, allowMainThreadDirect: script.contains("modivBroker")) {
             let ctx = try self.makeIsolatedContext(script: script, manifest: manifest, lang: lang)
@@ -298,6 +375,12 @@ public final class ScriptSandbox: @unchecked Sendable {
         lang: ResolvedLanguage = .ko,
         deadlineMs: Int = 500
     ) throws -> (tree: UITree, latencyMs: Double, memoryBytes: UInt64) {
+        if ServiceChannel.packagedHost {
+            try Self.auditScript(script)
+            let call = RuntimeCall.scriptRender(script, manifest, stateJSON, surface, lang, deadlineMs)
+            let result: ScriptActionResult = try call.script(deadline: deadlineMs, dispatch: brokerDispatchFactory(manifest?.id))
+            return (result.tree, result.latencyMs, result.memoryBytes)
+        }
         try auditOnce(script)
         let start = CFAbsoluteTimeGetCurrent()
         let direct = script.contains("modivBroker")
@@ -334,6 +417,13 @@ public final class ScriptSandbox: @unchecked Sendable {
         lang: ResolvedLanguage = .ko,
         deadlineMs: Int = 500
     ) throws -> ScriptActionResult {
+        if ServiceChannel.packagedHost {
+            try Self.auditScript(script)
+            let call = RuntimeCall.action(script, manifest, stateJSON, actionID, payload, surface, lang, deadlineMs)
+            let result: ScriptActionResult = try call.script(deadline: deadlineMs, dispatch: brokerDispatchFactory(manifest.id))
+            for effect in result.effects { _ = try Self.validateEffect(effect, manifest: manifest) }
+            return result
+        }
         try auditOnce(script)
         let payloadData = try JSONEncoder().encode(payload)
         let payloadJSON = String(decoding: payloadData, as: UTF8.self)
@@ -395,6 +485,13 @@ public final class ScriptSandbox: @unchecked Sendable {
         lang: ResolvedLanguage = .ko,
         deadlineMs: Int = 500
     ) throws -> ScriptActionResult {
+        if ServiceChannel.packagedHost {
+            try Self.auditScript(script)
+            let call = RuntimeCall.event(script, manifest, stateJSON, eventJSON, surface, lang, deadlineMs)
+            let result: ScriptActionResult = try call.script(deadline: deadlineMs, dispatch: brokerDispatchFactory(manifest.id))
+            for effect in result.effects { _ = try Self.validateEffect(effect, manifest: manifest) }
+            return result
+        }
         try Self.auditScript(script)
         let start = CFAbsoluteTimeGetCurrent()
         let rawOut: String = try runWithWatchdog(deadlineMs: deadlineMs, allowMainThreadDirect: script.contains("modivBroker")) {
@@ -458,13 +555,13 @@ public final class ScriptSandbox: @unchecked Sendable {
         function L(ko, en) { return MODIV_LANG === 'en' ? en : ko; }
         """)
 
-        let hub = self.brokerHub
+        let dispatch = self.brokerDispatchFactory(manifest?.id)
         let brokerBlock: @convention(block) (String, String) -> String = { command, argsJSON in
             guard let manifest else {
                 return "{\"ok\":false,\"error\":\"미선언 브로커 권한 차단\"}"
             }
             guard ScriptSandbox.isBrokerCommandAllowed(command, manifest: manifest) else {
-                return "{\"ok\":false,\"error\":\"미선언 브로커 권한 차단: \(command)\"}"
+                return "{\"ok\":false,\"error\":\"broker_capability_denied\"}"
             }
             var args: [String: String] = [:]
             if let data = argsJSON.data(using: .utf8),
@@ -473,7 +570,7 @@ public final class ScriptSandbox: @unchecked Sendable {
                     args[k] = String(describing: v)
                 }
             }
-            let raw = hub.execute(command: command, arguments: args)
+            let raw = dispatch(command, args)
             if let outData = try? JSONSerialization.data(withJSONObject: raw, options: []),
                let outStr = String(data: outData, encoding: .utf8) {
                 return outStr

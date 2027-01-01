@@ -8,6 +8,8 @@
 extern "C" {
 #endif
 
+int sqlite3_key(void *, const void *, int);
+int sqlite3_rekey(void *, const void *, int);
 /* Opaque handle to a Modiv zero-trust WASM runtime instance. */
 typedef struct ModivRuntimeHandle ModivRuntimeHandle;
 

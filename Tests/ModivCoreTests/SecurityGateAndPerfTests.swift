@@ -41,7 +41,7 @@ final class SecurityGateAndPerfTests: XCTestCase {
         let cleanReport = ModuleSecurityGate.evaluate(makeCustomPkg(script: validScript))
         XCTAssertTrue(cleanReport.passed)
         XCTAssertEqual(cleanReport.checks.count, 7)
-        XCTAssertEqual(cleanReport.grade, "A+")
+        XCTAssertEqual(cleanReport.grade, "unknown")
 
         // 2. 공식 플래그십 ID 사칭 차단
         let spoofReport = ModuleSecurityGate.evaluate(makeCustomPkg(id: "modiv.clipboard", script: validScript))
@@ -65,6 +65,21 @@ final class SecurityGateAndPerfTests: XCTestCase {
         let undeclaredBroker = validScript + "\nfunction boom(){ return modivBroker('telemetry.kill_own', { pid: '1' }); }"
         let brokerReport = ModuleSecurityGate.evaluate(makeCustomPkg(script: undeclaredBroker, capabilities: []))
         XCTAssertFalse(brokerReport.passed)
+    }
+
+    func testSecurityAssessmentNeverDispatchesLiveBroker() {
+        var dispatchCount = 0
+        let sandbox = ScriptSandbox(brokerDispatch: { _, _ in
+            dispatchCount += 1
+            return ["ok": true]
+        })
+        let script = """
+        function initialState() { modivBroker('telemetry.snapshot', {}); return {}; }
+        function render(s, sf) { modivBroker('telemetry.snapshot', {}); return { version: 1, surface: sf, root: { id: 'r', type: 'text', content: 'ok' } }; }
+        """
+        let report = ModuleSecurityGate.evaluate(makeCustomPkg(script: script, capabilities: [.telemetryRead]), sandbox: sandbox)
+        XCTAssertTrue(report.passed, "\(report.blockingReasons)")
+        XCTAssertEqual(dispatchCount, 0)
     }
 
     @MainActor

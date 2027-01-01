@@ -78,7 +78,7 @@ public struct DiskScanResult: Sendable, Equatable {
     }
 }
 
-public struct CollectorTrashReport: Sendable, Equatable {
+public struct CollectorTrashReport: Codable, Sendable, Equatable {
     public let trashed: [String]
     public let blocked: [String]
     public let failed: [String]

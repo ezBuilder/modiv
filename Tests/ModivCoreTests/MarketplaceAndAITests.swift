@@ -70,13 +70,25 @@ final class MarketplaceAndAITests: XCTestCase {
         host.toggleMenuBarPin(pluginID: FlagshipCatalog.statsID)
         XCTAssertEqual(host.activeMenuBarBadge, "CPU 12% 14G")
 
-        // Suspend & Resume lifecycle
-        host.toggleRestrictedMode(pluginID: FlagshipCatalog.statsID)
-        XCTAssertEqual(host.installedPlugins[FlagshipCatalog.statsID]?.state, .restricted)
-        XCTAssertTrue(events.contains { $0.0 == FlagshipCatalog.statsID && $0.1 == .suspend })
-
-        host.toggleRestrictedMode(pluginID: FlagshipCatalog.statsID)
-        XCTAssertEqual(host.installedPlugins[FlagshipCatalog.statsID]?.state, .active)
+        // Exercise every command palette route against the isolated host. This
+        // checks host admission and lifecycle callbacks without opening a real UI.
+        let palette = host.commandPaletteItems()
+        for manifest in FlagshipCatalog.all {
+            let id = manifest.id
+            let item = try XCTUnwrap(palette.first { $0.pluginID == id && $0.actionID == "open_plugin" }, id)
+            _ = try host.dispatchAction(pluginID: id, actionID: item.actionID)
+            let activeCalls = try XCTUnwrap(host.installedPlugins[id]?.totalCalls, id)
+            host.toggleRestrictedMode(pluginID: id)
+            XCTAssertEqual(host.installedPlugins[id]?.state, .restricted, id)
+            XCTAssertTrue(events.contains { $0.0 == id && $0.1 == .suspend }, id)
+            XCTAssertThrowsError(try host.dispatchAction(pluginID: id, actionID: item.actionID), id)
+            XCTAssertEqual(host.installedPlugins[id]?.totalCalls, activeCalls, id)
+            host.toggleRestrictedMode(pluginID: id)
+            XCTAssertEqual(host.installedPlugins[id]?.state, .active, id)
+            XCTAssertEqual(events.filter { $0.0 == id && $0.1 == .activate }.count, 2, id)
+            _ = try host.dispatchAction(pluginID: id, actionID: item.actionID)
+            XCTAssertEqual(host.installedPlugins[id]?.totalCalls, activeCalls + 1, id)
+        }
 
         // 6-step 0-Byte purge for every flagship
         for manifest in FlagshipCatalog.all {

@@ -39,8 +39,6 @@ final class Wave4FlagshipsTests: XCTestCase {
         restored.importSettingsJSON(json)
         XCTAssertEqual(restored.currentSettings().enabledActions.count, PopActionKind.allCases.count)
 
-        let status = NativeBrokerHub.shared.execute(command: "popactions.status")
-        XCTAssertEqual(status["ok"] as? Bool, true)
     }
 
     // MARK: - #25 VoiceNote Tests
@@ -83,8 +81,6 @@ final class Wave4FlagshipsTests: XCTestCase {
         restored.importRecordsJSON(json)
         XCTAssertEqual(restored.records().count, 1)
 
-        let status = NativeBrokerHub.shared.execute(command: "voicenote.status")
-        XCTAssertEqual(status["ok"] as? Bool, true)
     }
 
     // MARK: - #26 DialogJump Tests
@@ -107,8 +103,21 @@ final class Wave4FlagshipsTests: XCTestCase {
         restored.importSettingsJSON(json)
         XCTAssertEqual(restored.currentSettings().favorites.count, 5)
 
-        let status = NativeBrokerHub.shared.execute(command: "dialogjump.status")
-        XCTAssertEqual(status["ok"] as? Bool, true)
+    }
+
+    func testWaveFourStatusRoutesOnDisposableAccount() throws {
+        guard ProcessInfo.processInfo.environment["MODIV_DISPOSABLE_ACCOUNT"] == "1" else {
+            throw XCTSkip("Requires a disposable macOS account")
+        }
+        let hub = NativeBrokerHub()
+        let id = "modiv.test.fixture"
+        let commands: Set<String> = ["popactions.status", "voicenote.status", "dialogjump.status"]
+        _ = hub.registerSession(moduleID: id, runtime: "native_flagship", allowedCommands: commands)
+        defer { hub.revokeSession(moduleID: id) }
+        for command in commands {
+            let status = hub.perform(moduleID: id, command: command)
+            XCTAssertEqual(status["ok"] as? Bool, true, command)
+        }
     }
 
     // MARK: - Part A Gap Closure Verification Tests

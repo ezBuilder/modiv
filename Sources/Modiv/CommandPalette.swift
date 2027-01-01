@@ -284,8 +284,15 @@ struct CommandPaletteView: View {
             }
         case "purge_plugin":
             if let pluginID = item.pluginID {
-                _ = try? host.purgePlugin(pluginID: pluginID, backupBeforeDelete: false)
-                feedbackMessage = L10n.tf("shell.palette.fb_purged_fmt", lang: appState.lang, pluginID)
+                do {
+                    let report = try host.purgePlugin(pluginID: pluginID, backupBeforeDelete: false)
+                    let status = report.isZeroResidueVerified
+                        ? L10n.tf("shell.palette.fb_purged_fmt", lang: appState.lang, pluginID)
+                        : appState.t("monitor.purge_incomplete")
+                    feedbackMessage = status + " · " + report.localizedRemainder(lang: appState.lang)
+                } catch {
+                    feedbackMessage = error.localizedDescription
+                }
             }
         default:
             if let pluginID = item.pluginID {

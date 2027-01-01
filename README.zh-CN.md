@@ -49,9 +49,9 @@
 
 1. **下载**: 打开 **[最新 Release 页面](https://github.com/ezBuilder/modiv/releases/latest)**，在下方 **Assets** 中点击下载 **`Modiv-1.0.2-arm64.dmg`** *(请勿下载 `Source code (zip)` 或 `.sha256`)*。
 2. **安装**: 双击 `.dmg` 安装包，将 **Modiv** 图标拖入 **应用程序 (`Applications`)** 文件夹。
-3. **启动**: 从应用程序打开 **Modiv**，按首次引导一键开启所需权限即可使用；后续版本可在 **设置 -> 更新** 中自动更新。
+3. **启动**: 从应用程序打开 **Modiv**，并授予所需权限。应用自动安装在签名与恢复验证完成前处于禁用状态。请参阅[更新与恢复](docs/RECOVERY.md)。
 
-> **首次打开提示**: 本应用已使用 Apple Developer ID 签名。如 macOS 弹出安全提示，请前往 **系统设置 -> 隐私与安全性 -> 仍要打开** 确认一次即可。
+> **首次打开提示**: 请检查所安装版本的签名。开发构建可能使用临时签名。请参阅[权限说明](docs/PERMISSIONS.md)。
 
 ---
 
@@ -73,18 +73,18 @@
 
 | 对比维度 | 20~36 款独立工具 | **Modiv** |
 | --- | ---: | ---: |
-| **常驻后台守护进程** | 12~20 个以上（仅 Logi Options+ 就占 829 MB） | **可选单一核心引擎**（关窗依然无中断） |
+| **常驻后台守护进程** | 12~20 个以上（仅 Logi Options+ 就占 829 MB） | **可选单一核心引擎**（关闭窗口后可继续运行） |
 | **实测内存 (`phys_footprint`)** | 1.5 GB ~ 3.0 GB+ | **约 47 MB** |
-| **卸载残留** | 散落在 `~/Library/Preferences` 与缓存目录 | **0 Bytes**（单一 Vault 彻底隔离） |
-| **隐私与安全** | 强制账号或云端遥测 | **100% 本地运行 · 开源可审计** |
+| **卸载残留** | 散落在 `~/Library/Preferences` 与缓存目录 | **显示测量范围内的移除结果**（[恢复](docs/RECOVERY.md)） |
+| **隐私与安全** | 强制账号或云端遥测 | **应用、模块和社区自动检查需要同意** |
 | **年度成本** | **$1,227 / 年** | **$0 永久免费（GNU GPL-3.0）** |
-| **更新与完整性** | 各软件分散后台更新器 | **签名 DMG + 强制 SHA-256 原子化更新** |
+| **更新与完整性** | 各软件分散后台更新器 | **手动检查版本，自动安装已禁用** |
 
 ---
 
-## 官方精选商店 · 公告更新日志 · 自动更新
+## 官方精选商店 · 公告更新日志 · 更新
 
-通过内置官方精选商店按需一键安装，或一键安装 **Mac 装机必备套装 / 开发者专业套装 / 外设桌面套装 / 创作者专注套装**，随时无痕 **0 Bytes** 卸载。
+通过内置官方精选商店按需一键安装，或一键安装 **Mac 装机必备套装 / 开发者专业套装 / 外设桌面套装 / 创作者专注套装**，移除后可查看测得的剩余项目与未完成的清理工作。请参阅[备份与恢复](docs/RECOVERY.md)。
 
 <div align="center">
 <picture>
@@ -93,6 +93,8 @@
   <img src="docs/assets/store-26-dark.png" alt="Modiv 官方 26 款旗舰商店" width="100%" />
 </picture>
 </div>
+
+截图仅用于展示界面，不能证明独立安全验证。
 
 ---
 
@@ -112,7 +114,7 @@
   <tr>
     <td width="50%">
       <img src="docs/assets/studio-clipboard.png" alt="剪贴板 Pro 工坊" width="100%" />
-      <p align="center"><strong>#1 剪贴板 Pro (SQLite FTS5 · Vision OCR)</strong><br />多 UTI 钉板、亚毫秒级 FTS5 检索、Pure Paste、UTM 自动清理、本地 Vision OCR 及 11 款密码管理器自动拦截</p>
+      <p align="center"><strong>#1 剪贴板 Pro (SQLite FTS5 · Vision OCR)</strong><br />多 UTI 钉板、亚毫秒级 FTS5 检索、Pure Paste、UTM 自动清理、本地 Vision OCR 及受支持的密码管理器过滤。剪贴板历史默认关闭，需明确启用。</p>
     </td>
     <td width="50%">
       <img src="docs/assets/studio-stats.png" alt="系统监控 Pro 工坊" width="100%" />

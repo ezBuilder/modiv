@@ -316,8 +316,8 @@ struct ShelfStudioView: View {
                             Action("eye.fill", t("shelf.bulk.quick_look"), kind: .soft) {
                                 _ = NotchShelfBroker.shared.openQuickLook()
                             }
-                            Action("wifi", t("shelf.bulk.start_lan"), kind: .soft) {
-                                startLANAndSwitchTab()
+                            Action("wifi", t("shelf.lan.title"), kind: .soft) {
+                                selectedTab = .lanShare
                             }
                         }
 
@@ -565,7 +565,7 @@ struct ShelfStudioView: View {
                 )
             } content: {
                 VStack(alignment: .leading, spacing: 12) {
-                    Text(t("shelf.lan.desc"))
+                    Text(appState.t("privacy.lan_disclosure"))
                         .font(M.Fonts.label)
                         .foregroundStyle(M.sub)
 
@@ -932,11 +932,6 @@ struct ShelfStudioView: View {
         }
     }
 
-    private func startLANAndSwitchTab() {
-        _ = NotchShelfBroker.shared.startLANShare()
-        refreshAll()
-        selectedTab = .lanShare
-    }
 }
 
 // MARK: - ShelfPopoverCompactView (376x590)

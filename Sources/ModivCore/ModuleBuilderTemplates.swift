@@ -60,7 +60,7 @@ public struct NoCodeModuleSpec: Sendable, Equatable {
         category: String = "생산성",
         blueprint: NoCodeBlueprintKind = .textTransformer,
         primaryActionLabel: String = "결과 복사",
-        sampleInput: String = "Hello   Modiv\nZero Residue   macOS",
+        sampleInput: String = "Hello   Modiv\nmacOS tools",
         allowClipboard: Bool = true
     ) {
         self.name = name
@@ -117,14 +117,7 @@ public enum NoCodeModuleCompiler {
             capabilities: caps,
             networkPolicy: .offline,
             surfaces: [.commandBar, .menubarPill, .hubCard],
-            scorecard: SafetyScorecard(
-                grade: "A+",
-                offlineOnly: true,
-                zeroResidueVerified: true,
-                reproducibleBuild: true,
-                memoryBudgetMB: 8,
-                summary: "노코드 빌더 생성 · 100% 오프라인 격리 · 0-Byte 삭제 검증"
-            ),
+            scorecard: SafetyScorecard.unknown(memoryBudgetMB: 8),
             replacesApps: []
         )
         return ModivPackage(manifest: manifest, scriptSource: script, sha256Hex: sha)

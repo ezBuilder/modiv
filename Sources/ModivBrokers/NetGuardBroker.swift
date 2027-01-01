@@ -4,7 +4,7 @@ import Security
 
 // MARK: - Network & Persistence Audit Models
 
-public struct NetworkConnectionRow: Identifiable, Sendable, Equatable {
+public struct NetworkConnectionRow: Codable, Identifiable, Sendable, Equatable {
     public let id: String
     public let pid: Int32
     public let processName: String
@@ -231,10 +231,13 @@ public final class NetGuardBroker: @unchecked Sendable {
     public static let defaultPersistenceTimeout: TimeInterval = 10.0
 
     private let lock = NSLock()
+    private let lifecycleLock = NSLock()
+    private let persistenceSnapshotLock = NSLock()
     private let workQueue = DispatchQueue(label: "modiv.netguard.audit", qos: .userInitiated)
     private let snapshotStoreURL: URL?
     private let commandRunner: CommandRunner
     private let wifiProvider: WiFiProvider
+    private let backgroundPersistenceDirectories: [(scope: String, path: String)]?
 
     private var cachedConnectionResult = ConnectionScanResult(connections: [], status: .idle, scannedAt: .distantPast)
     private var lastConnScanAt: Date = .distantPast
@@ -243,15 +246,18 @@ public final class NetGuardBroker: @unchecked Sendable {
     private var backgroundTimer: DispatchSourceTimer?
     private var isActivated: Bool = false
     private var backgroundScanCount: Int = 0
+    private var lifecycleGeneration: UInt64 = 0
 
     public init(
         snapshotStoreURL: URL? = NetGuardBroker.defaultSnapshotStoreURL(),
         commandRunner: @escaping CommandRunner = NetGuardBroker.defaultCommandRunner,
-        wifiProvider: @escaping WiFiProvider = NetGuardBroker.defaultWiFiProvider
+        wifiProvider: @escaping WiFiProvider = NetGuardBroker.defaultWiFiProvider,
+        backgroundPersistenceDirectories: [(scope: String, path: String)]? = nil
     ) {
         self.snapshotStoreURL = snapshotStoreURL
         self.commandRunner = commandRunner
         self.wifiProvider = wifiProvider
+        self.backgroundPersistenceDirectories = backgroundPersistenceDirectories
     }
 
     public static func defaultSnapshotStoreURL() -> URL? {
@@ -259,41 +265,48 @@ public final class NetGuardBroker: @unchecked Sendable {
             return nil
         }
         return appSupport
-            .appendingPathComponent("Modiv", isDirectory: true)
+            .appendingPathComponent(ModivIdentity.id, isDirectory: true)
+            .appendingPathComponent("Vaults", isDirectory: true)
+            .appendingPathComponent("modiv.netguard", isDirectory: true)
+            .appendingPathComponent("data", isDirectory: true)
             .appendingPathComponent("netguard-persistence-snapshot.json")
     }
 
     // MARK: - Lifecycle (Headless Background Operation)
 
-    public func activate(refreshInterval: TimeInterval = 30.0) {
+    /// A nil or denied provider stops background monitoring. The caller must
+    /// authorize the connection operation before returning a result.
+    public func activate(refreshInterval: TimeInterval = 30.0,
+                         authorizedConnections: (@Sendable () -> ConnectionScanResult?)? = nil) {
+        lifecycleLock.lock()
+        defer { lifecycleLock.unlock() }
         lock.lock()
-        if isActivated {
-            lock.unlock()
-            return
-        }
+        guard !isActivated, let authorizedConnections else { lock.unlock(); return }
         isActivated = true
-        lock.unlock()
-
-        workQueue.async { [weak self] in
-            self?.performBackgroundRefresh(includePersistence: true)
-        }
-
+        lifecycleGeneration &+= 1
+        let generation = lifecycleGeneration
         let timer = DispatchSource.makeTimerSource(queue: workQueue)
         let interval = max(1.0, refreshInterval)
         timer.schedule(deadline: .now() + interval, repeating: interval)
         timer.setEventHandler { [weak self] in
-            self?.performBackgroundRefresh(includePersistence: false)
+            self?.performBackgroundRefresh(includePersistence: false, generation: generation,
+                                           authorizedConnections: authorizedConnections)
         }
-        lock.lock()
-        backgroundTimer?.cancel()
         backgroundTimer = timer
-        lock.unlock()
         timer.resume()
+        lock.unlock()
+        workQueue.async { [weak self] in
+            self?.performBackgroundRefresh(includePersistence: true, generation: generation,
+                                           authorizedConnections: authorizedConnections)
+        }
     }
 
     public func suspend() {
+        lifecycleLock.lock()
+        defer { lifecycleLock.unlock() }
         lock.lock()
         isActivated = false
+        lifecycleGeneration &+= 1
         backgroundTimer?.cancel()
         backgroundTimer = nil
         lock.unlock()
@@ -322,16 +335,40 @@ public final class NetGuardBroker: @unchecked Sendable {
         return backgroundScanCount
     }
 
-    private func performBackgroundRefresh(includePersistence: Bool) {
+    private func isCurrentGeneration(_ generation: UInt64) -> Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        return isActivated && lifecycleGeneration == generation
+    }
+
+    private func performBackgroundRefresh(includePersistence: Bool, generation: UInt64,
+                                          authorizedConnections: @Sendable () -> ConnectionScanResult?) {
+        guard isCurrentGeneration(generation) else { return }
+        guard let connResult = authorizedConnections() else {
+            lock.lock()
+            if isActivated && lifecycleGeneration == generation {
+                isActivated = false
+                lifecycleGeneration &+= 1
+                backgroundTimer?.cancel()
+                backgroundTimer = nil
+            }
+            lock.unlock()
+            return
+        }
+        guard isCurrentGeneration(generation) else { return }
         let wifi = wifiProvider()
-        let connResult = scanActiveConnectionsDetailed(forceRefresh: true, timeout: Self.defaultConnectionTimeout)
+        guard isCurrentGeneration(generation) else { return }
         if includePersistence {
-            _ = scanPersistenceDetailed(timeout: Self.defaultPersistenceTimeout)
+            _ = scanPersistenceDetailed(directories: backgroundPersistenceDirectories, timeout: Self.defaultPersistenceTimeout,
+                                        backgroundGeneration: generation)
         }
         lock.lock()
-        cachedWiFi = wifi
-        cachedConnectionResult = connResult
-        backgroundScanCount += 1
+        if isActivated && lifecycleGeneration == generation {
+            cachedWiFi = wifi
+            cachedConnectionResult = connResult
+            lastConnScanAt = connResult.scannedAt
+            backgroundScanCount += 1
+        }
         lock.unlock()
     }
 
@@ -597,7 +634,8 @@ public final class NetGuardBroker: @unchecked Sendable {
     public func scanPersistenceDetailed(
         directories: [(scope: String, path: String)]? = nil,
         timeout: TimeInterval = NetGuardBroker.defaultPersistenceTimeout,
-        recordBaseline: Bool = true
+        recordBaseline: Bool = true,
+        backgroundGeneration: UInt64? = nil
     ) -> PersistenceScanResult {
         let targets = directories ?? Self.defaultPersistenceDirectories()
         let fm = FileManager.default
@@ -609,6 +647,10 @@ public final class NetGuardBroker: @unchecked Sendable {
         var timedOut = false
 
         for target in targets {
+            if let generation = backgroundGeneration, !isCurrentGeneration(generation) {
+                timedOut = true
+                break
+            }
             if Date() >= deadline {
                 timedOut = true
                 break
@@ -632,6 +674,10 @@ public final class NetGuardBroker: @unchecked Sendable {
             }
 
             for file in files where file.hasSuffix(".plist") {
+                if let generation = backgroundGeneration, !isCurrentGeneration(generation) {
+                    timedOut = true
+                    break
+                }
                 if Date() >= deadline {
                     timedOut = true
                     break
@@ -689,6 +735,11 @@ public final class NetGuardBroker: @unchecked Sendable {
             return lhs.label.localizedCaseInsensitiveCompare(rhs.label) == .orderedAscending
         }
 
+        persistenceSnapshotLock.lock()
+        if let generation = backgroundGeneration, !isCurrentGeneration(generation) {
+            persistenceSnapshotLock.unlock()
+            return PersistenceScanResult(items: [], timedOut: true, scannedAt: Date())
+        }
         let previous = loadPersistenceSnapshot()
         let diff = NetGuardLogic.computePersistenceDiff(
             previous: previous,
@@ -702,6 +753,7 @@ public final class NetGuardBroker: @unchecked Sendable {
         if recordBaseline, !timedOut, previous == nil {
             savePersistenceSnapshot(Self.makeSnapshot(of: sorted))
         }
+        persistenceSnapshotLock.unlock()
 
         let result = PersistenceScanResult(
             items: sorted,
@@ -715,7 +767,9 @@ public final class NetGuardBroker: @unchecked Sendable {
         )
 
         lock.lock()
-        cachedPersistenceResult = result
+        if backgroundGeneration == nil || (isActivated && lifecycleGeneration == backgroundGeneration) {
+            cachedPersistenceResult = result
+        }
         lock.unlock()
         return result
     }
@@ -728,6 +782,8 @@ public final class NetGuardBroker: @unchecked Sendable {
     /// Items the scan could not read keep their old baseline entry.
     public func acknowledgePersistenceChanges(in reviewed: PersistenceScanResult) -> PersistenceScanResult? {
         guard !reviewed.timedOut else { return nil }
+        persistenceSnapshotLock.lock()
+        defer { persistenceSnapshotLock.unlock() }
         let fresh = Self.makeSnapshot(of: reviewed.items)
         let unreadable = reviewed.unreadableDirectories + reviewed.unreadablePlists
         let known = Set(fresh.items.map(\.plistPath))

@@ -7,6 +7,15 @@ import SwiftUI
 @main struct ModivEntry {
     @MainActor static func main() {
         let args = CommandLine.arguments
+        if args.count > 1 && args[1] == "--restore-backup" {
+            do { try BackupRestoreCommand.run(args) }
+            catch { fputs("Backup restore failed: \(error.localizedDescription)\n", stderr); exit(1) }
+            return
+        }
+        if args.count == 3 && args[1] == "--finish-uninstall", let pid = Int32(args[2]) {
+            SelfUninstallRunner.finish(parentPID: pid)
+            return
+        }
         if args.count > 1 && args[1] == "--core-daemon" {
             let app = NSApplication.shared
             let daemon = ModivCoreDaemonDelegate()
@@ -50,7 +59,10 @@ import SwiftUI
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         do {
-            host = try PluginHost(autoRestore: false)
+            if ModivAppSelfUpdater.signedAcceptanceComplete && Bundle.main.bundleIdentifier == ModivIdentity.distribution {
+                try ModivUpdateOrchestrator.recoverIfNeeded(live: Bundle.main.bundleURL)
+            }
+            host = try PluginHost(keychain: OSKeychainVault(), autoRestore: false)
             // 상주 코어 엔진이 이미 실행 중이면 중복 훅(EventTap/HID/IOPMAssertion)을 만들지 않도록 복원 전에 위임 플래그 선설정
             CoreDaemonController.shared.refreshServiceStatuses()
             FlagshipStudioRouter.shared.isCoreDelegatedToDaemon = CoreDaemonController.shared.isCoreDaemonAlive
@@ -125,18 +137,7 @@ import SwiftUI
                     L10n.tf("shell.hub.app_updated_fmt", lang: appState.lang, runningVersion, prevVersion)
                 )
             }
-            Task { @MainActor [weak self] in
-                guard let self else { return }
-                let updatedCount = await self.host.checkForUpdates(includeRemote: true)
-                if updatedCount > 0 && self.host.autoUpdateEnabled {
-                    let applied = await self.host.updateAllPluginsAsync()
-                    if applied > 0 {
-                        self.appState.showToast(
-                            L10n.tf("shell.settings.auto_updated_fmt", lang: self.appState.lang, applied)
-                        )
-                    }
-                }
-            }
+            appState.checkAutomaticModuleUpdates(host: host)
         } catch {
             fputs("PluginHost 초기화 실패: \(error)\n", stderr)
             NSApp.terminate(nil)
@@ -187,6 +188,14 @@ import SwiftUI
         }
 
         openHub(tab: .home)
+        if !host.removalConflicts.isEmpty {
+            appState.showToast(L10n.tf("monitor.removal_conflict", lang: appState.lang,
+                                       host.removalConflicts.joined(separator: ", ")))
+        }
+        if ModivAppSelfUpdater.signedAcceptanceComplete && Bundle.main.bundleIdentifier == ModivIdentity.distribution {
+            do { try ModivUpdateOrchestrator.acknowledgeHealth() }
+            catch { NSApp.terminate(nil) }
+        }
     }
 
     func applicationWillTerminate(_ notification: Notification) {

@@ -162,9 +162,10 @@ public final class PluginHost: ObservableObject {
     @Published public private(set) var pinnedMenuBarPluginIDs: [String] = []
     @Published public private(set) var favoritePluginIDs: Set<String> = []
     @Published public private(set) var availableUpdates: [String: ModuleUpdateInfo] = [:]
-    @Published public var autoUpdateEnabled: Bool = true
+    @Published public private(set) var autoUpdateEnabled: Bool = false
     @Published public private(set) var lastUpdateCheckAt: Date?
     @Published public private(set) var lastPurgeReport: PurgeAuditReport?
+    public private(set) var removalConflicts: [String] = []
     @Published public private(set) var lastError: String?
     @Published public private(set) var vaultAudit: VaultAuditSnapshot
     @Published public private(set) var telemetrySummary: HostTelemetrySummary
@@ -227,6 +228,9 @@ public final class PluginHost: ObservableObject {
             lastPurgeReport: nil
         )
         self.telemetrySummary = ModuleTelemetry.collect(installed: [:], vault: self.vault)
+        var conflicts = Set<String>()
+        try self.purgeEngine.recoverPendingRemovals(onReplacement: { conflicts.insert($0) })
+        removalConflicts = conflicts.sorted()
 
         if let savedLang = try? self.vault.getKV(pluginID: "modiv.host", key: "host.language"),
            let parsedLang = AppLanguage(rawValue: savedLang) {
@@ -244,8 +248,8 @@ public final class PluginHost: ObservableObject {
            !savedFavs.isEmpty {
             self.favoritePluginIDs = Set(savedFavs.split(separator: ",").map(String.init).filter { !FlagshipCatalog.retired48IDs.contains($0) })
         }
-        if let savedAuto = try? self.vault.getKV(pluginID: "modiv.host", key: "host.auto_update") {
-            self.autoUpdateEnabled = (savedAuto != "false")
+        if let savedAuto = try? self.vault.getKV(pluginID: "modiv.host", key: "host.consent_auto_update_v1") {
+            self.autoUpdateEnabled = (savedAuto == "true")
         }
         self.marketplaceEntries = (try? self.marketplace.listEntries()) ?? []
 
@@ -308,10 +312,8 @@ public final class PluginHost: ObservableObject {
             if manifest.runtimeKind == .nativeFlagship || FlagshipCatalog.isFlagship(manifest.id) {
                 let targetManifest = FlagshipCatalog.manifest(for: manifest.id) ?? manifest
                 let priorStateRaw = try? vault.getKV(pluginID: manifest.id, key: "state")
-                _ = try? installFlagship(manifest: targetManifest, recordDownload: false)
-                if priorStateRaw == PluginState.restricted.rawValue {
-                    toggleRestrictedMode(pluginID: manifest.id)
-                }
+                let state: PluginState = priorStateRaw == PluginState.active.rawValue ? .active : .restricted
+                _ = try? installFlagship(manifest: targetManifest, recordDownload: false, restoringState: state)
                 restoredAny = true
                 continue
             }
@@ -321,10 +323,8 @@ public final class PluginHost: ObservableObject {
                 let wasmURL = dir.appendingPathComponent("plugin.wasm")
                 if fm.fileExists(atPath: wasmURL.path) {
                     let priorStateRaw = try? vault.getKV(pluginID: manifest.id, key: "state")
-                    _ = try? installWasmManifest(manifest, wasmURL: wasmURL, recordDownload: false)
-                    if priorStateRaw == PluginState.restricted.rawValue {
-                        toggleRestrictedMode(pluginID: manifest.id)
-                    }
+                    let state: PluginState = priorStateRaw == PluginState.active.rawValue ? .active : .restricted
+                    _ = try? installWasmManifest(manifest, wasmURL: wasmURL, recordDownload: false, restoringState: state)
                     restoredAny = true
                 }
                 continue
@@ -332,16 +332,8 @@ public final class PluginHost: ObservableObject {
 
             // 4. 커스텀 AI / 커뮤니티 스크립트 플러그인 복원
             let priorScriptStateRaw = try? vault.getKV(pluginID: manifest.id, key: "state")
-            if autoUpdateEnabled,
-               let latestPkg = try? marketplace.fetchPackage(pluginID: manifest.id),
-               latestPkg.scriptSource != nil {
-                _ = try? installPackage(latestPkg, recordDownload: false)
-                if priorScriptStateRaw == PluginState.restricted.rawValue {
-                    toggleRestrictedMode(pluginID: manifest.id)
-                }
-                restoredAny = true
-                continue
-            }
+            // Restore the installed revision. Cached registry entries are not an
+            // authorization to upgrade during startup; the update path validates them.
             let jsURL = dir.appendingPathComponent("plugin.js")
             if let src = try? String(contentsOf: jsURL, encoding: .utf8) {
                 let pkg = ModivPackage(
@@ -349,10 +341,8 @@ public final class PluginHost: ObservableObject {
                     scriptSource: src,
                     sha256Hex: MarketplaceClient.sha256Hex(of: Data(src.utf8))
                 )
-                _ = try? installPackage(pkg, recordDownload: false)
-                if priorScriptStateRaw == PluginState.restricted.rawValue {
-                    toggleRestrictedMode(pluginID: manifest.id)
-                }
+                let state: PluginState = priorScriptStateRaw == PluginState.active.rawValue ? .active : .restricted
+                _ = try? installPackage(pkg, recordDownload: false, restoringState: state)
                 restoredAny = true
             }
         }
@@ -388,33 +378,131 @@ public final class PluginHost: ObservableObject {
             let manifestURL = dir.appendingPathComponent("modiv.manifest.json")
             guard let mData = try? Data(contentsOf: manifestURL),
                   let manifest = try? JSONDecoder().decode(ModivManifest.self, from: mData) else { continue }
-            diskIDs.insert(manifest.id)
+            let id = manifest.id
+            let storedSHA = try? vault.getKV(pluginID: id, key: "installed_sha256")
+            if let storedSHA, !storedSHA.isEmpty,
+               dir.lastPathComponent != "\(id)@\(String(storedSHA.prefix(16)))" {
+                continue
+            }
+            diskIDs.insert(id)
+            let state: PluginState = (try? vault.getKV(pluginID: id, key: "state")) == PluginState.active.rawValue ? .active : .restricted
+            let existing = installedPlugins[id]
+            let needsInstall = existing == nil || existing?.manifest != manifest ||
+                (storedSHA != nil && existing?.installedSHA256 != storedSHA)
 
-            let priorStateRaw = try? vault.getKV(pluginID: manifest.id, key: "state")
-            let wantRestricted = (priorStateRaw == PluginState.restricted.rawValue)
-
-            if manifest.runtimeKind == .nativeFlagship || FlagshipCatalog.isFlagship(manifest.id) {
-                let targetManifest = FlagshipCatalog.manifest(for: manifest.id) ?? manifest
-                if installedPlugins[manifest.id] == nil {
-                    _ = try? installFlagship(manifest: targetManifest, recordDownload: false)
-                } else if wantRestricted {
-                    installedPlugins[manifest.id]?.state = .restricted
-                    onFlagshipLifecycle?(manifest.id, .suspend)
+            if needsInstall {
+                do {
+                    switch manifest.runtimeKind {
+                    case .nativeFlagship:
+                        _ = try installFlagship(manifest: FlagshipCatalog.manifest(for: id) ?? manifest,
+                                                recordDownload: false, restoringState: state)
+                    case .wasm:
+                        _ = try installWasmManifest(manifest, wasmURL: dir.appendingPathComponent("plugin.wasm"),
+                                                    recordDownload: false, restoringState: state)
+                    case .script:
+                        let source = try String(contentsOf: dir.appendingPathComponent("plugin.js"), encoding: .utf8)
+                        let package = ModivPackage(manifest: manifest, scriptSource: source,
+                                                   sha256Hex: MarketplaceClient.sha256Hex(of: Data(source.utf8)))
+                        _ = try installPackage(package, recordDownload: false, restoringState: state)
+                    }
+                } catch {
+                    // Failure is fail-closed. Never keep an old active runtime after a failed update.
+                    suspendRuntimeForReload(pluginID: id)
+                    lastError = error.localizedDescription
+                }
+            } else if existing?.state != state {
+                if state == .restricted {
+                    suspendRuntimeForReload(pluginID: id)
                 } else {
-                    installedPlugins[manifest.id]?.state = .active
-                    onFlagshipLifecycle?(manifest.id, .activate)
+                    // toggleRestrictedMode uses the production runtime activation path.
+                    toggleRestrictedMode(pluginID: id)
                 }
-                if wantRestricted && installedPlugins[manifest.id]?.state == .active {
-                    toggleRestrictedMode(pluginID: manifest.id)
-                }
+            } else if state == .active {
+                // Grants can change even when the module lifecycle state does not.
+                refreshBrokerSession(pluginID: id)
             }
         }
 
-        // UI에서 삭제(0-Byte Purge)된 모듈은 코어 데몬에서도 즉시 teardown
-        for existingID in Array(installedPlugins.keys) where !diskIDs.contains(existingID) {
-            onFlagshipLifecycle?(existingID, .teardown)
-            installedPlugins.removeValue(forKey: existingID)
+        for id in Array(installedPlugins.keys) where !diskIDs.contains(id) {
+            suspendRuntimeForReload(pluginID: id)
+            if installedPlugins[id]?.manifest.runtimeKind == .nativeFlagship {
+                onFlagshipLifecycle?(id, .teardown)
+            }
+            scriptSources.removeValue(forKey: id)
+            scriptStates.removeValue(forKey: id)
+            pendingStateWrites.removeValue(forKey: id)
+            installedPlugins.removeValue(forKey: id)
         }
+    }
+
+    private func suspendRuntimeForReload(pluginID: String) {
+        guard let record = installedPlugins[pluginID], record.state == .active else { return }
+        installedPlugins[pluginID]?.state = .restricted
+        revokeBrokerSession(pluginID: pluginID)
+        switch record.manifest.runtimeKind {
+        case .nativeFlagship:
+            onFlagshipLifecycle?(pluginID, .suspend)
+            GlobalEventTapHub.shared.unregister(owner: pluginID)
+            DemandDrivenScheduler.shared.unregister(owner: pluginID)
+        case .wasm:
+            try? bridge.unloadPlugin(pluginID: pluginID)
+        case .script:
+            scriptSandbox.evictCache(pluginID: pluginID)
+        }
+        activeTrees.removeValue(forKey: pluginID)
+        multiplexer.unbindAll(for: pluginID)
+    }
+
+    /// Refresh the host-owned authorization generation after an active record is committed.
+    /// Declarations limit the command set; they are not evidence of user consent.
+    public func refreshBrokerSession(pluginID: String) {
+        guard let record = installedPlugins[pluginID], record.state == .active else {
+            revokeBrokerSession(pluginID: pluginID)
+            return
+        }
+        let previous = NativeBrokerHub.shared.sessionID(for: pluginID)
+        establishBrokerSession(manifest: record.manifest)
+        if previous != NativeBrokerHub.shared.sessionID(for: pluginID) {
+            scriptSandbox.evictCache(pluginID: pluginID)
+        }
+    }
+
+    public func revokeBrokerSession(pluginID: String) {
+        NativeBrokerHub.shared.revokeSession(moduleID: pluginID)
+        scriptSandbox.evictCache(pluginID: pluginID)
+    }
+
+    /// User-approved operation names. Missing, malformed, or unreadable grants deny access.
+    public func brokerGrants(pluginID: String) -> Set<String> {
+        BrokerGrantStore(vault: vault).grants(moduleID: pluginID)
+    }
+
+    public func availableBrokerOperations(pluginID: String) -> Set<String> {
+        guard let record = installedPlugins[pluginID] else { return [] }
+        return ScriptSandbox.allowedBrokerCommands(for: record.manifest)
+    }
+
+    /// Call only after a user has reviewed the operations. A grant is limited to
+    /// the currently installed manifest and is persisted before it takes effect.
+    public func setBrokerGrants(pluginID: String, operations: Set<String>) throws {
+        guard installedPlugins[pluginID] != nil,
+              operations.isSubset(of: availableBrokerOperations(pluginID: pluginID)) else {
+            throw VaultError.ioError("Unknown module or broker operation")
+        }
+        // Existing requests are drained before revocation is acknowledged.
+        revokeBrokerSession(pluginID: pluginID)
+        try BrokerGrantStore(vault: vault).save(moduleID: pluginID, operations: operations,
+                                                 available: availableBrokerOperations(pluginID: pluginID))
+        refreshBrokerSession(pluginID: pluginID)
+    }
+
+    private func establishBrokerSession(manifest: ModivManifest) {
+        let allowed = ScriptSandbox.allowedBrokerCommands(for: manifest)
+            .intersection(brokerGrants(pluginID: manifest.id))
+        _ = NativeBrokerHub.shared.registerSession(
+            moduleID: manifest.id, runtime: manifest.runtimeKind.rawValue,
+            allowedCommands: allowed
+        )
     }
 
     // MARK: - Language Switching (Instant Re-render, Zero Restart)
@@ -485,41 +573,16 @@ public final class PluginHost: ObservableObject {
     // MARK: - Install (Native Flagship, WASI WASM & Custom Script)
 
     @discardableResult
-    public func installFlagship(manifest: ModivManifest, recordDownload: Bool = true) throws -> InstalledPluginRecord {
+    public func installFlagship(manifest: ModivManifest, recordDownload: Bool = true, restoringState: PluginState? = nil) throws -> InstalledPluginRecord {
         let pluginID = manifest.id
+        try purgeEngine.requireResolvedRemoval(for: pluginID)
         guard manifest.isValid() else {
             throw VaultError.invalidPluginID(pluginID)
         }
-        let nativeManifest: ModivManifest
-        if manifest.runtimeKind == .nativeFlagship {
-            nativeManifest = manifest
-        } else {
-            nativeManifest = ModivManifest(
-                id: manifest.id,
-                name: manifest.name,
-                subtitle: manifest.subtitle,
-                version: manifest.version,
-                author: manifest.author,
-                category: manifest.category,
-                tags: manifest.tags,
-                downloads: manifest.downloads,
-                runtimeKind: .nativeFlagship,
-                signatureHex: manifest.signatureHex,
-                publicKeyHex: manifest.publicKeyHex,
-                iconSymbol: manifest.iconSymbol,
-                phase: manifest.phase,
-                bundledInstallable: true,
-                sha256Pin: manifest.sha256Pin,
-                capabilities: manifest.capabilities,
-                networkPolicy: manifest.networkPolicy,
-                resourceLimits: manifest.resourceLimits,
-                surfaces: manifest.surfaces,
-                preferences: manifest.preferences,
-                scorecard: manifest.scorecard,
-                replacesApps: manifest.replacesApps,
-                annualSavingsUSD: manifest.annualSavingsUSD,
-                replacesOSS: manifest.replacesOSS
-            )
+        // Only code compiled into this executable can establish native identity.
+        // A package's self-declared native manifest is not an authorization source.
+        guard let nativeManifest = FlagshipCatalog.manifest(for: pluginID), manifest == nativeManifest else {
+            throw VaultError.ioError("Native module identity does not match the built-in catalog")
         }
 
         let encoder = JSONEncoder()
@@ -527,8 +590,8 @@ public final class PluginHost: ObservableObject {
         let manifestData = try encoder.encode(nativeManifest)
         let sha = MarketplaceClient.sha256Hex(of: manifestData)
 
-        let preserveRestricted = (installedPlugins[pluginID]?.state == .restricted)
-            || ((try? vault.getKV(pluginID: pluginID, key: "state")) == PluginState.restricted.rawValue && installedPlugins[pluginID] != nil)
+        let preserveRestricted = restoringState.map { $0 != .active }
+            ?? (installedPlugins[pluginID]?.state == .restricted)
 
         // 이전 버전 모듈 폴더가 있으면 새 버전 폴더로 교체(볼트 data/cache와 KV는 보존)
         if let oldDirs = try? vault.allModuleDirectories(for: pluginID) {
@@ -547,7 +610,6 @@ public final class PluginHost: ObservableObject {
         try vault.setKV(pluginID: pluginID, key: "installed_sha256", value: sha)
         try vault.setKV(pluginID: pluginID, key: "state", value: targetState.rawValue)
 
-        onFlagshipLifecycle?(pluginID, preserveRestricted ? .suspend : .activate)
         let memBytes = onFlagshipMemoryBytes?(pluginID) ?? 0
 
         let record = InstalledPluginRecord(
@@ -559,13 +621,16 @@ public final class PluginHost: ObservableObject {
             lastLatencyMs: 0.2,
             totalCalls: 1
         )
+        let previousState = installedPlugins[pluginID]?.state
         installedPlugins[pluginID] = record
+        refreshBrokerSession(pluginID: pluginID)
+        if previousState != targetState {
+            onFlagshipLifecycle?(pluginID, preserveRestricted ? .suspend : .activate)
+        }
         activeTrees.removeValue(forKey: pluginID)
         availableUpdates.removeValue(forKey: pluginID)
 
-        if pluginID == FlagshipCatalog.clipboardID {
-            multiplexer.registerHotkey(HotkeyBinding(pluginID: pluginID, shortcut: "cmd+shift+v", actionID: "open_surface"))
-        }
+        if targetState == .active { bindNativeHotkeys(pluginID) }
         if recordDownload {
             marketplace.recordInstallDownload(pluginID: pluginID)
             refreshMarketplace()
@@ -623,11 +688,17 @@ public final class PluginHost: ObservableObject {
         return try installWasmManifest(manifest, wasmURL: resolvedWasmURL, recordDownload: true)
     }
 
-    private func installWasmManifest(_ manifest: ModivManifest, wasmURL: URL, recordDownload: Bool) throws -> InstalledPluginRecord {
+    private func installWasmManifest(_ manifest: ModivManifest, wasmURL: URL, recordDownload: Bool, restoringState: PluginState? = nil) throws -> InstalledPluginRecord {
         let pluginID = manifest.id
+        try purgeEngine.requireResolvedRemoval(for: pluginID)
         let wasmData = try Data(contentsOf: wasmURL)
-        let preserveRestricted = (installedPlugins[pluginID]?.state == .restricted)
-        let sha = try bridge.loadPlugin(manifest: manifest, wasmBytes: wasmData, expectedSHA256: nil)
+        let preserveRestricted = restoringState.map { $0 != .active } ?? (installedPlugins[pluginID]?.state == .restricted)
+        let sha: String
+        if preserveRestricted {
+            sha = MarketplaceClient.sha256Hex(of: wasmData)
+        } else {
+            sha = try bridge.loadPlugin(manifest: manifest, wasmBytes: wasmData, expectedSHA256: nil)
+        }
 
         // 이전 버전 모듈 폴더를 깨끗이 교체 (볼트 data/cache와 KV는 100% 보존)
         if let oldDirs = try? vault.allModuleDirectories(for: pluginID) {
@@ -647,6 +718,17 @@ public final class PluginHost: ObservableObject {
         try vault.setKV(pluginID: pluginID, key: "installed_sha256", value: sha)
         try vault.setKV(pluginID: pluginID, key: "state", value: targetState.rawValue)
 
+        if preserveRestricted {
+            try? bridge.unloadPlugin(pluginID: pluginID)
+            activeTrees.removeValue(forKey: pluginID)
+            let record = InstalledPluginRecord(manifest: manifest, state: .restricted, installedSHA256: sha,
+                                               lastMemoryBytes: 0, lastFuelConsumed: 0, lastLatencyMs: 0, totalCalls: 0)
+            installedPlugins[pluginID] = record
+            revokeBrokerSession(pluginID: pluginID)
+            refreshVaultAudit()
+            return record
+        }
+
         if let savedData = try? vault.readVaultData(pluginID: pluginID, bucket: "data", relativePath: "state.json"),
            let savedStr = String(data: savedData, encoding: .utf8), !savedStr.isEmpty {
             _ = try? bridge.dispatchAction(pluginID: pluginID, actionID: "import_state", payload: ["state_json": .string(savedStr)], surface: .commandBar)
@@ -665,7 +747,8 @@ public final class PluginHost: ObservableObject {
             totalCalls: 1
         )
         installedPlugins[pluginID] = record
-        multiplexer.registerHotkey(HotkeyBinding(pluginID: pluginID, shortcut: "cmd+shift+v", actionID: "open_surface"))
+        refreshBrokerSession(pluginID: pluginID)
+        bindSurfaceHotkey(pluginID)
         if recordDownload {
             marketplace.recordInstallDownload(pluginID: pluginID)
             refreshMarketplace()
@@ -676,10 +759,11 @@ public final class PluginHost: ObservableObject {
     }
 
     @discardableResult
-    public func installPackage(_ package: ModivPackage, recordDownload: Bool = true) throws -> InstalledPluginRecord {
+    public func installPackage(_ package: ModivPackage, recordDownload: Bool = true, restoringState: PluginState? = nil) throws -> InstalledPluginRecord {
         let pluginID = package.manifest.id
+        try purgeEngine.requireResolvedRemoval(for: pluginID)
         if package.manifest.runtimeKind == .nativeFlagship {
-            return try installFlagship(manifest: package.manifest, recordDownload: recordDownload)
+            return try installFlagship(manifest: package.manifest, recordDownload: recordDownload, restoringState: restoringState)
         }
         if package.manifest.runtimeKind == .wasm {
             guard let b64 = package.wasmBase64, let wasmData = Data(base64Encoded: b64) else {
@@ -688,16 +772,31 @@ public final class PluginHost: ObservableObject {
             let tmp = FileManager.default.temporaryDirectory.appendingPathComponent("\(pluginID).wasm")
             try wasmData.write(to: tmp, options: .atomic)
             defer { try? FileManager.default.removeItem(at: tmp) }
-            return try installWasmManifest(package.manifest, wasmURL: tmp, recordDownload: recordDownload)
+            return try installWasmManifest(package.manifest, wasmURL: tmp, recordDownload: recordDownload, restoringState: restoringState)
         }
 
         guard let source = package.scriptSource else {
             throw ScriptSandboxError.invalidReturnFormat("스크립트 소스가 비어 있습니다: \(pluginID)")
         }
+        // Security assessment executes script code. Revoke the old generation
+        // before evaluating an update, then issue a new one only after assessment.
+        revokeBrokerSession(pluginID: pluginID)
+        var committedBrokerSession = false
+        defer {
+            if !committedBrokerSession {
+                revokeBrokerSession(pluginID: pluginID)
+                refreshBrokerSession(pluginID: pluginID)
+            }
+        }
         // 모든 커스텀·AI·외부 스크립트 설치 전 7단계 필수 보안 게이트 강제 통과
-        let preserveRestricted = (installedPlugins[pluginID]?.state == .restricted)
-        let gateReport = try ModuleSecurityGate.enforce(package, sandbox: scriptSandbox)
-        let sha = gateReport.sha256Hex
+        let preserveRestricted = restoringState.map { $0 != .active } ?? (installedPlugins[pluginID]?.state == .restricted)
+        // The security gate executes the script, so a paused package is assessed when resumed.
+        let sha: String
+        if preserveRestricted {
+            sha = MarketplaceClient.sha256Hex(of: package.payloadData)
+        } else {
+            sha = try ModuleSecurityGate.enforce(package, sandbox: scriptSandbox).sha256Hex
+        }
 
         // 이전 버전 모듈 폴더가 있으면 새 버전 폴더로 교체(볼트 data/cache와 KV는 100% 보존)
         if let oldDirs = try? vault.allModuleDirectories(for: pluginID) {
@@ -719,6 +818,20 @@ public final class PluginHost: ObservableObject {
         // 신규 스크립트 렌더 전에 이전 버전 JSContext 캐시를 반드시 먼저 비워 새 코드가 즉시 실행되도록 보장한다.
         scriptSandbox.evictCache(pluginID: pluginID)
 
+        if preserveRestricted {
+            scriptSources[pluginID] = source
+            scriptStates.removeValue(forKey: pluginID)
+            activeTrees.removeValue(forKey: pluginID)
+            let record = InstalledPluginRecord(manifest: package.manifest, state: .restricted, installedSHA256: sha,
+                                               lastMemoryBytes: 0, lastFuelConsumed: 0, lastLatencyMs: 0, totalCalls: 0)
+            installedPlugins[pluginID] = record
+            revokeBrokerSession(pluginID: pluginID)
+            committedBrokerSession = true
+            refreshVaultAudit()
+            return record
+        }
+
+        establishBrokerSession(manifest: package.manifest)
         let restoredState: String
         if let saved = try? vault.readVaultData(pluginID: pluginID, bucket: "data", relativePath: "state.json"),
            let s = String(data: saved, encoding: .utf8), !s.isEmpty {
@@ -743,6 +856,7 @@ public final class PluginHost: ObservableObject {
             totalCalls: 1
         )
         installedPlugins[pluginID] = record
+        committedBrokerSession = true
         availableUpdates.removeValue(forKey: pluginID)
         if recordDownload {
             marketplace.recordInstallDownload(pluginID: pluginID)
@@ -777,10 +891,30 @@ public final class PluginHost: ObservableObject {
 
     // MARK: - Lifecycle & 6-Step 0-Byte Purge
 
+    private func bindSurfaceHotkey(_ pluginID: String) {
+        multiplexer.registerHotkey(HotkeyBinding(pluginID: pluginID, shortcut: "cmd+shift+v", actionID: "open_surface"))
+    }
+
+    private func bindNativeHotkeys(_ pluginID: String) {
+        if pluginID == FlagshipCatalog.clipboardID {
+            bindSurfaceHotkey(pluginID)
+        }
+    }
+
     public func toggleRestrictedMode(pluginID: String) {
         guard var rec = installedPlugins[pluginID] else { return }
+        let next: PluginState = rec.state == .active ? .restricted : .active
+        if rec.manifest.runtimeKind == .nativeFlagship || next == .restricted {
+            do {
+                try persistPendingState(for: pluginID)
+                try vault.setKV(pluginID: pluginID, key: "state", value: next.rawValue)
+            }
+            catch { lastError = error.localizedDescription; return }
+        }
         if rec.state == .active {
             rec.state = .restricted
+            installedPlugins[pluginID] = rec
+            revokeBrokerSession(pluginID: pluginID)
             switch rec.manifest.runtimeKind {
             case .nativeFlagship:
                 onFlagshipLifecycle?(pluginID, .suspend)
@@ -796,44 +930,106 @@ public final class PluginHost: ObservableObject {
             rec.state = .active
             switch rec.manifest.runtimeKind {
             case .nativeFlagship:
+                installedPlugins[pluginID] = rec
+                refreshBrokerSession(pluginID: pluginID)
+                bindNativeHotkeys(pluginID)
                 onFlagshipLifecycle?(pluginID, .activate)
             case .wasm:
-                if let wasmURL = locateBundledWasm(for: pluginID),
-                   let wasmData = try? Data(contentsOf: wasmURL) {
-                    _ = try? bridge.loadPlugin(manifest: rec.manifest, wasmBytes: wasmData, expectedSHA256: nil)
-                    if let res = try? bridge.render(pluginID: pluginID, surface: .commandBar) {
-                        activeTrees[pluginID] = res.tree
+                do {
+                    let dirs = try vault.allModuleDirectories(for: pluginID)
+                    guard let url = dirs.map({ $0.appendingPathComponent("plugin.wasm") }).first(where: { FileManager.default.fileExists(atPath: $0.path) }) else {
+                        throw VaultError.ioError("Missing installed WASM: \(pluginID)")
                     }
+                    _ = try installWasmManifest(rec.manifest, wasmURL: url, recordDownload: false, restoringState: .active)
+                } catch {
+                    try? vault.setKV(pluginID: pluginID, key: "state", value: PluginState.restricted.rawValue)
+                    try? bridge.unloadPlugin(pluginID: pluginID)
+                    lastError = error.localizedDescription
                 }
+                return
             case .script:
-                break
+                do {
+                    guard let source = scriptSources[pluginID] else { throw VaultError.ioError("Missing installed script: \(pluginID)") }
+                    let package = ModivPackage(manifest: rec.manifest, scriptSource: source,
+                                               sha256Hex: MarketplaceClient.sha256Hex(of: Data(source.utf8)))
+                    _ = try installPackage(package, recordDownload: false, restoringState: .active)
+                } catch {
+                    try? vault.setKV(pluginID: pluginID, key: "state", value: PluginState.restricted.rawValue)
+                    lastError = error.localizedDescription
+                }
+                return
             }
         }
-        try? vault.setKV(pluginID: pluginID, key: "state", value: rec.state.rawValue)
         installedPlugins[pluginID] = rec
         refreshVaultAudit()
     }
 
     @discardableResult
-    public func purgePlugin(pluginID: String, backupBeforeDelete: Bool = false, backupDestinationDir: URL? = nil) throws -> PurgeAuditReport {
-        flushPendingStateWrites(for: pluginID)
-        let report = try purgeEngine.purge(
-            pluginID: pluginID,
-            backupBeforeDelete: backupBeforeDelete,
-            backupDestinationDir: backupDestinationDir,
-            terminateWorker: { [weak self] in
-                self?.onFlagshipLifecycle?(pluginID, .teardown)
-                GlobalEventTapHub.shared.unregister(owner: pluginID)
-                DemandDrivenScheduler.shared.unregister(owner: pluginID)
-                try? self?.bridge.unloadPlugin(pluginID: pluginID)
-                self?.scriptSources.removeValue(forKey: pluginID)
-                self?.scriptStates.removeValue(forKey: pluginID)
-                self?.scriptSandbox.evictCache(pluginID: pluginID)
-            },
-            unbindMultiplexer: { [weak self] in
-                self?.multiplexer.unbindAll(for: pluginID)
+    public func purgePlugin(pluginID: String, backupBeforeDelete: Bool = false, backupDestinationDir: URL? = nil, backupRecoverySecret: String? = nil) throws -> PurgeAuditReport {
+        guard let lease = ProcessLease(vault.rootURL.appendingPathComponent("core_daemon.lock")) else {
+            throw VaultError.ioError("Turn off the Core Engine and wait for it to stop before removing a module.")
+        }
+        defer { withExtendedLifetime(lease) {} }
+        try purgeEngine.requireResolvedRemoval(for: pluginID)
+        try persistPendingState(for: pluginID)
+        var terminated = false
+        var committed = false
+        lastPurgeReport = nil
+        do {
+            let report = try purgeEngine.purge(
+                pluginID: pluginID,
+                backupBeforeDelete: backupBeforeDelete,
+                backupDestinationDir: backupDestinationDir,
+                backupRecoverySecret: backupRecoverySecret,
+                terminateWorker: {
+                    terminated = true
+                    self.revokeBrokerSession(pluginID: pluginID)
+                    self.onFlagshipLifecycle?(pluginID, .teardown)
+                    GlobalEventTapHub.shared.unregister(owner: pluginID)
+                    DemandDrivenScheduler.shared.unregister(owner: pluginID)
+                    // WASM runs only on synchronous host calls. With dispatch
+                    // stopped, retain the idle instance until the journal commits.
+                    // Reloading from disk here loses transient guest state.
+                },
+                unbindMultiplexer: { self.multiplexer.unbindAll(for: pluginID) },
+                onCommit: {
+                    committed = true
+                    try? self.bridge.unloadPlugin(pluginID: pluginID)
+                    self.forgetRemovedModule(pluginID)
+                }
+            )
+            lastPurgeReport = report
+            refreshVaultAudit()
+            lastError = nil
+            return report
+        } catch {
+            if committed {
+                refreshVaultAudit()
+            } else if terminated, let rec = installedPlugins[pluginID], rec.state == .active {
+                if error is PurgeFailure {
+                    installedPlugins[pluginID]?.state = .restricted
+                    try? bridge.unloadPlugin(pluginID: pluginID)
+                } else {
+                    refreshBrokerSession(pluginID: pluginID)
+                    switch rec.manifest.runtimeKind {
+                    case .nativeFlagship:
+                        bindNativeHotkeys(pluginID)
+                        onFlagshipLifecycle?(pluginID, .activate)
+                    case .wasm:
+                        bindSurfaceHotkey(pluginID)
+                    case .script:
+                        break // Source and state remain available until commit.
+                    }
+                }
             }
-        )
+            throw error
+        }
+    }
+
+    private func forgetRemovedModule(_ pluginID: String) {
+        scriptSources.removeValue(forKey: pluginID)
+        scriptStates.removeValue(forKey: pluginID)
+        pendingStateWrites.removeValue(forKey: pluginID)
         installedPlugins.removeValue(forKey: pluginID)
         activeTrees.removeValue(forKey: pluginID)
         availableUpdates.removeValue(forKey: pluginID)
@@ -846,10 +1042,6 @@ public final class PluginHost: ObservableObject {
             DemandDrivenScheduler.shared.setMenuBarPinnedOwners(Set(pinnedMenuBarPluginIDs))
             refreshMenuBarBadge()
         }
-        lastPurgeReport = report
-        refreshVaultAudit()
-        lastError = nil
-        return report
     }
 
     // MARK: - Events, Actions & Central Timer
@@ -938,11 +1130,8 @@ public final class PluginHost: ObservableObject {
                 lang: resolvedLanguage,
                 deadlineMs: max(rec.manifest.resourceLimits.deadlineMs, 2_500)
             )
-            scriptStates[pluginID] = actionRes.stateJSON
-            if activeTrees[pluginID] != actionRes.tree {
-                activeTrees[pluginID] = actionRes.tree
-            }
             if actionID == "tick" {
+                pendingStateWrites[pluginID] = actionRes.stateJSON
                 timerTickSaveCounter += 1
                 if timerTickSaveCounter % 15 == 0 {
                     scheduleStateWrite(pluginID: pluginID, stateJSON: actionRes.stateJSON)
@@ -950,10 +1139,15 @@ public final class PluginHost: ObservableObject {
             } else if actionID.hasPrefix("set_") || actionID == "search" {
                 scheduleStateWrite(pluginID: pluginID, stateJSON: actionRes.stateJSON)
             } else {
-                pendingStateWrites.removeValue(forKey: pluginID)
-                _ = try? vault.writeVaultData(Data(actionRes.stateJSON.utf8), pluginID: pluginID, bucket: "data", relativePath: "state.json")
+                // A rejected action must not displace an earlier accepted edit
+                // or publish its state to the next retry.
+                try persistScriptState(actionRes.stateJSON, for: pluginID)
             }
-            applyScriptEffects(actionRes.effects)
+            scriptStates[pluginID] = actionRes.stateJSON
+            if activeTrees[pluginID] != actionRes.tree {
+                activeTrees[pluginID] = actionRes.tree
+            }
+            applyScriptEffects(actionRes.effects, pluginID: pluginID)
             if actionID != "tick" {
                 rec.lastMemoryBytes = actionRes.memoryBytes
                 rec.lastLatencyMs = actionRes.latencyMs
@@ -1000,19 +1194,25 @@ public final class PluginHost: ObservableObject {
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.25, execute: work)
     }
 
+    private func persistPendingState(for id: String) throws {
+        guard let json = pendingStateWrites[id] else { return }
+        try persistScriptState(json, for: id)
+    }
+
+    private func persistScriptState(_ json: String, for id: String) throws {
+        _ = try vault.writeVaultData(Data(json.utf8), pluginID: id, bucket: "data", relativePath: "state.json")
+        pendingStateWrites.removeValue(forKey: id)
+    }
+
     public func flushPendingStateWrites(for targetPluginID: String? = nil) {
-        stateFlushWorkItem?.cancel()
-        stateFlushWorkItem = nil
-        if let targetPluginID {
-            if let json = pendingStateWrites.removeValue(forKey: targetPluginID) {
-                _ = try? vault.writeVaultData(Data(json.utf8), pluginID: targetPluginID, bucket: "data", relativePath: "state.json")
-            }
-            return
+        if targetPluginID == nil {
+            stateFlushWorkItem?.cancel()
+            stateFlushWorkItem = nil
         }
-        let batch = pendingStateWrites
-        pendingStateWrites.removeAll()
-        for (pid, json) in batch where installedPlugins[pid] != nil {
-            _ = try? vault.writeVaultData(Data(json.utf8), pluginID: pid, bucket: "data", relativePath: "state.json")
+        let ids = targetPluginID.map { [$0] } ?? Array(pendingStateWrites.keys)
+        for id in ids where installedPlugins[id] != nil {
+            do { try persistPendingState(for: id) }
+            catch { lastError = error.localizedDescription }
         }
     }
 
@@ -1035,9 +1235,20 @@ public final class PluginHost: ObservableObject {
         try? vault.setKV(pluginID: "modiv.host", key: "host.favorite_plugins", value: Array(favoritePluginIDs).sorted().joined(separator: ","))
     }
 
-    public func setAutoUpdateEnabled(_ enabled: Bool) {
+    public var onAutomaticUpdateConsentChanged: (@MainActor (Bool) -> Void)?
+
+    @discardableResult
+    public func setAutoUpdateEnabled(_ enabled: Bool) -> Bool {
+        do {
+            try vault.setKV(pluginID: "modiv.host", key: "host.consent_auto_update_v1", value: enabled ? "true" : "false")
+        } catch {
+            autoUpdateEnabled = false
+            onAutomaticUpdateConsentChanged?(false)
+            return false
+        }
         autoUpdateEnabled = enabled
-        try? vault.setKV(pluginID: "modiv.host", key: "host.auto_update", value: enabled ? "true" : "false")
+        onAutomaticUpdateConsentChanged?(enabled)
+        return true
     }
 
     @discardableResult
@@ -1056,13 +1267,14 @@ public final class PluginHost: ObservableObject {
             }
         }
 
+        guard !Task.isCancelled else { return 0 }
         var found: [String: ModuleUpdateInfo] = [:]
         for (id, rec) in installedPlugins {
             guard let latest = latestByID[id] else { continue }
             let curVer = ModivSemVer.parse(rec.manifest.version)
             let newVer = ModivSemVer.parse(latest.version)
             let shaChanged = !latest.sha.isEmpty && !rec.installedSHA256.isEmpty && latest.sha != rec.installedSHA256
-            if newVer > curVer || shaChanged {
+            if newVer > curVer || (newVer == curVer && shaChanged) {
                 found[id] = ModuleUpdateInfo(
                     id: id,
                     currentVersion: rec.manifest.version,
@@ -1078,42 +1290,77 @@ public final class PluginHost: ObservableObject {
         return found.count
     }
 
-    @discardableResult
-    public func updatePlugin(pluginID: String) throws -> InstalledPluginRecord {
-        flushPendingStateWrites(for: pluginID)
-        let record = try installFromMarketplace(pluginID: pluginID)
-        availableUpdates.removeValue(forKey: pluginID)
-        return record
+    /// Compare the candidate to the installed module before touching the vault.
+    /// These checks do not establish publisher identity for an unsigned package.
+    nonisolated static func validateModuleUpdate(existing: ModivManifest, candidate: ModivManifest) throws {
+        guard candidate.id == existing.id,
+              candidate.runtimeKind == existing.runtimeKind,
+              candidate.author == existing.author,
+              candidate.publicKeyHex == existing.publicKeyHex else {
+            throw ScriptSandboxError.securityViolation("Module update identity changed")
+        }
+        guard ModivSemVer.parse(candidate.version) >= ModivSemVer.parse(existing.version) else {
+            throw ScriptSandboxError.securityViolation("Module downgrade blocked")
+        }
+        let added = Set(candidate.capabilities).subtracting(existing.capabilities)
+        let previousNetwork = existing.networkPolicy
+        let nextNetwork = candidate.networkPolicy
+        let networkExpanded = (nextNetwork.allowOutbound && !previousNetwork.allowOutbound)
+            || !Set(nextNetwork.allowedDomains).isSubset(of: Set(previousNetwork.allowedDomains))
+            || (previousNetwork.blockPrivateRanges && !nextNetwork.blockPrivateRanges)
+            || nextNetwork.maxResponseBytes > previousNetwork.maxResponseBytes
+        guard added.isEmpty && !networkExpanded else {
+            throw ScriptSandboxError.capabilityDenied("Module update requests additional permissions")
+        }
     }
 
-    /// 로컬/공식 플래그십 및 원격 레지스트리 업데이트를 모두 지원하는 비동기 모듈 업데이트 (상태·KV·일시정지 100% 보존 + 원격 권한 상승/다운그레이드 차단).
+    @discardableResult
+    public func updatePlugin(pluginID: String) throws -> InstalledPluginRecord {
+        guard let existing = installedPlugins[pluginID] else {
+            throw ScriptSandboxError.securityViolation("Module is not installed")
+        }
+        if let flagship = FlagshipCatalog.manifest(for: pluginID) {
+            try Self.validateModuleUpdate(existing: existing.manifest, candidate: flagship)
+            try persistPendingState(for: pluginID)
+            return try installFlagship(manifest: flagship)
+        }
+        guard let package = try marketplace.fetchPackage(pluginID: pluginID) else {
+            throw ScriptSandboxError.securityViolation("Update package is unavailable")
+        }
+        try Self.validateModuleUpdate(existing: existing.manifest, candidate: package.manifest)
+        try persistPendingState(for: pluginID)
+        return try installPackage(package)
+    }
+
     @discardableResult
     public func updatePluginAsync(pluginID: String) async throws -> InstalledPluginRecord {
-        flushPendingStateWrites(for: pluginID)
-        let existingRecord = installedPlugins[pluginID]
-        let updateInfo = availableUpdates[pluginID]
-        let record: InstalledPluginRecord
-        if updateInfo?.isRemote == true && marketplace.remoteRegistryURL != nil {
-            let remotePkg = try await marketplace.fetchRemotePackage(pluginID: pluginID)
-            if let existing = existingRecord {
-                // 원격 자동 업데이트 중 버전 다운그레이드 차단
-                if ModivSemVer.parse(remotePkg.manifest.version) < ModivSemVer.parse(existing.manifest.version) {
-                    throw ScriptSandboxError.securityViolation("원격 모듈 다운그레이드 차단: v\(existing.manifest.version) -> v\(remotePkg.manifest.version)")
-                }
-                // 원격 자동 업데이트 중 기존 미승인 권한(Capability) 무음 확장 차단
-                let prevCaps = Set(existing.manifest.capabilities)
-                let newCaps = Set(remotePkg.manifest.capabilities)
-                let addedCaps = newCaps.subtracting(prevCaps)
-                if !addedCaps.isEmpty {
-                    let names = addedCaps.map(\.rawValue).sorted().joined(separator: ", ")
-                    throw ScriptSandboxError.capabilityDenied("원격 업데이트의 신규 권한 요청 차단 (수동 재설치 필요): \(names)")
-                }
-            }
-            record = try installPackage(remotePkg, recordDownload: false)
-            refreshMarketplace()
-        } else {
-            record = try installFromMarketplace(pluginID: pluginID)
+        try Task.checkCancellation()
+        guard let updateInfo = availableUpdates[pluginID], updateInfo.isRemote else {
+            return try updatePlugin(pluginID: pluginID)
         }
+        guard let existing = installedPlugins[pluginID], marketplace.remoteRegistryURL != nil else {
+            throw ScriptSandboxError.securityViolation("Module or remote registry is unavailable")
+        }
+        let package = try await marketplace.fetchRemotePackage(pluginID: pluginID)
+        try Task.checkCancellation()
+        guard let current = installedPlugins[pluginID],
+              current.manifest == existing.manifest,
+              current.installedSHA256 == existing.installedSHA256,
+              let pending = availableUpdates[pluginID], pending.isRemote,
+              pending.latestVersion == updateInfo.latestVersion,
+              pending.latestSHA256 == updateInfo.latestSHA256 else {
+            throw ScriptSandboxError.securityViolation("Module changed while the update was downloading")
+        }
+        try Self.validateModuleUpdate(existing: current.manifest, candidate: package.manifest)
+        guard package.manifest.version == updateInfo.latestVersion,
+              package.sha256Hex.lowercased() == updateInfo.latestSHA256.lowercased(),
+              MarketplaceClient.sha256Hex(of: package.payloadData).lowercased() == updateInfo.latestSHA256.lowercased() else {
+            throw ScriptSandboxError.securityViolation("Remote module differs from advertised update")
+        }
+        try persistPendingState(for: pluginID)
+        let record = try installPackage(package, recordDownload: false)
+        try marketplace.cacheValidatedUpdate(package)
+        refreshMarketplace()
         availableUpdates.removeValue(forKey: pluginID)
         return record
     }
@@ -1135,6 +1382,7 @@ public final class PluginHost: ObservableObject {
         let targets = Array(availableUpdates.keys)
         var count = 0
         for id in targets {
+            guard !Task.isCancelled else { break }
             if (try? await updatePluginAsync(pluginID: id)) != nil {
                 count += 1
             }
@@ -1249,13 +1497,21 @@ public final class PluginHost: ObservableObject {
         }
     }
 
-    private func applyScriptEffects(_ effects: [ScriptEffect]) {
+    private func applyScriptEffects(_ effects: [ScriptEffect], pluginID: String) {
         for eff in effects {
             switch eff.kind {
             case "copy_clipboard":
-                if let text = eff.text { onCopyToClipboard?(text) }
+                guard let text = eff.text, let callback = onCopyToClipboard,
+                      NativeBrokerHub.shared.performHostEffect(moduleID: pluginID, command: "effect.copy_clipboard", action: { callback(text) }) else {
+                    lastError = "Clipboard effect denied or unavailable"
+                    continue
+                }
             case "system_toggle":
-                if let key = eff.key { onSystemToggle?(key, eff.value == "true") }
+                guard let key = eff.key, let callback = onSystemToggle,
+                      NativeBrokerHub.shared.performHostEffect(moduleID: pluginID, command: "effect.system_toggle", action: { callback(key, eff.value == "true") }) else {
+                    lastError = "System effect denied or unavailable"
+                    continue
+                }
             case "set_badge":
                 customLiveBadge = eff.badge ?? ""
                 refreshMenuBarBadge()

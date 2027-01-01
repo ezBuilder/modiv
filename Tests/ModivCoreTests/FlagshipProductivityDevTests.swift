@@ -17,7 +17,7 @@ final class FlagshipProductivityDevTests: XCTestCase {
         let cacheDir = tmp.appendingPathComponent("cache", isDirectory: true)
         defer { try? fm.removeItem(at: tmp) }
 
-        let broker = ClipboardProBroker(vaultDataURL: dataDir, vaultCacheURL: cacheDir)
+        let broker = ClipboardProBroker(keyProvider: { _ in Data(repeating: 42, count: 32) }, vaultDataURL: dataDir, vaultCacheURL: cacheDir)
         defer { broker.teardown() }
 
         // 1. Plain text (Korean + English)
@@ -163,7 +163,7 @@ final class FlagshipProductivityDevTests: XCTestCase {
         let cacheDir = tmp.appendingPathComponent("cache", isDirectory: true)
         defer { try? fm.removeItem(at: tmp) }
 
-        let broker = ClipboardProBroker(vaultDataURL: dataDir, vaultCacheURL: cacheDir)
+        let broker = ClipboardProBroker(keyProvider: { _ in Data(repeating: 42, count: 32) }, vaultDataURL: dataDir, vaultCacheURL: cacheDir)
         defer { broker.teardown() }
 
         let first = try XCTUnwrap(broker.ingestText("token_exact_match", sourceAppBundleID: "com.apple.Notes", sourceAppName: "Notes"))

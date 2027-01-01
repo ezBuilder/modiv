@@ -62,7 +62,7 @@ final class Flagship12E2ETests: XCTestCase {
 
         // 2. 실 브로커 12종 도메인 기능 검증 (격리된 테스트 경로 사용)
         let clipDirs = try host.vault.ensurePluginVault(pluginID: FlagshipCatalog.clipboardID)
-        let clipBroker = ClipboardProBroker(vaultDataURL: clipDirs.data, vaultCacheURL: clipDirs.cache)
+        let clipBroker = ClipboardProBroker(keyProvider: { _ in Data(repeating: 42, count: 32) }, vaultDataURL: clipDirs.data, vaultCacheURL: clipDirs.cache)
         let clipItem = clipBroker.ingestText("https://modiv.ezbuilder.app?utm_source=e2e", sourceAppName: "Safari")
         XCTAssertNotNil(clipItem)
         XCTAssertEqual(clipItem?.kind, .link)
@@ -169,8 +169,15 @@ final class Flagship12E2ETests: XCTestCase {
         XCTAssertEqual(host.installedPlugins[FlagshipCatalog.meetingID]?.manifest.runtimeKind, .nativeFlagship)
     }
 
-    func testNativeBrokerHubAllDomainSingletonsAndRouting() {
-        let hub = NativeBrokerHub.shared
+    func testNativeBrokerHubAllDomainSingletonsAndRouting() throws {
+        guard ProcessInfo.processInfo.environment["MODIV_DISPOSABLE_ACCOUNT"] == "1" else {
+            throw XCTSkip("Requires a disposable macOS account")
+        }
+        let hub = NativeBrokerHub()
+        let id = "modiv.test.fixture"
+        let commands: Set<String> = ["transfer.snapshot", "menubar.snapshot", "shelf.clear", "meeting.snapshot", "clipboard.snapshot"]
+        _ = hub.registerSession(moduleID: id, runtime: "native_flagship", allowedCommands: commands)
+        defer { hub.revokeSession(moduleID: id) }
         XCTAssertTrue(hub.clipboard === ClipboardProBroker.shared)
         XCTAssertTrue(hub.telemetry === MachTelemetryBroker.shared)
         XCTAssertTrue(hub.privacy === HardwarePrivacyMonitor.shared)
@@ -195,10 +202,10 @@ final class Flagship12E2ETests: XCTestCase {
         XCTAssertTrue(hub.docker === DockerSocketClient.shared)
 
         // 신규 브로커 기반 호환 라우팅 점검
-        XCTAssertEqual(hub.execute(command: "transfer.snapshot")["ok"] as? Bool, true)
-        XCTAssertEqual(hub.execute(command: "menubar.snapshot")["ok"] as? Bool, true)
-        XCTAssertEqual(hub.execute(command: "shelf.clear")["ok"] as? Bool, true)
-        XCTAssertEqual(hub.execute(command: "meeting.snapshot")["ok"] as? Bool, true)
-        XCTAssertEqual(hub.execute(command: "clipboard.snapshot")["ok"] as? Bool, true)
+        XCTAssertEqual(hub.perform(moduleID: id, command: "transfer.snapshot")["ok"] as? Bool, true)
+        XCTAssertEqual(hub.perform(moduleID: id, command: "menubar.snapshot")["ok"] as? Bool, true)
+        XCTAssertEqual(hub.perform(moduleID: id, command: "shelf.clear")["ok"] as? Bool, true)
+        XCTAssertEqual(hub.perform(moduleID: id, command: "meeting.snapshot")["ok"] as? Bool, true)
+        XCTAssertEqual(hub.perform(moduleID: id, command: "clipboard.snapshot")["ok"] as? Bool, true)
     }
 }

@@ -83,9 +83,19 @@ public enum ToolbarTier: Equatable {
     @Published public var githubStarCount: Int?
     @Published public var hasStarredGitHub: Bool = false
     @Published public var starNudgeDismissed: Bool = false
-    @Published public var autoCheckAppUpdates: Bool = true {
-        didSet { persistHostKV("auto_check_app_updates", autoCheckAppUpdates ? "true" : "false") }
+    @Published public var autoCheckAppUpdates: Bool = false {
+        didSet {
+            persistNetworkConsent("consent_auto_check_app_updates_v1", enabled: autoCheckAppUpdates)
+            outbound.setEnabled(autoCheckAppUpdates, for: .appUpdates)
+        }
     }
+    @Published public var autoRefreshCommunityFeeds: Bool = false {
+        didSet {
+            persistNetworkConsent("consent_auto_community_feeds_v1", enabled: autoRefreshCommunityFeeds)
+            outbound.setEnabled(autoRefreshCommunityFeeds, for: .community)
+        }
+    }
+    private let outbound = OutboundRequestCoordinator()
     @Published public var windowWidth: CGFloat = 1280
     @Published public var windowHeight: CGFloat = 800
     @Published public var toastMessage: String?
@@ -118,6 +128,10 @@ public enum ToolbarTier: Equatable {
     /// 앱 시작 시 Vault `_host` 네임스페이스에서 테마·메모리 절약·AI 엔진 설정을 복원하고 이후 변경을 자동 영속 저장한다.
     public func bindHost(_ host: PluginHost) {
         boundHost = host
+        outbound.setEnabled(host.autoUpdateEnabled, for: .moduleUpdates)
+        host.onAutomaticUpdateConsentChanged = { [weak self] enabled in
+            self?.outbound.setEnabled(enabled, for: .moduleUpdates)
+        }
         isRestoringHostSettings = true
         defer { isRestoringHostSettings = false }
 
@@ -128,8 +142,11 @@ public enum ToolbarTier: Equatable {
         if let rawMem = try? host.vault.getKV(pluginID: "_host", key: "saving_memory") {
             savingMemory = (rawMem == "true")
         }
-        if let rawAutoUpd = try? host.vault.getKV(pluginID: "_host", key: "auto_check_app_updates") {
-            autoCheckAppUpdates = (rawAutoUpd != "false")
+        if let rawAutoUpd = try? host.vault.getKV(pluginID: "_host", key: "consent_auto_check_app_updates_v1") {
+            autoCheckAppUpdates = (rawAutoUpd == "true")
+        }
+        if let rawCommunity = try? host.vault.getKV(pluginID: "_host", key: "consent_auto_community_feeds_v1") {
+            autoRefreshCommunityFeeds = (rawCommunity == "true")
         }
         if let rawRead = try? host.vault.getKV(pluginID: "_host", key: "read_announcement_ids") {
             readAnnouncementIDs = Set(rawRead.split(separator: ",").map(String.init))
@@ -209,24 +226,41 @@ public enum ToolbarTier: Equatable {
         persistHostKV("github_star_nudge_dismissed_v1", "true")
     }
 
-    public func refreshCommunityFeeds(checkUpdates: Bool = true) {
-        Task { @MainActor [weak self] in
+    public func refreshCommunityFeeds(checkUpdates: Bool = true, userInitiated: Bool = false) {
+        outbound.run(scope: .community, userInitiated: userInitiated) { [weak self] in
             guard let self else { return }
             async let fetchedAnnouncements = ModivCommunityClient.shared.fetchAnnouncements()
             async let fetchedStars = ModivCommunityClient.shared.fetchGitHubStarCount()
-            self.announcements = await fetchedAnnouncements
-            if let stars = await fetchedStars {
-                self.githubStarCount = stars
-            }
-            if checkUpdates && self.autoCheckAppUpdates {
+            let announcements = await fetchedAnnouncements
+            let stars = await fetchedStars
+            guard !Task.isCancelled else { return }
+            self.announcements = announcements
+            if let stars { self.githubStarCount = stars }
+        }
+        if checkUpdates {
+            outbound.run(scope: .appUpdates) { [weak self] in
+                guard let self else { return }
                 await self.checkForAppUpdate(userInitiated: false)
             }
         }
     }
 
+    public func checkAutomaticModuleUpdates(host: PluginHost) {
+        outbound.run(scope: .moduleUpdates) { [weak self, weak host] in
+            guard let self, let host else { return }
+            let updatedCount = await host.checkForUpdates(includeRemote: true)
+            guard !Task.isCancelled, host.autoUpdateEnabled, updatedCount > 0 else { return }
+            let applied = await host.updateAllPluginsAsync()
+            guard !Task.isCancelled, host.autoUpdateEnabled, applied > 0 else { return }
+            self.showToast(L10n.tf("shell.settings.auto_updated_fmt", lang: self.lang, applied))
+        }
+    }
+
     public func checkForAppUpdate(userInitiated: Bool) async {
+        guard userInitiated || outbound.isEnabled(.appUpdates) else { return }
         updateState = .checking
         let res = await ModivCommunityClient.shared.checkLatestAppRelease()
+        guard !Task.isCancelled else { return }
         switch res {
         case .success(let release):
             let current = ModivCommunityConfig.currentAppVersion
@@ -255,63 +289,35 @@ public enum ToolbarTier: Equatable {
     }
 
     public func downloadAndOpenUpdate(_ release: ModivAppReleaseInfo) {
-        updateState = .downloading(progress: 0.2)
-        Task { @MainActor [weak self] in
-            guard let self else { return }
+        let live = Bundle.main.bundleURL
+        guard ModivAppSelfUpdater.signedAcceptanceComplete,
+              Bundle.main.bundleIdentifier == ModivIdentity.distribution,
+              let team = ModivAppSelfUpdater.configuredTeamID(in: live) else {
+            updateState = .failed(t("privacy.install_unavailable"))
+            showToast(t("privacy.install_unavailable"))
+            return
+        }
+        if case .downloading = updateState { return }
+        updateState = .downloading(progress: 0)
+        Task {
             do {
-                let res = try await ModivCommunityClient.shared.downloadReleaseAsset(release)
-                self.updateState = .downloading(progress: 0.75)
-
-                let currentBundleURL = Bundle.main.bundleURL
-                if currentBundleURL.pathExtension.lowercased() == "app" {
-                    let currentSig = try? ModivAppSelfUpdater.inspectSignedBundle(at: currentBundleURL)
-                    let expectedBundleID = currentSig?.bundleID ?? Bundle.main.bundleIdentifier ?? "app.ezbuilder.modiv"
-                    let expectedTeamID = currentSig?.teamID
-
-                    do {
-                        let receipt = try await Task.detached(priority: .userInitiated) {
-                            try ModivAppSelfUpdater.applyDownloadedArchive(
-                                res.localURL,
-                                replacing: currentBundleURL,
-                                expectedBundleID: expectedBundleID,
-                                expectedTeamID: expectedTeamID,
-                                sha256Verified: res.sha256Verified
-                            )
-                        }.value
-
-                        self.boundHost?.flushPendingStateWrites()
-                        self.persistHostKV("last_updated_from_version", receipt.previousVersion ?? ModivCommunityConfig.currentAppVersion)
-                        CoreDaemonController.shared.stopDaemonForAppUpgrade()
-                        self.showToast(
-                            L10n.tf("store.app_update.installed_relaunch", lang: self.lang, receipt.installedVersion)
-                        )
-                        try? await Task.sleep(for: .milliseconds(450))
-                        PermissionOnboardingView.relaunchModivApp()
-                        return
-                    } catch let err as ModivSelfUpdateError {
-                        if case .targetNotWritable = err {
-                            // 비관리자 /Applications 쓰기 제한 시 검증된 DMG를 안전하게 Finder로 오픈
-                            self.updateState = .downloaded(localFileURL: res.localURL, sha256Verified: res.sha256Verified)
-                            NSWorkspace.shared.open(res.localURL)
-                            self.showToast(
-                                L10n.tf("store.app_update.opened_installer_perm", lang: self.lang, release.version)
-                            )
-                            return
-                        }
-                        throw err
-                    }
-                }
-
-                self.updateState = .downloaded(localFileURL: res.localURL, sha256Verified: res.sha256Verified)
-                NSWorkspace.shared.open(res.localURL)
-                self.showToast(
-                    L10n.tf("store.app_update.opened_installer", lang: self.lang, release.version)
-                )
+                let artifact = try await ModivCommunityClient.shared.downloadReleaseAsset(release)
+                defer { try? FileManager.default.removeItem(at: artifact.localURL) }
+                try await Task.detached {
+                    _ = try UpdateArtifactStaging.stage(artifact, for: live, expectedVersion: release.version)
+                    _ = try ModivAppSelfUpdater.inspectTrustedDistribution(at: live, expectedTeamID: team)
+                }.value
+                // Ask for graceful shutdown. The helper must independently acquire the daemon lease.
+                DistributedNotificationCenter.default().postNotificationName(
+                    CoreDaemonIPC.shutdownNotification, object: nil, userInfo: nil, deliverImmediately: true)
+                try await Task.detached {
+                    try ModivUpdateOrchestrator.launchHelper(live: live, expectedVersion: release.version)
+                }.value
+                NSApp.terminate(nil)
             } catch {
-                self.updateState = .failed(L10nErrorTables.message(error, lang: self.lang))
-                self.showToast(
-                    L10n.tf("store.app_update.apply_failed", lang: self.lang, L10nErrorTables.message(error, lang: self.lang))
-                )
+                let message = L10nErrorTables.message(error, lang: lang)
+                updateState = .failed(message)
+                showToast(L10n.tf("store.app_update.apply_failed", lang: lang, message))
             }
         }
     }
@@ -341,6 +347,15 @@ public enum ToolbarTier: Equatable {
         )
         NSWorkspace.shared.open(url)
         showToast(t("store.feedback.opened_github"))
+    }
+
+    private func persistNetworkConsent(_ key: String, enabled: Bool) {
+        guard !isRestoringHostSettings, let host = boundHost else { return }
+        do {
+            try host.vault.setKV(pluginID: "_host", key: key, value: enabled ? "true" : "false")
+        } catch {
+            showToast(t("privacy.consent_save_failed"))
+        }
     }
 
     private func persistHostKV(_ key: String, _ value: String) {

@@ -178,6 +178,32 @@ public struct SafetyScorecard: Codable, Sendable, Equatable {
     public let memoryBudgetMB: Int
     public let summary: String
 
+    /// A missing assessment carries no measured security properties.
+    public static func unknown(memoryBudgetMB: Int = 0) -> SafetyScorecard {
+        SafetyScorecard(grade: "unknown", offlineOnly: false, zeroResidueVerified: false,
+                        reproducibleBuild: false, memoryBudgetMB: memoryBudgetMB, summary: "")
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case grade, offlineOnly, zeroResidueVerified, reproducibleBuild, memoryBudgetMB, summary
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        let budget = try c.decodeIfPresent(Int.self, forKey: .memoryBudgetMB) ?? 0
+        guard let grade = try c.decodeIfPresent(String.self, forKey: .grade),
+              let offline = try c.decodeIfPresent(Bool.self, forKey: .offlineOnly),
+              let residue = try c.decodeIfPresent(Bool.self, forKey: .zeroResidueVerified),
+              let reproducible = try c.decodeIfPresent(Bool.self, forKey: .reproducibleBuild),
+              let summary = try c.decodeIfPresent(String.self, forKey: .summary),
+              c.contains(.memoryBudgetMB) else {
+            self = .unknown(memoryBudgetMB: budget)
+            return
+        }
+        self.init(grade: grade, offlineOnly: offline, zeroResidueVerified: residue,
+                  reproducibleBuild: reproducible, memoryBudgetMB: budget, summary: summary)
+    }
+
     public init(
         grade: String,
         offlineOnly: Bool,
@@ -313,9 +339,7 @@ public struct ModivManifest: Codable, Sendable, Equatable, Identifiable {
         resourceLimits = try c.decodeIfPresent(ResourceLimits.self, forKey: .resourceLimits) ?? .standard
         surfaces = try c.decodeIfPresent([SurfaceKind].self, forKey: .surfaces) ?? [.commandBar]
         preferences = try c.decodeIfPresent([PreferenceField].self, forKey: .preferences) ?? []
-        scorecard = try c.decodeIfPresent(SafetyScorecard.self, forKey: .scorecard) ?? SafetyScorecard(
-            grade: "A", offlineOnly: true, zeroResidueVerified: true, reproducibleBuild: true, memoryBudgetMB: 16, summary: "샌드박스 검증 완료"
-        )
+        scorecard = try c.decodeIfPresent(SafetyScorecard.self, forKey: .scorecard) ?? .unknown()
         replacesApps = try c.decodeIfPresent([String].self, forKey: .replacesApps) ?? []
         annualSavingsUSD = try c.decodeIfPresent(Int.self, forKey: .annualSavingsUSD)
         replacesOSS = try c.decodeIfPresent([String].self, forKey: .replacesOSS)

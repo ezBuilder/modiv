@@ -400,7 +400,7 @@ final class CleanerViewModel: ObservableObject {
             let dev = await Task.detached(priority: .utility) {
                 broker.scanDeveloperCaches()
             }.value
-            let junk = broker.scanReclaimableJunk()
+            let junk = NativeBrokerHub.shared.perform(moduleID: FlagshipCatalog.cleanerID, command: "cleaner.scan_junk")
             guard let self else { return }
             self.systemJunkSummary = junk
             self.devCaches = dev
@@ -410,13 +410,58 @@ final class CleanerViewModel: ObservableObject {
         }
     }
 
-    func trashSelectedDevCaches() -> CollectorTrashReport {
+    struct CacheTrashOutcome {
+        let report: CollectorTrashReport
+        let undoComplete: Bool
+    }
+
+    enum CacheTrashError: Error {
+        case denied
+        case resultUnknown
+    }
+
+    func trashSelectedDevCaches() throws -> CacheTrashOutcome {
         let chosen = devCaches.filter { selectedDevCacheKinds.contains($0.kind) }
-        let report = cleaner.trashDeveloperCaches(chosen)
-        selectedDevCacheKinds.removeAll()
-        scanDevAndSystemCachesAsync()
-        refreshFreeSpaceSummary()
-        return report
+        let kinds = chosen.map { $0.kind.rawValue }.sorted().joined(separator: ",")
+        defer {
+            scanDevAndSystemCachesAsync()
+            refreshFreeSpaceSummary()
+        }
+        let response = NativeBrokerHub.shared.perform(moduleID: FlagshipCatalog.cleanerID,
+            command: "cleaner.trash_caches", arguments: ["kinds": kinds])
+        if let reason = response["error"] as? String,
+           ["broker_authorization_denied", "invalid_operation", "invalid_broker_request"].contains(reason) {
+            throw CacheTrashError.denied
+        }
+        guard response["ok"] as? Bool == true,
+              let payload = response["payload"] as? String, let data = Data(base64Encoded: payload),
+              let report = try? JSONDecoder().decode(CollectorTrashReport.self, from: data) else {
+            throw CacheTrashError.resultUnknown
+        }
+        if report.ok { selectedDevCacheKinds.removeAll() }
+
+        var undoComplete = report.trashed.isEmpty
+        if !report.trashed.isEmpty,
+           let raw = response["undo_records"] as? String, let recordData = Data(base64Encoded: raw),
+           let records = try? JSONDecoder().decode([CleanerTrashRecord].self, from: recordData) {
+            let moved = Set(report.trashed)
+            let matched = records.filter { moved.contains($0.originalPath) }
+            cleaner.trashEngine.undoStore.append(Array(matched.reversed()))
+            trashRecords = cleaner.allTrashRecords()
+            let availableIDs = Set(trashRecords.map(\.id))
+            let complete = matched.count == report.trashed.count && Set(matched.map(\.originalPath)) == moved &&
+                matched.allSatisfy { availableIDs.contains($0.id) }
+            if let host = boundHost, let saved = cleaner.exportUndoHistoryJSON(),
+               let text = String(data: saved, encoding: .utf8) {
+                do {
+                    try host.vault.setKV(pluginID: Self.pluginID, key: "undo_history_v1", value: text)
+                    undoComplete = complete
+                } catch {
+                    undoComplete = false
+                }
+            }
+        }
+        return CacheTrashOutcome(report: report, undoComplete: undoComplete)
     }
 
     // MARK: - Updates & LaunchAgents
@@ -1237,21 +1282,25 @@ struct CleanerStudioView: View {
     // MARK: - Tab 3: Developer & System Caches (Safe Guard)
 
     private var devAndSystemCachesTab: some View {
-        let cachesMB = (viewModel.systemJunkSummary["caches_mb"] as? Double) ?? 0
-        let logsMB = (viewModel.systemJunkSummary["logs_mb"] as? Double) ?? 0
-        let trashMB = (viewModel.systemJunkSummary["trash_mb"] as? Double) ?? 0
-        let derivedMB = (viewModel.systemJunkSummary["derived_mb"] as? Double) ?? 0
+        let cachesMB = viewModel.systemJunkSummary["caches_mb"] as? Double
+        let logsMB = viewModel.systemJunkSummary["logs_mb"] as? Double
+        let trashMB = viewModel.systemJunkSummary["trash_mb"] as? Double
+        let derivedMB = viewModel.systemJunkSummary["derived_mb"] as? Double
         let selectedDevBytes = viewModel.devCaches
             .filter { viewModel.selectedDevCacheKinds.contains($0.kind) }
             .reduce(UInt64(0)) { $0 &+ $1.sizeBytes }
         let kpiCols = Array(repeating: GridItem(.flexible(minimum: 0), spacing: 10), count: compact ? 2 : 4)
 
         return VStack(alignment: .leading, spacing: 14) {
+            if viewModel.systemJunkSummary["error"] != nil {
+                Text(appState.t("privacy.operation_denied"))
+                    .font(.caption).foregroundStyle(.secondary)
+            }
             LazyVGrid(columns: kpiCols, spacing: 10) {
-                FlagshipKPITile(icon: "archivebox.fill", tint: FlagshipPalette.primary, title: L10n.t("cleaner.kpi.user_caches", lang: appState.lang), value: String(format: "%.1f MB", cachesMB))
-                FlagshipKPITile(icon: "doc.text.fill", tint: FlagshipPalette.secondary, title: L10n.t("cleaner.kpi.logs", lang: appState.lang), value: String(format: "%.1f MB", logsMB))
-                FlagshipKPITile(icon: "trash.fill", tint: FlagshipPalette.amber, title: L10n.t("cleaner.kpi.trash", lang: appState.lang), value: String(format: "%.1f MB", trashMB))
-                FlagshipKPITile(icon: "hammer.fill", tint: FlagshipPalette.indigo, title: "DerivedData", value: String(format: "%.1f MB", derivedMB))
+                FlagshipKPITile(icon: "archivebox.fill", tint: FlagshipPalette.primary, title: L10n.t("cleaner.kpi.user_caches", lang: appState.lang), value: cachesMB.map { String(format: "%.1f MB", $0) } ?? "—")
+                FlagshipKPITile(icon: "doc.text.fill", tint: FlagshipPalette.secondary, title: L10n.t("cleaner.kpi.logs", lang: appState.lang), value: logsMB.map { String(format: "%.1f MB", $0) } ?? "—")
+                FlagshipKPITile(icon: "trash.fill", tint: FlagshipPalette.amber, title: L10n.t("cleaner.kpi.trash", lang: appState.lang), value: trashMB.map { String(format: "%.1f MB", $0) } ?? "—")
+                FlagshipKPITile(icon: "hammer.fill", tint: FlagshipPalette.indigo, title: "DerivedData", value: derivedMB.map { String(format: "%.1f MB", $0) } ?? "—")
             }
 
             FlagshipSectionCard(
@@ -1326,10 +1375,20 @@ struct CleanerStudioView: View {
                             title: L10n.tf("cleaner.dev.trash_selected", lang: appState.lang, CleanerSunburstView.formatBytes(selectedDevBytes)),
                             icon: "trash"
                         ) {
-                            let rep = viewModel.trashSelectedDevCaches()
-                            appState.showToast(
-                                L10n.tf("cleaner.dev.toast_trashed", lang: appState.lang, rep.trashed.count, CleanerSunburstView.formatBytes(rep.freedBytes))
-                            )
+                            do {
+                                let outcome = try viewModel.trashSelectedDevCaches()
+                                let report = outcome.report
+                                var message = L10n.tf("cleaner.dev.toast_partial", lang: appState.lang,
+                                    report.trashed.count, report.blocked.count, report.failed.count)
+                                if !outcome.undoComplete {
+                                    message += " · " + L10n.t("cleaner.dev.undo_unavailable", lang: appState.lang)
+                                }
+                                appState.showToast(message)
+                            } catch CleanerViewModel.CacheTrashError.denied {
+                                appState.showToast(appState.t("privacy.operation_denied"))
+                            } catch {
+                                appState.showToast(L10n.t("cleaner.dev.result_unknown", lang: appState.lang))
+                            }
                         }
                         .disabled(viewModel.selectedDevCacheKinds.isEmpty)
                     }
@@ -1363,6 +1422,9 @@ struct CleanerStudioView: View {
                     }
                 }
             ) {
+                Text(appState.t("privacy.sparkle_disclosure"))
+                    .font(M.Fonts.caption)
+                    .foregroundStyle(M.sub)
                 if availCount > 0 {
                     StatusPill(
                         label: L10n.tf("cleaner.updates.available_count", lang: appState.lang, availCount),

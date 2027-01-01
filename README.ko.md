@@ -49,9 +49,9 @@
 
 1. **다운로드**: **[최신 릴리스 페이지](https://github.com/ezBuilder/modiv/releases/latest)**로 이동해 아래 **Assets** 목록에서 **`Modiv-1.0.2-arm64.dmg`**를 클릭해 받으세요 *(주의: `Source code (zip)`이나 `.sha256` 파일이 아닙니다)*.
 2. **설치**: 내려받은 `.dmg` 파일을 더블클릭한 뒤 **Modiv** 아이콘을 **응용 프로그램(`Applications`)** 폴더로 드래그하세요.
-3. **실행**: 응용 프로그램에서 **Modiv**를 실행하고 첫 화면 튜토리얼에서 필요한 권한만 켜면 끝입니다. 이후 새 버전은 앱 안의 **설정 -> 업데이트**에서 자동 업데이트됩니다.
+3. **실행**: 응용 프로그램에서 **Modiv**를 실행하고 필요한 권한을 허용하세요. 자동 앱 설치는 서명 및 복구 검증이 끝날 때까지 비활성화됩니다. [업데이트 복구](docs/RECOVERY.md)를 확인하세요.
 
-> **macOS 첫 실행 안내**: Apple Developer ID로 서명된 앱입니다. 만약 첫 실행 시 보안 경고가 뜨면 **시스템 설정 -> 개인정보 보호 및 보안 -> 그래도 열기**를 한 번만 눌러 주세요.
+> **macOS 첫 실행 안내**: 설치할 릴리스의 서명을 확인하세요. 개발 빌드는 임시 서명될 수 있습니다. [권한 안내](docs/PERMISSIONS.md)를 확인하세요.
 
 ---
 
@@ -73,20 +73,20 @@
 
 | 비교 항목 | 기존 개별 유틸리티 20~36종 설치 | **Modiv (모디브)** |
 | --- | ---: | ---: |
-| **상주 백그라운드 데몬** | 12~20개+ (예: Logi Options+ 단독 829 MB) | **선택형 단일 코어 엔진 1개** (창 닫아도 무중단) |
+| **상주 백그라운드 데몬** | 12~20개+ (예: Logi Options+ 단독 829 MB) | **선택형 단일 코어 엔진 1개** (창을 닫아도 실행 가능) |
 | **실측 메모리 (`phys_footprint`)** | 1.5 GB ~ 3.0 GB+ | **약 47 MB** |
-| **모듈 삭제 시 잔여 파일** | `~/Library/Preferences`, `Caches` 산재 | **0 Bytes** (단일 불투명 볼트 격리) |
-| **네트워크 · 프라이버시** | 클라우드 계정 · 텔레메트리 강제 | **100% 로컬 · 소스 검증 가능 오픈소스** |
+| **모듈 삭제 시 잔여 파일** | `~/Library/Preferences`, `Caches` 산재 | **측정 범위의 삭제 결과 표시** ([복구](docs/RECOVERY.md)) |
+| **네트워크 · 프라이버시** | 클라우드 계정 · 텔레메트리 강제 | **앱·모듈·커뮤니티 자동 확인은 동의 필요** |
 | **연간 소프트웨어 비용** | **$1,227 / 년** | **$0 영구 무료 (GNU GPL-3.0)** |
-| **업데이트 및 무결성** | 앱마다 제각각인 백그라운드 업데이터 | **서명 DMG + SHA-256 필수 검증 원자적 업데이터** |
+| **업데이트 및 무결성** | 앱마다 제각각인 백그라운드 업데이터 | **수동 릴리스 확인 · 자동 설치 비활성화** |
 
 ---
 
-## 공식 큐레이션 스토어 · 공지 게시판 · 자동 업데이트
+## 공식 큐레이션 스토어 · 공지 게시판 · 업데이트
 
-필요한 스튜디오만 원클릭으로 설치하거나 **Mac 필수 스타터 팩 · 개발자 프로 팩 · 하드웨어 데스크셋업 팩 · 크리에이터 집중 팩**을 한 번에 설치할 수 있습니다. 쓰지 않는 모듈은 0-Byte로 즉시 깔끔하게 제거됩니다.
+필요한 스튜디오만 원클릭으로 설치하거나 **Mac 필수 스타터 팩 · 개발자 프로 팩 · 하드웨어 데스크셋업 팩 · 크리에이터 집중 팩**을 한 번에 설치할 수 있습니다. 모듈 삭제 후 측정된 잔여 항목과 미완료 작업을 확인할 수 있습니다. [백업 및 복구](docs/RECOVERY.md)를 참고하세요.
 
-- **원자적 자동 업데이트**: GitHub Releases 최신 버전을 HTTPS로 감지하고, 필수 `.sha256` 무결성 검증·`codesign --verify --deep --strict`·Team ID 확인 후 원자적 교체 및 구 코어 데몬 자동 재시작까지 완료합니다.
+- **앱 업데이트**: 릴리스를 수동으로 확인할 수 있습니다. 자동 설치는 서명 및 복구 검증이 끝날 때까지 비활성화됩니다.
 - **2패널 페이징 공지 · 체인지로그 게시판**: 타이틀바 종 아이콘에서 검색·카테고리 필터·페이지네이션·장문 체인지로그 전문을 바로 열람할 수 있습니다.
 - **원클릭 버그 신고 · 신규 모듈 신청**: 사이드바 `[지원]` 및 각 모듈 헤더에서 macOS·칩셋·모듈 버전이 자동 입력된 접수 창을 즉시 열 수 있습니다.
 
@@ -97,6 +97,8 @@
   <img src="docs/assets/store-26-dark.png" alt="Modiv 공식 26종 플래그십 스토어" width="100%" />
 </picture>
 </div>
+
+스크린샷은 화면 예시이며 독립적인 보안 검증을 의미하지 않습니다.
 
 ---
 
@@ -116,7 +118,7 @@
   <tr>
     <td width="50%">
       <img src="docs/assets/studio-clipboard.png" alt="클립보드 프로 스튜디오" width="100%" />
-      <p align="center"><strong>#1 클립보드 프로 (SQLite FTS5 · Vision OCR)</strong><br />멀티 UTI 핀보드, 0.4ms FTS5 즉시 검색, Pure Paste, UTM 자동 세탁, 온디바이스 OCR 및 비밀번호 앱 11종 자동 차단</p>
+      <p align="center"><strong>#1 클립보드 프로 (SQLite FTS5 · Vision OCR)</strong><br />멀티 UTI 핀보드, 0.4ms FTS5 즉시 검색, Pure Paste, UTM 자동 세탁, 온디바이스 OCR 및 지원되는 비밀번호 앱 필터링. 클립보드 기록은 명시적으로 켜기 전까지 꺼져 있습니다.</p>
     </td>
     <td width="50%">
       <img src="docs/assets/studio-stats.png" alt="시스템 모니터 프로 스튜디오" width="100%" />
@@ -183,7 +185,7 @@
 
 ---
 
-## 아키텍처 · 보안 · 0-Byte 단일 볼트
+## 아키텍처 · 보안 · 볼트
 
 ```mermaid
 flowchart LR
@@ -192,12 +194,12 @@ flowchart LR
     Core --> Brokers["저수준 Apple 네이티브 브로커\n(HID++ · IOAVService · ProcessTap · AXUIElement)"]
     Studios --> Brokers
     Studios --> Sandbox["Rust Wasmtime / JS 샌드박스"]
-    UI --> Vault[("단일 불투명 볼트\n삭제 시 잔여 0 Bytes 검증")]
+    UI --> Vault[("볼트 저장소\n측정 범위의 삭제 결과")]
     Core --> Vault
 ```
 
-- **0-Byte 단일 볼트**: 모든 모듈 상태는 단일 볼트에 격리되며, 삭제 시 6단계 원자적 정리 후 잔여 **0 Bytes**를 자동 검증합니다.
-- **코어 엔진 분리 (`Modiv --core-daemon`)**: 설정에서 원클릭으로 켜면 메인 UI 창을 닫아도 창 스냅·MX 마우스·잠자기 방지·클립보드가 백그라운드에서 무중단 동작합니다.
+- **볼트 및 삭제**: 모듈 삭제 시 측정된 잔여 항목과 미완료 작업을 표시합니다. 내보낸 백업과 macOS 관리 기록은 별도로 확인하세요. [복구 안내](docs/RECOVERY.md)
+- **코어 엔진 분리 (`Modiv --core-daemon`)**: 설정에서 원클릭으로 켜면 메인 UI 창을 닫아도 지원되는 모듈을 백그라운드에서 실행할 수 있습니다. 클립보드 기록에는 명시적 동의가 필요합니다.
 - **투명한 문서 공개**: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md), [docs/PERMISSIONS.md](docs/PERMISSIONS.md), [docs/DESIGN_SYSTEM.md](docs/DESIGN_SYSTEM.md), [SECURITY.md](SECURITY.md)를 확인하세요.
 
 ---
@@ -217,7 +219,7 @@ shasum -a 256 -c Modiv-1.0.2-arm64.dmg.sha256
 cargo test --manifest-path rust/Cargo.toml
 swift test
 
-# 2. 개발 빌드 + 26종 플래그십 & Bento 1px 스모크 검증
+# 2. 개발 빌드 및 패키지 스모크 검사
 bash scripts/build.sh
 
 # 3. Developer ID 서명 릴리스 빌드

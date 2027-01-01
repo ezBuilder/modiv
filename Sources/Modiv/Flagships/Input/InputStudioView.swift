@@ -76,7 +76,7 @@ public struct InputFlagshipModule: FlagshipStudioModule {
             let sources = InputSourceBroker.shared.listKeyboardInputSources()
             let current = InputSourceBroker.shared.currentInputSourceID()
             if let next = sources.first(where: { $0.id != current }) {
-                _ = InputSourceBroker.shared.selectInputSource(id: next.id)
+                _ = NativeBrokerHub.shared.perform(moduleID: FlagshipCatalog.inputID, command: "input.select", arguments: ["id": next.id])
                 InputSourceBroker.shared.emitBadgeForCurrentInput()
             }
         }
@@ -331,7 +331,8 @@ struct InputStudioView: View {
                             let selected = src.id == currentSourceID
                             let b = InputSourceBroker.badgeSymbol(for: src.id, localizedName: src.localizedName)
                             Button {
-                                _ = InputSourceBroker.shared.selectInputSource(id: src.id)
+                                let result = NativeBrokerHub.shared.perform(moduleID: FlagshipCatalog.inputID, command: "input.select", arguments: ["id": src.id])
+                                if result["ok"] as? Bool != true { appState.showToast(appState.t("privacy.operation_denied")) }
                                 currentSourceID = InputSourceBroker.shared.currentInputSourceID()
                                 sources = InputSourceBroker.shared.listKeyboardInputSources()
                                 InputSourceBroker.shared.emitBadgeForCurrentInput(appName: "Modiv")
@@ -1293,7 +1294,8 @@ struct InputPopoverCompactView: View {
                     let active = src.id == currentID
                     let b = InputSourceBroker.badgeSymbol(for: src.id, localizedName: src.localizedName)
                     Button {
-                        _ = InputSourceBroker.shared.selectInputSource(id: src.id)
+                        let result = NativeBrokerHub.shared.perform(moduleID: FlagshipCatalog.inputID, command: "input.select", arguments: ["id": src.id])
+                        if result["ok"] as? Bool != true { appState.showToast(appState.t("privacy.operation_denied")) }
                         currentID = InputSourceBroker.shared.currentInputSourceID()
                         InputSourceBroker.shared.emitBadgeForCurrentInput(appName: "Modiv")
                     } label: {

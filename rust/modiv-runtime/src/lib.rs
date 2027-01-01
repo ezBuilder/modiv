@@ -1,3 +1,4 @@
+extern crate libsqlite3_sys;
 pub mod crypto;
 pub mod ffi;
 pub mod protocol;
@@ -199,10 +200,11 @@ mod tests {
         assert_eq!(res.raw_response["accepted"], json!(false));
         assert_eq!(res.raw_response["blocked_count"], json!(2));
 
-        // 3. Pure Paste strips HTML formatting & stores plain text
+        // 3. Pure Paste uses the supplied plain-text representation of rich content
         let rich_evt = json!({
             "kind": "clipboard_changed",
             "text": "<b>Hello</b> <i>Modiv</i>",
+            "plain_text": "Hello Modiv",
             "source_app": "Notes",
             "pasteboard_types": ["public.html", "public.utf8-plain-text"],
             "timestamp_ms": 1002,
@@ -243,6 +245,22 @@ mod tests {
         let written = rt.last_clipboard_write("modiv.clipboard").unwrap();
         assert_eq!(written.0, "Hello Modiv");
         assert!(written.1);
+
+        // Literal markup copied as plain text must remain intact.
+        let literal_evt = json!({
+            "kind": "clipboard_changed",
+            "text": "<b>Literal</b>",
+            "source_app": "Notes",
+            "pasteboard_types": ["public.utf8-plain-text"],
+            "timestamp_ms": 1004,
+            "surface": "command_bar"
+        }).to_string();
+        let literal = rt.push_event("modiv.clipboard", &literal_evt).unwrap();
+        assert_eq!(literal.raw_response["accepted"], json!(true));
+        assert!(literal.tree.as_ref().unwrap().to_string().contains("<b>Literal</b>"));
+        let literal_copy = json!({"action_id": "copy_item", "payload": {"id": "clip-3"}, "surface": "command_bar"}).to_string();
+        rt.dispatch_action("modiv.clipboard", &literal_copy).unwrap();
+        assert_eq!(rt.last_clipboard_write("modiv.clipboard").unwrap().0, "<b>Literal</b>");
 
         // 6. Korean UI strings check
         assert!(tree_str.contains("클립보드 기록 검색..."));

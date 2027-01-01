@@ -25,6 +25,191 @@ struct FocusSoundscapeView: View {
 
     // MARK: - Deep Work Pomodoro Ring
 
+    private var progressRing: some View {
+        // Functional radial progress Canvas ring
+        ZStack {
+            Canvas { ctx, size in
+                let center = CGPoint(x: size.width / 2, y: size.height / 2)
+                let radius = min(size.width, size.height) / 2 - 8
+                let lineW: CGFloat = 9
+
+                var track = Path()
+                track.addArc(center: center, radius: radius, startAngle: .degrees(0), endAngle: .degrees(360), clockwise: false)
+                ctx.stroke(track, with: .color(Color.primary.opacity(0.08)), style: StrokeStyle(lineWidth: lineW, lineCap: .round))
+
+                // Functional tick markers around dial (12 ticks)
+                for t in 0..<12 {
+                    let angle: CGFloat = CGFloat(t) * CGFloat.pi / 6 - CGFloat.pi / 2
+                    let innerR = radius - 10
+                    let outerR = radius - 6
+                    var tick = Path()
+                    tick.move(to: CGPoint(x: center.x + cos(angle) * innerR, y: center.y + sin(angle) * innerR))
+                    tick.addLine(to: CGPoint(x: center.x + cos(angle) * outerR, y: center.y + sin(angle) * outerR))
+                    ctx.stroke(tick, with: .color(Color.primary.opacity(0.14)), lineWidth: 1.5)
+                }
+
+                let progress = store.pomodoroProgress
+                if progress > 0.005 {
+                    let sweep = max(4.0, 360.0 * progress)
+                    let ringColor = store.focusPhase == .onBreak ? FlagshipPalette.cyan : FlagshipPalette.primary
+                    var arc = Path()
+                    arc.addArc(center: center, radius: radius, startAngle: .degrees(-90), endAngle: .degrees(-90 + sweep), clockwise: false)
+                    ctx.stroke(
+                        arc,
+                        with: .linearGradient(
+                            Gradient(colors: [ringColor.opacity(0.75), ringColor]),
+                            startPoint: CGPoint(x: 0, y: 0),
+                            endPoint: CGPoint(x: size.width, y: size.height)
+                        ),
+                        style: StrokeStyle(lineWidth: lineW, lineCap: .round)
+                    )
+                }
+            }
+            .frame(width: 118, height: 118)
+
+            VStack(spacing: 2) {
+                Text(store.formattedRemainingTime)
+                    .font(.system(size: 22, weight: .bold, design: .monospaced).monospacedDigit())
+                    .foregroundStyle(M.ink)
+                Text("\(store.focusDurationMinutes)m")
+                    .font(M.Fonts.caption.monospacedDigit())
+                    .foregroundStyle(M.sub)
+            }
+        }
+    }
+
+    private var durationPresets: some View {
+        // Duration Presets
+        HStack(spacing: 6) {
+            ForEach([25, 50, 90], id: \.self) { mins in
+                let active = store.focusDurationMinutes == mins
+                Button {
+                    store.selectFocusPreset(minutes: mins)
+                } label: {
+                    Text("\(mins)m")
+                        .font(M.Fonts.metric)
+                        .fontWeight(active ? .bold : .medium)
+                        .foregroundStyle(active ? M.selectedInk : M.sub)
+                        .padding(.horizontal, 10)
+                        .frame(height: 26)
+                        .background(active ? M.selectedRow : M.over, in: Capsule())
+                }
+                .buttonStyle(.plain)
+            }
+        }
+    }
+
+    private var focusTransport: some View {
+        // Primary transport controls
+        HStack(spacing: 8) {
+            if store.focusPhase == .focusing || store.focusPhase == .onBreak {
+                Primary(
+                    title: L10n.t("meeting.focus.pause", lang: lang),
+                    icon: "pause.fill"
+                ) { store.pausePomodoro() }
+            } else {
+                Primary(
+                    title: store.focusPhase == .paused
+                        ? L10n.t("meeting.focus.resume", lang: lang)
+                        : L10n.t("meeting.focus.start", lang: lang),
+                    icon: "play.fill"
+                ) { store.startPomodoro(appState: appState) }
+            }
+
+            Tool("checkmark", L10n.t("meeting.focus.finish_reflect", lang: lang), side: 32) {
+                store.completeSessionNow()
+            }
+
+            Tool("arrow.counterclockwise", L10n.t("meeting.focus.reset", lang: lang), side: 32) {
+                store.resetPomodoro()
+            }
+        }
+    }
+
+    private var distractionControls: some View {
+        // Distraction Shield Apps
+        VStack(alignment: .leading, spacing: 5) {
+            HStack {
+                Text(L10n.t("meeting.focus.distraction_title", lang: lang))
+                    .font(M.Fonts.caption)
+                    .foregroundStyle(M.sub)
+                Spacer()
+                Button {
+                    let hidden = store.hideEnabledDistractionApps()
+                    appState.showToast(
+                        hidden > 0
+                            ? L10n.tf("meeting.toast.hidden_apps", lang: lang, hidden)
+                            : L10n.t("meeting.toast.no_running_apps", lang: lang)
+                    )
+                } label: {
+                    Text(L10n.t("meeting.focus.hide_now", lang: lang))
+                        .font(M.Fonts.caption)
+                        .foregroundStyle(M.accent)
+                }
+                .buttonStyle(.plain)
+            }
+
+            FlowChipLayout(spacing: 5, rowSpacing: 5) {
+                ForEach(store.distractionApps) { app in
+                    Button {
+                        store.toggleDistractionApp(bundleID: app.bundleID)
+                    } label: {
+                        HStack(spacing: 4) {
+                            Glyph(app.enabled ? "eye.slash.fill" : "eye", 10)
+                            Text(app.displayName)
+                                .font(M.Fonts.caption)
+                        }
+                        .foregroundStyle(app.enabled ? M.selectedInk : M.sub)
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 4)
+                        .background(app.enabled ? M.selectedRow : M.over, in: Capsule())
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+        }
+    }
+
+    private var reflectionComposer: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text(L10n.t("meeting.focus.reflection_prompt", lang: lang))
+                .font(M.Fonts.label)
+                .fontWeight(.semibold)
+                .foregroundStyle(M.ok)
+
+            FlowChipLayout(spacing: 5, rowSpacing: 5) {
+                ForEach(categories, id: \.self) { cat in
+                    Button {
+                        selectedCategory = cat
+                    } label: {
+                        Text(cat)
+                            .font(M.Fonts.caption)
+                            .foregroundStyle(selectedCategory == cat ? M.selectedInk : M.sub)
+                            .padding(.horizontal, 9)
+                            .padding(.vertical, 4)
+                            .background(selectedCategory == cat ? M.selectedRow : M.over, in: Capsule())
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+
+            HStack(spacing: 8) {
+                Field(
+                    hint: L10n.t("meeting.focus.reflection_hint", lang: lang),
+                    value: $reflectionText,
+                    icon: "text.quote"
+                )
+                Primary(title: L10n.t("meeting.focus.save", lang: lang), icon: "checkmark") {
+                    store.saveReflection(category: selectedCategory, note: reflectionText)
+                    reflectionText = ""
+                    appState.showToast(L10n.t("meeting.toast.session_saved", lang: lang))
+                }
+            }
+        }
+        .padding(11)
+        .background(M.ok.opacity(0.08), in: M.shape(12))
+    }
+
     private var pomodoroCard: some View {
         FlagshipSectionCard(
             title: L10n.t("meeting.focus.card_title", lang: lang),
@@ -40,186 +225,21 @@ struct FocusSoundscapeView: View {
         ) {
             VStack(spacing: 12) {
                 HStack(spacing: 16) {
-                    // Functional radial progress Canvas ring
-                    ZStack {
-                        Canvas { ctx, size in
-                            let center = CGPoint(x: size.width / 2, y: size.height / 2)
-                            let radius = min(size.width, size.height) / 2 - 8
-                            let lineW: CGFloat = 9
-
-                            var track = Path()
-                            track.addArc(center: center, radius: radius, startAngle: .degrees(0), endAngle: .degrees(360), clockwise: false)
-                            ctx.stroke(track, with: .color(Color.primary.opacity(0.08)), style: StrokeStyle(lineWidth: lineW, lineCap: .round))
-
-                            // Functional tick markers around dial (12 ticks)
-                            for t in 0..<12 {
-                                let angle = (Double(t) / 12.0) * 2.0 * .pi - .pi / 2.0
-                                let innerR = radius - 10
-                                let outerR = radius - 6
-                                var tick = Path()
-                                tick.move(to: CGPoint(x: center.x + cos(angle) * innerR, y: center.y + sin(angle) * innerR))
-                                tick.addLine(to: CGPoint(x: center.x + cos(angle) * outerR, y: center.y + sin(angle) * outerR))
-                                ctx.stroke(tick, with: .color(Color.primary.opacity(0.14)), lineWidth: 1.5)
-                            }
-
-                            let progress = store.pomodoroProgress
-                            if progress > 0.005 {
-                                let sweep = max(4.0, 360.0 * progress)
-                                let ringColor = store.focusPhase == .onBreak ? FlagshipPalette.cyan : FlagshipPalette.primary
-                                var arc = Path()
-                                arc.addArc(center: center, radius: radius, startAngle: .degrees(-90), endAngle: .degrees(-90 + sweep), clockwise: false)
-                                ctx.stroke(
-                                    arc,
-                                    with: .linearGradient(
-                                        Gradient(colors: [ringColor.opacity(0.75), ringColor]),
-                                        startPoint: CGPoint(x: 0, y: 0),
-                                        endPoint: CGPoint(x: size.width, y: size.height)
-                                    ),
-                                    style: StrokeStyle(lineWidth: lineW, lineCap: .round)
-                                )
-                            }
-                        }
-                        .frame(width: 118, height: 118)
-
-                        VStack(spacing: 2) {
-                            Text(store.formattedRemainingTime)
-                                .font(.system(size: 22, weight: .bold, design: .monospaced).monospacedDigit())
-                                .foregroundStyle(M.ink)
-                            Text("\(store.focusDurationMinutes)m")
-                                .font(M.Fonts.caption.monospacedDigit())
-                                .foregroundStyle(M.sub)
-                        }
-                    }
+                    progressRing
 
                     VStack(alignment: .leading, spacing: 10) {
-                        // Duration Presets
-                        HStack(spacing: 6) {
-                            ForEach([25, 50, 90], id: \.self) { mins in
-                                let active = store.focusDurationMinutes == mins
-                                Button {
-                                    store.selectFocusPreset(minutes: mins)
-                                } label: {
-                                    Text("\(mins)m")
-                                        .font(M.Fonts.metric)
-                                        .fontWeight(active ? .bold : .medium)
-                                        .foregroundStyle(active ? M.selectedInk : M.sub)
-                                        .padding(.horizontal, 10)
-                                        .frame(height: 26)
-                                        .background(active ? M.selectedRow : M.over, in: Capsule())
-                                }
-                                .buttonStyle(.plain)
-                            }
-                        }
+                        durationPresets
 
-                        // Primary transport controls
-                        HStack(spacing: 8) {
-                            if store.focusPhase == .focusing || store.focusPhase == .onBreak {
-                                Primary(
-                                    title: L10n.t("meeting.focus.pause", lang: lang),
-                                    icon: "pause.fill"
-                                ) { store.pausePomodoro() }
-                            } else {
-                                Primary(
-                                    title: store.focusPhase == .paused
-                                        ? L10n.t("meeting.focus.resume", lang: lang)
-                                        : L10n.t("meeting.focus.start", lang: lang),
-                                    icon: "play.fill"
-                                ) { store.startPomodoro(appState: appState) }
-                            }
+                        focusTransport
 
-                            Tool("checkmark", L10n.t("meeting.focus.finish_reflect", lang: lang), side: 32) {
-                                store.completeSessionNow()
-                            }
-
-                            Tool("arrow.counterclockwise", L10n.t("meeting.focus.reset", lang: lang), side: 32) {
-                                store.resetPomodoro()
-                            }
-                        }
-
-                        // Distraction Shield Apps
-                        VStack(alignment: .leading, spacing: 5) {
-                            HStack {
-                                Text(L10n.t("meeting.focus.distraction_title", lang: lang))
-                                    .font(M.Fonts.caption)
-                                    .foregroundStyle(M.sub)
-                                Spacer()
-                                Button {
-                                    let hidden = store.hideEnabledDistractionApps()
-                                    appState.showToast(
-                                        hidden > 0
-                                            ? L10n.tf("meeting.toast.hidden_apps", lang: lang, hidden)
-                                            : L10n.t("meeting.toast.no_running_apps", lang: lang)
-                                    )
-                                } label: {
-                                    Text(L10n.t("meeting.focus.hide_now", lang: lang))
-                                        .font(M.Fonts.caption)
-                                        .foregroundStyle(M.accent)
-                                }
-                                .buttonStyle(.plain)
-                            }
-
-                            FlowChipLayout(spacing: 5, rowSpacing: 5) {
-                                ForEach(store.distractionApps) { app in
-                                    Button {
-                                        store.toggleDistractionApp(bundleID: app.bundleID)
-                                    } label: {
-                                        HStack(spacing: 4) {
-                                            Glyph(app.enabled ? "eye.slash.fill" : "eye", 10)
-                                            Text(app.displayName)
-                                                .font(M.Fonts.caption)
-                                        }
-                                        .foregroundStyle(app.enabled ? M.selectedInk : M.sub)
-                                        .padding(.horizontal, 8)
-                                        .padding(.vertical, 4)
-                                        .background(app.enabled ? M.selectedRow : M.over, in: Capsule())
-                                    }
-                                    .buttonStyle(.plain)
-                                }
-                            }
-                        }
+                        distractionControls
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
                 }
 
                 // 1-Line Reflection Composer (after completing session)
                 if store.focusPhase == .awaitingReflection {
-                    VStack(alignment: .leading, spacing: 8) {
-                        Text(L10n.t("meeting.focus.reflection_prompt", lang: lang))
-                            .font(M.Fonts.label)
-                            .fontWeight(.semibold)
-                            .foregroundStyle(M.ok)
-
-                        FlowChipLayout(spacing: 5, rowSpacing: 5) {
-                            ForEach(categories, id: \.self) { cat in
-                                Button {
-                                    selectedCategory = cat
-                                } label: {
-                                    Text(cat)
-                                        .font(M.Fonts.caption)
-                                        .foregroundStyle(selectedCategory == cat ? M.selectedInk : M.sub)
-                                        .padding(.horizontal, 9)
-                                        .padding(.vertical, 4)
-                                        .background(selectedCategory == cat ? M.selectedRow : M.over, in: Capsule())
-                                }
-                                .buttonStyle(.plain)
-                            }
-                        }
-
-                        HStack(spacing: 8) {
-                            Field(
-                                hint: L10n.t("meeting.focus.reflection_hint", lang: lang),
-                                value: $reflectionText,
-                                icon: "text.quote"
-                            )
-                            Primary(title: L10n.t("meeting.focus.save", lang: lang), icon: "checkmark") {
-                                store.saveReflection(category: selectedCategory, note: reflectionText)
-                                reflectionText = ""
-                                appState.showToast(L10n.t("meeting.toast.session_saved", lang: lang))
-                            }
-                        }
-                    }
-                    .padding(11)
-                    .background(M.ok.opacity(0.08), in: M.shape(12))
+                    reflectionComposer
                 }
             }
         }
@@ -234,7 +254,7 @@ struct FocusSoundscapeView: View {
             tint: FlagshipPalette.indigo,
             headerTrailing: {
                 HStack(spacing: 6) {
-                    StatusPill(label: "0 MB DSP", icon: "cpu", tone: .neutral)
+                    StatusPill(label: "DSP", icon: "cpu", tone: .neutral)
                     Button {
                         store.toggleSoundscape()
                     } label: {

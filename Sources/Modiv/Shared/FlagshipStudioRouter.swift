@@ -113,7 +113,10 @@ public final class FlagshipStudioRouter {
         host.onFlagshipMemoryBytes = { [weak self] pluginID in
             self?.estimatedMemoryBytes(for: pluginID)
         }
-        host.onFlagshipClipboardEvent = { text, _, sourceApp, pasteboardTypes in
+        host.onFlagshipClipboardEvent = { [weak host] text, _, sourceApp, pasteboardTypes in
+            let id = FlagshipCatalog.clipboardID
+            guard let host, host.installedPlugins[id]?.state == .active,
+                  (try? host.vault.getKV(pluginID: id, key: "history_consent")) == "true" else { return }
             _ = ClipboardProBroker.shared.ingestText(
                 text,
                 sourceAppName: sourceApp,
@@ -135,6 +138,9 @@ public final class FlagshipStudioRouter {
         case .suspend:
             lastKnownActiveIDs.remove(pluginID)
             mod.suspend()
+            if pluginID == FlagshipCatalog.clipboardID {
+                ClipboardStudioStore.shared.maintainPausedVault(host: host)
+            }
             if isCoreDelegatedToDaemon {
                 CoreDaemonController.shared.scheduleSyncNotification(pluginID: "_all")
             }

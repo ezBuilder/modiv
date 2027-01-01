@@ -411,7 +411,7 @@ public final class CleanerAuditBroker: @unchecked Sendable {
         }
 
         // 0. 앱 본체 (.app)
-        if let appPath, !appPath.isEmpty, lowerID != "app.ezbuilder.modiv" {
+        if let appPath, !appPath.isEmpty, !ModivIdentity.protectedIDs.contains(lowerID) {
             appendIfValid(category: AppArtifactEntry.categoryAppBundle, url: URL(fileURLWithPath: appPath))
         }
 
@@ -654,7 +654,7 @@ public final class CleanerAuditBroker: @unchecked Sendable {
                 targetBundleID: bundleID
             )
         }
-        if lowerID == "app.ezbuilder.modiv" {
+        if ModivIdentity.protectedIDs.contains(lowerID) {
             let blockedItems = requests.map { req in
                 CleanerPreviewItem(
                     path: req.path,
@@ -692,7 +692,7 @@ public final class CleanerAuditBroker: @unchecked Sendable {
     ) -> CleanerExecutionReport {
         let batchID = UUID().uuidString
         let lowerID = bundleID.lowercased()
-        if lowerID == "app.ezbuilder.modiv" {
+        if ModivIdentity.protectedIDs.contains(lowerID) {
             let skipped = plan.items.map {
                 CleanerSkippedOutcome(path: $0.path, displayName: $0.displayName, reason: .protectedPath)
             }
@@ -929,7 +929,7 @@ public final class CleanerAuditBroker: @unchecked Sendable {
     /// 앱 본체(.app) + 사용자/시스템 잔여물을 완전 삭제(휴지통 이동)한다.
     /// 8회차 보호 검사, 검사 뒤 바뀐 파일(TOCTOU) 확인, 권한 부족 한정 관리자 이동, 항목별 되돌리기 기록을 모두 거친다.
     public func uninstallAppCompletely(bundleID: String, paths: [String]) -> [String: Any] {
-        guard bundleID.lowercased() != "app.ezbuilder.modiv" else {
+        guard !ModivIdentity.protectedIDs.contains(bundleID.lowercased()) else {
             return [
                 "ok": false,
                 "trashed": [String](),

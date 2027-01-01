@@ -44,6 +44,48 @@ final class CommunityHubTests: XCTestCase {
         XCTAssertNotNil(parsed?.sha256URL)
     }
 
+    func testUpdateReleaseSelectionRejectsWrongRepositoryVersionAndArchitecture() throws {
+        let architecture = ModivCommunityClient.updateArchitecture
+        let name = "Modiv-1.2.3-\(architecture).dmg"
+        let base = "https://github.com/ezBuilder/modiv/releases"
+        func fixture(html: String, tag: String, asset: String, url: String) throws -> Data {
+            try JSONSerialization.data(withJSONObject: ["tag_name": tag, "html_url": html,
+                "assets": [["name": asset, "browser_download_url": url, "size": 42]]])
+        }
+        let correct = try fixture(html: "\(base)/tag/v1.2.3", tag: "v1.2.3", asset: name,
+                                  url: "\(base)/download/v1.2.3/\(name)")
+        XCTAssertNotNil(ModivCommunityClient.parseGitHubReleaseJSON(correct))
+        let wrongRepository = try fixture(html: "https://github.com/another-owner/modiv/releases/tag/v1.2.3", tag: "v1.2.3", asset: name,
+                                    url: "\(base)/download/v1.2.3/\(name)")
+        XCTAssertNil(ModivCommunityClient.parseGitHubReleaseJSON(wrongRepository))
+        let wrongAssetRepository = try fixture(html: "\(base)/tag/v1.2.3", tag: "v1.2.3", asset: name,
+                                    url: "https://github.com/another-owner/modiv/releases/download/v1.2.3/\(name)")
+        XCTAssertNil(ModivCommunityClient.parseGitHubReleaseJSON(wrongAssetRepository))
+        let wrongTag = try fixture(html: "\(base)/tag/v1.2.3", tag: "v1.2.3-beta", asset: name,
+                                    url: "\(base)/download/v1.2.3/\(name)")
+        XCTAssertNil(ModivCommunityClient.parseGitHubReleaseJSON(wrongTag))
+        let wrongVersion = try fixture(html: "\(base)/tag/v1.2.3", tag: "v1.2.3", asset: "Modiv-9.0.0-\(architecture).dmg",
+                                       url: "\(base)/download/v1.2.3/Modiv-9.0.0-\(architecture).dmg")
+        XCTAssertNil(ModivCommunityClient.parseGitHubReleaseJSON(wrongVersion))
+        let wrongPlatform = try fixture(html: "\(base)/tag/v1.2.3", tag: "v1.2.3", asset: "Modiv-1.2.3-windows.zip",
+                                        url: "\(base)/download/v1.2.3/Modiv-1.2.3-windows.zip")
+        XCTAssertNil(ModivCommunityClient.parseGitHubReleaseJSON(wrongPlatform))
+    }
+
+    func testUpdateRedirectPolicyRejectsUnapprovedDestinations() {
+        XCTAssertTrue(UpdateRedirectPolicy.allows(URL(string: "https://release-assets.githubusercontent.com/download")!))
+        XCTAssertFalse(UpdateRedirectPolicy.allows(URL(string: "http://github.com/file")!))
+        XCTAssertFalse(UpdateRedirectPolicy.allows(URL(string: "https://github.com.attacker.example/file")!))
+        XCTAssertFalse(UpdateRedirectPolicy.allows(URL(string: "https://github.com:444/file")!))
+        XCTAssertFalse(UpdateRedirectPolicy.allows(URL(string: "https://user@github.com/file")!))
+    }
+
+    func testReleaseFeedUsesConfiguredUpstreamRepository() {
+        XCTAssertEqual(ModivCommunityConfig.githubOwner, "ezBuilder")
+        XCTAssertEqual(ModivCommunityConfig.latestReleaseAPIURL.absoluteString,
+                       "https://api.github.com/repos/ezBuilder/modiv/releases/latest")
+    }
+
     func testFeedbackRouterPrefillsModuleMetadataAndIssueTemplate() {
         let bugURL = ModivFeedbackRouter.issueURL(
             kind: .bugReport,

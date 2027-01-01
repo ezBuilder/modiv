@@ -951,7 +951,6 @@ struct PDFStudioPopoverCompactView: View {
                     .font(M.Fonts.title)
                     .foregroundStyle(M.ink)
                 Spacer()
-                StatusPill(label: L10n.t("pdfstudio.popover.badge", lang: lang), tone: .ok)
             }
             Text(L10n.t("pdfstudio.popover.desc", lang: lang))
                 .font(M.Fonts.caption)

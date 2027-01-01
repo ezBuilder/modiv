@@ -83,6 +83,10 @@ final class ClipboardStudioStore: ObservableObject {
     @Published var isRunningOCR: Bool = false
     @Published var blockedCount: Int = 0
     @Published var accessibilityGranted: Bool = false
+    @Published var historyConsent: Bool = false
+    @Published private(set) var hasLegacyHistory = false
+    @Published var retentionDays = 30
+    @Published var excludedAppsText: String = ""
 
     private weak var boundHost: PluginHost?
     private var isActive: Bool = false
@@ -91,19 +95,51 @@ final class ClipboardStudioStore: ObservableObject {
 
     func activate(host: PluginHost) {
         boundHost = host
-        if let dirs = try? host.vault.ensurePluginVault(pluginID: FlagshipCatalog.clipboardID) {
-            ClipboardProBroker.shared.configureVault(dataDirectory: dirs.data, cacheDirectory: dirs.cache)
+        historyConsent = (try? host.vault.getKV(pluginID: FlagshipCatalog.clipboardID, key: "history_consent")) == "true"
+        guard let dirs = try? host.vault.ensurePluginVault(pluginID: FlagshipCatalog.clipboardID) else {
+            ClipboardProBroker.shared.stopMonitoring()
+            return
         }
+        ClipboardProBroker.shared.configureVault(dataDirectory: dirs.data, cacheDirectory: dirs.cache,
+                                                 historyConsent: historyConsent)
+        hasLegacyHistory = ClipboardProBroker.shared.hasLegacyHistory
         loadPreferences(from: host)
+        ClipboardProBroker.shared.startRetentionMaintenance()
         ClipboardProBroker.shared.setChangeHandler { [weak self] in
             Task { @MainActor [weak self] in
                 self?.reload()
             }
         }
-        ClipboardProBroker.shared.startMonitoring(captureInitial: true)
+        if historyConsent && !FlagshipStudioRouter.shared.isCoreDelegatedToDaemon {
+            ClipboardProBroker.shared.startMonitoring(vaultRoot: host.vault.rootURL) { [vault = host.vault] in
+                let id = FlagshipCatalog.clipboardID
+                return (try? vault.getKV(pluginID: id, key: "state")) == PluginState.active.rawValue &&
+                    (try? vault.getKV(pluginID: id, key: "history_consent")) == "true"
+            }
+        } else {
+            ClipboardProBroker.shared.stopMonitoring()
+        }
         isActive = true
         refreshPermissions()
         reload()
+    }
+
+    /// An existing paused vault still needs expiry, without opening a monitor
+    /// or asking for clipboard access on first launch.
+    func maintainPausedVault(host: PluginHost) {
+        let id = FlagshipCatalog.clipboardID
+        guard host.installedPlugins[id]?.state == .restricted,
+              !FlagshipStudioRouter.shared.isCoreDelegatedToDaemon,
+              let root = try? host.vault.vaultDirectory(for: id),
+              FileManager.default.fileExists(atPath: root.appendingPathComponent("data/clipboard.sqlite").path)
+        else { return }
+        let broker = ClipboardProBroker.shared
+        broker.configureVault(dataDirectory: root.appendingPathComponent("data", isDirectory: true),
+                              cacheDirectory: root.appendingPathComponent("cache", isDirectory: true),
+                              historyConsent: false)
+        let raw = try? host.vault.getKV(pluginID: id, key: "retention_days")
+        broker.retentionDays = [7, 30, 90, 365].first { String($0) == raw } ?? 30
+        broker.startRetentionMaintenance()
     }
 
     func suspend() {
@@ -122,7 +158,8 @@ final class ClipboardStudioStore: ObservableObject {
     }
 
     func ensureActivated(host: PluginHost) {
-        if !isActive || boundHost !== host {
+        if (!isActive || boundHost !== host),
+           host.installedPlugins[FlagshipCatalog.clipboardID]?.state == .active {
             activate(host: host)
         }
     }
@@ -161,6 +198,48 @@ final class ClipboardStudioStore: ObservableObject {
         stripUTM.toggle()
         ClipboardProBroker.shared.autoStripTrackingParams = stripUTM
         try? boundHost?.vault.setKV(pluginID: FlagshipCatalog.clipboardID, key: "strip_utm", value: stripUTM ? "true" : "false")
+    }
+
+    func setHistoryConsent(_ enabled: Bool) {
+        guard let host = boundHost else { return }
+        do {
+            try host.vault.setKV(pluginID: FlagshipCatalog.clipboardID, key: "history_consent", value: enabled ? "true" : "false")
+        } catch {
+            return
+        }
+        historyConsent = enabled
+        if isActive {
+            activate(host: host)
+        } else {
+            ClipboardProBroker.shared.stopMonitoring()
+        }
+        CoreDaemonController.shared.scheduleSyncNotification(pluginID: FlagshipCatalog.clipboardID)
+    }
+
+    func setRetention(_ days: Int) {
+        guard let host = boundHost, [7, 30, 90, 365].contains(days) else { return }
+        do {
+            try host.vault.setKV(pluginID: FlagshipCatalog.clipboardID, key: "retention_days", value: String(days))
+            retentionDays = days
+            ClipboardProBroker.shared.retentionDays = days
+            CoreDaemonController.shared.scheduleSyncNotification(pluginID: FlagshipCatalog.clipboardID)
+        } catch { return }
+    }
+
+    func saveExcludedApps() {
+        guard let host = boundHost else { return }
+        let ids = Set(excludedAppsText.split(whereSeparator: { $0 == "," || $0 == "\n" })
+            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() }
+            .filter { !$0.isEmpty })
+        let value = ids.sorted().joined(separator: ",")
+        do {
+            try host.vault.setKV(pluginID: FlagshipCatalog.clipboardID, key: "excluded_app_bundle_ids", value: value)
+            excludedAppsText = value
+            ClipboardProBroker.shared.setExcludedAppBundleIDs(ids)
+            CoreDaemonController.shared.scheduleSyncNotification(pluginID: FlagshipCatalog.clipboardID)
+        } catch {
+            return
+        }
     }
 
     func captureNow() {
@@ -265,6 +344,17 @@ final class ClipboardStudioStore: ObservableObject {
     }
 
     private func loadPreferences(from host: PluginHost) {
+        excludedAppsText = (try? host.vault.getKV(pluginID: FlagshipCatalog.clipboardID, key: "excluded_app_bundle_ids")) ?? ""
+        let exclusions = Set(excludedAppsText.split(separator: ",").map(String.init))
+        ClipboardProBroker.shared.setExcludedAppBundleIDs(exclusions)
+        ClipboardProBroker.shared.setExclusionProvider { [vault = host.vault] in
+            do {
+                let saved = try vault.getKV(pluginID: FlagshipCatalog.clipboardID, key: "excluded_app_bundle_ids") ?? ""
+                return Set(saved.split(separator: ",").map(String.init))
+            } catch {
+                return nil
+            }
+        }
         if let v = try? host.vault.getKV(pluginID: FlagshipCatalog.clipboardID, key: "pure_paste") {
             purePaste = (v != "false")
         } else {
@@ -273,10 +363,9 @@ final class ClipboardStudioStore: ObservableObject {
         if let v = try? host.vault.getKV(pluginID: FlagshipCatalog.clipboardID, key: "strip_utm") {
             stripUTM = (v != "false")
         }
-        if let d = try? host.vault.getKV(pluginID: FlagshipCatalog.clipboardID, key: "retention_days"),
-           let days = Int(d) {
-            ClipboardProBroker.shared.retentionDays = max(1, days)
-        }
+        let raw = try? host.vault.getKV(pluginID: FlagshipCatalog.clipboardID, key: "retention_days")
+        retentionDays = [7, 30, 90, 365].first { String($0) == raw } ?? 30
+        ClipboardProBroker.shared.retentionDays = retentionDays
         ClipboardProBroker.shared.purePasteDefault = purePaste
         ClipboardProBroker.shared.autoStripTrackingParams = stripUTM
     }
@@ -303,6 +392,27 @@ struct ClipboardHubStudioView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
+            Picker(L10n.t("privacy.retention", lang: lang), selection: Binding(
+                get: { store.retentionDays }, set: { store.setRetention($0) }
+            )) {
+                ForEach([7, 30, 90, 365], id: \.self) { days in Text(String(days)).tag(days) }
+            }
+            .pickerStyle(.segmented)
+            if store.hasLegacyHistory {
+                Text(L10n.t("privacy.history_migration", lang: lang))
+                    .font(.caption)
+            }
+            Toggle(L10n.t("privacy.history", lang: lang), isOn: Binding(
+                get: { store.historyConsent },
+                set: { store.setHistoryConsent($0) }
+            ))
+            .help(L10n.t("privacy.history_help", lang: lang))
+            HStack {
+                TextField(L10n.t("privacy.excluded", lang: lang), text: $store.excludedAppsText)
+                Button(L10n.t("privacy.save_exclusions", lang: lang)) { store.saveExcludedApps() }
+            }
+            Text(L10n.t("privacy.source_hint", lang: lang))
+                .font(.caption)
             topToolbar
             typeFilterBar
 

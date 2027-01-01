@@ -815,18 +815,18 @@ struct ModivDSShowcase: View {
                         Text("Modiv Design System")
                             .font(M.Fonts.heading)
                             .tracking(-0.3)
-                        Text("Zero-Residue Modular Native Host · Liquid Glass 5-Layer")
+                        Text("Modular Native Host · Liquid Glass")
                             .font(M.Fonts.caption)
                             .foregroundStyle(M.sub)
                     }
                     Spacer()
-                    StatusPill(label: "0 B 잔여", icon: "checkmark.shield.fill", tone: .ok)
+                    StatusPill(label: "Modiv", icon: "square.grid.2x2", tone: .accent)
                 }
 
-                Field(hint: "모듈·클립보드·명령 검색", value: $query)
+                Field(hint: "Search modules, clipboard and commands", value: $query)
 
                 HStack(spacing: 8) {
-                    StatusPill(label: "Wasm 격리 활성", icon: "lock.shield.fill", tone: .accent)
+                    StatusPill(label: "Wasm", icon: "lock.shield.fill", tone: .accent)
                     StatusPill(label: "RAM 18.4 MB", icon: "memorychip", tone: .neutral)
                     StatusPill(label: "Pure Paste", icon: "doc.plaintext", tone: .ok)
                     Spacer()
@@ -834,12 +834,12 @@ struct ModivDSShowcase: View {
 
                 HStack(spacing: 10) {
                     VStack(alignment: .leading, spacing: 4) {
-                        Text("Tile 계층")
+                        Text("Tile")
                             .font(M.Fonts.small)
                             .foregroundStyle(M.sub)
                         Text("modiv.clipboard")
                             .font(M.Fonts.title)
-                        Text("오프라인 · 16 MB 상한")
+                        Text("Clipboard Pro")
                             .font(M.Fonts.caption)
                             .foregroundStyle(M.sub)
                     }
@@ -848,7 +848,7 @@ struct ModivDSShowcase: View {
                     .background(M.cell, in: M.shape(14))
 
                     VStack(alignment: .leading, spacing: 4) {
-                        Text("Miniature 계층")
+                        Text("Miniature")
                             .font(M.Fonts.small)
                             .foregroundStyle(M.sub)
                         HStack(spacing: 6) {
@@ -858,7 +858,7 @@ struct ModivDSShowcase: View {
                             Text("#2563EB")
                                 .font(M.Fonts.mono(12))
                         }
-                        Text("HEX 색상 자동 감지")
+                        Text("Hex color")
                             .font(M.Fonts.caption)
                             .foregroundStyle(M.sub)
                     }
@@ -868,12 +868,12 @@ struct ModivDSShowcase: View {
                 }
 
                 HStack(spacing: 8) {
-                    Tool("pin.fill", "고정", selected: true) {}
-                    Tool("doc.plaintext", "순수 텍스트") {}
-                    Action("trash", "0-Byte 삭제", kind: .destructive) {}
+                    Tool("pin.fill", "Pin", selected: true) {}
+                    Tool("doc.plaintext", "Plain Text") {}
+                    Action("trash", "Remove Module", kind: .destructive) {}
                     Spacer()
                     KeyCap(label: "⌘K")
-                    Primary(title: "모듈 설치", icon: "plus") {}
+                    Primary(title: "Install Module", icon: "plus") {}
                 }
             }
             .padding(22)

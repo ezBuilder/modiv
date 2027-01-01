@@ -47,7 +47,7 @@ public final class SystemToggleBroker: @unchecked Sendable {
             let appSupport = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
                 ?? FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Application Support", isDirectory: true)
             self.hiddenStateURL = appSupport
-                .appendingPathComponent("app.ezbuilder.modiv", isDirectory: true)
+                .appendingPathComponent(ModivIdentity.id, isDirectory: true)
                 .appendingPathComponent("desktop_hidden_items.json")
         }
     }

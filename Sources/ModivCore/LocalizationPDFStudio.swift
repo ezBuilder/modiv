@@ -103,8 +103,8 @@ public enum L10nPDFStudioTables {
         "pdfstudio.error.password_required": "암호화된 PDF입니다. 먼저 잠금을 해제해 주세요.",
         "pdfstudio.error.failed_generic": "작업 실패: %@",
         "pdfstudio.popover.title": "PDF 프로 스튜디오",
-        "pdfstudio.popover.badge": "100% 로컬",
-        "pdfstudio.popover.desc": "병합 · 쪽 정리 · 회전 · 글자 유지 워터마크 · Vision OCR · 압축 · AES 암호화를 오프라인으로 지원합니다."
+        "pdfstudio.popover.badge": "PDF 도구",
+        "pdfstudio.popover.desc": "병합 · 쪽 정리 · 회전 · 글자 유지 워터마크 · Vision OCR · 압축 · AES 암호화를 지원합니다."
     ]
 
     public static let enTable: [String: String] = [
@@ -193,8 +193,8 @@ public enum L10nPDFStudioTables {
         "pdfstudio.error.password_required": "This PDF is encrypted. Unlock it first.",
         "pdfstudio.error.failed_generic": "Operation failed: %@",
         "pdfstudio.popover.title": "PDF Studio Pro",
-        "pdfstudio.popover.badge": "100% Local",
-        "pdfstudio.popover.desc": "Merge, organize pages, rotate, vector watermark, Vision OCR, compress & AES protect offline."
+        "pdfstudio.popover.badge": "PDF tools",
+        "pdfstudio.popover.desc": "Merge, organize pages, rotate, vector watermark, Vision OCR, compress & AES protect."
     ]
 
     public static let jaTable: [String: String] = [
@@ -283,8 +283,8 @@ public enum L10nPDFStudioTables {
         "pdfstudio.error.password_required": "暗号化されたPDFです。先にロック解除してください。",
         "pdfstudio.error.failed_generic": "処理に失敗しました: %@",
         "pdfstudio.popover.title": "PDF Studio Pro",
-        "pdfstudio.popover.badge": "100% ローカル",
-        "pdfstudio.popover.desc": "結合・ページ整理・回転・ベクター透かし・Vision OCR・圧縮・AES暗号化をオフライン実行。"
+        "pdfstudio.popover.badge": "PDF ツール",
+        "pdfstudio.popover.desc": "結合・ページ整理・回転・ベクター透かし・Vision OCR・圧縮・AES暗号化に対応。"
     ]
 
     public static let zhHansTable: [String: String] = [
@@ -373,8 +373,8 @@ public enum L10nPDFStudioTables {
         "pdfstudio.error.password_required": "此 PDF 已加密，请先解锁。",
         "pdfstudio.error.failed_generic": "操作失败: %@",
         "pdfstudio.popover.title": "PDF Studio Pro",
-        "pdfstudio.popover.badge": "100% 本地",
-        "pdfstudio.popover.desc": "离线支持合并、页面整理、旋转、矢量水印、Vision OCR、压缩与 AES 加密。"
+        "pdfstudio.popover.badge": "PDF 工具",
+        "pdfstudio.popover.desc": "支持合并、页面整理、旋转、矢量水印、Vision OCR、压缩与 AES 加密。"
     ]
 
     public static let zhHantTable: [String: String] = [
@@ -463,8 +463,8 @@ public enum L10nPDFStudioTables {
         "pdfstudio.error.password_required": "此 PDF 已加密，請先解鎖。",
         "pdfstudio.error.failed_generic": "操作失敗: %@",
         "pdfstudio.popover.title": "PDF Studio Pro",
-        "pdfstudio.popover.badge": "100% 本機",
-        "pdfstudio.popover.desc": "離線支援合併、頁面整理、旋轉、向量浮水印、Vision OCR、壓縮與 AES 加密。"
+        "pdfstudio.popover.badge": "PDF 工具",
+        "pdfstudio.popover.desc": "支援合併、頁面整理、旋轉、向量浮水印、Vision OCR、壓縮與 AES 加密。"
     ]
 
     public static let esTable: [String: String] = [
@@ -553,8 +553,8 @@ public enum L10nPDFStudioTables {
         "pdfstudio.error.password_required": "Este PDF está cifrado. Desbloquéalo primero.",
         "pdfstudio.error.failed_generic": "Error en la operación: %@",
         "pdfstudio.popover.title": "PDF Studio Pro",
-        "pdfstudio.popover.badge": "100% Local",
-        "pdfstudio.popover.desc": "Combina, organiza, rota, añade marca de agua vectorial, OCR, comprime y cifra PDF sin conexión."
+        "pdfstudio.popover.badge": "Herramientas PDF",
+        "pdfstudio.popover.desc": "Combina, organiza, rota, añade marca de agua vectorial, OCR, comprime y cifra PDF."
     ]
 
     public static let deTable: [String: String] = [
@@ -643,8 +643,8 @@ public enum L10nPDFStudioTables {
         "pdfstudio.error.password_required": "Dieses PDF ist verschlüsselt. Zuerst entsperren.",
         "pdfstudio.error.failed_generic": "Vorgang fehlgeschlagen: %@",
         "pdfstudio.popover.title": "PDF Studio Pro",
-        "pdfstudio.popover.badge": "100% Lokal",
-        "pdfstudio.popover.desc": "Verbinden, organisieren, drehen, Vektor-Wasserzeichen, Vision OCR, Komprimierung & AES-Schutz offline."
+        "pdfstudio.popover.badge": "PDF-Werkzeuge",
+        "pdfstudio.popover.desc": "Verbinden, organisieren, drehen, Vektor-Wasserzeichen, Vision OCR, Komprimierung & AES-Schutz."
     ]
 
     public static let frTable: [String: String] = [
@@ -733,8 +733,8 @@ public enum L10nPDFStudioTables {
         "pdfstudio.error.password_required": "Ce PDF est chiffré. Déverrouillez-le d'abord.",
         "pdfstudio.error.failed_generic": "Échec de l'opération : %@",
         "pdfstudio.popover.title": "PDF Studio Pro",
-        "pdfstudio.popover.badge": "100% Local",
-        "pdfstudio.popover.desc": "Fusion, organisation, rotation, filigrane vectoriel, Vision OCR, compression et chiffrement AES hors ligne."
+        "pdfstudio.popover.badge": "Outils PDF",
+        "pdfstudio.popover.desc": "Fusion, organisation, rotation, filigrane vectoriel, Vision OCR, compression et chiffrement AES."
     ]
 
     public static let ptBRTable: [String: String] = [
@@ -823,8 +823,8 @@ public enum L10nPDFStudioTables {
         "pdfstudio.error.password_required": "Este PDF está criptografado. Desbloqueie primeiro.",
         "pdfstudio.error.failed_generic": "Falha na operação: %@",
         "pdfstudio.popover.title": "PDF Studio Pro",
-        "pdfstudio.popover.badge": "100% Local",
-        "pdfstudio.popover.desc": "Mescle, organize, gire, adicione marca d'água vetorial, Vision OCR, comprima e criptografe PDFs offline."
+        "pdfstudio.popover.badge": "Ferramentas PDF",
+        "pdfstudio.popover.desc": "Mescle, organize, gire, adicione marca d'água vetorial, Vision OCR, comprima e criptografe PDFs."
     ]
 
     public static let itTable: [String: String] = [
@@ -913,7 +913,7 @@ public enum L10nPDFStudioTables {
         "pdfstudio.error.password_required": "Questo PDF è crittografato. Sbloccalo prima.",
         "pdfstudio.error.failed_generic": "Operazione fallita: %@",
         "pdfstudio.popover.title": "PDF Studio Pro",
-        "pdfstudio.popover.badge": "100% Locale",
-        "pdfstudio.popover.desc": "Unisci, organizza, ruota, filigrana vettoriale, Vision OCR, comprimi e proteggi PDF offline."
+        "pdfstudio.popover.badge": "Strumenti PDF",
+        "pdfstudio.popover.desc": "Unisci, organizza, ruota, filigrana vettoriale, Vision OCR, comprimi e proteggi PDF."
     ]
 }

@@ -11,6 +11,9 @@ let package = Package(
     platforms: [.macOS(.v14)],
     products: [
         .library(name: "ModivCore", targets: ["ModivCore"]),
+        .executable(name: "ModivUpdater", targets: ["ModivUpdater"]),
+        .executable(name: "ModivService", targets: ["ModivService"]),
+        .executable(name: "ModivLifecycleFixture", targets: ["ModivLifecycleFixture"]),
         .executable(name: "Modiv", targets: ["Modiv"])
     ],
     targets: [
@@ -21,7 +24,7 @@ let package = Package(
         ),
         .target(
             name: "ModivBrokers",
-            dependencies: [],
+            dependencies: ["CModivRuntime"],
             path: "Sources/ModivBrokers",
             linkerSettings: [
                 .linkedLibrary("sqlite3")
@@ -41,6 +44,36 @@ let package = Package(
             name: "Modiv",
             dependencies: ["ModivCore", "ModivBrokers"],
             path: "Sources/Modiv",
+            linkerSettings: [
+                .unsafeFlags(["-L\(rustReleaseDir)"]),
+                .linkedLibrary("modiv_runtime"),
+                .linkedLibrary("sqlite3")
+            ]
+        ),
+        .executableTarget(
+            name: "ModivService",
+            dependencies: ["ModivCore", "ModivBrokers"],
+            path: "Sources/ModivService",
+            linkerSettings: [
+                .unsafeFlags(["-L\(rustReleaseDir)"]),
+                .linkedLibrary("modiv_runtime"),
+                .linkedLibrary("sqlite3")
+            ]
+        ),
+        .executableTarget(
+            name: "ModivUpdater",
+            dependencies: ["ModivCore", "ModivBrokers"],
+            path: "Sources/ModivUpdater",
+            linkerSettings: [
+                .unsafeFlags(["-L\(rustReleaseDir)"]),
+                .linkedLibrary("modiv_runtime"),
+                .linkedLibrary("sqlite3")
+            ]
+        ),
+        .executableTarget(
+            name: "ModivLifecycleFixture",
+            dependencies: ["ModivCore", "ModivBrokers"],
+            path: "Tests/LifecycleFixture",
             linkerSettings: [
                 .unsafeFlags(["-L\(rustReleaseDir)"]),
                 .linkedLibrary("modiv_runtime"),

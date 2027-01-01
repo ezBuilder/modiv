@@ -173,7 +173,7 @@ struct ModivAnnouncementsSheet: View {
                 }
             }
             Tool("arrow.clockwise", appState.t("common.refresh"), side: 28) {
-                appState.refreshCommunityFeeds(checkUpdates: false)
+                appState.refreshCommunityFeeds(checkUpdates: false, userInitiated: true)
             }
             Tool("xmark", appState.t("common.close"), side: 28) {
                 onDismiss()
