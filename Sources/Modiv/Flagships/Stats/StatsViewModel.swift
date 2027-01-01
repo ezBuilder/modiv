@@ -72,6 +72,9 @@ final class StatsViewModel: ObservableObject {
     @Published var privacyAlertEnabled: Bool = true
     @Published var sampleIntervalSec: Double = 1.0
     @Published var privacyBannerDismissed: Bool = false
+    @Published var networkQualityRunning: Bool = false
+    @Published var networkQualityError: NetworkQualityError?
+    @Published var networkQualityHistory: [NetworkQualityResult] = []
 
     let alertEngine: StatsAlertEngine
     let samplingController: StatsSamplingController
@@ -87,6 +90,8 @@ final class StatsViewModel: ObservableObject {
     private var cachedMenuBarSummary: String = "CPU --%"
     private var wakeObserver: NSObjectProtocol?
     private var alertWatchTimer: DispatchSourceTimer?
+    private let networkQualityRunner: NetworkQualityRunner
+    private var networkQualityStore = NetworkQualityHistoryStore()
 
     private static let pluginID = FlagshipCatalog.statsID
     private static let menuBarConfigKey = "stats_menubar_config_v2"
@@ -97,13 +102,15 @@ final class StatsViewModel: ObservableObject {
         privacyMonitor: HardwarePrivacyMonitor = .shared,
         scheduler: DemandDrivenScheduler = .shared,
         alertEngine: StatsAlertEngine = StatsAlertEngine(),
-        samplingController: StatsSamplingController = StatsSamplingController()
+        samplingController: StatsSamplingController = StatsSamplingController(),
+        networkQualityRunner: NetworkQualityRunner = NetworkQualityRunner()
     ) {
         self.telemetry = telemetry
         self.privacyMonitor = privacyMonitor
         self.scheduler = scheduler
         self.alertEngine = alertEngine
         self.samplingController = samplingController
+        self.networkQualityRunner = networkQualityRunner
         let initial = telemetry.snapshot()
         self.snapshot = initial
         self.privacy = privacyMonitor.snapshot()
@@ -141,6 +148,7 @@ final class StatsViewModel: ObservableObject {
     func suspend() {
         isActivated = false
         isUIVisible = false
+        cancelNetworkQualityTest(setCancelledMessage: false)
         hostAlertNotifier.suspend()
         alertNotifier = nil
         stopAlertWatchTimer()
@@ -153,6 +161,7 @@ final class StatsViewModel: ObservableObject {
     func teardown() {
         isActivated = false
         isUIVisible = false
+        cancelNetworkQualityTest(setCancelledMessage: false)
         hostAlertNotifier.teardown()
         alertNotifier = nil
         stopAlertWatchTimer()
@@ -391,6 +400,56 @@ final class StatsViewModel: ObservableObject {
         }
     }
 
+    // MARK: - Network Quality (On-Demand)
+
+    func runNetworkQualityTest() {
+        guard !networkQualityRunning else { return }
+        networkQualityRunning = true
+        networkQualityError = nil
+
+        networkQualityRunner.run { [weak self] outcome in
+            DispatchQueue.main.async {
+                guard let self else { return }
+                self.networkQualityRunning = false
+                switch outcome {
+                case .success(let result):
+                    self.networkQualityError = nil
+                    self.networkQualityStore.record(result)
+                    self.networkQualityHistory = self.networkQualityStore.entries
+                    self.persistNetworkQualityHistory()
+                case .failure(let error):
+                    self.networkQualityError = error
+                }
+            }
+        }
+    }
+
+    func cancelNetworkQualityTest(setCancelledMessage: Bool = true) {
+        let wasRunning = networkQualityRunning || networkQualityRunner.isRunning
+        networkQualityRunner.cancel()
+        networkQualityRunning = false
+        if wasRunning && setCancelledMessage {
+            networkQualityError = .cancelled
+        }
+    }
+
+    func deleteNetworkQualityResult(id: UUID) {
+        networkQualityStore.delete(id: id)
+        networkQualityHistory = networkQualityStore.entries
+        persistNetworkQualityHistory()
+    }
+
+    func clearNetworkQualityHistory() {
+        networkQualityStore.clear()
+        networkQualityHistory = networkQualityStore.entries
+        persistNetworkQualityHistory()
+    }
+
+    private func persistNetworkQualityHistory() {
+        guard let encoded = networkQualityStore.encodeJSONString() else { return }
+        persistKV(key: NetworkQualityHistoryStore.vaultKey, value: encoded)
+    }
+
     // MARK: - Private Helpers
 
     private func loadSettingsFromVault(host: PluginHost) {
@@ -416,6 +475,10 @@ final class StatsViewModel: ObservableObject {
         if let rawInt = try? host.vault.getKV(pluginID: Self.pluginID, key: "sample_interval_sec"),
            let parsed = Double(rawInt), parsed >= 0.5, parsed <= 5.0 {
             sampleIntervalSec = parsed
+        }
+        if let rawNQ = try? host.vault.getKV(pluginID: Self.pluginID, key: NetworkQualityHistoryStore.vaultKey) {
+            networkQualityStore = NetworkQualityHistoryStore.decodeCompatible(from: rawNQ)
+            networkQualityHistory = networkQualityStore.entries
         }
         cachedMenuBarSummary = Self.formatSummary(snap: snapshot, privacy: privacy, config: menuBarConfig)
     }

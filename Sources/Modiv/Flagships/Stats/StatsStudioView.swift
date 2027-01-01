@@ -727,6 +727,8 @@ struct StatsStudioView: View {
                 }
             }
 
+            StatsNetworkQualityCard(viewModel: viewModel, lang: appState.lang)
+
             FlagshipSectionCard(
                 title: L10n.t("stats.disk.io_title", lang: appState.lang),
                 icon: "internaldrive.fill",

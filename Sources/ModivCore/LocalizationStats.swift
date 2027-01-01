@@ -151,7 +151,25 @@ public enum L10nStatsTables {
         "stats.bluetooth.subtitle": "Shows battery levels exposed via public IOKit HID properties. Devices that do not report battery appear as unavailable.",
         "stats.bluetooth.empty": "No connected Bluetooth HID peripherals detected.",
         "stats.bluetooth.unavailable": "Unavailable",
-        "stats.bluetooth.charging": "Charging"
+        "stats.bluetooth.charging": "Charging",
+        "stats.netquality.title": "Network Quality Test",
+        "stats.netquality.subtitle": "Runs macOS networkQuality only when you click Measure.",
+        "stats.netquality.run": "Measure",
+        "stats.netquality.cancel": "Cancel",
+        "stats.netquality.running": "Measuring download, upload, and responsiveness...",
+        "stats.netquality.download": "Download",
+        "stats.netquality.upload": "Upload",
+        "stats.netquality.responsiveness": "Responsiveness",
+        "stats.netquality.base_rtt": "Base RTT",
+        "stats.netquality.interface": "Interface",
+        "stats.netquality.empty": "No measurements yet. Press Measure to run a test.",
+        "stats.netquality.history_title": "Recent Results",
+        "stats.netquality.clear_all": "Clear All",
+        "stats.netquality.delete_item": "Delete result",
+        "stats.netquality.cancelled": "Measurement cancelled.",
+        "stats.netquality.timeout_fmt": "Measurement timed out after %d s.",
+        "stats.netquality.unavailable": "networkQuality tool is not available on this system.",
+        "stats.netquality.failed_fmt": "Measurement failed: %@"
     ]
 
     static let ko: [String: String] = [
@@ -288,7 +306,25 @@ public enum L10nStatsTables {
         "stats.bluetooth.subtitle": "공개 IOKit HID 속성으로 읽을 수 있는 배터리 잔량만 표시합니다. 잔량을 보고하지 않는 기기는 확인 불가로 표시됩니다.",
         "stats.bluetooth.empty": "연결된 블루투스 HID 주변기기가 없습니다.",
         "stats.bluetooth.unavailable": "확인 불가",
-        "stats.bluetooth.charging": "충전 중"
+        "stats.bluetooth.charging": "충전 중",
+        "stats.netquality.title": "네트워크 품질 측정",
+        "stats.netquality.subtitle": "측정 버튼을 눌렀을 때만 macOS 기본 networkQuality를 실행합니다.",
+        "stats.netquality.run": "측정",
+        "stats.netquality.cancel": "취소",
+        "stats.netquality.running": "다운로드·업로드·응답성을 측정하는 중...",
+        "stats.netquality.download": "다운로드",
+        "stats.netquality.upload": "업로드",
+        "stats.netquality.responsiveness": "응답성",
+        "stats.netquality.base_rtt": "기본 RTT",
+        "stats.netquality.interface": "인터페이스",
+        "stats.netquality.empty": "아직 측정 기록이 없습니다. 측정 버튼을 눌러 실행하세요.",
+        "stats.netquality.history_title": "최근 결과",
+        "stats.netquality.clear_all": "전체 삭제",
+        "stats.netquality.delete_item": "기록 삭제",
+        "stats.netquality.cancelled": "측정이 취소되었습니다.",
+        "stats.netquality.timeout_fmt": "%d초 시간 제한을 초과했습니다.",
+        "stats.netquality.unavailable": "이 시스템에서 networkQuality 도구를 찾을 수 없습니다.",
+        "stats.netquality.failed_fmt": "측정 실패: %@"
     ]
 
     static let ja: [String: String] = [
@@ -425,7 +461,25 @@ public enum L10nStatsTables {
         "stats.bluetooth.subtitle": "公開 IOKit HID プロパティで取得できるバッテリー残量のみ表示します。取得できない機器は確認不可と表示されます。",
         "stats.bluetooth.empty": "接続されている Bluetooth HID 周辺機器はありません。",
         "stats.bluetooth.unavailable": "確認不可",
-        "stats.bluetooth.charging": "充電中"
+        "stats.bluetooth.charging": "充電中",
+        "stats.netquality.title": "ネットワーク品質測定",
+        "stats.netquality.subtitle": "測定ボタンを押したときのみ macOS 標準の networkQuality を実行します。",
+        "stats.netquality.run": "測定",
+        "stats.netquality.cancel": "キャンセル",
+        "stats.netquality.running": "ダウンロード・アップロード・応答性を測定中...",
+        "stats.netquality.download": "ダウンロード",
+        "stats.netquality.upload": "アップロード",
+        "stats.netquality.responsiveness": "応答性",
+        "stats.netquality.base_rtt": "基本 RTT",
+        "stats.netquality.interface": "インターフェース",
+        "stats.netquality.empty": "まだ測定履歴がありません。測定ボタンを押して実行してください。",
+        "stats.netquality.history_title": "最近の結果",
+        "stats.netquality.clear_all": "すべて削除",
+        "stats.netquality.delete_item": "結果を削除",
+        "stats.netquality.cancelled": "測定をキャンセルしました。",
+        "stats.netquality.timeout_fmt": "%d秒でタイムアウトしました。",
+        "stats.netquality.unavailable": "このシステムでは networkQuality を利用できません。",
+        "stats.netquality.failed_fmt": "測定に失敗しました: %@"
     ]
 
     static let zhHans: [String: String] = [
@@ -562,7 +616,25 @@ public enum L10nStatsTables {
         "stats.bluetooth.subtitle": "仅显示通过公开 IOKit HID 属性可读的电量。无法读取电量的设备会显示为无法确认。",
         "stats.bluetooth.empty": "未检测到已连接的蓝牙 HID 外设。",
         "stats.bluetooth.unavailable": "无法确认",
-        "stats.bluetooth.charging": "充电中"
+        "stats.bluetooth.charging": "充电中",
+        "stats.netquality.title": "网络质量测试",
+        "stats.netquality.subtitle": "仅在点击“测量”按钮时运行 macOS 自带的 networkQuality。",
+        "stats.netquality.run": "测量",
+        "stats.netquality.cancel": "取消",
+        "stats.netquality.running": "正在测量下载、上传和响应速度...",
+        "stats.netquality.download": "下载",
+        "stats.netquality.upload": "上传",
+        "stats.netquality.responsiveness": "响应性",
+        "stats.netquality.base_rtt": "基础 RTT",
+        "stats.netquality.interface": "接口",
+        "stats.netquality.empty": "暂无测量记录，点击“测量”开始测试。",
+        "stats.netquality.history_title": "最近结果",
+        "stats.netquality.clear_all": "全部清除",
+        "stats.netquality.delete_item": "删除记录",
+        "stats.netquality.cancelled": "测量已取消。",
+        "stats.netquality.timeout_fmt": "测量在 %d 秒后超时。",
+        "stats.netquality.unavailable": "此系统上不可用 networkQuality 工具。",
+        "stats.netquality.failed_fmt": "测量失败：%@"
     ]
 
     static let zhHant: [String: String] = [
@@ -699,7 +771,25 @@ public enum L10nStatsTables {
         "stats.bluetooth.subtitle": "僅顯示透過公開 IOKit HID 屬性可讀取的電量。無法讀取電量的裝置會顯示為無法確認。",
         "stats.bluetooth.empty": "未偵測到已連線的藍牙 HID 周邊裝置。",
         "stats.bluetooth.unavailable": "無法確認",
-        "stats.bluetooth.charging": "充電中"
+        "stats.bluetooth.charging": "充電中",
+        "stats.netquality.title": "網路品質測試",
+        "stats.netquality.subtitle": "僅在點擊「測量」按鈕時執行 macOS 內建的 networkQuality。",
+        "stats.netquality.run": "測量",
+        "stats.netquality.cancel": "取消",
+        "stats.netquality.running": "正在測量下載、上傳與回應速度...",
+        "stats.netquality.download": "下載",
+        "stats.netquality.upload": "上傳",
+        "stats.netquality.responsiveness": "回應性",
+        "stats.netquality.base_rtt": "基礎 RTT",
+        "stats.netquality.interface": "介面",
+        "stats.netquality.empty": "尚無測量紀錄，點擊「測量」開始測試。",
+        "stats.netquality.history_title": "最近結果",
+        "stats.netquality.clear_all": "全部清除",
+        "stats.netquality.delete_item": "刪除紀錄",
+        "stats.netquality.cancelled": "測量已取消。",
+        "stats.netquality.timeout_fmt": "測量在 %d 秒後逾時。",
+        "stats.netquality.unavailable": "此系統無法使用 networkQuality 工具。",
+        "stats.netquality.failed_fmt": "測量失敗：%@"
     ]
 
     static let es: [String: String] = [
@@ -836,7 +926,25 @@ public enum L10nStatsTables {
         "stats.bluetooth.subtitle": "Muestra los niveles de batería expuestos mediante propiedades públicas de IOKit HID. Los dispositivos sin lectura aparecen como no disponibles.",
         "stats.bluetooth.empty": "No se detectaron periféricos HID Bluetooth conectados.",
         "stats.bluetooth.unavailable": "No disponible",
-        "stats.bluetooth.charging": "Cargando"
+        "stats.bluetooth.charging": "Cargando",
+        "stats.netquality.title": "Prueba de calidad de red",
+        "stats.netquality.subtitle": "Ejecuta networkQuality de macOS solo cuando pulsas Medir.",
+        "stats.netquality.run": "Medir",
+        "stats.netquality.cancel": "Cancelar",
+        "stats.netquality.running": "Midiendo descarga, subida y capacidad de respuesta...",
+        "stats.netquality.download": "Descarga",
+        "stats.netquality.upload": "Subida",
+        "stats.netquality.responsiveness": "Capacidad de respuesta",
+        "stats.netquality.base_rtt": "RTT base",
+        "stats.netquality.interface": "Interfaz",
+        "stats.netquality.empty": "Aún no hay mediciones. Pulsa Medir para iniciar una prueba.",
+        "stats.netquality.history_title": "Resultados recientes",
+        "stats.netquality.clear_all": "Borrar todo",
+        "stats.netquality.delete_item": "Eliminar resultado",
+        "stats.netquality.cancelled": "Medición cancelada.",
+        "stats.netquality.timeout_fmt": "La medición agotó el tiempo tras %d s.",
+        "stats.netquality.unavailable": "La herramienta networkQuality no está disponible en este sistema.",
+        "stats.netquality.failed_fmt": "Error en la medición: %@"
     ]
 
     static let de: [String: String] = [
@@ -973,7 +1081,25 @@ public enum L10nStatsTables {
         "stats.bluetooth.subtitle": "Zeigt nur Akkustände aus öffentlichen IOKit-HID-Eigenschaften. Nicht lesbare Geräte werden als nicht verfügbar angezeigt.",
         "stats.bluetooth.empty": "Keine verbundenen Bluetooth-HID-Peripheriegeräte erkannt.",
         "stats.bluetooth.unavailable": "Nicht verfügbar",
-        "stats.bluetooth.charging": "Lädt"
+        "stats.bluetooth.charging": "Lädt",
+        "stats.netquality.title": "Netzwerkqualitätstest",
+        "stats.netquality.subtitle": "Führt macOS networkQuality nur aus, wenn Sie auf Messen klicken.",
+        "stats.netquality.run": "Messen",
+        "stats.netquality.cancel": "Abbrechen",
+        "stats.netquality.running": "Download, Upload und Reaktionsfähigkeit werden gemessen...",
+        "stats.netquality.download": "Download",
+        "stats.netquality.upload": "Upload",
+        "stats.netquality.responsiveness": "Reaktionsfähigkeit",
+        "stats.netquality.base_rtt": "Basis-RTT",
+        "stats.netquality.interface": "Schnittstelle",
+        "stats.netquality.empty": "Noch keine Messungen. Klicken Sie auf Messen, um zu starten.",
+        "stats.netquality.history_title": "Letzte Ergebnisse",
+        "stats.netquality.clear_all": "Alle löschen",
+        "stats.netquality.delete_item": "Ergebnis löschen",
+        "stats.netquality.cancelled": "Messung abgebrochen.",
+        "stats.netquality.timeout_fmt": "Zeitüberschreitung nach %d s.",
+        "stats.netquality.unavailable": "Das Tool networkQuality ist auf diesem System nicht verfügbar.",
+        "stats.netquality.failed_fmt": "Messung fehlgeschlagen: %@"
     ]
 
     static let fr: [String: String] = [
@@ -1110,7 +1236,25 @@ public enum L10nStatsTables {
         "stats.bluetooth.subtitle": "Affiche uniquement les niveaux de batterie exposés via les propriétés publiques IOKit HID. Les appareils illisibles apparaissent comme indisponibles.",
         "stats.bluetooth.empty": "Aucun périphérique HID Bluetooth connecté détecté.",
         "stats.bluetooth.unavailable": "Indisponible",
-        "stats.bluetooth.charging": "En charge"
+        "stats.bluetooth.charging": "En charge",
+        "stats.netquality.title": "Test de qualité réseau",
+        "stats.netquality.subtitle": "Exécute networkQuality de macOS uniquement lorsque vous cliquez sur Mesurer.",
+        "stats.netquality.run": "Mesurer",
+        "stats.netquality.cancel": "Annuler",
+        "stats.netquality.running": "Mesure du téléchargement, de l'envoi et de la réactivité...",
+        "stats.netquality.download": "Téléchargement",
+        "stats.netquality.upload": "Envoi",
+        "stats.netquality.responsiveness": "Réactivité",
+        "stats.netquality.base_rtt": "RTT de base",
+        "stats.netquality.interface": "Interface",
+        "stats.netquality.empty": "Aucune mesure pour l'instant. Cliquez sur Mesurer pour lancer un test.",
+        "stats.netquality.history_title": "Résultats récents",
+        "stats.netquality.clear_all": "Tout effacer",
+        "stats.netquality.delete_item": "Supprimer le résultat",
+        "stats.netquality.cancelled": "Mesure annulée.",
+        "stats.netquality.timeout_fmt": "Délai dépassé après %d s.",
+        "stats.netquality.unavailable": "L'outil networkQuality n'est pas disponible sur ce système.",
+        "stats.netquality.failed_fmt": "Échec de la mesure : %@"
     ]
 
     static let ptBR: [String: String] = [
@@ -1247,7 +1391,25 @@ public enum L10nStatsTables {
         "stats.bluetooth.subtitle": "Exibe apenas níveis de bateria expostos por propriedades públicas do IOKit HID. Dispositivos sem leitura aparecem como indisponíveis.",
         "stats.bluetooth.empty": "Nenhum periférico HID Bluetooth conectado detectado.",
         "stats.bluetooth.unavailable": "Indisponível",
-        "stats.bluetooth.charging": "Carregando"
+        "stats.bluetooth.charging": "Carregando",
+        "stats.netquality.title": "Teste de qualidade de rede",
+        "stats.netquality.subtitle": "Executa o networkQuality do macOS apenas quando você clica em Medir.",
+        "stats.netquality.run": "Medir",
+        "stats.netquality.cancel": "Cancelar",
+        "stats.netquality.running": "Medindo download, upload e responsividade...",
+        "stats.netquality.download": "Download",
+        "stats.netquality.upload": "Upload",
+        "stats.netquality.responsiveness": "Responsividade",
+        "stats.netquality.base_rtt": "RTT base",
+        "stats.netquality.interface": "Interface",
+        "stats.netquality.empty": "Nenhuma medição ainda. Clique em Medir para iniciar um teste.",
+        "stats.netquality.history_title": "Resultados recentes",
+        "stats.netquality.clear_all": "Limpar tudo",
+        "stats.netquality.delete_item": "Excluir resultado",
+        "stats.netquality.cancelled": "Medição cancelada.",
+        "stats.netquality.timeout_fmt": "Tempo limite excedido após %d s.",
+        "stats.netquality.unavailable": "A ferramenta networkQuality não está disponível neste sistema.",
+        "stats.netquality.failed_fmt": "Falha na medição: %@"
     ]
 
     static let it: [String: String] = [
@@ -1384,6 +1546,24 @@ public enum L10nStatsTables {
         "stats.bluetooth.subtitle": "Mostra solo i livelli di batteria esposti tramite proprietà pubbliche IOKit HID. I dispositivi illeggibili risultano non disponibili.",
         "stats.bluetooth.empty": "Nessuna periferica HID Bluetooth connessa rilevata.",
         "stats.bluetooth.unavailable": "Non disponibile",
-        "stats.bluetooth.charging": "In carica"
+        "stats.bluetooth.charging": "In carica",
+        "stats.netquality.title": "Test qualità di rete",
+        "stats.netquality.subtitle": "Esegue networkQuality di macOS solo quando fai clic su Misura.",
+        "stats.netquality.run": "Misura",
+        "stats.netquality.cancel": "Annulla",
+        "stats.netquality.running": "Misurazione di download, upload e reattività...",
+        "stats.netquality.download": "Download",
+        "stats.netquality.upload": "Upload",
+        "stats.netquality.responsiveness": "Reattività",
+        "stats.netquality.base_rtt": "RTT di base",
+        "stats.netquality.interface": "Interfaccia",
+        "stats.netquality.empty": "Nessuna misurazione. Fai clic su Misura per avviare un test.",
+        "stats.netquality.history_title": "Risultati recenti",
+        "stats.netquality.clear_all": "Cancella tutto",
+        "stats.netquality.delete_item": "Elimina risultato",
+        "stats.netquality.cancelled": "Misurazione annullata.",
+        "stats.netquality.timeout_fmt": "Timeout della misurazione dopo %d s.",
+        "stats.netquality.unavailable": "Lo strumento networkQuality non è disponibile su questo sistema.",
+        "stats.netquality.failed_fmt": "Misurazione non riuscita: %@"
     ]
 }
