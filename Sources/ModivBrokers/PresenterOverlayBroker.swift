@@ -20,6 +20,10 @@ private struct LivePresenterSystemProvider: PresenterSystemProviding {
         IsSecureEventInputEnabled()
     }
 
+    func isDarkModeEnabled() -> Bool {
+        NativeBrokerHub.shared.system.isDarkModeEnabled()
+    }
+
     func frontmostAppPID() -> Int32? {
         NSWorkspace.shared.frontmostApplication?.processIdentifier
     }
@@ -378,6 +382,7 @@ public final class PresenterOverlayBroker: @unchecked Sendable {
     public static let shared = PresenterOverlayBroker()
     private static let ownerID = "modiv.presenter"
     private static let spotlightOwnerID = "modiv.presenter.spotlight"
+    private static let dimFnOwnerID = "modiv.presenter.dimfn"
 
     private let system: PresenterSystemProviding
     private let lock = NSLock()
@@ -386,6 +391,8 @@ public final class PresenterOverlayBroker: @unchecked Sendable {
     private var runGuard = RunGenerationGuard()
     private var tapToken: GlobalEventTapHub.SubscriptionToken?
     private var spotlightToken: GlobalEventTapHub.SubscriptionToken?
+    private var dimFnToken: GlobalEventTapHub.SubscriptionToken?
+    private var isFnHoldPaused: Bool = false
     private var cachedKeyboardLayoutData: Data?
 
     // Main-thread UI state
@@ -421,6 +428,9 @@ public final class PresenterOverlayBroker: @unchecked Sendable {
         tapToken = nil
         let spToken = spotlightToken
         spotlightToken = nil
+        let fnToken = dimFnToken
+        dimFnToken = nil
+        isFnHoldPaused = false
         lock.unlock()
 
         if let token {
@@ -428,6 +438,9 @@ public final class PresenterOverlayBroker: @unchecked Sendable {
         }
         if let spToken {
             GlobalEventTapHub.shared.unregister(token: spToken)
+        }
+        if let fnToken {
+            GlobalEventTapHub.shared.unregister(token: fnToken)
         }
         final class CleanupPayload: @unchecked Sendable {
             let wsObs: [NSObjectProtocol]
@@ -499,6 +512,8 @@ public final class PresenterOverlayBroker: @unchecked Sendable {
         lock.lock()
         let cfg = settings
         let hasKeyTap = tapToken != nil
+        let hasFnTap = dimFnToken != nil
+        let fnPaused = isFnHoldPaused
         let isActive = runGuard.isActive
         lock.unlock()
 
@@ -511,18 +526,29 @@ public final class PresenterOverlayBroker: @unchecked Sendable {
             inputMonitoringGranted: inputOK,
             eventTapActive: tapActive
         )
+        let fnTapActive = hasFnTap && GlobalEventTapHub.shared.isTapActive
+        let fnState = PresenterLogic.fnHoldPauseState(
+            enabled: isActive && cfg.dimEnabled && cfg.dimFnHoldPauseEnabled,
+            accessibilityGranted: axOK,
+            inputMonitoringGranted: inputOK,
+            eventTapActive: fnTapActive
+        )
         let frontBundle = system.frontmostAppBundleID()
         let excludedActive = cfg.dimEnabled && PresenterLogic.isAppExcluded(
             bundleID: frontBundle,
             excludedBundleIDs: cfg.dimExcludedBundleIDs
         )
+        let appearanceMode = DimAppearanceMode.current(isDarkMode: system.isDarkModeEnabled())
         return PresenterRuntimeStatus(
             keycasterState: keyState,
             accessibilityGranted: axOK,
             inputMonitoringGranted: inputOK,
             eventTapActive: tapActive,
-            dimActive: isActive && cfg.dimEnabled && !excludedActive,
+            dimActive: isActive && cfg.dimEnabled && !excludedActive && !fnPaused,
             dimExcludedActive: excludedActive,
+            dimAppearanceMode: appearanceMode,
+            dimFnHoldState: fnState,
+            dimPausedByFn: isActive && cfg.dimEnabled && cfg.dimFnHoldPauseEnabled && fnPaused,
             spotlightActive: isActive && cfg.spotlightEnabled,
             annotationOpen: isAnnotationOverlayOpen()
         )
@@ -532,6 +558,8 @@ public final class PresenterOverlayBroker: @unchecked Sendable {
         lock.lock()
         mutate(&settings)
         settings.dimOpacity = PresenterLogic.clampedOpacity(settings.dimOpacity)
+        settings.dimLightOpacity = PresenterLogic.clampedOpacity(settings.dimLightOpacity)
+        settings.dimDarkOpacity = PresenterLogic.clampedOpacity(settings.dimDarkOpacity)
         settings.spotlightRadius = PresenterLogic.clampedRadius(settings.spotlightRadius)
         settings.annotationWidth = PresenterLogic.clampedAnnotationWidth(settings.annotationWidth)
         settings.annotationAutoFadeSeconds = PresenterLogic.clampedAutoFadeSeconds(settings.annotationAutoFadeSeconds)
@@ -641,6 +669,9 @@ public final class PresenterOverlayBroker: @unchecked Sendable {
         tapToken = nil
         let spToken = spotlightToken
         spotlightToken = nil
+        let fnToken = dimFnToken
+        dimFnToken = nil
+        isFnHoldPaused = false
         lock.unlock()
 
         if let token {
@@ -648,6 +679,9 @@ public final class PresenterOverlayBroker: @unchecked Sendable {
         }
         if let spToken {
             GlobalEventTapHub.shared.unregister(token: spToken)
+        }
+        if let fnToken {
+            GlobalEventTapHub.shared.unregister(token: fnToken)
         }
         if Thread.isMainThread {
             MainActor.assumeIsolated {
@@ -686,6 +720,9 @@ public final class PresenterOverlayBroker: @unchecked Sendable {
                 "ok": true,
                 "dim": st.dimEnabled,
                 "dim_active": rt.dimActive,
+                "dim_appearance": rt.dimAppearanceMode.rawValue,
+                "dim_paused_by_fn": rt.dimPausedByFn,
+                "dim_fn_state": rt.dimFnHoldState.rawValue,
                 "keycaster": st.keycasterEnabled,
                 "keycaster_state": rt.keycasterState.rawValue,
                 "spotlight": st.spotlightEnabled
@@ -706,7 +743,7 @@ public final class PresenterOverlayBroker: @unchecked Sendable {
             guard let self, self.isRunTokenCurrent(runToken) else { return }
             let latest = self.currentSettings()
             guard latest.dimEnabled else { return }
-            self.updateDimPanelsOnMain(opacity: latest.dimOpacity, tone: latest.dimTone, excludedBundleIDs: latest.dimExcludedBundleIDs)
+            self.applyCurrentDimPanelsOnMain(settings: latest)
         }
     }
 
@@ -729,6 +766,7 @@ public final class PresenterOverlayBroker: @unchecked Sendable {
         lock.lock()
         let existingToken = tapToken
         let existingSpToken = spotlightToken
+        let existingFnToken = dimFnToken
         lock.unlock()
 
         if cfg.keycasterEnabled && existingToken == nil {
@@ -782,14 +820,37 @@ public final class PresenterOverlayBroker: @unchecked Sendable {
             GlobalEventTapHub.shared.unregister(token: spToken)
         }
 
+        let wantsFnTap = cfg.dimEnabled && cfg.dimFnHoldPauseEnabled
+        if wantsFnTap && existingFnToken == nil {
+            let mask = GlobalEventTapHub.mask(for: [.flagsChanged])
+            let token = GlobalEventTapHub.shared.register(owner: Self.dimFnOwnerID, eventsOfInterest: mask, priority: 35) { [weak self] type, event in
+                guard let self, type == .flagsChanged else {
+                    return Unmanaged.passUnretained(event)
+                }
+                self.handleDimFnFlagsChanged(event, runToken: runToken)
+                return Unmanaged.passUnretained(event)
+            }
+            lock.lock()
+            if runGuard.isCurrent(runToken) {
+                dimFnToken = token
+            } else {
+                lock.unlock()
+                GlobalEventTapHub.shared.unregister(token: token)
+                return
+            }
+            lock.unlock()
+        } else if !wantsFnTap, let fnToken = existingFnToken {
+            lock.lock()
+            dimFnToken = nil
+            isFnHoldPaused = false
+            lock.unlock()
+            GlobalEventTapHub.shared.unregister(token: fnToken)
+        }
+
         DispatchQueue.main.async { [weak self] in
             guard let self, self.isRunTokenCurrent(runToken) else { return }
             if cfg.dimEnabled {
-                self.updateDimPanelsOnMain(
-                    opacity: cfg.dimOpacity,
-                    tone: cfg.dimTone,
-                    excludedBundleIDs: cfg.dimExcludedBundleIDs
-                )
+                self.applyCurrentDimPanelsOnMain(settings: cfg)
             } else {
                 self.closeDimPanelsOnMain()
             }
@@ -806,6 +867,40 @@ public final class PresenterOverlayBroker: @unchecked Sendable {
                 autoFadeSeconds: cfg.annotationAutoFadeSeconds
             )
         }
+    }
+
+    private func handleDimFnFlagsChanged(_ event: CGEvent, runToken: UInt64) {
+        let pressed = PresenterLogic.isFnPressed(flags: event.flags)
+        lock.lock()
+        let isActive = runGuard.isCurrent(runToken)
+        let enabled = settings.dimEnabled && settings.dimFnHoldPauseEnabled
+        let changed = isActive && enabled && (isFnHoldPaused != pressed)
+        if changed {
+            isFnHoldPaused = pressed
+        }
+        let cfg = settings
+        lock.unlock()
+
+        guard changed else { return }
+        DispatchQueue.main.async { [weak self] in
+            guard let self, self.isRunTokenCurrent(runToken) else { return }
+            self.applyCurrentDimPanelsOnMain(settings: cfg)
+        }
+    }
+
+    @MainActor
+    private func applyCurrentDimPanelsOnMain(settings cfg: PresenterSettings) {
+        lock.lock()
+        let paused = cfg.dimFnHoldPauseEnabled && isFnHoldPaused
+        lock.unlock()
+        let mode = DimAppearanceMode.current(isDarkMode: system.isDarkModeEnabled())
+        let style = cfg.dimStyle(for: mode)
+        updateDimPanelsOnMain(
+            opacity: style.opacity,
+            tone: style.tone,
+            excludedBundleIDs: cfg.dimExcludedBundleIDs,
+            pausedByFn: paused
+        )
     }
 
     private func handleKeyDown(_ event: CGEvent) {
@@ -908,11 +1003,7 @@ public final class PresenterOverlayBroker: @unchecked Sendable {
                     self.attachAXObserverToFrontmostOnMain(runToken: runToken)
                     let cfg = self.currentSettings()
                     if cfg.dimEnabled {
-                        self.updateDimPanelsOnMain(
-                            opacity: cfg.dimOpacity,
-                            tone: cfg.dimTone,
-                            excludedBundleIDs: cfg.dimExcludedBundleIDs
-                        )
+                        self.applyCurrentDimPanelsOnMain(settings: cfg)
                     }
                 }
             }
@@ -923,11 +1014,7 @@ public final class PresenterOverlayBroker: @unchecked Sendable {
                 MainActor.assumeIsolated {
                     let cfg = self.currentSettings()
                     if cfg.dimEnabled {
-                        self.updateDimPanelsOnMain(
-                            opacity: cfg.dimOpacity,
-                            tone: cfg.dimTone,
-                            excludedBundleIDs: cfg.dimExcludedBundleIDs
-                        )
+                        self.applyCurrentDimPanelsOnMain(settings: cfg)
                     }
                 }
             }
@@ -938,11 +1025,7 @@ public final class PresenterOverlayBroker: @unchecked Sendable {
                 MainActor.assumeIsolated {
                     let cfg = self.currentSettings()
                     if cfg.dimEnabled {
-                        self.updateDimPanelsOnMain(
-                            opacity: cfg.dimOpacity,
-                            tone: cfg.dimTone,
-                            excludedBundleIDs: cfg.dimExcludedBundleIDs
-                        )
+                        self.applyCurrentDimPanelsOnMain(settings: cfg)
                     }
                     if cfg.spotlightEnabled {
                         self.showOrUpdateSpotlightPanelOnMain(radius: CGFloat(cfg.spotlightRadius))
@@ -956,11 +1039,7 @@ public final class PresenterOverlayBroker: @unchecked Sendable {
                 MainActor.assumeIsolated {
                     let cfg = self.currentSettings()
                     if cfg.dimEnabled {
-                        self.updateDimPanelsOnMain(
-                            opacity: cfg.dimOpacity,
-                            tone: cfg.dimTone,
-                            excludedBundleIDs: cfg.dimExcludedBundleIDs
-                        )
+                        self.applyCurrentDimPanelsOnMain(settings: cfg)
                     }
                 }
             }
@@ -974,6 +1053,21 @@ public final class PresenterOverlayBroker: @unchecked Sendable {
                 guard let self, self.isRunTokenCurrent(runToken) else { return }
                 MainActor.assumeIsolated {
                     self.refreshKeyboardLayoutCacheOnMain()
+                }
+            }
+        )
+        distributedObservers.append(
+            distCenter.addObserver(
+                forName: Notification.Name("AppleInterfaceThemeChangedNotification"),
+                object: nil,
+                queue: .main
+            ) { [weak self] _ in
+                guard let self, self.isRunTokenCurrent(runToken) else { return }
+                MainActor.assumeIsolated {
+                    let cfg = self.currentSettings()
+                    if cfg.dimEnabled {
+                        self.applyCurrentDimPanelsOnMain(settings: cfg)
+                    }
                 }
             }
         )
@@ -1236,13 +1330,15 @@ public final class PresenterOverlayBroker: @unchecked Sendable {
     private func updateDimPanelsOnMain(
         opacity: Double,
         tone: DimTonePreset,
-        excludedBundleIDs: [String]
+        excludedBundleIDs: [String],
+        pausedByFn: Bool = false
     ) {
         let frontBundle = system.frontmostAppBundleID()
         guard PresenterLogic.shouldShowDim(
             dimEnabled: true,
             frontmostBundleID: frontBundle,
-            excludedBundleIDs: excludedBundleIDs
+            excludedBundleIDs: excludedBundleIDs,
+            pausedByFnHold: pausedByFn
         ) else {
             for panel in dimPanelsByDisplayID.values {
                 panel.orderOut(nil)

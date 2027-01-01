@@ -23,6 +23,21 @@ public enum DimTonePreset: String, Codable, CaseIterable, Sendable, Identifiable
     }
 }
 
+public enum DimAppearanceMode: String, Codable, CaseIterable, Sendable, Identifiable {
+    case light
+    case dark
+
+    public var id: String { rawValue }
+
+    public var localizationKey: String {
+        "presenter.dim.appearance.\(rawValue)"
+    }
+
+    public static func current(isDarkMode: Bool) -> DimAppearanceMode {
+        isDarkMode ? .dark : .light
+    }
+}
+
 public enum KeycastPosition: String, Codable, CaseIterable, Sendable, Identifiable {
     case bottomCenter
     case bottomRight
@@ -67,6 +82,11 @@ public struct PresenterSettings: Codable, Sendable, Equatable {
     public var dimEnabled: Bool
     public var dimOpacity: Double
     public var dimTone: DimTonePreset
+    public var dimLightOpacity: Double
+    public var dimLightTone: DimTonePreset
+    public var dimDarkOpacity: Double
+    public var dimDarkTone: DimTonePreset
+    public var dimFnHoldPauseEnabled: Bool
     public var dimExcludedBundleIDs: [String]
     public var keycasterEnabled: Bool
     public var keycasterPosition: KeycastPosition
@@ -83,6 +103,11 @@ public struct PresenterSettings: Codable, Sendable, Equatable {
         dimEnabled: Bool = false,
         dimOpacity: Double = 0.45,
         dimTone: DimTonePreset = .midnight,
+        dimLightOpacity: Double? = nil,
+        dimLightTone: DimTonePreset? = nil,
+        dimDarkOpacity: Double? = nil,
+        dimDarkTone: DimTonePreset? = nil,
+        dimFnHoldPauseEnabled: Bool = false,
         dimExcludedBundleIDs: [String] = [],
         keycasterEnabled: Bool = false,
         keycasterPosition: KeycastPosition = .bottomCenter,
@@ -98,6 +123,11 @@ public struct PresenterSettings: Codable, Sendable, Equatable {
         self.dimEnabled = dimEnabled
         self.dimOpacity = dimOpacity
         self.dimTone = dimTone
+        self.dimLightOpacity = dimLightOpacity ?? dimOpacity
+        self.dimLightTone = dimLightTone ?? dimTone
+        self.dimDarkOpacity = dimDarkOpacity ?? dimOpacity
+        self.dimDarkTone = dimDarkTone ?? dimTone
+        self.dimFnHoldPauseEnabled = dimFnHoldPauseEnabled
         self.dimExcludedBundleIDs = dimExcludedBundleIDs
         self.keycasterEnabled = keycasterEnabled
         self.keycasterPosition = keycasterPosition
@@ -111,10 +141,39 @@ public struct PresenterSettings: Codable, Sendable, Equatable {
         self.spotlightRadius = spotlightRadius
     }
 
+    public func dimStyle(for mode: DimAppearanceMode) -> (opacity: Double, tone: DimTonePreset) {
+        switch mode {
+        case .light:
+            return (dimLightOpacity, dimLightTone)
+        case .dark:
+            return (dimDarkOpacity, dimDarkTone)
+        }
+    }
+
+    public mutating func setDimOpacity(_ opacity: Double, for mode: DimAppearanceMode) {
+        let clamped = PresenterLogic.clampedOpacity(opacity)
+        switch mode {
+        case .light: dimLightOpacity = clamped
+        case .dark: dimDarkOpacity = clamped
+        }
+    }
+
+    public mutating func setDimTone(_ tone: DimTonePreset, for mode: DimAppearanceMode) {
+        switch mode {
+        case .light: dimLightTone = tone
+        case .dark: dimDarkTone = tone
+        }
+    }
+
     private enum CodingKeys: String, CodingKey {
         case dimEnabled
         case dimOpacity
         case dimTone
+        case dimLightOpacity
+        case dimLightTone
+        case dimDarkOpacity
+        case dimDarkTone
+        case dimFnHoldPauseEnabled
         case dimExcludedBundleIDs
         case keycasterEnabled
         case keycasterPosition
@@ -131,8 +190,15 @@ public struct PresenterSettings: Codable, Sendable, Equatable {
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         self.dimEnabled = try c.decodeIfPresent(Bool.self, forKey: .dimEnabled) ?? false
-        self.dimOpacity = try c.decodeIfPresent(Double.self, forKey: .dimOpacity) ?? 0.45
-        self.dimTone = try c.decodeIfPresent(DimTonePreset.self, forKey: .dimTone) ?? .midnight
+        let legacyOpacity = try c.decodeIfPresent(Double.self, forKey: .dimOpacity) ?? 0.45
+        let legacyTone = try c.decodeIfPresent(DimTonePreset.self, forKey: .dimTone) ?? .midnight
+        self.dimOpacity = legacyOpacity
+        self.dimTone = legacyTone
+        self.dimLightOpacity = try c.decodeIfPresent(Double.self, forKey: .dimLightOpacity) ?? legacyOpacity
+        self.dimLightTone = try c.decodeIfPresent(DimTonePreset.self, forKey: .dimLightTone) ?? legacyTone
+        self.dimDarkOpacity = try c.decodeIfPresent(Double.self, forKey: .dimDarkOpacity) ?? legacyOpacity
+        self.dimDarkTone = try c.decodeIfPresent(DimTonePreset.self, forKey: .dimDarkTone) ?? legacyTone
+        self.dimFnHoldPauseEnabled = try c.decodeIfPresent(Bool.self, forKey: .dimFnHoldPauseEnabled) ?? false
         self.dimExcludedBundleIDs = try c.decodeIfPresent([String].self, forKey: .dimExcludedBundleIDs) ?? []
         self.keycasterEnabled = try c.decodeIfPresent(Bool.self, forKey: .keycasterEnabled) ?? false
         self.keycasterPosition = try c.decodeIfPresent(KeycastPosition.self, forKey: .keycasterPosition) ?? .bottomCenter
@@ -193,6 +259,15 @@ public enum KeycasterRuntimeState: String, Sendable, Equatable {
     case tapFailed
 }
 
+public enum FnHoldPauseState: String, Sendable, Equatable {
+    case disabled
+    case active
+    case missingPermissions
+    case missingAccessibility
+    case missingInputMonitoring
+    case tapFailed
+}
+
 public struct PresenterRuntimeStatus: Sendable, Equatable {
     public let keycasterState: KeycasterRuntimeState
     public let accessibilityGranted: Bool
@@ -200,6 +275,9 @@ public struct PresenterRuntimeStatus: Sendable, Equatable {
     public let eventTapActive: Bool
     public let dimActive: Bool
     public let dimExcludedActive: Bool
+    public let dimAppearanceMode: DimAppearanceMode
+    public let dimFnHoldState: FnHoldPauseState
+    public let dimPausedByFn: Bool
     public let spotlightActive: Bool
     public let annotationOpen: Bool
 
@@ -210,6 +288,9 @@ public struct PresenterRuntimeStatus: Sendable, Equatable {
         eventTapActive: Bool = false,
         dimActive: Bool = false,
         dimExcludedActive: Bool = false,
+        dimAppearanceMode: DimAppearanceMode = .light,
+        dimFnHoldState: FnHoldPauseState = .disabled,
+        dimPausedByFn: Bool = false,
         spotlightActive: Bool = false,
         annotationOpen: Bool = false
     ) {
@@ -219,6 +300,9 @@ public struct PresenterRuntimeStatus: Sendable, Equatable {
         self.eventTapActive = eventTapActive
         self.dimActive = dimActive
         self.dimExcludedActive = dimExcludedActive
+        self.dimAppearanceMode = dimAppearanceMode
+        self.dimFnHoldState = dimFnHoldState
+        self.dimPausedByFn = dimPausedByFn
         self.spotlightActive = spotlightActive
         self.annotationOpen = annotationOpen
     }
@@ -328,10 +412,15 @@ public enum PresenterLogic {
     public static func shouldShowDim(
         dimEnabled: Bool,
         frontmostBundleID: String?,
-        excludedBundleIDs: [String]
+        excludedBundleIDs: [String],
+        pausedByFnHold: Bool = false
     ) -> Bool {
-        guard dimEnabled else { return false }
+        guard dimEnabled, !pausedByFnHold else { return false }
         return !isAppExcluded(bundleID: frontmostBundleID, excludedBundleIDs: excludedBundleIDs)
+    }
+
+    public static func isFnPressed(flags: CGEventFlags) -> Bool {
+        flags.contains(.maskSecondaryFn)
     }
 
     /// Selects the topmost normal-layer window belonging to `frontmostPID`.
@@ -526,6 +615,28 @@ public enum PresenterLogic {
         }
         return .active
     }
+
+    public static func fnHoldPauseState(
+        enabled: Bool,
+        accessibilityGranted: Bool,
+        inputMonitoringGranted: Bool,
+        eventTapActive: Bool
+    ) -> FnHoldPauseState {
+        guard enabled else { return .disabled }
+        if !accessibilityGranted && !inputMonitoringGranted {
+            return .missingPermissions
+        }
+        if !accessibilityGranted {
+            return .missingAccessibility
+        }
+        if !inputMonitoringGranted {
+            return .missingInputMonitoring
+        }
+        if !eventTapActive {
+            return .tapFailed
+        }
+        return .active
+    }
 }
 
 // MARK: - Pure Testable Keycast Formatter
@@ -646,8 +757,13 @@ public protocol PresenterSystemProviding: Sendable {
     func isAccessibilityGranted() -> Bool
     func isInputMonitoringGranted() -> Bool
     func isSecureEventInputEnabled() -> Bool
+    func isDarkModeEnabled() -> Bool
     func frontmostAppPID() -> Int32?
     func frontmostAppBundleID() -> String?
     func onScreenWindows() -> [PresenterWindowInfo]
     func runningApps() -> [PresenterRunningAppInfo]
+}
+
+public extension PresenterSystemProviding {
+    func isDarkModeEnabled() -> Bool { false }
 }

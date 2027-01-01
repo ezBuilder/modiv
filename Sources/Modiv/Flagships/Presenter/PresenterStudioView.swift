@@ -83,6 +83,7 @@ struct PresenterStudioView: View {
     @State private var activeStrokePoints: [CGPoint] = []
     @State private var newExcludedBundleID: String = ""
     @State private var runningApps: [PresenterRunningAppInfo] = []
+    @State private var editingDimMode: DimAppearanceMode = PresenterOverlayBroker.shared.runtimeStatus().dimAppearanceMode
 
     private var lang: ResolvedLanguage { appState.lang }
 
@@ -109,17 +110,22 @@ struct PresenterStudioView: View {
     // MARK: - KPI Row & Permission Banner
 
     private var kpiRow: some View {
-        HStack(spacing: 12) {
+        let activeMode = runtimeStatus.dimAppearanceMode
+        let activeStyle = settings.dimStyle(for: activeMode)
+        let dimSubtitle: String = {
+            if runtimeStatus.dimPausedByFn { return L10n.t("presenter.kpi.dim.paused_fn", lang: lang) }
+            if runtimeStatus.dimExcludedActive { return L10n.t("presenter.kpi.dim.excluded", lang: lang) }
+            return L10n.t(activeStyle.tone.localizationKey, lang: lang)
+        }()
+        return HStack(spacing: 12) {
             FlagshipKPITile(
                 icon: "moon.stars.fill",
                 tint: FlagshipPalette.indigo,
                 title: L10n.t("presenter.kpi.dim.title", lang: lang),
                 value: settings.dimEnabled
-                    ? "\(Int((settings.dimOpacity * 100).rounded()))%"
+                    ? "\(Int((activeStyle.opacity * 100).rounded()))%"
                     : L10n.t("presenter.kpi.dim.off", lang: lang),
-                subtitle: runtimeStatus.dimExcludedActive
-                    ? L10n.t("presenter.kpi.dim.excluded", lang: lang)
-                    : L10n.t(settings.dimTone.localizationKey, lang: lang)
+                subtitle: dimSubtitle
             )
             FlagshipKPITile(
                 icon: "keyboard.badge.eye",
@@ -192,6 +198,7 @@ struct PresenterStudioView: View {
     // MARK: - 1. Background Focus Dimming
 
     private var dimmingSection: some View {
+        let editedStyle = settings.dimStyle(for: editingDimMode)
         FlagshipSectionCard(
             title: L10n.t("presenter.dim.section_title", lang: lang),
             icon: "circle.lefthalf.filled",
@@ -207,25 +214,52 @@ struct PresenterStudioView: View {
                         set: { v in update { $0.dimEnabled = v } }
                     )
                 )
+
+                // Light / Dark appearance profile selector
+                HStack(spacing: 8) {
+                    ForEach(DimAppearanceMode.allCases) { mode in
+                        let selected = editingDimMode == mode
+                        let isCurrent = runtimeStatus.dimAppearanceMode == mode
+                        Button { editingDimMode = mode } label: {
+                            HStack(spacing: 5) {
+                                Glyph(mode == .dark ? "moon.fill" : "sun.max.fill", 11)
+                                Text(L10n.t(mode.localizationKey, lang: lang))
+                                if isCurrent {
+                                    Text("· \(L10n.t("presenter.dim.appearance.current_badge", lang: lang))")
+                                        .font(M.Fonts.caption)
+                                        .opacity(selected ? 0.9 : 0.7)
+                                }
+                            }
+                            .font(M.Fonts.label)
+                            .fontWeight(.semibold)
+                            .foregroundStyle(selected ? .white : M.ink)
+                            .frame(maxWidth: .infinity)
+                            .frame(height: 28)
+                            .background(selected ? M.primaryFill : M.over, in: M.shape(9))
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+
                 HStack {
                     Text(L10n.t("presenter.dim.opacity_label", lang: lang))
                         .font(M.Fonts.label)
                         .foregroundStyle(M.ink)
                     Spacer()
-                    Text("\(Int((settings.dimOpacity * 100).rounded()))%")
+                    Text("\(Int((editedStyle.opacity * 100).rounded()))%")
                         .font(M.Fonts.metric)
                         .foregroundStyle(M.accent)
                 }
                 Slider(value: Binding(
-                    get: { settings.dimOpacity },
-                    set: { v in update { $0.dimOpacity = v } }
+                    get: { editedStyle.opacity },
+                    set: { v in update { $0.setDimOpacity(v, for: editingDimMode) } }
                 ), in: 0.15...0.80, step: 0.05)
                 .tint(M.accent)
 
                 HStack(spacing: 8) {
                     ForEach(DimTonePreset.allCases) { tone in
-                        let active = settings.dimTone == tone
-                        Button { update { $0.dimTone = tone } } label: {
+                        let active = editedStyle.tone == tone
+                        Button { update { $0.setDimTone(tone, for: editingDimMode) } } label: {
                             Text(L10n.t(tone.localizationKey, lang: lang))
                                 .font(M.Fonts.label)
                                 .fontWeight(.semibold)
@@ -237,6 +271,17 @@ struct PresenterStudioView: View {
                         .buttonStyle(.plain)
                     }
                 }
+
+                FlagshipToggleRow(
+                    icon: "fn",
+                    title: L10n.t("presenter.dim.fn_pause.toggle_title", lang: lang),
+                    subtitle: L10n.t("presenter.dim.fn_pause.toggle_subtitle", lang: lang),
+                    isOn: Binding(
+                        get: { settings.dimFnHoldPauseEnabled },
+                        set: { v in update { $0.dimFnHoldPauseEnabled = v } }
+                    )
+                )
+                fnHoldPermissionNotice
 
                 // Per-app dimming exclusion list
                 VStack(alignment: .leading, spacing: 8) {
@@ -291,6 +336,52 @@ struct PresenterStudioView: View {
                     }
                 }
                 .padding(.top, 4)
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var fnHoldPermissionNotice: some View {
+        if settings.dimFnHoldPauseEnabled {
+            switch runtimeStatus.dimFnHoldState {
+            case .missingPermissions, .missingAccessibility, .missingInputMonitoring, .tapFailed:
+                let message: String = {
+                    switch runtimeStatus.dimFnHoldState {
+                    case .missingPermissions:
+                        return L10n.t("presenter.dim.fn_pause.missing_both", lang: lang)
+                    case .missingAccessibility:
+                        return L10n.t("presenter.dim.fn_pause.missing_ax", lang: lang)
+                    case .missingInputMonitoring:
+                        return L10n.t("presenter.dim.fn_pause.missing_input", lang: lang)
+                    case .tapFailed:
+                        return L10n.t("presenter.dim.fn_pause.tap_failed", lang: lang)
+                    case .active, .disabled:
+                        return ""
+                    }
+                }()
+                HStack(spacing: 8) {
+                    Glyph("info.circle.fill", 13)
+                        .foregroundStyle(M.warn)
+                    Text(message)
+                        .font(M.Fonts.caption)
+                        .foregroundStyle(M.ink)
+                        .fixedSize(horizontal: false, vertical: true)
+                    Spacer(minLength: 6)
+                    if runtimeStatus.dimFnHoldState == .missingPermissions || runtimeStatus.dimFnHoldState == .missingAccessibility || runtimeStatus.dimFnHoldState == .tapFailed {
+                        Action("gearshape", L10n.t("presenter.status.open_ax_settings", lang: lang), kind: .soft) {
+                            openSystemSettings("x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility")
+                        }
+                    }
+                    if runtimeStatus.dimFnHoldState == .missingPermissions || runtimeStatus.dimFnHoldState == .missingInputMonitoring {
+                        Action("keyboard", L10n.t("presenter.status.open_input_settings", lang: lang), kind: .soft) {
+                            openSystemSettings("x-apple.systempreferences:com.apple.preference.security?Privacy_ListenEvent")
+                        }
+                    }
+                }
+                .padding(10)
+                .background(M.over, in: M.shape(10))
+            case .active, .disabled:
+                EmptyView()
             }
         }
     }
@@ -579,6 +670,7 @@ struct PresenterStudioView: View {
     private func refreshState() {
         settings = PresenterOverlayBroker.shared.currentSettings()
         runtimeStatus = PresenterOverlayBroker.shared.runtimeStatus()
+        editingDimMode = runtimeStatus.dimAppearanceMode
         runningApps = PresenterOverlayBroker.shared.runningApps()
         PresenterOverlayBroker.shared.onKeycastFired = { ev in
             DispatchQueue.main.async {
@@ -603,6 +695,8 @@ struct PresenterPopoverCompactView: View {
     private var lang: ResolvedLanguage { appState.lang }
 
     var body: some View {
+        let mode = PresenterOverlayBroker.shared.runtimeStatus().dimAppearanceMode
+        let activeOpacity = settings.dimStyle(for: mode).opacity
         VStack(alignment: .leading, spacing: 10) {
             HStack {
                 Glyph("sparkles.tv", 15).foregroundStyle(M.accent)
@@ -614,7 +708,7 @@ struct PresenterPopoverCompactView: View {
             FlagshipToggleRow(
                 icon: "moon.stars.fill",
                 title: L10n.t("presenter.compact.dim_title", lang: lang),
-                subtitle: "\(Int((settings.dimOpacity * 100).rounded()))%",
+                subtitle: "\(Int((activeOpacity * 100).rounded()))%",
                 isOn: Binding(
                     get: { settings.dimEnabled },
                     set: { v in

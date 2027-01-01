@@ -8,6 +8,7 @@ private struct FakePresenterSystem: PresenterSystemProviding {
     var accessibilityGranted: Bool = false
     var inputMonitoringGranted: Bool = false
     var secureInputEnabled: Bool = false
+    var darkModeEnabled: Bool = false
     var activePID: Int32? = 100
     var activeBundleID: String? = "com.example.editor"
     var windows: [PresenterWindowInfo] = []
@@ -16,6 +17,7 @@ private struct FakePresenterSystem: PresenterSystemProviding {
     func isAccessibilityGranted() -> Bool { accessibilityGranted }
     func isInputMonitoringGranted() -> Bool { inputMonitoringGranted }
     func isSecureEventInputEnabled() -> Bool { secureInputEnabled }
+    func isDarkModeEnabled() -> Bool { darkModeEnabled }
     func frontmostAppPID() -> Int32? { activePID }
     func frontmostAppBundleID() -> String? { activeBundleID }
     func onScreenWindows() -> [PresenterWindowInfo] { windows }
@@ -56,11 +58,75 @@ final class PresenterRound25Tests: XCTestCase {
         XCTAssertEqual(decoded.annotationTool, .freehand)
         XCTAssertFalse(decoded.annotationAutoFadeEnabled)
         XCTAssertEqual(decoded.annotationAutoFadeSeconds, 3.0, accuracy: 0.001)
+        // Legacy single dimming settings migrate cleanly to both Light and Dark modes.
+        XCTAssertEqual(decoded.dimLightOpacity, 0.6, accuracy: 0.001)
+        XCTAssertEqual(decoded.dimLightTone, .warm)
+        XCTAssertEqual(decoded.dimDarkOpacity, 0.6, accuracy: 0.001)
+        XCTAssertEqual(decoded.dimDarkTone, .warm)
+        XCTAssertFalse(decoded.dimFnHoldPauseEnabled)
     }
 
     func testPartialEmptyJSONDecodesWithAllDefaults() throws {
         let decoded = try JSONDecoder().decode(PresenterSettings.self, from: Data("{}".utf8))
         XCTAssertEqual(decoded, PresenterSettings())
+    }
+
+    func testDimAppearanceProfilesPersistIndependently() throws {
+        var settings = PresenterSettings()
+        settings.setDimOpacity(0.25, for: .light)
+        settings.setDimTone(.warm, for: .light)
+        settings.setDimOpacity(0.75, for: .dark)
+        settings.setDimTone(.obsidian, for: .dark)
+        settings.dimFnHoldPauseEnabled = true
+
+        XCTAssertEqual(settings.dimStyle(for: .light).opacity, 0.25, accuracy: 0.001)
+        XCTAssertEqual(settings.dimStyle(for: .light).tone, .warm)
+        XCTAssertEqual(settings.dimStyle(for: .dark).opacity, 0.75, accuracy: 0.001)
+        XCTAssertEqual(settings.dimStyle(for: .dark).tone, .obsidian)
+
+        let data = try JSONEncoder().encode(settings)
+        let decoded = try JSONDecoder().decode(PresenterSettings.self, from: data)
+        XCTAssertEqual(decoded, settings)
+    }
+
+    func testFnHoldPauseLogicAndPermissionStates() {
+        XCTAssertTrue(PresenterLogic.isFnPressed(flags: [.maskSecondaryFn]))
+        XCTAssertFalse(PresenterLogic.isFnPressed(flags: [.maskCommand]))
+        XCTAssertFalse(PresenterLogic.isFnPressed(flags: []))
+        XCTAssertFalse(PresenterLogic.shouldShowDim(
+            dimEnabled: true,
+            frontmostBundleID: "com.example.Notes",
+            excludedBundleIDs: [],
+            pausedByFnHold: true
+        ))
+        XCTAssertEqual(PresenterLogic.fnHoldPauseState(enabled: false, accessibilityGranted: false, inputMonitoringGranted: false, eventTapActive: false), .disabled)
+        XCTAssertEqual(PresenterLogic.fnHoldPauseState(enabled: true, accessibilityGranted: false, inputMonitoringGranted: false, eventTapActive: false), .missingPermissions)
+        XCTAssertEqual(PresenterLogic.fnHoldPauseState(enabled: true, accessibilityGranted: false, inputMonitoringGranted: true, eventTapActive: false), .missingAccessibility)
+        XCTAssertEqual(PresenterLogic.fnHoldPauseState(enabled: true, accessibilityGranted: true, inputMonitoringGranted: false, eventTapActive: false), .missingInputMonitoring)
+        XCTAssertEqual(PresenterLogic.fnHoldPauseState(enabled: true, accessibilityGranted: true, inputMonitoringGranted: true, eventTapActive: false), .tapFailed)
+        XCTAssertEqual(PresenterLogic.fnHoldPauseState(enabled: true, accessibilityGranted: true, inputMonitoringGranted: true, eventTapActive: true), .active)
+    }
+
+    func testBrokerReportsAppearanceModeAndFnHoldMissingPermissionState() {
+        let fake = FakePresenterSystem(
+            accessibilityGranted: false,
+            inputMonitoringGranted: true,
+            darkModeEnabled: true,
+            activePID: 100,
+            activeBundleID: "com.example.editor"
+        )
+        let broker = PresenterOverlayBroker(system: fake)
+        broker.updateSettings {
+            $0.dimEnabled = true
+            $0.dimFnHoldPauseEnabled = true
+        }
+        broker.start()
+        let status = broker.runtimeStatus()
+        XCTAssertEqual(status.dimAppearanceMode, .dark)
+        XCTAssertEqual(status.dimFnHoldState, .missingAccessibility)
+        XCTAssertTrue(status.dimActive)
+        XCTAssertFalse(status.dimPausedByFn)
+        broker.teardown()
     }
 
     // MARK: - Defect 1: Background Dimming Target Window & Exclusion List
