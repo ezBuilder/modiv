@@ -15,6 +15,18 @@ public struct CalcSheet: Identifiable, Codable, Sendable, Equatable {
         self.updatedAt = updatedAt
     }
 
+    private enum CodingKeys: String, CodingKey {
+        case id, title, content, updatedAt
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.id = try c.decode(UUID.self, forKey: .id)
+        self.title = try c.decodeIfPresent(String.self, forKey: .title) ?? ""
+        self.content = try c.decodeIfPresent(String.self, forKey: .content) ?? ""
+        self.updatedAt = try c.decodeIfPresent(Date.self, forKey: .updatedAt) ?? Date(timeIntervalSince1970: 0)
+    }
+
     public static let builtInSamples: [CalcSheet] = [
         CalcSheet(
             title: "월간 생활비 · 예산",

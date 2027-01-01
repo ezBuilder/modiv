@@ -557,10 +557,22 @@ final class MeetingStudioStore: ObservableObject {
             soundscapeConfig = cfg
             SoundscapeEngine.shared.updateConfig(cfg)
         }
-        if let raw = try? host.vault.getKV(pluginID: FlagshipCatalog.meetingID, key: "distraction_apps_json"),
-           let data = raw.data(using: .utf8),
-           let apps = try? JSONDecoder().decode([DistractionAppItem].self, from: data) {
-            distractionApps = apps
+        if let raw = try? host.vault.getKV(pluginID: FlagshipCatalog.meetingID, key: "distraction_apps_json") {
+            let res = ResilientListDecoder.decodeList(
+                DistractionAppItem.self,
+                from: raw,
+                isValid: { !$0.bundleID.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+            )
+            if res.hasLoss {
+                try? host.vault.setKV(
+                    pluginID: FlagshipCatalog.meetingID,
+                    key: ResilientPersistenceGuard.backupKVKey(for: "distraction_apps_json"),
+                    value: raw
+                )
+            }
+            if !res.isCorrupted {
+                distractionApps = res.items
+            }
         }
         if let raw = try? host.vault.getKV(pluginID: FlagshipCatalog.meetingID, key: "alert_lead_minutes"),
            let mins = Int(raw) {

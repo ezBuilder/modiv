@@ -45,6 +45,9 @@ public struct ShelfFlagshipModule: FlagshipStudioModule {
         if let settingsJSON = try? vault.getKV(pluginID: pid, key: "shelf_settings_json") {
             NotchShelfBroker.shared.importSettingsJSON(settingsJSON)
         }
+        NotchShelfBroker.shared.onBackupCorruptItems = { raw in
+            (try? vault.setKV(pluginID: pid, key: ResilientPersistenceGuard.backupKVKey(for: "shelf_items_json"), value: raw)) != nil
+        }
         if let itemsJSON = try? vault.getKV(pluginID: pid, key: "shelf_items_json") {
             NotchShelfBroker.shared.importItemsJSON(itemsJSON)
         }

@@ -75,6 +75,24 @@ public struct CaptureRecord: Identifiable, Codable, Sendable, Equatable {
         self.barcodes = barcodes
         self.isPinned = isPinned
     }
+
+    private enum CodingKeys: String, CodingKey {
+        case id, createdAt, mode, width, height, relativePath, byteSize, ocrText, barcodes, isPinned
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.id = try c.decode(UUID.self, forKey: .id)
+        self.createdAt = try c.decodeIfPresent(Date.self, forKey: .createdAt) ?? Date(timeIntervalSince1970: 0)
+        self.mode = try c.decodeIfPresent(CaptureMode.self, forKey: .mode) ?? .area
+        self.width = try c.decodeIfPresent(Int.self, forKey: .width) ?? 0
+        self.height = try c.decodeIfPresent(Int.self, forKey: .height) ?? 0
+        self.relativePath = try c.decode(String.self, forKey: .relativePath)
+        self.byteSize = try c.decodeIfPresent(Int.self, forKey: .byteSize) ?? 0
+        self.ocrText = try c.decodeIfPresent(String.self, forKey: .ocrText)
+        self.barcodes = try c.decodeIfPresent([String].self, forKey: .barcodes) ?? []
+        self.isPinned = try c.decodeIfPresent(Bool.self, forKey: .isPinned) ?? false
+    }
 }
 
 public struct SampledColor: Identifiable, Codable, Sendable, Equatable {
@@ -99,6 +117,20 @@ public struct SampledColor: Identifiable, Codable, Sendable, Equatable {
         self.b = min(1.0, max(0.0, b))
         self.alpha = min(1.0, max(0.0, alpha))
         self.sampledAt = sampledAt
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case id, r, g, b, alpha, sampledAt
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.id = try c.decode(UUID.self, forKey: .id)
+        self.r = min(1.0, max(0.0, try c.decode(Double.self, forKey: .r)))
+        self.g = min(1.0, max(0.0, try c.decode(Double.self, forKey: .g)))
+        self.b = min(1.0, max(0.0, try c.decode(Double.self, forKey: .b)))
+        self.alpha = min(1.0, max(0.0, try c.decodeIfPresent(Double.self, forKey: .alpha) ?? 1.0))
+        self.sampledAt = try c.decodeIfPresent(Date.self, forKey: .sampledAt) ?? Date(timeIntervalSince1970: 0)
     }
 
     public var r255: Int { Int((r * 255.0).rounded()) }

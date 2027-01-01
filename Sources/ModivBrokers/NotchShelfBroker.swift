@@ -48,6 +48,23 @@ public struct NotchShelfItem: Identifiable, Codable, Sendable, Equatable {
         self.addedAt = addedAt
     }
 
+    private enum CodingKeys: String, CodingKey {
+        case id, kind, title, path, urlString, textContent, sizeBytes, utType, addedAt
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.id = try c.decode(UUID.self, forKey: .id)
+        self.kind = try c.decode(ShelfItemKind.self, forKey: .kind)
+        self.title = try c.decodeIfPresent(String.self, forKey: .title) ?? ""
+        self.path = try c.decodeIfPresent(String.self, forKey: .path)
+        self.urlString = try c.decodeIfPresent(String.self, forKey: .urlString)
+        self.textContent = try c.decodeIfPresent(String.self, forKey: .textContent)
+        self.sizeBytes = try c.decodeIfPresent(UInt64.self, forKey: .sizeBytes) ?? 0
+        self.utType = try c.decodeIfPresent(String.self, forKey: .utType) ?? UTType.data.identifier
+        self.addedAt = try c.decodeIfPresent(Date.self, forKey: .addedAt) ?? Date(timeIntervalSince1970: 0)
+    }
+
     public var fileURL: URL? {
         guard let path, !path.isEmpty else { return nil }
         return URL(fileURLWithPath: path)
@@ -424,6 +441,8 @@ public final class NotchShelfBroker: @unchecked Sendable {
 
     // Callbacks
     public var onItemsChanged: (@Sendable ([NotchShelfItem]) -> Void)?
+    public var onBackupCorruptItems: (@Sendable (String) -> Bool)?
+    private var itemsPersistenceGuard = ResilientPersistenceGuard()
     public var onShakeDetected: (@Sendable (CGPoint) -> Void)?
     public var onHUDNotification: (@Sendable (NotchHUDNotification) -> Void)?
     public var onLANSessionChanged: (@Sendable (LANShareSession) -> Void)?
@@ -480,6 +499,13 @@ public final class NotchShelfBroker: @unchecked Sendable {
         lock.unlock()
     }
 
+    /// Call with `lock` held. Returns nil while a damaged original has not been backed up yet.
+    private func itemsPersistLocked() -> (@Sendable (String) -> Void)? {
+        let backup = onBackupCorruptItems
+        let allowed = itemsPersistenceGuard.canProceedWithSave { raw in backup?(raw) ?? false }
+        return allowed ? onPersistItems : nil
+    }
+
     public func exportItemsJSON() -> String {
         lock.lock()
         let copy = items
@@ -487,14 +513,39 @@ public final class NotchShelfBroker: @unchecked Sendable {
         return encodeJSON(copy) ?? "[]"
     }
 
-    public func importItemsJSON(_ json: String) {
-        guard let data = json.data(using: .utf8),
-              let decoded = try? JSONDecoder().decode([NotchShelfItem].self, from: data) else { return }
+    @discardableResult
+    public func importItemsJSON(_ json: String) -> ResilientListResult<NotchShelfItem> {
+        let result = ResilientListDecoder.decodeList(
+            NotchShelfItem.self,
+            from: json,
+            isValid: { item in
+                switch item.kind {
+                case .file, .image:
+                    return !(item.path?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true)
+                case .url:
+                    return !(item.urlString?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true)
+                case .text:
+                    return true
+                }
+            }
+        )
         lock.lock()
-        items = decoded
+        itemsPersistenceGuard.recordDecode(raw: json, isCorrupted: result.isCorrupted, droppedCount: result.droppedCount)
+        guard !result.isCorrupted else {
+            if let backup = onBackupCorruptItems {
+                _ = itemsPersistenceGuard.writePendingBackupIfNeeded(backup)
+            }
+            lock.unlock()
+            return result
+        }
+        items = result.items
+        if result.hasLoss, let backup = onBackupCorruptItems {
+            _ = itemsPersistenceGuard.writePendingBackupIfNeeded(backup)
+        }
         let cb = onItemsChanged
         lock.unlock()
-        cb?(decoded)
+        cb?(result.items)
+        return result
     }
 
     public func missingItems() -> [NotchShelfItem] {
@@ -514,7 +565,7 @@ public final class NotchShelfBroker: @unchecked Sendable {
         let removedCount = before - items.count
         let snapshot = items
         let cb = onItemsChanged
-        let persist = onPersistItems
+        let persist = itemsPersistLocked()
         lock.unlock()
 
         if removedCount > 0 {
@@ -728,7 +779,7 @@ public final class NotchShelfBroker: @unchecked Sendable {
         }
         let snapshot = items
         let cb = onItemsChanged
-        let persist = onPersistItems
+        let persist = itemsPersistLocked()
         lock.unlock()
 
         cb?(snapshot)
@@ -754,7 +805,7 @@ public final class NotchShelfBroker: @unchecked Sendable {
         items.insert(item, at: 0)
         let snapshot = items
         let cb = onItemsChanged
-        let persist = onPersistItems
+        let persist = itemsPersistLocked()
         lock.unlock()
 
         cb?(snapshot)
@@ -786,7 +837,7 @@ public final class NotchShelfBroker: @unchecked Sendable {
         }
         let snapshot = items
         let cb = onItemsChanged
-        let persist = onPersistItems
+        let persist = itemsPersistLocked()
         lock.unlock()
 
         cb?(snapshot)
@@ -799,7 +850,7 @@ public final class NotchShelfBroker: @unchecked Sendable {
         items.removeAll { $0.id == id }
         let snapshot = items
         let cb = onItemsChanged
-        let persist = onPersistItems
+        let persist = itemsPersistLocked()
         lock.unlock()
 
         cb?(snapshot)
@@ -810,7 +861,7 @@ public final class NotchShelfBroker: @unchecked Sendable {
         lock.lock()
         items.removeAll()
         let cb = onItemsChanged
-        let persist = onPersistItems
+        let persist = itemsPersistLocked()
         lock.unlock()
 
         cb?([])

@@ -108,6 +108,7 @@ public struct StashedWindowRecord: Identifiable, Codable, Sendable, Equatable {
     public let originalWidth: Double
     public let originalHeight: Double
     public let peekWidth: Double
+    public let lastFailureReason: StashFailureReason?
 
     public var originalRect: CGRect {
         CGRect(x: originalX, y: originalY, width: originalWidth, height: originalHeight)
@@ -120,7 +121,8 @@ public struct StashedWindowRecord: Identifiable, Codable, Sendable, Equatable {
         title: String,
         edge: WindowStashEdge,
         originalRect: CGRect,
-        peekWidth: Double = 28
+        peekWidth: Double = 28,
+        lastFailureReason: StashFailureReason? = nil
     ) {
         self.windowID = windowID
         self.pid = pid
@@ -132,6 +134,7 @@ public struct StashedWindowRecord: Identifiable, Codable, Sendable, Equatable {
         self.originalWidth = originalRect.size.width
         self.originalHeight = originalRect.size.height
         self.peekWidth = peekWidth
+        self.lastFailureReason = lastFailureReason
     }
 }
 
@@ -141,6 +144,7 @@ public struct WorkspaceWindowSlot: Identifiable, Codable, Sendable, Equatable {
     public let appName: String
     public let titleHint: String
     public let displayIndex: Int
+    public let displayUUID: String?
     public let normalizedX: Double
     public let normalizedY: Double
     public let normalizedW: Double
@@ -152,6 +156,7 @@ public struct WorkspaceWindowSlot: Identifiable, Codable, Sendable, Equatable {
         appName: String,
         titleHint: String = "",
         displayIndex: Int = 0,
+        displayUUID: String? = nil,
         normalizedX: Double,
         normalizedY: Double,
         normalizedW: Double,
@@ -162,10 +167,40 @@ public struct WorkspaceWindowSlot: Identifiable, Codable, Sendable, Equatable {
         self.appName = appName
         self.titleHint = titleHint
         self.displayIndex = displayIndex
+        self.displayUUID = displayUUID
         self.normalizedX = normalizedX
         self.normalizedY = normalizedY
         self.normalizedW = normalizedW
         self.normalizedH = normalizedH
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case id, bundleID, appName, titleHint, displayIndex, displayUUID, normalizedX, normalizedY, normalizedW, normalizedH
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        let bid = try c.decode(String.self, forKey: .bundleID).trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !bid.isEmpty else {
+            throw DecodingError.dataCorruptedError(forKey: .bundleID, in: c, debugDescription: "Empty bundleID")
+        }
+        let nx = try c.decode(Double.self, forKey: .normalizedX)
+        let ny = try c.decode(Double.self, forKey: .normalizedY)
+        let nw = try c.decode(Double.self, forKey: .normalizedW)
+        let nh = try c.decode(Double.self, forKey: .normalizedH)
+        guard nx.isFinite, ny.isFinite, nw.isFinite, nh.isFinite, nw > 0, nh > 0 else {
+            throw DecodingError.dataCorruptedError(forKey: .normalizedW, in: c, debugDescription: "Invalid normalized slot frame")
+        }
+        self.id = (try? c.decodeIfPresent(UUID.self, forKey: .id)) ?? UUID()
+        self.bundleID = bid
+        self.appName = (try? c.decodeIfPresent(String.self, forKey: .appName)) ?? bid
+        self.titleHint = (try? c.decodeIfPresent(String.self, forKey: .titleHint)) ?? ""
+        self.displayIndex = max(0, (try? c.decodeIfPresent(Int.self, forKey: .displayIndex)) ?? 0)
+        self.displayUUID = try? c.decodeIfPresent(String.self, forKey: .displayUUID)
+        self.normalizedX = max(0, min(1, nx))
+        self.normalizedY = max(0, min(1, ny))
+        self.normalizedW = max(0.05, min(1, nw))
+        self.normalizedH = max(0.05, min(1, nh))
     }
 }
 
@@ -192,17 +227,50 @@ public struct WorkspaceSnapshot: Identifiable, Codable, Sendable, Equatable {
         self.displayCount = displayCount
         self.slots = slots
     }
+
+    private enum CodingKeys: String, CodingKey {
+        case id, name, iconSymbol, createdAt, displayCount, slots
+    }
+
+    private struct FailableSlot: Decodable {
+        let value: WorkspaceWindowSlot?
+        init(from decoder: Decoder) throws {
+            self.value = try? WorkspaceWindowSlot(from: decoder)
+        }
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        let rawName = try c.decode(String.self, forKey: .name).trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !rawName.isEmpty else {
+            throw DecodingError.dataCorruptedError(forKey: .name, in: c, debugDescription: "Empty workspace name")
+        }
+        self.id = (try? c.decodeIfPresent(UUID.self, forKey: .id)) ?? UUID()
+        self.name = rawName
+        self.iconSymbol = (try? c.decodeIfPresent(String.self, forKey: .iconSymbol)) ?? "macwindow.on.rectangle"
+        self.createdAt = (try? c.decodeIfPresent(Date.self, forKey: .createdAt)) ?? Date()
+        self.displayCount = max(1, (try? c.decodeIfPresent(Int.self, forKey: .displayCount)) ?? 1)
+        let failableSlots = (try? c.decodeIfPresent([FailableSlot].self, forKey: .slots)) ?? []
+        self.slots = failableSlots.compactMap(\.value)
+    }
 }
 
 public struct WorkspaceRestoreResult: Sendable, Equatable {
     public let restoredCount: Int
     public let skippedCount: Int
     public let trusted: Bool
+    public let skippedDetails: [WorkspaceRestoreSkip]
 
-    public init(restoredCount: Int, skippedCount: Int, trusted: Bool) {
+    public init(
+        restoredCount: Int,
+        skippedCount: Int,
+        trusted: Bool,
+        skippedDetails: [WorkspaceRestoreSkip] = []
+    ) {
         self.restoredCount = restoredCount
         self.skippedCount = skippedCount
         self.trusted = trusted
+        self.skippedDetails = skippedDetails
     }
 }
 
@@ -229,6 +297,25 @@ public struct AppWindowRule: Identifiable, Codable, Sendable, Equatable {
         self.displayIndex = displayIndex
         self.enabled = enabled
     }
+
+    private enum CodingKeys: String, CodingKey {
+        case id, bundleID, appName, preset, displayIndex, enabled
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        let bid = try c.decode(String.self, forKey: .bundleID).trimmingCharacters(in: .whitespacesAndNewlines)
+        let rawPreset = try c.decode(String.self, forKey: .preset).trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !bid.isEmpty, !rawPreset.isEmpty else {
+            throw DecodingError.dataCorruptedError(forKey: .bundleID, in: c, debugDescription: "Invalid app rule")
+        }
+        self.id = (try? c.decodeIfPresent(UUID.self, forKey: .id)) ?? UUID()
+        self.bundleID = bid
+        self.appName = (try? c.decodeIfPresent(String.self, forKey: .appName)) ?? bid
+        self.preset = rawPreset
+        self.displayIndex = max(0, (try? c.decodeIfPresent(Int.self, forKey: .displayIndex)) ?? 0)
+        self.enabled = (try? c.decodeIfPresent(Bool.self, forKey: .enabled)) ?? true
+    }
 }
 
 // MARK: - WindowBroker
@@ -241,17 +328,23 @@ public final class WindowBroker: @unchecked Sendable {
 
     private let lock = NSLock()
     private var _windowGapPx: Double = 8.0
-    private var stashedRecords: [Int32: StashedWindowRecord] = [:]
+    private var stashedStore = StashStateStore()
+    private var stashedElementHashes: [String: UInt] = [:]
     private var preSnapStore = PreSnapFrameStore()
     private var snapCycleTracker = SnapCycleTracker()
     private var workspaces: [WorkspaceSnapshot] = []
     private var appRules: [AppWindowRule] = []
+    private var workspacesCorrupt: Bool = false
+    private var appRulesCorrupt: Bool = false
+    private var didRecoverStashes: Bool = false
+    private var observerGeneration: UInt64 = 0
     private var launchObserver: NSObjectProtocol?
     private var terminateObserver: NSObjectProtocol?
 
     public var onPersistGap: (@Sendable (Double) -> Void)?
     public var onPersistWorkspaces: (@Sendable (String) -> Void)?
     public var onPersistAppRules: (@Sendable (String) -> Void)?
+    public var onPersistStashed: (@Sendable (String) -> Void)?
 
     public init() {}
 
@@ -591,7 +684,7 @@ public final class WindowBroker: @unchecked Sendable {
     public func stashedWindowsSnapshot() -> [StashedWindowRecord] {
         lock.lock()
         defer { lock.unlock() }
-        return Array(stashedRecords.values).sorted { $0.appName < $1.appName }
+        return stashedStore.sortedRecords
     }
 
     @discardableResult
@@ -602,48 +695,152 @@ public final class WindowBroker: @unchecked Sendable {
               let screen = screenContainingWindow(win) ?? NSScreen.main ?? NSScreen.screens.first else {
             return nil
         }
+        let elemHash = UInt(CFHash(win))
+        let wid = resolveWindowID(pid: pid, element: win, frame: currentRect, fallbackHash: elemHash)
+        let key = WindowStashLogic.makeStashKey(pid: pid, windowID: wid)
+
+        lock.lock()
+        let originalRect = stashedStore.effectiveOriginalRect(pid: pid, windowID: wid, currentRect: currentRect)
+        lock.unlock()
+
         let visible = axVisibleFrame(for: screen)
-        let stashedFrame = Self.stashedRect(original: currentRect, visibleBounds: visible, edge: edge, peekWidth: peekWidth)
+        let stashedFrame = Self.stashedRect(original: originalRect, visibleBounds: visible, edge: edge, peekWidth: peekWidth)
         guard applyAXFrame(stashedFrame, to: win) else { return nil }
 
         let appName = NSRunningApplication(processIdentifier: pid)?.localizedName ?? "App"
         let title = readAXTitle(of: win) ?? ""
-        let record = StashedWindowRecord(
-            windowID: Int(pid),
+        lock.lock()
+        let record = stashedStore.recordStash(
+            windowID: wid,
             pid: pid,
             appName: appName,
             title: title,
             edge: edge,
-            originalRect: currentRect,
+            currentRect: originalRect,
             peekWidth: Double(peekWidth)
         )
-        lock.lock()
-        stashedRecords[pid] = record
+        stashedElementHashes[key] = elemHash
         lock.unlock()
+        persistStashed()
         return record
     }
 
+    /// Restores a single stashed window by its per-window key (`pid:windowID`).
+    /// Removes the record only on success or if the window is confirmed closed.
+    @discardableResult
+    public func unstashWindow(id: String) -> Bool {
+        lock.lock()
+        guard let record = stashedStore.record(forKey: id) else {
+            lock.unlock()
+            return false
+        }
+        let elemHash = stashedElementHashes[id]
+        lock.unlock()
+
+        guard AXIsProcessTrusted() else {
+            lock.lock()
+            stashedStore.markFailure(key: id, reason: .accessibilityRequired)
+            lock.unlock()
+            persistStashed()
+            return false
+        }
+
+        // Process is gone -> window is closed, clean up stale record.
+        guard let app = NSRunningApplication(processIdentifier: record.pid), !app.isTerminated else {
+            lock.lock()
+            stashedStore.remove(key: id)
+            stashedElementHashes.removeValue(forKey: id)
+            lock.unlock()
+            persistStashed()
+            return false
+        }
+
+        // AX calls can block on an unresponsive app, so they run without holding the lock.
+        let visibleRects = allAXVisibleRects()
+        let target = WindowStashLogic.clampedRect(record.originalRect, into: visibleRects)
+        let outcome: StashRestoreAttemptResult
+        switch findAXWindowForUnstash(record: record, elementHash: elemHash) {
+        case .found(let win):
+            outcome = applyAXFrame(target, to: win) ? .restored : .rejected
+        case .closed:
+            outcome = .windowClosed
+        case .unavailable:
+            outcome = .unavailable
+        }
+        lock.lock()
+        let restored = stashedStore.attemptUnstash(key: id, visibleRects: visibleRects) { _, _ in outcome }
+        if stashedStore.record(forKey: id) == nil {
+            stashedElementHashes.removeValue(forKey: id)
+        }
+        lock.unlock()
+        if restored {
+            _ = focusApp(pid: record.pid)
+        }
+        persistStashed()
+        return restored
+    }
+
+    /// Backward-compatible per-PID unstash: restores all stashed windows belonging to `pid`.
     @discardableResult
     public func unstashWindow(pid: Int32) -> Bool {
         lock.lock()
-        let record = stashedRecords.removeValue(forKey: pid)
+        let keys = stashedStore.keys(forPID: pid)
         lock.unlock()
-        guard let record, AXIsProcessTrusted(),
-              let win = resolveAXWindow(pid: pid, matchingTitle: nil) else {
-            return false
+        guard !keys.isEmpty else { return false }
+        var anyRestored = false
+        for key in keys {
+            if unstashWindow(id: key) {
+                anyRestored = true
+            }
         }
-        let ok = applyAXFrame(record.originalRect, to: win)
-        _ = focusApp(pid: pid)
-        return ok
+        return anyRestored
+    }
+
+    /// Removes a stashed record manually without attempting to move the window.
+    public func dismissStashedWindow(id: String) {
+        lock.lock()
+        stashedStore.remove(key: id)
+        stashedElementHashes.removeValue(forKey: id)
+        lock.unlock()
+        persistStashed()
     }
 
     public func unstashAll() {
         lock.lock()
-        let allPIDs = Array(stashedRecords.keys)
+        let allKeys = stashedStore.sortedRecords.map(\.id)
         lock.unlock()
-        for pid in allPIDs {
-            _ = unstashWindow(pid: pid)
+        for key in allKeys {
+            _ = unstashWindow(id: key)
         }
+    }
+
+    /// Restores windows left stashed by a previous run. Runs once per process: modules are activated
+    /// again on every settings sync, and that must not pull back windows stashed in this session.
+    public func recoverStashedWindowsOnce(load: () -> String?) {
+        lock.lock()
+        let first = !didRecoverStashes
+        didRecoverStashes = true
+        lock.unlock()
+        guard first, let json = load() else { return }
+        // Stash records only describe live windows, so an unreadable store holds nothing worth keeping.
+        let persisted = WindowStashLogic.decodePersistedStashesJSON(json).items
+        guard !persisted.isEmpty else { return }
+        lock.lock()
+        stashedStore.hydrate(from: persisted) { pid in
+            NSRunningApplication(processIdentifier: pid)?.localizedName ?? "App"
+        }
+        lock.unlock()
+        for record in persisted {
+            _ = unstashWindow(id: record.id)
+        }
+    }
+
+    private func persistStashed() {
+        lock.lock()
+        let json = stashedStore.persistedJSON()
+        let persist = onPersistStashed
+        lock.unlock()
+        persist?(json)
     }
 
     /// 화면 가장자리 스태시 목표 프레임 계산(순수 테스트 가능).
@@ -669,11 +866,18 @@ public final class WindowBroker: @unchecked Sendable {
         return workspaces
     }
 
+    public func isWorkspacesDataCorrupt() -> Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        return workspacesCorrupt
+    }
+
     @discardableResult
     public func captureCurrentWorkspace(name: String, iconSymbol: String = "macwindow.on.rectangle") -> WorkspaceSnapshot {
         let screens = NSScreen.screens
         let displayBounds = Self.displayBounds(from: screens)
         let axScreens = displayBounds.map { WindowCoordinateSpace.axVisibleFrame(for: $0, allDisplays: displayBounds) }
+        let displayUUIDs = screens.map { Self.persistentDisplayUUID(for: $0) }
         let entries = listWindows()
         let myPID = ProcessInfo.processInfo.processIdentifier
 
@@ -685,6 +889,7 @@ public final class WindowBroker: @unchecked Sendable {
             }
             let rect = CGRect(x: entry.x, y: entry.y, width: entry.width, height: entry.height)
             let dIdx = WindowDisplayPlanner.bestDisplayIndex(forAXRect: rect, in: displayBounds) ?? 0
+            let dUUID = displayUUIDs.indices.contains(dIdx) ? displayUUIDs[dIdx] : nil
             let vis = axScreens.indices.contains(dIdx)
                 ? axScreens[dIdx]
                 : CGRect(x: 0, y: 25, width: 1440, height: 875)
@@ -698,6 +903,7 @@ public final class WindowBroker: @unchecked Sendable {
                 appName: entry.appName,
                 titleHint: entry.title,
                 displayIndex: dIdx,
+                displayUUID: dUUID,
                 normalizedX: nx,
                 normalizedY: ny,
                 normalizedW: nw,
@@ -720,18 +926,24 @@ public final class WindowBroker: @unchecked Sendable {
         workspaces.removeAll { $0.id == snapshot.id }
         workspaces.insert(snapshot, at: 0)
         let copy = workspaces
+        let shouldPersist = !workspacesCorrupt
         let persist = onPersistWorkspaces
         lock.unlock()
-        persist?(Self.encodeWorkspacesJSON(copy))
+        if shouldPersist {
+            persist?(Self.encodeWorkspacesJSON(copy))
+        }
     }
 
     public func deleteWorkspace(id: UUID) {
         lock.lock()
         workspaces.removeAll { $0.id == id }
         let copy = workspaces
+        let shouldPersist = !workspacesCorrupt
         let persist = onPersistWorkspaces
         lock.unlock()
-        persist?(Self.encodeWorkspacesJSON(copy))
+        if shouldPersist {
+            persist?(Self.encodeWorkspacesJSON(copy))
+        }
     }
 
     public func restoreWorkspace(_ snapshot: WorkspaceSnapshot) -> WorkspaceRestoreResult {
@@ -739,38 +951,70 @@ public final class WindowBroker: @unchecked Sendable {
             return WorkspaceRestoreResult(restoredCount: 0, skippedCount: snapshot.slots.count, trusted: false)
         }
         let screens = NSScreen.screens
+        let displayUUIDs = screens.map { Self.persistentDisplayUUID(for: $0) }
         var restored = 0
-        var skipped = 0
+        var skippedDetails: [WorkspaceRestoreSkip] = []
+        var usedIndicesByPID: [Int32: Set<Int>] = [:]
+        var cachedWindowsByPID: [Int32: ([AXUIElement], [AXWindowDescriptor])] = [:]
 
         for slot in snapshot.slots {
             let app = NSRunningApplication.runningApplications(withBundleIdentifier: slot.bundleID).first
             guard let running = app else {
-                skipped += 1
+                skippedDetails.append(WorkspaceRestoreSkip(slotID: slot.id, appName: slot.appName, bundleID: slot.bundleID, reason: .appNotRunning))
                 continue
             }
-            guard let win = resolveAXWindow(pid: running.processIdentifier, matchingTitle: slot.titleHint.isEmpty ? nil : slot.titleHint) else {
-                skipped += 1
+            let pid = running.processIdentifier
+            let cached: ([AXUIElement], [AXWindowDescriptor])
+            if let existing = cachedWindowsByPID[pid] {
+                cached = existing
+            } else {
+                let loaded = loadAXWindows(pid: pid)
+                cached = loaded
+                cachedWindowsByPID[pid] = loaded
+            }
+
+            let used = usedIndicesByPID[pid] ?? []
+            guard let chosenIdx = WindowStashLogic.chooseUnusedWindowIndex(
+                descriptors: cached.1,
+                matchingTitle: slot.titleHint.isEmpty ? nil : slot.titleHint,
+                usedIndices: used
+            ), cached.0.indices.contains(chosenIdx) else {
+                skippedDetails.append(WorkspaceRestoreSkip(slotID: slot.id, appName: slot.appName, bundleID: slot.bundleID, reason: .windowNotFound))
                 continue
             }
-            let targetScreen = screens.indices.contains(slot.displayIndex) ? screens[slot.displayIndex] : (NSScreen.main ?? screens.first)
-            guard let screen = targetScreen else {
-                skipped += 1
+            let win = cached.0[chosenIdx]
+
+            guard let screenIdx = WindowStashLogic.targetDisplayIndex(
+                preferredUUID: slot.displayUUID,
+                fallbackIndex: slot.displayIndex,
+                availableDisplayUUIDs: displayUUIDs,
+                availableCount: screens.count
+            ), screens.indices.contains(screenIdx) else {
+                skippedDetails.append(WorkspaceRestoreSkip(slotID: slot.id, appName: slot.appName, bundleID: slot.bundleID, reason: .noDisplay))
                 continue
             }
-            let vis = axVisibleFrame(for: screen)
-            let frame = CGRect(
+
+            let vis = axVisibleFrame(for: screens[screenIdx])
+            let rawFrame = CGRect(
                 x: (vis.minX + vis.width * slot.normalizedX).rounded(),
                 y: (vis.minY + vis.height * slot.normalizedY).rounded(),
                 width: (vis.width * slot.normalizedW).rounded(),
                 height: (vis.height * slot.normalizedH).rounded()
             )
+            let frame = WindowStashLogic.clampedRect(rawFrame, into: [vis])
+            usedIndicesByPID[pid, default: []].insert(chosenIdx)
             if applyAXFrame(frame, to: win) {
                 restored += 1
             } else {
-                skipped += 1
+                skippedDetails.append(WorkspaceRestoreSkip(slotID: slot.id, appName: slot.appName, bundleID: slot.bundleID, reason: .moveRejected))
             }
         }
-        return WorkspaceRestoreResult(restoredCount: restored, skippedCount: skipped, trusted: true)
+        return WorkspaceRestoreResult(
+            restoredCount: restored,
+            skippedCount: skippedDetails.count,
+            trusted: true,
+            skippedDetails: skippedDetails
+        )
     }
 
     public static func encodeWorkspacesJSON(_ list: [WorkspaceSnapshot]) -> String {
@@ -784,17 +1028,23 @@ public final class WindowBroker: @unchecked Sendable {
     }
 
     public static func decodeWorkspacesJSON(_ json: String) -> [WorkspaceSnapshot] {
-        guard let data = json.data(using: .utf8) else { return [] }
-        let decoder = JSONDecoder()
-        decoder.dateDecodingStrategy = .iso8601
-        return (try? decoder.decode([WorkspaceSnapshot].self, from: data)) ?? []
+        WindowStashLogic.decodeWorkspacesResilient(json).items
     }
 
-    public func loadWorkspacesJSON(_ json: String) {
-        let decoded = Self.decodeWorkspacesJSON(json)
+    /// Returns how many unreadable entries were skipped.
+    @discardableResult
+    public func loadWorkspacesJSON(_ json: String) -> Int {
+        let outcome = WindowStashLogic.decodeWorkspacesResilient(json)
         lock.lock()
-        workspaces = decoded
+        if outcome.isCorrupt {
+            workspacesCorrupt = true
+            lock.unlock()
+            return 0
+        }
+        workspacesCorrupt = false
+        workspaces = outcome.items
         lock.unlock()
+        return outcome.droppedCount
     }
 
     // MARK: - Per-App Auto-Placement Rules
@@ -805,6 +1055,12 @@ public final class WindowBroker: @unchecked Sendable {
         return appRules
     }
 
+    public func isAppRulesDataCorrupt() -> Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        return appRulesCorrupt
+    }
+
     public func upsertAppRule(_ rule: AppWindowRule) {
         lock.lock()
         if let idx = appRules.firstIndex(where: { $0.id == rule.id || $0.bundleID == rule.bundleID }) {
@@ -813,18 +1069,24 @@ public final class WindowBroker: @unchecked Sendable {
             appRules.insert(rule, at: 0)
         }
         let copy = appRules
+        let shouldPersist = !appRulesCorrupt
         let persist = onPersistAppRules
         lock.unlock()
-        persist?(Self.encodeAppRulesJSON(copy))
+        if shouldPersist {
+            persist?(Self.encodeAppRulesJSON(copy))
+        }
     }
 
     public func deleteAppRule(id: UUID) {
         lock.lock()
         appRules.removeAll { $0.id == id }
         let copy = appRules
+        let shouldPersist = !appRulesCorrupt
         let persist = onPersistAppRules
         lock.unlock()
-        persist?(Self.encodeAppRulesJSON(copy))
+        if shouldPersist {
+            persist?(Self.encodeAppRulesJSON(copy))
+        }
     }
 
     public func startAppRuleObserver() {
@@ -833,6 +1095,8 @@ public final class WindowBroker: @unchecked Sendable {
             lock.unlock()
             return
         }
+        observerGeneration &+= 1
+        let activeGen = observerGeneration
         lock.unlock()
 
         let token = NSWorkspace.shared.notificationCenter.addObserver(
@@ -846,13 +1110,22 @@ public final class WindowBroker: @unchecked Sendable {
                 return
             }
             self.lock.lock()
+            guard self.observerGeneration == activeGen, self.launchObserver != nil else {
+                self.lock.unlock()
+                return
+            }
             let matching = self.appRules.first { $0.enabled && $0.bundleID == bundleID }
             self.lock.unlock()
             guard let rule = matching else { return }
 
-            // 앱 초기 창 생성 대기 후 배치 적용
+            // 앱 초기 창 생성 대기 후 배치 적용 (suspend/teardown 이후 늦은 작업 무시)
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.55) { [weak self] in
-                _ = self?.snapWindow(pid: app.processIdentifier, preset: rule.preset, displayIndex: rule.displayIndex)
+                guard let self else { return }
+                self.lock.lock()
+                let stillActive = self.observerGeneration == activeGen && self.launchObserver != nil
+                self.lock.unlock()
+                guard stillActive else { return }
+                _ = self.snapWindow(pid: app.processIdentifier, preset: rule.preset, displayIndex: rule.displayIndex)
             }
         }
 
@@ -869,8 +1142,13 @@ public final class WindowBroker: @unchecked Sendable {
             self.lock.lock()
             self.preSnapStore.removeAll(forPID: pid)
             self.snapCycleTracker.removeAll(forPID: pid)
-            self.stashedRecords.removeValue(forKey: pid)
+            let removedKeys = self.stashedStore.keys(forPID: pid)
+            self.stashedStore.removeAll(forPID: pid)
+            for k in removedKeys { self.stashedElementHashes.removeValue(forKey: k) }
             self.lock.unlock()
+            if !removedKeys.isEmpty {
+                self.persistStashed()
+            }
         }
 
         lock.lock()
@@ -881,6 +1159,7 @@ public final class WindowBroker: @unchecked Sendable {
 
     public func stopAppRuleObserver() {
         lock.lock()
+        observerGeneration &+= 1
         let token = launchObserver
         let termToken = terminateObserver
         launchObserver = nil
@@ -903,15 +1182,23 @@ public final class WindowBroker: @unchecked Sendable {
     }
 
     public static func decodeAppRulesJSON(_ json: String) -> [AppWindowRule] {
-        guard let data = json.data(using: .utf8) else { return [] }
-        return (try? JSONDecoder().decode([AppWindowRule].self, from: data)) ?? []
+        WindowStashLogic.decodeAppRulesResilient(json).items
     }
 
-    public func loadAppRulesJSON(_ json: String) {
-        let decoded = Self.decodeAppRulesJSON(json)
+    /// Returns how many unreadable entries were skipped.
+    @discardableResult
+    public func loadAppRulesJSON(_ json: String) -> Int {
+        let outcome = WindowStashLogic.decodeAppRulesResilient(json)
         lock.lock()
-        appRules = decoded
+        if outcome.isCorrupt {
+            appRulesCorrupt = true
+            lock.unlock()
+            return 0
+        }
+        appRulesCorrupt = false
+        appRules = outcome.items
         lock.unlock()
+        return outcome.droppedCount
     }
 
     // MARK: - Target Rect Calculator (22 Presets + Custom Gap)
@@ -978,15 +1265,18 @@ public final class WindowBroker: @unchecked Sendable {
 
     public func estimatedMemoryBytes() -> UInt64 {
         lock.lock()
-        let count = workspaces.count + appRules.count + stashedRecords.count + preSnapStore.count
+        let count = workspaces.count + appRules.count + stashedStore.count + preSnapStore.count
         lock.unlock()
         return UInt64(32_768 + count * 512)
     }
 
     public func teardown() {
         stopAppRuleObserver()
+        unstashAll()
+        persistStashed()
         lock.lock()
-        stashedRecords.removeAll()
+        stashedStore.removeAll()
+        stashedElementHashes.removeAll()
         preSnapStore.removeAll()
         snapCycleTracker.removeAll()
         lock.unlock()
@@ -994,8 +1284,102 @@ public final class WindowBroker: @unchecked Sendable {
 
     // MARK: - AX Helpers
 
+    private enum UnstashLookupResult {
+        case found(AXUIElement)
+        case closed
+        case unavailable
+    }
+
     private func windowFrameKey(pid: Int32, element: AXUIElement) -> WindowFrameKey {
         WindowFrameKey(pid: pid, windowHash: UInt(CFHash(element)))
+    }
+
+    private func loadAXWindows(pid: Int32) -> ([AXUIElement], [AXWindowDescriptor]) {
+        let appElement = AXUIElementCreateApplication(pid)
+        var windowsRef: CFTypeRef?
+        guard AXUIElementCopyAttributeValue(appElement, kAXWindowsAttribute as CFString, &windowsRef) == .success,
+              let list = windowsRef as? [AXUIElement] else {
+            return ([], [])
+        }
+        let descriptors = list.enumerated().map { idx, win in
+            AXWindowDescriptor(index: idx, title: readAXTitle(of: win), frame: readAXFrame(of: win))
+        }
+        return (list, descriptors)
+    }
+
+    private func resolveWindowID(pid: Int32, element: AXUIElement, frame: CGRect, fallbackHash: UInt) -> Int {
+        let title = readAXTitle(of: element)
+        let samePID = listWindows().filter { $0.pid == pid }
+        if let exact = samePID.first(where: {
+            abs($0.x - frame.origin.x) < 4 &&
+            abs($0.y - frame.origin.y) < 4 &&
+            abs($0.width - frame.size.width) < 4 &&
+            abs($0.height - frame.size.height) < 4 &&
+            (title == nil || $0.title == title)
+        }) {
+            return exact.windowID
+        }
+        if let byFrame = samePID.first(where: {
+            abs($0.x - frame.origin.x) < 6 &&
+            abs($0.y - frame.origin.y) < 6 &&
+            abs($0.width - frame.size.width) < 6 &&
+            abs($0.height - frame.size.height) < 6
+        }) {
+            return byFrame.windowID
+        }
+        return Int(truncatingIfNeeded: fallbackHash)
+    }
+
+    private func findAXWindowForUnstash(record: StashedWindowRecord, elementHash: UInt?) -> UnstashLookupResult {
+        let appElement = AXUIElementCreateApplication(record.pid)
+        var windowsRef: CFTypeRef?
+        let err = AXUIElementCopyAttributeValue(appElement, kAXWindowsAttribute as CFString, &windowsRef)
+        guard err == .success, let list = windowsRef as? [AXUIElement] else {
+            return Self.windowExists(record.windowID) == false ? .closed : .unavailable
+        }
+
+        if let elementHash, let matched = list.first(where: { UInt(CFHash($0)) == elementHash }) {
+            return .found(matched)
+        }
+        if let entry = listWindows().first(where: { $0.pid == record.pid && $0.windowID == record.windowID }) {
+            let entryRect = CGRect(x: entry.x, y: entry.y, width: entry.width, height: entry.height)
+            let descriptors = list.enumerated().map { idx, win in
+                AXWindowDescriptor(index: idx, title: readAXTitle(of: win), frame: readAXFrame(of: win))
+            }
+            if case .unique(let idx) = WindowAXMatcher.selectWindow(in: descriptors, matchingTitle: entry.title.isEmpty ? nil : entry.title, targetFrame: entryRect) {
+                return .found(list[idx])
+            }
+        }
+        // AX lists only windows on the current Space; the window server knows whether it still exists.
+        switch Self.windowExists(record.windowID) {
+        case true?: return .unavailable
+        case false?: return .closed
+        case nil: return list.count == 1 ? .found(list[0]) : .unavailable
+        }
+    }
+
+    /// nil when `windowID` is not a window server ID (the element hash fallback).
+    private static func windowExists(_ windowID: Int) -> Bool? {
+        guard let id = CGWindowID(exactly: windowID), id != kCGNullWindowID else { return nil }
+        let info = CGWindowListCopyWindowInfo(.optionIncludingWindow, id) as? [[String: Any]]
+        return info?.isEmpty == false
+    }
+
+    private func allAXVisibleRects() -> [CGRect] {
+        let screens = NSScreen.screens
+        let bounds = Self.displayBounds(from: screens)
+        return bounds.map { WindowCoordinateSpace.axVisibleFrame(for: $0, allDisplays: bounds) }
+    }
+
+    public static func persistentDisplayUUID(for screen: NSScreen) -> String? {
+        guard let num = screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber else {
+            return nil
+        }
+        let displayID = CGDirectDisplayID(num.uint32Value)
+        guard let uuid = CGDisplayCreateUUIDFromDisplayID(displayID)?.takeRetainedValue() else {
+            return nil
+        }
+        return CFUUIDCreateString(nil, uuid) as String?
     }
 
     private func resolveAXWindow(

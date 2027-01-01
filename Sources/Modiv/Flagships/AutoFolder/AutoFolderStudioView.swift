@@ -31,6 +31,9 @@ public struct AutoFolderFlagshipModule: FlagshipStudioModule {
     public func activate(host: PluginHost) {
         let vault = host.vault
         let pid = Self.pluginID
+        AutoFolderBroker.shared.onBackupCorruptRules = { raw in
+            (try? vault.setKV(pluginID: pid, key: ResilientPersistenceGuard.backupKVKey(for: "autofolder_rules_json"), value: raw)) != nil
+        }
         AutoFolderBroker.shared.onPersistRules = { json in
             try? vault.setKV(pluginID: pid, key: "autofolder_rules_json", value: json)
         }

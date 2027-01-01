@@ -119,6 +119,28 @@ public struct OptimizationRecord: Identifiable, Codable, Sendable, Equatable {
         self.restored = restored
         self.origin = origin
     }
+
+    private enum CodingKeys: String, CodingKey {
+        case id, timestamp, sourceName, format, originalBytes, optimizedBytes, savedBytes, savingsPercent, originalBackupPath, outputPath, restored, origin
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.id = try c.decode(UUID.self, forKey: .id)
+        self.timestamp = try c.decodeIfPresent(Date.self, forKey: .timestamp) ?? Date(timeIntervalSince1970: 0)
+        self.sourceName = try c.decode(String.self, forKey: .sourceName)
+        self.format = try c.decode(MediaFormat.self, forKey: .format)
+        let orig = max(0, try c.decodeIfPresent(Int.self, forKey: .originalBytes) ?? 0)
+        let opt = max(0, try c.decodeIfPresent(Int.self, forKey: .optimizedBytes) ?? 0)
+        self.originalBytes = orig
+        self.optimizedBytes = opt
+        self.savedBytes = try c.decodeIfPresent(Int.self, forKey: .savedBytes) ?? max(0, orig - opt)
+        self.savingsPercent = try c.decodeIfPresent(Double.self, forKey: .savingsPercent) ?? (orig > 0 ? max(0, Double(orig - opt) / Double(orig) * 100.0) : 0)
+        self.originalBackupPath = try c.decodeIfPresent(String.self, forKey: .originalBackupPath)
+        self.outputPath = try c.decodeIfPresent(String.self, forKey: .outputPath)
+        self.restored = try c.decodeIfPresent(Bool.self, forKey: .restored) ?? false
+        self.origin = try c.decodeIfPresent(String.self, forKey: .origin) ?? "manual"
+    }
 }
 
 public struct OptimizationStats: Codable, Sendable, Equatable {

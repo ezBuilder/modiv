@@ -82,11 +82,30 @@ private enum CaptureStudioTab: String, CaseIterable, Hashable {
     }
 }
 
-private struct OCRHistoryEntry: Identifiable, Codable, Equatable {
+private struct OCRHistoryEntry: Identifiable, Codable, Sendable, Equatable {
     let id: UUID
     let timestamp: Date
     let text: String
     let barcodes: [String]
+
+    init(id: UUID = UUID(), timestamp: Date = Date(), text: String, barcodes: [String] = []) {
+        self.id = id
+        self.timestamp = timestamp
+        self.text = text
+        self.barcodes = barcodes
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case id, timestamp, text, barcodes
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.id = try c.decode(UUID.self, forKey: .id)
+        self.timestamp = try c.decodeIfPresent(Date.self, forKey: .timestamp) ?? Date(timeIntervalSince1970: 0)
+        self.text = try c.decodeIfPresent(String.self, forKey: .text) ?? ""
+        self.barcodes = try c.decodeIfPresent([String].self, forKey: .barcodes) ?? []
+    }
 }
 
 struct CaptureStudioView: View {
@@ -987,10 +1006,21 @@ struct CaptureStudioView: View {
 
     /// The menu bar popover also writes this index; re-read it so neither side drops the other's captures.
     private func syncCapturesFromVault() {
-        guard let raw = try? host.vault.getKV(pluginID: pluginID, key: "captures_index_json"),
-              let data = raw.data(using: .utf8),
-              let decoded = try? JSONDecoder().decode([CaptureRecord].self, from: data) else { return }
-        captures = decoded
+        guard let raw = try? host.vault.getKV(pluginID: pluginID, key: "captures_index_json") else { return }
+        let res = ResilientListDecoder.decodeList(
+            CaptureRecord.self,
+            from: raw,
+            isValid: { !$0.relativePath.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+        )
+        if res.hasLoss {
+            try? host.vault.setKV(
+                pluginID: pluginID,
+                key: ResilientPersistenceGuard.backupKVKey(for: "captures_index_json"),
+                value: raw
+            )
+        }
+        guard !res.isCorrupted else { return }
+        captures = res.items
     }
 
     private func deleteCapture(_ rec: CaptureRecord) {
@@ -1071,30 +1101,69 @@ struct CaptureStudioView: View {
            let parsed = OptimizationPreset(rawValue: rawPreset) {
             optimizerPreset = parsed
         }
-        if let raw = try? host.vault.getKV(pluginID: pluginID, key: "captures_index_json"),
-           let data = raw.data(using: .utf8),
-           let decoded = try? JSONDecoder().decode([CaptureRecord].self, from: data) {
-            captures = decoded
-            if loadedAnnotatorImage == nil, let first = decoded.first {
-                loadedAnnotatorImage = loadCGImage(for: first)
-                annotatorSourceToken = UUID()
+        if let raw = try? host.vault.getKV(pluginID: pluginID, key: "captures_index_json") {
+            let res = ResilientListDecoder.decodeList(
+                CaptureRecord.self,
+                from: raw,
+                isValid: { !$0.relativePath.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+            )
+            if res.hasLoss {
+                try? host.vault.setKV(
+                    pluginID: pluginID,
+                    key: ResilientPersistenceGuard.backupKVKey(for: "captures_index_json"),
+                    value: raw
+                )
+            }
+            if !res.isCorrupted {
+                captures = res.items
+                if loadedAnnotatorImage == nil, let first = res.items.first {
+                    loadedAnnotatorImage = loadCGImage(for: first)
+                    annotatorSourceToken = UUID()
+                }
             }
         }
-        if let raw = try? host.vault.getKV(pluginID: pluginID, key: "ocr_history_json"),
-           let data = raw.data(using: .utf8),
-           let decoded = try? JSONDecoder().decode([OCRHistoryEntry].self, from: data) {
-            ocrEntries = decoded
+        if let raw = try? host.vault.getKV(pluginID: pluginID, key: "ocr_history_json") {
+            let res = ResilientListDecoder.decodeList(OCRHistoryEntry.self, from: raw)
+            if res.hasLoss {
+                try? host.vault.setKV(
+                    pluginID: pluginID,
+                    key: ResilientPersistenceGuard.backupKVKey(for: "ocr_history_json"),
+                    value: raw
+                )
+            }
+            if !res.isCorrupted {
+                ocrEntries = res.items
+            }
         }
-        if let raw = try? host.vault.getKV(pluginID: pluginID, key: "sampled_colors_json"),
-           let data = raw.data(using: .utf8),
-           let decoded = try? JSONDecoder().decode([SampledColor].self, from: data) {
-            sampledColors = decoded
+        if let raw = try? host.vault.getKV(pluginID: pluginID, key: "sampled_colors_json") {
+            let res = ResilientListDecoder.decodeList(SampledColor.self, from: raw)
+            if res.hasLoss {
+                try? host.vault.setKV(
+                    pluginID: pluginID,
+                    key: ResilientPersistenceGuard.backupKVKey(for: "sampled_colors_json"),
+                    value: raw
+                )
+            }
+            if !res.isCorrupted {
+                sampledColors = res.items
+            }
         }
-        if let raw = try? host.vault.getKV(pluginID: pluginID, key: "optimization_records_json"),
-           let data = raw.data(using: .utf8),
-           let decoded = try? JSONDecoder().decode([OptimizationRecord].self, from: data),
-           MediaOptimizerBroker.shared.recentRecords().isEmpty {
-            MediaOptimizerBroker.shared.loadHistory(decoded)
+        if let raw = try? host.vault.getKV(pluginID: pluginID, key: "optimization_records_json") {
+            let res = ResilientListDecoder.decodeList(
+                OptimizationRecord.self,
+                from: raw,
+                isValid: { !$0.sourceName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+            )
+            if res.hasLoss {
+                try? host.vault.setKV(
+                    pluginID: pluginID,
+                    key: ResilientPersistenceGuard.backupKVKey(for: "optimization_records_json"),
+                    value: raw
+                )
+            }
+            if !res.isCorrupted && MediaOptimizerBroker.shared.recentRecords().isEmpty {
+                MediaOptimizerBroker.shared.loadHistory(res.items)
+            }
         }
         optimizationRecords = MediaOptimizerBroker.shared.recentRecords()
         optimizationStats = MediaOptimizerBroker.shared.statsSnapshot()
@@ -1268,10 +1337,26 @@ struct CapturePopoverCompactView: View {
             return
         }
         var records: [CaptureRecord] = []
-        if let raw = try? host.vault.getKV(pluginID: pluginID, key: "captures_index_json"),
-           let data = raw.data(using: .utf8),
-           let decoded = try? JSONDecoder().decode([CaptureRecord].self, from: data) {
-            records = decoded
+        var canOverwriteIndex = true
+        if let raw = try? host.vault.getKV(pluginID: pluginID, key: "captures_index_json") {
+            let res = ResilientListDecoder.decodeList(
+                CaptureRecord.self,
+                from: raw,
+                isValid: { !$0.relativePath.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+            )
+            if res.hasLoss {
+                let backedUp = (try? host.vault.setKV(
+                    pluginID: pluginID,
+                    key: ResilientPersistenceGuard.backupKVKey(for: "captures_index_json"),
+                    value: raw
+                )) != nil
+                if !backedUp || res.isCorrupted {
+                    canOverwriteIndex = false
+                }
+            }
+            if !res.isCorrupted {
+                records = res.items
+            }
         }
         let rec = CaptureRecord(
             id: id,
@@ -1290,7 +1375,8 @@ struct CapturePopoverCompactView: View {
                 try? FileManager.default.removeItem(at: url)
             }
         }
-        if let data = try? JSONEncoder().encode(partitioned.kept),
+        if canOverwriteIndex,
+           let data = try? JSONEncoder().encode(partitioned.kept),
            let str = String(data: data, encoding: .utf8) {
             try? host.vault.setKV(pluginID: pluginID, key: "captures_index_json", value: str)
         }

@@ -48,6 +48,20 @@ public struct AppInputRule: Identifiable, Codable, Sendable, Equatable {
         self.inputSourceName = inputSourceName
         self.enabled = enabled
     }
+
+    private enum CodingKeys: String, CodingKey {
+        case id, bundleID, appName, inputSourceID, inputSourceName, enabled
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.id = try c.decode(UUID.self, forKey: .id)
+        self.bundleID = try c.decode(String.self, forKey: .bundleID)
+        self.appName = try c.decodeIfPresent(String.self, forKey: .appName) ?? ""
+        self.inputSourceID = try c.decodeIfPresent(String.self, forKey: .inputSourceID) ?? ""
+        self.inputSourceName = try c.decodeIfPresent(String.self, forKey: .inputSourceName) ?? ""
+        self.enabled = try c.decodeIfPresent(Bool.self, forKey: .enabled) ?? true
+    }
 }
 
 public struct URLInputRule: Identifiable, Codable, Sendable, Equatable {
@@ -70,6 +84,19 @@ public struct URLInputRule: Identifiable, Codable, Sendable, Equatable {
         self.inputSourceName = inputSourceName
         self.enabled = enabled
     }
+
+    private enum CodingKeys: String, CodingKey {
+        case id, domainPattern, inputSourceID, inputSourceName, enabled
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.id = try c.decode(UUID.self, forKey: .id)
+        self.domainPattern = try c.decode(String.self, forKey: .domainPattern)
+        self.inputSourceID = try c.decodeIfPresent(String.self, forKey: .inputSourceID) ?? ""
+        self.inputSourceName = try c.decodeIfPresent(String.self, forKey: .inputSourceName) ?? ""
+        self.enabled = try c.decodeIfPresent(Bool.self, forKey: .enabled) ?? true
+    }
 }
 
 public struct InputAutomationSettings: Codable, Sendable, Equatable {
@@ -91,6 +118,19 @@ public struct InputAutomationSettings: Codable, Sendable, Equatable {
         self.caretBadgeEnabled = caretBadgeEnabled
         self.badgeDurationSeconds = badgeDurationSeconds
         self.showOnManualSwitch = showOnManualSwitch
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case autoSwitchEnabled, urlRulesEnabled, caretBadgeEnabled, badgeDurationSeconds, showOnManualSwitch
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.autoSwitchEnabled = try c.decodeIfPresent(Bool.self, forKey: .autoSwitchEnabled) ?? true
+        self.urlRulesEnabled = try c.decodeIfPresent(Bool.self, forKey: .urlRulesEnabled) ?? true
+        self.caretBadgeEnabled = try c.decodeIfPresent(Bool.self, forKey: .caretBadgeEnabled) ?? true
+        self.badgeDurationSeconds = try c.decodeIfPresent(Double.self, forKey: .badgeDurationSeconds) ?? 0.8
+        self.showOnManualSwitch = try c.decodeIfPresent(Bool.self, forKey: .showOnManualSwitch) ?? true
     }
 }
 
@@ -159,6 +199,11 @@ public final class InputSourceBroker: @unchecked Sendable {
     public var onPersistAppRules: (@Sendable (String) -> Void)?
     public var onPersistURLRules: (@Sendable (String) -> Void)?
     public var onPersistSettings: (@Sendable (String) -> Void)?
+    public var onBackupCorruptState: (@Sendable (String, String) -> Bool)?
+
+    private var appRulesGuard = ResilientPersistenceGuard()
+    private var urlRulesGuard = ResilientPersistenceGuard()
+    private var settingsGuard = ResilientPersistenceGuard()
 
     public init() {}
 
@@ -325,7 +370,13 @@ public final class InputSourceBroker: @unchecked Sendable {
         mutate(&settings)
         let copy = settings
         let persist = onPersistSettings
+        let backup = onBackupCorruptState
+        let allowed = settingsGuard.canProceedWithSave { raw in
+            guard let backup else { return false }
+            return backup("settings", raw)
+        }
         lock.unlock()
+        guard allowed else { return }
         if let data = try? JSONEncoder().encode(copy), let json = String(data: data, encoding: .utf8) {
             persist?(json)
         }
@@ -352,7 +403,13 @@ public final class InputSourceBroker: @unchecked Sendable {
         }
         let copy = appRules
         let persist = onPersistAppRules
+        let backup = onBackupCorruptState
+        let allowed = appRulesGuard.canProceedWithSave { raw in
+            guard let backup else { return false }
+            return backup("app_rules", raw)
+        }
         lock.unlock()
+        guard allowed else { return }
         persist?(Self.encodeJSON(copy))
     }
 
@@ -361,7 +418,13 @@ public final class InputSourceBroker: @unchecked Sendable {
         appRules.removeAll { $0.id == id }
         let copy = appRules
         let persist = onPersistAppRules
+        let backup = onBackupCorruptState
+        let allowed = appRulesGuard.canProceedWithSave { raw in
+            guard let backup else { return false }
+            return backup("app_rules", raw)
+        }
         lock.unlock()
+        guard allowed else { return }
         persist?(Self.encodeJSON(copy))
     }
 
@@ -381,7 +444,13 @@ public final class InputSourceBroker: @unchecked Sendable {
         }
         let copy = urlRules
         let persist = onPersistURLRules
+        let backup = onBackupCorruptState
+        let allowed = urlRulesGuard.canProceedWithSave { raw in
+            guard let backup else { return false }
+            return backup("url_rules", raw)
+        }
         lock.unlock()
+        guard allowed else { return }
         persist?(Self.encodeJSON(copy))
     }
 
@@ -390,32 +459,67 @@ public final class InputSourceBroker: @unchecked Sendable {
         urlRules.removeAll { $0.id == id }
         let copy = urlRules
         let persist = onPersistURLRules
+        let backup = onBackupCorruptState
+        let allowed = urlRulesGuard.canProceedWithSave { raw in
+            guard let backup else { return false }
+            return backup("url_rules", raw)
+        }
         lock.unlock()
+        guard allowed else { return }
         persist?(Self.encodeJSON(copy))
     }
 
-    public func loadAppRulesJSON(_ json: String) {
-        guard let data = json.data(using: .utf8),
-              let decoded = try? JSONDecoder().decode([AppInputRule].self, from: data) else { return }
+    @discardableResult
+    public func loadAppRulesJSON(_ json: String) -> ResilientListResult<AppInputRule> {
+        let result = ResilientListDecoder.decodeList(
+            AppInputRule.self,
+            from: json,
+            isValid: { !$0.bundleID.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+        )
         lock.lock()
-        appRules = decoded
+        appRulesGuard.recordDecode(raw: json, isCorrupted: result.isCorrupted, droppedCount: result.droppedCount)
+        if !result.isCorrupted {
+            appRules = result.items
+        }
+        if result.hasLoss, let backup = onBackupCorruptState {
+            _ = appRulesGuard.writePendingBackupIfNeeded { raw in backup("app_rules", raw) }
+        }
         lock.unlock()
+        return result
     }
 
-    public func loadURLRulesJSON(_ json: String) {
-        guard let data = json.data(using: .utf8),
-              let decoded = try? JSONDecoder().decode([URLInputRule].self, from: data) else { return }
+    @discardableResult
+    public func loadURLRulesJSON(_ json: String) -> ResilientListResult<URLInputRule> {
+        let result = ResilientListDecoder.decodeList(
+            URLInputRule.self,
+            from: json,
+            isValid: { !$0.domainPattern.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+        )
         lock.lock()
-        urlRules = decoded
+        urlRulesGuard.recordDecode(raw: json, isCorrupted: result.isCorrupted, droppedCount: result.droppedCount)
+        if !result.isCorrupted {
+            urlRules = result.items
+        }
+        if result.hasLoss, let backup = onBackupCorruptState {
+            _ = urlRulesGuard.writePendingBackupIfNeeded { raw in backup("url_rules", raw) }
+        }
         lock.unlock()
+        return result
     }
 
-    public func loadSettingsJSON(_ json: String) {
-        guard let data = json.data(using: .utf8),
-              let decoded = try? JSONDecoder().decode(InputAutomationSettings.self, from: data) else { return }
+    @discardableResult
+    public func loadSettingsJSON(_ json: String) -> ResilientObjectResult<InputAutomationSettings> {
+        let result = ResilientListDecoder.decodeObject(InputAutomationSettings.self, from: json)
         lock.lock()
-        settings = decoded
+        settingsGuard.recordDecode(raw: json, isCorrupted: result.isCorrupted, droppedCount: 0)
+        if let decoded = result.value {
+            settings = decoded
+        }
+        if result.isCorrupted, let backup = onBackupCorruptState {
+            _ = settingsGuard.writePendingBackupIfNeeded { raw in backup("settings", raw) }
+        }
         lock.unlock()
+        return result
     }
 
     public func exportAppRulesJSON() -> String {

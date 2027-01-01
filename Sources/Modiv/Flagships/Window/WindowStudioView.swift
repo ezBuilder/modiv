@@ -37,10 +37,16 @@ public struct WindowFlagshipModule: FlagshipStudioModule {
             WindowBroker.shared.windowGapPx = gap
         }
         if let wsJSON = try? vault.getKV(pluginID: pid, key: "workspaces_json") {
-            WindowBroker.shared.loadWorkspacesJSON(wsJSON)
+            let dropped = WindowBroker.shared.loadWorkspacesJSON(wsJSON)
+            if dropped > 0 {
+                try? vault.setKV(pluginID: pid, key: ResilientPersistenceGuard.backupKVKey(for: "workspaces_json"), value: wsJSON)
+            }
         }
         if let rulesJSON = try? vault.getKV(pluginID: pid, key: "app_rules_json") {
-            WindowBroker.shared.loadAppRulesJSON(rulesJSON)
+            let dropped = WindowBroker.shared.loadAppRulesJSON(rulesJSON)
+            if dropped > 0 {
+                try? vault.setKV(pluginID: pid, key: ResilientPersistenceGuard.backupKVKey(for: "app_rules_json"), value: rulesJSON)
+            }
         }
         if let swJSON = try? vault.getKV(pluginID: pid, key: "switcher_settings_json") {
             WindowSwitcherEngine.shared.importSettingsJSON(swJSON)
@@ -54,6 +60,12 @@ public struct WindowFlagshipModule: FlagshipStudioModule {
         }
         WindowBroker.shared.onPersistAppRules = { json in
             try? vault.setKV(pluginID: pid, key: "app_rules_json", value: json)
+        }
+        WindowBroker.shared.onPersistStashed = { json in
+            try? vault.setKV(pluginID: pid, key: "stashed_windows_json", value: json)
+        }
+        WindowBroker.shared.recoverStashedWindowsOnce {
+            try? vault.getKV(pluginID: pid, key: "stashed_windows_json")
         }
         WindowSwitcherEngine.shared.onPersistSettings = { json in
             try? vault.setKV(pluginID: pid, key: "switcher_settings_json", value: json)
@@ -407,6 +419,44 @@ struct WindowStudioView: View {
                         }
                     }
 
+                    if !stashed.isEmpty {
+                        VStack(spacing: 6) {
+                            ForEach(stashed) { rec in
+                                HStack(spacing: 8) {
+                                    Glyph(rec.edge == .left ? "sidebar.left" : "sidebar.right", 12)
+                                        .foregroundStyle(FlagshipPalette.cyan)
+                                    VStack(alignment: .leading, spacing: 1) {
+                                        Text(rec.appName)
+                                            .font(M.Fonts.small)
+                                            .foregroundStyle(M.ink)
+                                            .lineLimit(1)
+                                        Text(L10n.t(rec.edge == .left ? "window.stash.edge_left" : "window.stash.edge_right", lang: appState.lang))
+                                            .font(M.Fonts.caption)
+                                            .foregroundStyle(M.sub)
+                                    }
+                                    Spacer(minLength: 4)
+                                    if let reason = rec.lastFailureReason {
+                                        StatusPill(label: stashFailureLabel(reason), tone: .accent)
+                                    }
+                                    Action("arrow.uturn.backward", L10n.t("window.stash.restore_one", lang: appState.lang), kind: .soft) {
+                                        let ok = WindowBroker.shared.unstashWindow(id: rec.id)
+                                        refreshAll()
+                                        if !ok && WindowBroker.shared.stashedWindowsSnapshot().contains(where: { $0.id == rec.id }) {
+                                            appState.showToast(L10n.t("window.stash.restore_failed_toast", lang: appState.lang))
+                                        }
+                                    }
+                                    Tool("xmark", L10n.t("window.stash.dismiss", lang: appState.lang), side: 24) {
+                                        WindowBroker.shared.dismissStashedWindow(id: rec.id)
+                                        refreshAll()
+                                    }
+                                }
+                                .padding(.horizontal, 10)
+                                .padding(.vertical, 6)
+                                .background(M.over, in: M.shape(10))
+                            }
+                        }
+                    }
+
                     FlagshipSliderRow(
                         icon: "arrow.left.and.right.righttriangle.left.righttriangle.right",
                         tint: FlagshipPalette.primary,
@@ -691,6 +741,16 @@ struct WindowStudioView: View {
                 }
             }
 
+            if WindowBroker.shared.isWorkspacesDataCorrupt() {
+                Text(L10n.t("window.ws.corrupt_notice", lang: appState.lang))
+                    .font(M.Fonts.caption)
+                    .foregroundStyle(FlagshipPalette.amber)
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 8)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background(M.over, in: M.shape(10))
+            }
+
             if workspaces.isEmpty {
                 FlagshipEmptyState(
                     icon: "macwindow.on.rectangle",
@@ -705,11 +765,15 @@ struct WindowStudioView: View {
                                 StatusPill(label: L10n.tf("window.ws.badge", lang: appState.lang, snap.slots.count, snap.displayCount), tone: .neutral)
                                 Action("arrow.counterclockwise", L10n.t("window.ws.restore", lang: appState.lang), kind: .primary) {
                                     let res = WindowBroker.shared.restoreWorkspace(snap)
-                                    appState.showToast(
-                                        res.trusted
-                                            ? L10n.tf("window.ws.restored_toast", lang: appState.lang, res.restoredCount)
-                                            : L10n.t("window.ws.perm_required", lang: appState.lang)
-                                    )
+                                    if !res.trusted {
+                                        appState.showToast(L10n.t("window.ws.perm_required", lang: appState.lang))
+                                    } else if res.skippedCount > 0 {
+                                        appState.showToast(
+                                            L10n.tf("window.ws.restored_with_skip_toast", lang: appState.lang, res.restoredCount, res.skippedCount, workspaceSkipSummary(res.skippedDetails))
+                                        )
+                                    } else {
+                                        appState.showToast(L10n.tf("window.ws.restored_toast", lang: appState.lang, res.restoredCount))
+                                    }
                                 }
                                 Tool("trash", L10n.t("common.delete", lang: appState.lang), side: 26) {
                                     WindowBroker.shared.deleteWorkspace(id: snap.id)
@@ -779,6 +843,16 @@ struct WindowStudioView: View {
                 }
             }
 
+            if WindowBroker.shared.isAppRulesDataCorrupt() {
+                Text(L10n.t("window.rules.corrupt_notice", lang: appState.lang))
+                    .font(M.Fonts.caption)
+                    .foregroundStyle(FlagshipPalette.amber)
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 8)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background(M.over, in: M.shape(10))
+            }
+
             if appRules.isEmpty {
                 FlagshipEmptyState(
                     icon: "macwindow.badge.plus",
@@ -826,6 +900,32 @@ struct WindowStudioView: View {
 
     private func categoryTitle(_ cat: WindowLayoutCategory) -> String {
         L10nWindowTables.categoryTitle(for: cat.rawValue, lang: appState.lang)
+    }
+
+    private func stashFailureLabel(_ reason: StashFailureReason) -> String {
+        switch reason {
+        case .accessibilityRequired: return L10n.t("window.stash.fail_ax", lang: appState.lang)
+        case .windowUnavailable: return L10n.t("window.stash.fail_unavailable", lang: appState.lang)
+        case .moveRejected: return L10n.t("window.stash.fail_rejected", lang: appState.lang)
+        case .windowClosed: return L10n.t("window.stash.fail_closed", lang: appState.lang)
+        }
+    }
+
+    private func workspaceSkipSummary(_ details: [WorkspaceRestoreSkip]) -> String {
+        let reasons: [WorkspaceRestoreSkipReason] = [.appNotRunning, .windowNotFound, .moveRejected, .noDisplay]
+        let parts = reasons.compactMap { reason -> String? in
+            let count = details.filter { $0.reason == reason }.count
+            guard count > 0 else { return nil }
+            let label: String
+            switch reason {
+            case .appNotRunning: label = L10n.t("window.ws.skip_app_off", lang: appState.lang)
+            case .windowNotFound: label = L10n.t("window.ws.skip_no_window", lang: appState.lang)
+            case .moveRejected: label = L10n.t("window.ws.skip_move_rejected", lang: appState.lang)
+            case .noDisplay: label = L10n.t("window.ws.skip_no_display", lang: appState.lang)
+            }
+            return "\(label) \(count)"
+        }
+        return parts.joined(separator: ", ")
     }
 
     private func resolveTargetPID() -> Int32? {

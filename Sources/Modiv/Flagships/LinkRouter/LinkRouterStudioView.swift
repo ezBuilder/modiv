@@ -32,6 +32,9 @@ public struct LinkRouterFlagshipModule: FlagshipStudioModule {
     public func activate(host: PluginHost) {
         let vault = host.vault
         let pid = Self.pluginID
+        LinkRouterBroker.shared.onBackupCorruptRules = { raw in
+            (try? vault.setKV(pluginID: pid, key: ResilientPersistenceGuard.backupKVKey(for: "linkrouter_rules_json"), value: raw)) != nil
+        }
         LinkRouterBroker.shared.onPersistRules = { json in
             try? vault.setKV(pluginID: pid, key: "linkrouter_rules_json", value: json)
         }

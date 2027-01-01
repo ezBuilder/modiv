@@ -332,6 +332,8 @@ public final class TextExpanderBroker: @unchecked Sendable {
     private var pendingFillInActive: Bool = false
 
     public var onPersistState: (@Sendable (String) -> Void)?
+    public var onBackupCorruptState: (@Sendable (String) -> Bool)?
+    private var statePersistenceGuard = ResilientPersistenceGuard()
     public var onSnippetExpanded: (@Sendable (TextSnippet, ExpandedSnippetOutput) -> Void)?
     public var onFillInRequested: (@Sendable (ExpanderFillInRequest) -> Void)?
     public var onRuntimeStatusChanged: (@Sendable (TextExpanderRuntimeStatus) -> Void)?
@@ -414,20 +416,77 @@ public final class TextExpanderBroker: @unchecked Sendable {
         return str
     }
 
-    public func importJSON(_ json: String) {
-        guard let data = json.data(using: .utf8),
-              let decoded = try? JSONDecoder().decode(PersistedPayload.self, from: data) else { return }
+    @discardableResult
+    public func importJSON(_ json: String) -> ResilientListResult<TextSnippet> {
+        // Fast path: full valid PersistedPayload.
+        if let data = json.data(using: .utf8),
+           let decoded = try? JSONDecoder().decode(PersistedPayload.self, from: data) {
+            lock.lock()
+            statePersistenceGuard.recordDecode(raw: json, isCorrupted: false, droppedCount: 0)
+            snippets = decoded.snippets
+            settings = decoded.settings
+            lock.unlock()
+            return ResilientListResult(items: decoded.snippets, droppedCount: 0, isCorrupted: false)
+        }
+
+        // Resilient path: extract `snippets` and `settings` separately so a broken snippet
+        // never wipes the remaining snippets or settings.
+        let snippetsRaw = ResilientListDecoder.extractSubJSON(from: json, key: "snippets")
+        let settingsRaw = ResilientListDecoder.extractSubJSON(from: json, key: "settings")
+        guard snippetsRaw != nil || settingsRaw != nil else {
+            let trimmed = json.trimmingCharacters(in: .whitespacesAndNewlines)
+            let isCorrupted = !trimmed.isEmpty
+            lock.lock()
+            statePersistenceGuard.recordDecode(raw: json, isCorrupted: isCorrupted, droppedCount: 0)
+            if isCorrupted, let backup = onBackupCorruptState {
+                _ = statePersistenceGuard.writePendingBackupIfNeeded(backup)
+            }
+            lock.unlock()
+            return ResilientListResult(items: [], droppedCount: 0, isCorrupted: isCorrupted)
+        }
+
+        let snippetsResult = snippetsRaw.map {
+            ResilientListDecoder.decodeList(TextSnippet.self, from: $0)
+        } ?? ResilientListResult(items: [], droppedCount: 0, isCorrupted: false)
+        let settingsResult = settingsRaw.map {
+            ResilientListDecoder.decodeObject(TextExpanderSettings.self, from: $0)
+        } ?? ResilientObjectResult(value: nil, isCorrupted: false)
+
+        let totalCorrupted = (snippetsRaw != nil && snippetsResult.isCorrupted) || (settingsRaw != nil && settingsResult.isCorrupted)
         lock.lock()
-        snippets = decoded.snippets
-        settings = decoded.settings
+        statePersistenceGuard.recordDecode(
+            raw: json,
+            isCorrupted: totalCorrupted,
+            droppedCount: snippetsResult.droppedCount
+        )
+        if !snippetsResult.isCorrupted && snippetsRaw != nil {
+            snippets = snippetsResult.items
+        }
+        if let decodedSettings = settingsResult.value {
+            settings = decodedSettings
+        }
+        if (totalCorrupted || snippetsResult.droppedCount > 0), let backup = onBackupCorruptState {
+            _ = statePersistenceGuard.writePendingBackupIfNeeded(backup)
+        }
         lock.unlock()
+        return ResilientListResult(
+            items: snippetsResult.items,
+            droppedCount: snippetsResult.droppedCount,
+            isCorrupted: totalCorrupted
+        )
     }
 
     private func persistNow() {
-        let json = exportJSON()
         lock.lock()
+        let backup = onBackupCorruptState
+        let allowed = statePersistenceGuard.canProceedWithSave { raw in
+            guard let backup else { return false }
+            return backup(raw)
+        }
         let cb = onPersistState
         lock.unlock()
+        guard allowed else { return }
+        let json = exportJSON()
         cb?(json)
     }
 

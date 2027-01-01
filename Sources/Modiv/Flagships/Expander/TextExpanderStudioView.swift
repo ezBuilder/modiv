@@ -34,6 +34,9 @@ public struct TextExpanderFlagshipModule: FlagshipStudioModule {
     public func activate(host: PluginHost) {
         let vault = host.vault
         let pid = Self.pluginID
+        TextExpanderBroker.shared.onBackupCorruptState = { raw in
+            (try? vault.setKV(pluginID: pid, key: ResilientPersistenceGuard.backupKVKey(for: "expander_state_json"), value: raw)) != nil
+        }
         TextExpanderBroker.shared.onPersistState = { json in
             try? vault.setKV(pluginID: pid, key: "expander_state_json", value: json)
         }

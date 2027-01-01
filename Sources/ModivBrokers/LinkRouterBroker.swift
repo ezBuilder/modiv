@@ -157,6 +157,8 @@ public final class LinkRouterBroker: @unchecked Sendable {
     private var pickerQueue = LinkPickerQueue()
 
     public var onPersistRules: (@Sendable (String) -> Void)?
+    public var onBackupCorruptRules: (@Sendable (String) -> Bool)?
+    private var rulesPersistenceGuard = ResilientPersistenceGuard()
     public var onRulesChanged: (@Sendable ([LinkRouteRule]) -> Void)?
     public var onPresentPicker: (@Sendable (LinkPickerRequest, Int) -> Void)?
 
@@ -179,8 +181,13 @@ public final class LinkRouterBroker: @unchecked Sendable {
         rules = newRules
         let persistCB = onPersistRules
         let changedCB = onRulesChanged
+        let backup = onBackupCorruptRules
+        let allowed = rulesPersistenceGuard.canProceedWithSave { raw in
+            guard let backup else { return false }
+            return backup(raw)
+        }
         lock.unlock()
-        if let data = try? JSONEncoder().encode(newRules), let json = String(data: data, encoding: .utf8) {
+        if allowed, let data = try? JSONEncoder().encode(newRules), let json = String(data: data, encoding: .utf8) {
             persistCB?(json)
         }
         changedCB?(newRules)
@@ -235,14 +242,33 @@ public final class LinkRouterBroker: @unchecked Sendable {
         lock.unlock()
     }
 
-    public func importRulesJSON(_ json: String) {
-        guard let data = json.data(using: .utf8),
-              let decoded = try? JSONDecoder().decode([LinkRouteRule].self, from: data) else { return }
+    @discardableResult
+    public func importRulesJSON(_ json: String) -> ResilientListResult<LinkRouteRule> {
+        let result = ResilientListDecoder.decodeList(
+            LinkRouteRule.self,
+            from: json,
+            isValid: {
+                !$0.name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty &&
+                !$0.pattern.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            }
+        )
         lock.lock()
-        rules = decoded
+        rulesPersistenceGuard.recordDecode(raw: json, isCorrupted: result.isCorrupted, droppedCount: result.droppedCount)
+        guard !result.isCorrupted else {
+            if let backup = onBackupCorruptRules {
+                _ = rulesPersistenceGuard.writePendingBackupIfNeeded(backup)
+            }
+            lock.unlock()
+            return result
+        }
+        rules = result.items
+        if result.hasLoss, let backup = onBackupCorruptRules {
+            _ = rulesPersistenceGuard.writePendingBackupIfNeeded(backup)
+        }
         let changedCB = onRulesChanged
         lock.unlock()
-        changedCB?(decoded)
+        changedCB?(result.items)
+        return result
     }
 
     public func exportRulesJSON() -> String {

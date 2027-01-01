@@ -47,6 +47,9 @@ public struct SmartCalcFlagshipModule: FlagshipStudioModule {
             try? vault.setKV(pluginID: pid, key: "soulver_sheets_json", value: json)
         }
         if let json = try? vault.getKV(pluginID: pid, key: "soulver_sheets_json"), !json.isEmpty {
+            if CalcNotePersistenceCodec.losesNotes(from: json) {
+                try? vault.setKV(pluginID: pid, key: ResilientPersistenceGuard.backupKVKey(for: "soulver_sheets_json"), value: json)
+            }
             SmartMathEngine.shared.importSheetsJSON(
                 json,
                 defaultFirstTitle: L10n.t("soulver.notes.imported_title", lang: lang)

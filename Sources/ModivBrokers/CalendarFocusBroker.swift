@@ -411,6 +411,21 @@ public struct FocusSessionRecord: Identifiable, Codable, Sendable, Equatable {
         self.category = category
         self.reflection = reflection
     }
+
+    private enum CodingKeys: String, CodingKey {
+        case id, startedAt, completedAt, durationMinutes, category, reflection
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.id = try c.decode(String.self, forKey: .id)
+        let start = try c.decode(Date.self, forKey: .startedAt)
+        self.startedAt = start
+        self.completedAt = try c.decodeIfPresent(Date.self, forKey: .completedAt) ?? start
+        self.durationMinutes = try c.decode(Int.self, forKey: .durationMinutes)
+        self.category = try c.decodeIfPresent(String.self, forKey: .category) ?? "Deep Work"
+        self.reflection = try c.decodeIfPresent(String.self, forKey: .reflection) ?? ""
+    }
 }
 
 public struct FocusHeatmapDay: Identifiable, Sendable, Equatable {
@@ -427,6 +442,24 @@ public struct DistractionAppItem: Identifiable, Codable, Sendable, Equatable {
     public let bundleID: String
     public let displayName: String
     public var enabled: Bool
+
+    public init(bundleID: String, displayName: String, enabled: Bool = true) {
+        self.bundleID = bundleID
+        self.displayName = displayName
+        self.enabled = enabled
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case bundleID, displayName, enabled
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        let bid = try c.decode(String.self, forKey: .bundleID)
+        self.bundleID = bid
+        self.displayName = try c.decodeIfPresent(String.self, forKey: .displayName) ?? bid
+        self.enabled = try c.decodeIfPresent(Bool.self, forKey: .enabled) ?? true
+    }
 
     public static let defaults: [DistractionAppItem] = [
         DistractionAppItem(bundleID: "com.kakao.KakaoTalkMac", displayName: "KakaoTalk", enabled: true),
@@ -459,6 +492,7 @@ public final class CalendarFocusBroker: @unchecked Sendable {
     private var dataDirURL: URL
     private var sessionsFileURL: URL
     private var sessionsCache: [FocusSessionRecord] = []
+    private var sessionsPersistenceGuard = ResilientPersistenceGuard()
     private var alertEngine = MeetingAlertEngine()
     private var _calendarSelection: CalendarSelectionConfig = .allEnabled
 
@@ -982,15 +1016,48 @@ public final class CalendarFocusBroker: @unchecked Sendable {
 
     private func loadSessionsLocked() {
         guard fm.fileExists(atPath: sessionsFileURL.path),
-              let data = try? Data(contentsOf: sessionsFileURL),
-              let decoded = try? JSONDecoder().decode([FocusSessionRecord].self, from: data) else {
+              let data = try? Data(contentsOf: sessionsFileURL) else {
+            sessionsCache = []
+            sessionsPersistenceGuard.reset()
+            return
+        }
+        let raw = String(data: data, encoding: .utf8) ?? ""
+        let result = ResilientListDecoder.decodeList(
+            FocusSessionRecord.self,
+            from: data,
+            isValid: { !$0.id.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+        )
+        sessionsPersistenceGuard.recordDecode(raw: raw, isCorrupted: result.isCorrupted, droppedCount: result.droppedCount)
+        if result.hasLoss {
+            _ = sessionsPersistenceGuard.writePendingBackupIfNeeded { payload in
+                self.writeBackupFileLocked(payload)
+            }
+        }
+        if result.isCorrupted {
             sessionsCache = []
             return
         }
-        sessionsCache = decoded
+        sessionsCache = result.items
+    }
+
+    private func writeBackupFileLocked(_ payload: String) -> Bool {
+        try? fm.createDirectory(at: dataDirURL, withIntermediateDirectories: true)
+        guard let backupData = payload.data(using: .utf8) else { return false }
+        let backupURL = ResilientPersistenceGuard.backupFileURL(for: sessionsFileURL)
+        do {
+            try backupData.write(to: backupURL, options: .atomic)
+            return true
+        } catch {
+            return false
+        }
     }
 
     private func saveSessionsLocked() {
+        guard sessionsPersistenceGuard.canProceedWithSave(writeBackup: { payload in
+            self.writeBackupFileLocked(payload)
+        }) else {
+            return
+        }
         try? fm.createDirectory(at: dataDirURL, withIntermediateDirectories: true)
         if let data = try? JSONEncoder().encode(sessionsCache) {
             try? data.write(to: sessionsFileURL, options: .atomic)

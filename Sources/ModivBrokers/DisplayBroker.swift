@@ -350,6 +350,21 @@ public struct DisplayEnvironmentProfile: Identifiable, Codable, Sendable, Equata
         self.boundTopologyKey = boundTopologyKey
         self.boundDisplayKeys = boundDisplayKeys
     }
+
+    private enum CodingKeys: String, CodingKey {
+        case id, name, topologySignature, updatedAt, items, boundTopologyKey, boundDisplayKeys
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.id = try c.decode(UUID.self, forKey: .id)
+        self.name = try c.decodeIfPresent(String.self, forKey: .name) ?? ""
+        self.topologySignature = try c.decode(String.self, forKey: .topologySignature)
+        self.updatedAt = try c.decodeIfPresent(Date.self, forKey: .updatedAt) ?? Date(timeIntervalSince1970: 0)
+        self.items = try c.decodeIfPresent([DisplayProfileItem].self, forKey: .items) ?? []
+        self.boundTopologyKey = try c.decodeIfPresent(String.self, forKey: .boundTopologyKey)
+        self.boundDisplayKeys = try c.decodeIfPresent([String].self, forKey: .boundDisplayKeys)
+    }
 }
 
 public enum VirtualDisplayPreset: String, Codable, Sendable, CaseIterable, Identifiable {

@@ -141,6 +141,22 @@ public struct KeepAwakeTriggerRule: Identifiable, Sendable, Codable, Equatable {
         self.minBatteryPercent = min(100, max(5, minBatteryPercent))
         self.allowDisplaySleep = allowDisplaySleep
     }
+
+    private enum CodingKeys: String, CodingKey {
+        case id, name, kind, enabled, targetAppBundleID, minBatteryPercent, allowDisplaySleep
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.id = try c.decode(UUID.self, forKey: .id)
+        self.name = try c.decodeIfPresent(String.self, forKey: .name) ?? ""
+        self.kind = try c.decode(KeepAwakeTriggerKind.self, forKey: .kind)
+        self.enabled = try c.decodeIfPresent(Bool.self, forKey: .enabled) ?? true
+        self.targetAppBundleID = try c.decodeIfPresent(String.self, forKey: .targetAppBundleID) ?? ""
+        let rawMin = try c.decodeIfPresent(Int.self, forKey: .minBatteryPercent) ?? 30
+        self.minBatteryPercent = min(100, max(5, rawMin))
+        self.allowDisplaySleep = try c.decodeIfPresent(Bool.self, forKey: .allowDisplaySleep) ?? false
+    }
 }
 
 public struct TriggerEvaluationContext: Sendable, Equatable {

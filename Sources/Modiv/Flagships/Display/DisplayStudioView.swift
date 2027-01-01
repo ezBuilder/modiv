@@ -87,12 +87,25 @@ public struct DisplayFlagshipModule: FlagshipStudioModule {
     }
 
     nonisolated static func loadProfiles(from vault: VaultStorage) -> [DisplayEnvironmentProfile] {
-        guard let raw = try? vault.getKV(pluginID: FlagshipCatalog.displayID, key: "profiles_json"),
-              let data = raw.data(using: .utf8),
-              let decoded = try? JSONDecoder().decode([DisplayEnvironmentProfile].self, from: data) else {
+        guard let raw = try? vault.getKV(pluginID: FlagshipCatalog.displayID, key: "profiles_json") else {
             return []
         }
-        return decoded
+        let res = ResilientListDecoder.decodeList(
+            DisplayEnvironmentProfile.self,
+            from: raw,
+            isValid: { !$0.topologySignature.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+        )
+        if res.hasLoss {
+            try? vault.setKV(
+                pluginID: FlagshipCatalog.displayID,
+                key: ResilientPersistenceGuard.backupKVKey(for: "profiles_json"),
+                value: raw
+            )
+        }
+        if res.isCorrupted {
+            return []
+        }
+        return res.items
     }
 
     nonisolated static func saveProfiles(_ profiles: [DisplayEnvironmentProfile], to vault: VaultStorage) {

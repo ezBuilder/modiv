@@ -37,17 +37,41 @@ public struct AudioFlagshipModule: FlagshipStudioModule {
         // 설치 즉시 블루투스 마이크 음질 저하(HFP 8kHz) 자동 방어 활성화 (명시적으로 끈 경우만 제외)
         let btGuard = (try? host.vault.getKV(pluginID: Self.pluginID, key: "bt_mic_guard_enabled")) != "false"
         let prefMic = try? host.vault.getKV(pluginID: Self.pluginID, key: "preferred_mic_uid")
-        if let rawRules = try? host.vault.getKV(pluginID: Self.pluginID, key: "device_priority_json"),
-           let data = rawRules.data(using: .utf8),
-           let rules = try? JSONDecoder().decode([DevicePriorityRule].self, from: data) {
-            AudioBroker.shared.setPriorityRules(rules)
+        if let rawRules = try? host.vault.getKV(pluginID: Self.pluginID, key: "device_priority_json") {
+            let res = ResilientListDecoder.decodeList(
+                DevicePriorityRule.self,
+                from: rawRules,
+                isValid: { !$0.deviceUID.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+            )
+            if res.hasLoss {
+                try? host.vault.setKV(
+                    pluginID: Self.pluginID,
+                    key: ResilientPersistenceGuard.backupKVKey(for: "device_priority_json"),
+                    value: rawRules
+                )
+            }
+            if !res.isCorrupted {
+                AudioBroker.shared.setPriorityRules(res.items)
+            }
         }
         AudioBroker.shared.setBluetoothMicGuard(enabled: btGuard, preferredMicUID: prefMic)
 
-        if let rawMix = try? host.vault.getKV(pluginID: Self.pluginID, key: "app_mix_rules_json"),
-           let data = rawMix.data(using: .utf8),
-           let mix = try? JSONDecoder().decode([AppMixRule].self, from: data) {
-            AudioProcessTapEngine.shared.importMixRules(mix)
+        if let rawMix = try? host.vault.getKV(pluginID: Self.pluginID, key: "app_mix_rules_json") {
+            let res = ResilientListDecoder.decodeList(
+                AppMixRule.self,
+                from: rawMix,
+                isValid: { !$0.bundleID.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+            )
+            if res.hasLoss {
+                try? host.vault.setKV(
+                    pluginID: Self.pluginID,
+                    key: ResilientPersistenceGuard.backupKVKey(for: "app_mix_rules_json"),
+                    value: rawMix
+                )
+            }
+            if !res.isCorrupted {
+                AudioProcessTapEngine.shared.importMixRules(res.items)
+            }
         }
 
         // Legacy eq_preset / eq_gains_json / eq_enabled keys remain fully compatible.
@@ -1128,11 +1152,23 @@ struct AudioStudioView: View {
 
         btGuardEnabled = (try? host.vault.getKV(pluginID: pluginID, key: "bt_mic_guard_enabled")) != "false"
         preferredMicUID = (try? host.vault.getKV(pluginID: pluginID, key: "preferred_mic_uid")) ?? ""
-        if let raw = try? host.vault.getKV(pluginID: pluginID, key: "device_priority_json"),
-           let data = raw.data(using: .utf8),
-           let decoded = try? JSONDecoder().decode([DevicePriorityRule].self, from: data) {
-            priorityRules = decoded
-            AudioBroker.shared.setPriorityRules(decoded)
+        if let raw = try? host.vault.getKV(pluginID: pluginID, key: "device_priority_json") {
+            let res = ResilientListDecoder.decodeList(
+                DevicePriorityRule.self,
+                from: raw,
+                isValid: { !$0.deviceUID.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+            )
+            if res.hasLoss {
+                try? host.vault.setKV(
+                    pluginID: pluginID,
+                    key: ResilientPersistenceGuard.backupKVKey(for: "device_priority_json"),
+                    value: raw
+                )
+            }
+            if !res.isCorrupted {
+                priorityRules = res.items
+                AudioBroker.shared.setPriorityRules(res.items)
+            }
         }
         if !coordinator.isActive {
             let loadedConfigs: [AudioQuickConfig]

@@ -41,6 +41,9 @@ public struct InputFlagshipModule: FlagshipStudioModule {
         let vault = host.vault
         let pid = Self.pluginID
 
+        InputSourceBroker.shared.onBackupCorruptState = { store, raw in
+            (try? vault.setKV(pluginID: pid, key: ResilientPersistenceGuard.backupKVKey(for: store), value: raw)) != nil
+        }
         if let appJSON = try? vault.getKV(pluginID: pid, key: "app_input_rules_json") {
             InputSourceBroker.shared.loadAppRulesJSON(appJSON)
         }

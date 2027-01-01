@@ -309,6 +309,13 @@ public struct CalcNoteStoreSnapshot: Codable, Sendable, Equatable {
     }
 }
 
+private struct CalcNoteStoreEnvelopeMeta: Decodable {
+    var schemaVersion: Int?
+    var selectedSheetID: UUID?
+    var customRatesPerUSD: [String: Double]?
+    var ratesReferenceDate: String?
+}
+
 private struct LegacySingleCalcSheetPayload: Codable {
     var id: UUID?
     var title: String?
@@ -333,16 +340,31 @@ public enum CalcNotePersistenceCodec {
 
         let decoder = JSONDecoder()
         if let data = trimmed.data(using: .utf8) {
-            // 1) Current v2 envelope
+            // 1) Current v2 envelope (fast path)
             if let snap = try? decoder.decode(CalcNoteStoreSnapshot.self, from: data), !snap.sheets.isEmpty {
                 return snap
             }
-            // 2) Legacy v1 [CalcSheet] array
-            if let legacyArray = try? decoder.decode([CalcSheet].self, from: data), !legacyArray.isEmpty {
+            // 1b) Current v2 envelope (resilient sheets extraction)
+            if let sheetsRaw = ResilientListDecoder.extractSubJSON(from: trimmed, key: "sheets") {
+                let res = ResilientListDecoder.decodeList(CalcSheet.self, from: sheetsRaw, decoder: decoder)
+                if !res.isCorrupted && !res.items.isEmpty {
+                    let meta = try? decoder.decode(CalcNoteStoreEnvelopeMeta.self, from: data)
+                    return CalcNoteStoreSnapshot(
+                        schemaVersion: meta?.schemaVersion ?? CalcNoteStoreSnapshot.currentSchemaVersion,
+                        sheets: res.items,
+                        selectedSheetID: meta?.selectedSheetID ?? res.items.first?.id,
+                        customRatesPerUSD: meta?.customRatesPerUSD,
+                        ratesReferenceDate: meta?.ratesReferenceDate
+                    )
+                }
+            }
+            // 2) Legacy v1 [CalcSheet] array (resilient)
+            let legacyRes = ResilientListDecoder.decodeList(CalcSheet.self, from: data, decoder: decoder)
+            if !legacyRes.isCorrupted && !legacyRes.items.isEmpty {
                 return CalcNoteStoreSnapshot(
                     schemaVersion: CalcNoteStoreSnapshot.currentSchemaVersion,
-                    sheets: legacyArray,
-                    selectedSheetID: legacyArray.first?.id
+                    sheets: legacyRes.items,
+                    selectedSheetID: legacyRes.items.first?.id
                 )
             }
             // 3) Legacy single-object JSON ({ "content": "...", optional title/id/updatedAt })
@@ -372,6 +394,17 @@ public enum CalcNotePersistenceCodec {
             )
         }
         return nil
+    }
+
+    /// True when `raw` holds notes that `decodeSnapshot` could not read, so the original must be kept.
+    public static func losesNotes(from raw: String) -> Bool {
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard trimmed.hasPrefix("{") || trimmed.hasPrefix("["), trimmed != "{}" else { return false }
+        let readable = decodeSnapshot(from: trimmed)?.sheets.count ?? 0
+        let root = try? JSONSerialization.jsonObject(with: Data(trimmed.utf8))
+        let stored = (root as? [Any]) ?? ((root as? [String: Any])?["sheets"] as? [Any])
+        guard let stored else { return readable == 0 }
+        return stored.count > readable
     }
 
     public static func search(sheets: [CalcSheet], query: String) -> [CalcSheetSearchResult] {

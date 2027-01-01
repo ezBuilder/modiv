@@ -317,6 +317,8 @@ public final class AutoFolderBroker: @unchecked Sendable {
     private let watchQueue = DispatchQueue(label: "app.ezbuilder.modiv.autofolder.watch", qos: .utility)
 
     public var onPersistRules: (@Sendable (String) -> Void)?
+    public var onBackupCorruptRules: (@Sendable (String) -> Bool)?
+    private var rulesPersistenceGuard = ResilientPersistenceGuard()
     public var onFolderActivity: (@Sendable (String) -> Void)?
 
     public init() {}
@@ -339,7 +341,13 @@ public final class AutoFolderBroker: @unchecked Sendable {
         lock.lock()
         rules = newRules
         let persist = onPersistRules
+        let backup = onBackupCorruptRules
+        let allowed = rulesPersistenceGuard.canProceedWithSave { raw in
+            guard let backup else { return false }
+            return backup(raw)
+        }
         lock.unlock()
+        guard allowed else { return }
         if let data = try? JSONEncoder().encode(newRules), let json = String(data: data, encoding: .utf8) {
             persist?(json)
         }
@@ -351,12 +359,26 @@ public final class AutoFolderBroker: @unchecked Sendable {
         return s
     }
 
-    public func importRulesJSON(_ json: String) {
-        guard let data = json.data(using: .utf8),
-              let decoded = try? JSONDecoder().decode([AutoFolderRule].self, from: data) else { return }
+    @discardableResult
+    public func importRulesJSON(_ json: String) -> ResilientListResult<AutoFolderRule> {
+        let result = ResilientListDecoder.decodeList(
+            AutoFolderRule.self,
+            from: json,
+            isValid: {
+                !$0.name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty &&
+                !$0.watchPath.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            }
+        )
         lock.lock()
-        rules = decoded
+        rulesPersistenceGuard.recordDecode(raw: json, isCorrupted: result.isCorrupted, droppedCount: result.droppedCount)
+        if !result.isCorrupted {
+            rules = result.items
+        }
+        if result.hasLoss, let backup = onBackupCorruptRules {
+            _ = rulesPersistenceGuard.writePendingBackupIfNeeded(backup)
+        }
         lock.unlock()
+        return result
     }
 
     public func recentUndoLog(limit: Int = 40) -> [AutoFolderUndoEntry] {

@@ -63,6 +63,19 @@ public struct AppMixRule: Codable, Sendable, Equatable {
         self.isMuted = isMuted
         self.targetOutputDeviceUID = targetOutputDeviceUID
     }
+
+    private enum CodingKeys: String, CodingKey {
+        case bundleID, volume, isMuted, targetOutputDeviceUID
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.bundleID = try c.decode(String.self, forKey: .bundleID)
+        let rawVol = try c.decodeIfPresent(Float.self, forKey: .volume) ?? 1.0
+        self.volume = min(2.0, max(0.0, rawVol))
+        self.isMuted = try c.decodeIfPresent(Bool.self, forKey: .isMuted) ?? false
+        self.targetOutputDeviceUID = try c.decodeIfPresent(String.self, forKey: .targetOutputDeviceUID)
+    }
 }
 
 public enum EQPreset: String, Codable, Sendable, CaseIterable, Identifiable {

@@ -72,6 +72,20 @@ public struct DevicePriorityRule: Identifiable, Codable, Sendable, Equatable {
         self.priority = priority
         self.enabled = enabled
     }
+
+    private enum CodingKeys: String, CodingKey {
+        case id, deviceUID, deviceName, isInput, priority, enabled
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.id = try c.decode(UUID.self, forKey: .id)
+        self.deviceUID = try c.decode(String.self, forKey: .deviceUID)
+        self.deviceName = try c.decodeIfPresent(String.self, forKey: .deviceName) ?? ""
+        self.isInput = try c.decodeIfPresent(Bool.self, forKey: .isInput) ?? false
+        self.priority = try c.decodeIfPresent(Int.self, forKey: .priority) ?? 0
+        self.enabled = try c.decodeIfPresent(Bool.self, forKey: .enabled) ?? true
+    }
 }
 
 public struct BluetoothGuardStatus: Sendable, Equatable {

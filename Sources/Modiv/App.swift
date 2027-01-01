@@ -199,6 +199,8 @@ import SwiftUI
             FlagshipStudioRouter.shared.teardownAll()
             ClipboardProBroker.shared.stopMonitoring()
             systemBroker.releaseAll()
+        } else {
+            WindowBroker.shared.unstashAll()
         }
         OverlayPanelManager.shared.hideAll()
         DemandDrivenScheduler.shared.suspendAll()

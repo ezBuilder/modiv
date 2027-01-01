@@ -400,11 +400,19 @@ final class PowerViewModel: ObservableObject {
         chargeConfig = cfg
         _ = broker.updateChargeGuardConfig(cfg)
 
-        if let rawRules = try? host.vault.getKV(pluginID: Self.pluginID, key: "awake_triggers_json"),
-           let data = rawRules.data(using: .utf8),
-           let decoded = try? JSONDecoder().decode([KeepAwakeTriggerRule].self, from: data) {
-            triggerRules = decoded
-            _ = broker.setTriggerRules(decoded)
+        if let rawRules = try? host.vault.getKV(pluginID: Self.pluginID, key: "awake_triggers_json") {
+            let res = ResilientListDecoder.decodeList(KeepAwakeTriggerRule.self, from: rawRules)
+            if res.hasLoss {
+                try? host.vault.setKV(
+                    pluginID: Self.pluginID,
+                    key: ResilientPersistenceGuard.backupKVKey(for: "awake_triggers_json"),
+                    value: rawRules
+                )
+            }
+            if !res.isCorrupted {
+                triggerRules = res.items
+                _ = broker.setTriggerRules(res.items)
+            }
         }
 
         if let rawDA = try? host.vault.getKV(pluginID: Self.pluginID, key: "drive_alive_enabled") {
