@@ -168,7 +168,7 @@ final class AutoFolderContentRound44Tests: XCTestCase {
         try FileManager.default.createDirectory(at: watchDir, withIntermediateDirectories: true)
 
         let encryptedPDF = watchDir.appendingPathComponent("locked.pdf")
-        try writeTextPDF(to: encryptedPDF, text: "Secret Invoice", password: "pw-r44"))
+        try writeTextPDF(to: encryptedPDF, text: "Secret Invoice", password: "pw-r44")
 
         let corruptPDF = watchDir.appendingPathComponent("corrupt.pdf")
         try Data("NOT A REAL PDF".utf8).write(to: corruptPDF)
