@@ -197,6 +197,7 @@ struct AudioStudioView: View {
     @State private var eqGains: [Float]
     @State private var eqEnabled: Bool
     @State private var priorityRules: [DevicePriorityRule] = []
+    @State private var hiddenDevicesConfig: AudioHiddenDevicesConfig = .empty
     @State private var vuTimerID: UUID?
 
     @State private var previewQuickConfigs: [AudioQuickConfig]
@@ -207,6 +208,14 @@ struct AudioStudioView: View {
 
     private var lang: ResolvedLanguage { appState.lang }
     private let pluginID = FlagshipCatalog.audioID
+
+    private var visibleOutputs: [AudioDeviceInfo] {
+        AudioHiddenDevicesFilter.visibleDevices(from: snapshot.devices, config: hiddenDevicesConfig, isInput: false)
+    }
+
+    private var visibleInputs: [AudioDeviceInfo] {
+        AudioHiddenDevicesFilter.visibleDevices(from: snapshot.devices, config: hiddenDevicesConfig, isInput: true)
+    }
 
     init(
         host: PluginHost,
@@ -425,7 +434,7 @@ struct AudioStudioView: View {
             }
 
             FlowChipLayout(spacing: 6, rowSpacing: 6) {
-                ForEach(snapshot.outputs) { dev in
+                ForEach(visibleOutputs) { dev in
                     Action(
                         dev.isBluetooth ? "airpodspro" : (dev.isBuiltIn ? "laptopcomputer" : "hifispeaker"),
                         dev.name,
@@ -508,7 +517,7 @@ struct AudioStudioView: View {
             }
 
             FlowChipLayout(spacing: 6, rowSpacing: 6) {
-                ForEach(snapshot.inputs) { dev in
+                ForEach(visibleInputs) { dev in
                     Action(
                         dev.isBluetooth ? "airpodspro" : (dev.isBuiltIn ? "mic.fill" : "mic.badge.plus"),
                         dev.name,
@@ -701,7 +710,7 @@ struct AudioStudioView: View {
                         persistMixRules()
                         refreshProcesses()
                     }
-                    ForEach(snapshot.outputs) { dev in
+                    ForEach(visibleOutputs) { dev in
                         Button(dev.name) {
                             guard previewFixture == nil else { return }
                             coordinator.recordManualChange()
@@ -926,7 +935,8 @@ struct AudioStudioView: View {
     // MARK: - Tab 4: Device Connection Priority Rules
 
     private var devicePriorityTabView: some View {
-        FlagshipSectionCard(
+        VStack(spacing: 14) {
+            FlagshipSectionCard(
             title: L10n.t("audio.priority.title", lang: lang),
             icon: "list.number",
             tint: FlagshipPalette.secondary,
@@ -998,6 +1008,16 @@ struct AudioStudioView: View {
                     }
                 }
             }
+            }
+
+            AudioHiddenDevicesSection(
+                devices: snapshot.devices,
+                config: $hiddenDevicesConfig,
+                lang: lang,
+                isPreview: previewFixture != nil,
+                onChanged: { persistHiddenDevices() },
+                onToast: { msg in appState.showToast(msg) }
+            )
         }
     }
 
@@ -1250,6 +1270,11 @@ struct AudioStudioView: View {
         }
     }
 
+    private func persistHiddenDevices() {
+        guard let encoded = hiddenDevicesConfig.encodedJSONString() else { return }
+        try? host.vault.setKV(pluginID: pluginID, key: "hidden_devices_json", value: encoded)
+    }
+
     private func persistPriorityRules() {
         AudioBroker.shared.setPriorityRules(priorityRules)
         if let data = try? JSONEncoder().encode(priorityRules), let str = String(data: data, encoding: .utf8) {
@@ -1296,6 +1321,11 @@ struct AudioStudioView: View {
             inputVolumeLockTarget = AudioInputVolumeLockConfig.defaultTargetVolume
         }
         configureInputVolumeLock()
+        if let rawHidden = try? host.vault.getKV(pluginID: pluginID, key: "hidden_devices_json") {
+            hiddenDevicesConfig = AudioHiddenDevicesConfig.decodeCompatible(from: rawHidden)
+        } else {
+            hiddenDevicesConfig = .empty
+        }
         if let raw = try? host.vault.getKV(pluginID: pluginID, key: "device_priority_json") {
             let res = ResilientListDecoder.decodeList(
                 DevicePriorityRule.self,

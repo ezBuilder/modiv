@@ -128,7 +128,20 @@ public enum L10nAudioTables {
         "audio.input_lock.paused_muted": "Paused while microphone is muted.",
         "audio.input_lock.unsupported": "Current input device does not support volume control.",
         "audio.input_lock.enabled_toast": "Input volume locked at %d%%.",
-        "audio.input_lock.restored_toast": "Restored input volume to %d%%."
+        "audio.input_lock.restored_toast": "Restored input volume to %d%%.",
+        "audio.hidden.title": "Hidden Devices",
+        "audio.hidden.subtitle": "Hide unused output and input devices from lists. Active devices stay visible and hidden ones can be restored here.",
+        "audio.hidden.count_badge": "%d hidden",
+        "audio.hidden.none_badge": "All visible",
+        "audio.hidden.outputs": "Output devices",
+        "audio.hidden.inputs": "Input devices",
+        "audio.hidden.hide": "Hide",
+        "audio.hidden.show": "Show",
+        "audio.hidden.show_all": "Show all",
+        "audio.hidden.in_use": "In use",
+        "audio.hidden.hidden_badge": "Hidden",
+        "audio.hidden.disconnected": "Disconnected",
+        "audio.hidden.blocked_in_use_toast": "The device currently in use cannot be hidden."
     ]
 
     static let ko: [String: String] = [
@@ -242,7 +255,20 @@ public enum L10nAudioTables {
         "audio.input_lock.paused_muted": "마이크 음소거 중에는 되돌리지 않습니다.",
         "audio.input_lock.unsupported": "현재 입력 장치는 볼륨 조절을 지원하지 않습니다.",
         "audio.input_lock.enabled_toast": "입력 볼륨을 %d%%로 고정했습니다.",
-        "audio.input_lock.restored_toast": "입력 볼륨을 %d%%로 되돌렸습니다."
+        "audio.input_lock.restored_toast": "입력 볼륨을 %d%%로 되돌렸습니다.",
+        "audio.hidden.title": "숨긴 장치",
+        "audio.hidden.subtitle": "자주 쓰지 않는 출력·입력 장치를 목록에서 숨깁니다. 현재 사용 중인 장치는 숨겨지지 않으며 여기서 언제든 다시 보이게 할 수 있습니다.",
+        "audio.hidden.count_badge": "%d개 숨김",
+        "audio.hidden.none_badge": "모두 표시 중",
+        "audio.hidden.outputs": "출력 장치",
+        "audio.hidden.inputs": "입력 장치",
+        "audio.hidden.hide": "숨기기",
+        "audio.hidden.show": "보이기",
+        "audio.hidden.show_all": "모두 보이기",
+        "audio.hidden.in_use": "사용 중",
+        "audio.hidden.hidden_badge": "숨김",
+        "audio.hidden.disconnected": "연결 안 됨",
+        "audio.hidden.blocked_in_use_toast": "현재 사용 중인 장치는 숨길 수 없습니다."
     ]
 
     static let ja: [String: String] = [
@@ -356,7 +382,20 @@ public enum L10nAudioTables {
         "audio.input_lock.paused_muted": "マイク消音中は復元を一時停止します。",
         "audio.input_lock.unsupported": "現在の入力デバイスは音量調整に対応していません。",
         "audio.input_lock.enabled_toast": "入力音量を %d%% に固定しました。",
-        "audio.input_lock.restored_toast": "入力音量を %d%% に戻しました。"
+        "audio.input_lock.restored_toast": "入力音量を %d%% に戻しました。",
+        "audio.hidden.title": "非表示のデバイス",
+        "audio.hidden.subtitle": "使わない出力・入力デバイスを一覧から隠します。使用中のデバイスは非表示にならず、ここでいつでも再表示できます。",
+        "audio.hidden.count_badge": "%d 件非表示",
+        "audio.hidden.none_badge": "すべて表示",
+        "audio.hidden.outputs": "出力デバイス",
+        "audio.hidden.inputs": "入力デバイス",
+        "audio.hidden.hide": "隠す",
+        "audio.hidden.show": "表示",
+        "audio.hidden.show_all": "すべて表示",
+        "audio.hidden.in_use": "使用中",
+        "audio.hidden.hidden_badge": "非表示",
+        "audio.hidden.disconnected": "未接続",
+        "audio.hidden.blocked_in_use_toast": "現在使用中のデバイスは非表示にできません。"
     ]
 
     static let zhHans: [String: String] = [
@@ -470,7 +509,20 @@ public enum L10nAudioTables {
         "audio.input_lock.paused_muted": "麦克风静音期间暂停恢复。",
         "audio.input_lock.unsupported": "当前输入设备不支持音量调节。",
         "audio.input_lock.enabled_toast": "已将输入音量锁定为 %d%%。",
-        "audio.input_lock.restored_toast": "已将输入音量恢复为 %d%%。"
+        "audio.input_lock.restored_toast": "已将输入音量恢复为 %d%%。",
+        "audio.hidden.title": "已隐藏的设备",
+        "audio.hidden.subtitle": "在列表中隐藏不常用的输出和输入设备。当前正在使用的设备不会被隐藏，隐藏的设备可在此处重新显示。",
+        "audio.hidden.count_badge": "已隐藏 %d 项",
+        "audio.hidden.none_badge": "全部显示",
+        "audio.hidden.outputs": "输出设备",
+        "audio.hidden.inputs": "输入设备",
+        "audio.hidden.hide": "隐藏",
+        "audio.hidden.show": "显示",
+        "audio.hidden.show_all": "全部显示",
+        "audio.hidden.in_use": "使用中",
+        "audio.hidden.hidden_badge": "已隐藏",
+        "audio.hidden.disconnected": "未连接",
+        "audio.hidden.blocked_in_use_toast": "无法隐藏当前正在使用的设备。"
     ]
 
     static let zhHant: [String: String] = [
@@ -584,7 +636,20 @@ public enum L10nAudioTables {
         "audio.input_lock.paused_muted": "麥克風靜音期間暫停還原。",
         "audio.input_lock.unsupported": "目前的輸入裝置不支援音量調整。",
         "audio.input_lock.enabled_toast": "已將輸入音量鎖定為 %d%%。",
-        "audio.input_lock.restored_toast": "已將輸入音量還原為 %d%%。"
+        "audio.input_lock.restored_toast": "已將輸入音量還原為 %d%%。",
+        "audio.hidden.title": "已隱藏的裝置",
+        "audio.hidden.subtitle": "在列表中隱藏不常用的輸出與輸入裝置。目前使用中的裝置不會被隱藏，隱藏的裝置可在此處重新顯示。",
+        "audio.hidden.count_badge": "已隱藏 %d 項",
+        "audio.hidden.none_badge": "全部顯示",
+        "audio.hidden.outputs": "輸出裝置",
+        "audio.hidden.inputs": "輸入裝置",
+        "audio.hidden.hide": "隱藏",
+        "audio.hidden.show": "顯示",
+        "audio.hidden.show_all": "全部顯示",
+        "audio.hidden.in_use": "使用中",
+        "audio.hidden.hidden_badge": "已隱藏",
+        "audio.hidden.disconnected": "未連線",
+        "audio.hidden.blocked_in_use_toast": "無法隱藏目前使用中的裝置。"
     ]
 
     static let es: [String: String] = [
@@ -698,7 +763,20 @@ public enum L10nAudioTables {
         "audio.input_lock.paused_muted": "En pausa mientras el micrófono está silenciado.",
         "audio.input_lock.unsupported": "El dispositivo de entrada actual no admite control de volumen.",
         "audio.input_lock.enabled_toast": "Volumen de entrada bloqueado al %d%%.",
-        "audio.input_lock.restored_toast": "Volumen de entrada restaurado al %d%%."
+        "audio.input_lock.restored_toast": "Volumen de entrada restaurado al %d%%.",
+        "audio.hidden.title": "Dispositivos ocultos",
+        "audio.hidden.subtitle": "Oculta dispositivos de salida y entrada sin uso. Los dispositivos activos siguen visibles y puedes restaurarlos aquí.",
+        "audio.hidden.count_badge": "%d ocultos",
+        "audio.hidden.none_badge": "Todos visibles",
+        "audio.hidden.outputs": "Dispositivos de salida",
+        "audio.hidden.inputs": "Dispositivos de entrada",
+        "audio.hidden.hide": "Ocultar",
+        "audio.hidden.show": "Mostrar",
+        "audio.hidden.show_all": "Mostrar todos",
+        "audio.hidden.in_use": "En uso",
+        "audio.hidden.hidden_badge": "Oculto",
+        "audio.hidden.disconnected": "Desconectado",
+        "audio.hidden.blocked_in_use_toast": "El dispositivo en uso no se puede ocultar."
     ]
 
     static let de: [String: String] = [
@@ -812,7 +890,20 @@ public enum L10nAudioTables {
         "audio.input_lock.paused_muted": "Pausiert, solange das Mikrofon stummgeschaltet ist.",
         "audio.input_lock.unsupported": "Das aktuelle Eingabegerät unterstützt keine Lautstärkeregelung.",
         "audio.input_lock.enabled_toast": "Eingangslautstärke bei %d%% gesperrt.",
-        "audio.input_lock.restored_toast": "Eingangslautstärke auf %d%% wiederhergestellt."
+        "audio.input_lock.restored_toast": "Eingangslautstärke auf %d%% wiederhergestellt.",
+        "audio.hidden.title": "Ausgeblendete Geräte",
+        "audio.hidden.subtitle": "Unbenutzte Ausgabe- und Eingabegeräte aus Listen ausblenden. Aktive Geräte bleiben sichtbar und ausgeblendete lassen sich hier wieder einblenden.",
+        "audio.hidden.count_badge": "%d ausgeblendet",
+        "audio.hidden.none_badge": "Alle sichtbar",
+        "audio.hidden.outputs": "Ausgabegeräte",
+        "audio.hidden.inputs": "Eingabegeräte",
+        "audio.hidden.hide": "Ausblenden",
+        "audio.hidden.show": "Einblenden",
+        "audio.hidden.show_all": "Alle einblenden",
+        "audio.hidden.in_use": "Aktiv",
+        "audio.hidden.hidden_badge": "Verborgen",
+        "audio.hidden.disconnected": "Getrennt",
+        "audio.hidden.blocked_in_use_toast": "Das aktuell verwendete Gerät kann nicht ausgeblendet werden."
     ]
 
     static let fr: [String: String] = [
@@ -926,7 +1017,20 @@ public enum L10nAudioTables {
         "audio.input_lock.paused_muted": "En pause lorsque le micro est coupé.",
         "audio.input_lock.unsupported": "Le périphérique d'entrée actuel ne gère pas le volume.",
         "audio.input_lock.enabled_toast": "Volume d'entrée verrouillé à %d%%.",
-        "audio.input_lock.restored_toast": "Volume d'entrée rétabli à %d%%."
+        "audio.input_lock.restored_toast": "Volume d'entrée rétabli à %d%%.",
+        "audio.hidden.title": "Périphériques masqués",
+        "audio.hidden.subtitle": "Masquez les sorties et entrées inutilisées des listes. Le périphérique actif reste visible et vous pouvez réafficher ceux masqués ici.",
+        "audio.hidden.count_badge": "%d masqués",
+        "audio.hidden.none_badge": "Tous visibles",
+        "audio.hidden.outputs": "Périphériques de sortie",
+        "audio.hidden.inputs": "Périphériques d'entrée",
+        "audio.hidden.hide": "Masquer",
+        "audio.hidden.show": "Afficher",
+        "audio.hidden.show_all": "Tout afficher",
+        "audio.hidden.in_use": "Actif",
+        "audio.hidden.hidden_badge": "Masqué",
+        "audio.hidden.disconnected": "Déconnecté",
+        "audio.hidden.blocked_in_use_toast": "Le périphérique en cours d'utilisation ne peut pas être masqué."
     ]
 
     static let ptBR: [String: String] = [
@@ -1040,7 +1144,20 @@ public enum L10nAudioTables {
         "audio.input_lock.paused_muted": "Pausado enquanto o microfone está mudo.",
         "audio.input_lock.unsupported": "O dispositivo de entrada atual não oferece suporte ao controle de volume.",
         "audio.input_lock.enabled_toast": "Volume de entrada travado em %d%%.",
-        "audio.input_lock.restored_toast": "Volume de entrada restaurado para %d%%."
+        "audio.input_lock.restored_toast": "Volume de entrada restaurado para %d%%.",
+        "audio.hidden.title": "Dispositivos ocultos",
+        "audio.hidden.subtitle": "Oculte saídas e entradas não usadas das listas. O dispositivo ativo permanece visível e os ocultos podem ser exibidos novamente aqui.",
+        "audio.hidden.count_badge": "%d ocultos",
+        "audio.hidden.none_badge": "Todos visíveis",
+        "audio.hidden.outputs": "Dispositivos de saída",
+        "audio.hidden.inputs": "Dispositivos de entrada",
+        "audio.hidden.hide": "Ocultar",
+        "audio.hidden.show": "Mostrar",
+        "audio.hidden.show_all": "Mostrar todos",
+        "audio.hidden.in_use": "Em uso",
+        "audio.hidden.hidden_badge": "Oculto",
+        "audio.hidden.disconnected": "Desconectado",
+        "audio.hidden.blocked_in_use_toast": "O dispositivo em uso não pode ser ocultado."
     ]
 
     static let it: [String: String] = [
@@ -1154,6 +1271,19 @@ public enum L10nAudioTables {
         "audio.input_lock.paused_muted": "In pausa mentre il microfono è silenziato.",
         "audio.input_lock.unsupported": "Il dispositivo di ingresso attuale non supporta il controllo del volume.",
         "audio.input_lock.enabled_toast": "Volume di ingresso bloccato al %d%%.",
-        "audio.input_lock.restored_toast": "Volume di ingresso ripristinato al %d%%."
+        "audio.input_lock.restored_toast": "Volume di ingresso ripristinato al %d%%.",
+        "audio.hidden.title": "Dispositivi nascosti",
+        "audio.hidden.subtitle": "Nascondi dispositivi di uscita e ingresso inutilizzati dagli elenchi. I dispositivi attivi restano visibili e quelli nascosti possono essere ripristinati qui.",
+        "audio.hidden.count_badge": "%d nascosti",
+        "audio.hidden.none_badge": "Tutti visibili",
+        "audio.hidden.outputs": "Dispositivi di uscita",
+        "audio.hidden.inputs": "Dispositivi di ingresso",
+        "audio.hidden.hide": "Nascondi",
+        "audio.hidden.show": "Mostra",
+        "audio.hidden.show_all": "Mostra tutti",
+        "audio.hidden.in_use": "In uso",
+        "audio.hidden.hidden_badge": "Nascosto",
+        "audio.hidden.disconnected": "Disconnesso",
+        "audio.hidden.blocked_in_use_toast": "Il dispositivo attualmente in uso non può essere nascosto."
     ]
 }
