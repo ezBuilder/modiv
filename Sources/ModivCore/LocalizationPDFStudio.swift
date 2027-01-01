@@ -104,7 +104,21 @@ public enum L10nPDFStudioTables {
         "pdfstudio.error.failed_generic": "작업 실패: %@",
         "pdfstudio.popover.title": "PDF 프로 스튜디오",
         "pdfstudio.popover.badge": "100% 로컬",
-        "pdfstudio.popover.desc": "병합 · 쪽 정리 · 회전 · 글자 유지 워터마크 · Vision OCR · 압축 · AES 암호화를 오프라인으로 지원합니다."
+        "pdfstudio.popover.desc": "병합 · 쪽 정리 · 회전 · 글자 유지 워터마크 · Vision OCR · 압축 · AES 암호화를 오프라인으로 지원합니다.",
+        "pdfstudio.redact.title": "영구 마스킹 (글자·이미지 실제 제거)",
+        "pdfstudio.redact.warning": "영역을 드래그해 지정한 뒤 저장하면 해당 쪽을 고해상도 래스터화해 글자·이미지 바이트를 완전히 제거하고 새 PDF로 저장합니다. 원본 파일은 덮어쓰지 않습니다.",
+        "pdfstudio.redact.prev_page": "이전 쪽",
+        "pdfstudio.redact.next_page": "다음 쪽",
+        "pdfstudio.redact.page_indicator": "%d / %d쪽",
+        "pdfstudio.redact.undo": "되돌리기",
+        "pdfstudio.redact.clear_page": "이 쪽 지우기",
+        "pdfstudio.redact.save": "영구 마스킹 저장",
+        "pdfstudio.redact.strip_metadata": "문서 메타데이터 제거",
+        "pdfstudio.redact.strip_annotations": "모든 쪽 주석 제거",
+        "pdfstudio.redact.region_count": "지정 영역 %d개",
+        "pdfstudio.redact.done": "영구 마스킹 저장 완료 (%d쪽) · %@",
+        "pdfstudio.redact.error_empty": "먼저 가릴 영역을 하나 이상 드래그해 지정하세요",
+        "pdfstudio.redact.error_same_file": "원본 파일은 덮어쓸 수 없습니다"
     ]
 
     public static let enTable: [String: String] = [
@@ -194,7 +208,21 @@ public enum L10nPDFStudioTables {
         "pdfstudio.error.failed_generic": "Operation failed: %@",
         "pdfstudio.popover.title": "PDF Studio Pro",
         "pdfstudio.popover.badge": "100% Local",
-        "pdfstudio.popover.desc": "Merge, organize pages, rotate, vector watermark, Vision OCR, compress & AES protect offline."
+        "pdfstudio.popover.desc": "Merge, organize pages, rotate, vector watermark, Vision OCR, compress & AES protect offline.",
+        "pdfstudio.redact.title": "Permanent Redaction (Remove Text & Pixels)",
+        "pdfstudio.redact.warning": "Redacted pages are rasterized at high resolution with opaque black masks so underlying text and image bytes are permanently removed. Saved as a new PDF without overwriting the original.",
+        "pdfstudio.redact.prev_page": "Prev",
+        "pdfstudio.redact.next_page": "Next",
+        "pdfstudio.redact.page_indicator": "Page %d / %d",
+        "pdfstudio.redact.undo": "Undo",
+        "pdfstudio.redact.clear_page": "Clear Page",
+        "pdfstudio.redact.save": "Save Redacted PDF",
+        "pdfstudio.redact.strip_metadata": "Strip document metadata",
+        "pdfstudio.redact.strip_annotations": "Strip annotations on all pages",
+        "pdfstudio.redact.region_count": "%d regions marked",
+        "pdfstudio.redact.done": "Saved redacted PDF (%d pages) · %@",
+        "pdfstudio.redact.error_empty": "Mark at least one region before saving",
+        "pdfstudio.redact.error_same_file": "Cannot overwrite the original file"
     ]
 
     public static let jaTable: [String: String] = [
@@ -284,7 +312,21 @@ public enum L10nPDFStudioTables {
         "pdfstudio.error.failed_generic": "処理に失敗しました: %@",
         "pdfstudio.popover.title": "PDF Studio Pro",
         "pdfstudio.popover.badge": "100% ローカル",
-        "pdfstudio.popover.desc": "結合・ページ整理・回転・ベクター透かし・Vision OCR・圧縮・AES暗号化をオフライン実行。"
+        "pdfstudio.popover.desc": "結合・ページ整理・回転・ベクター透かし・Vision OCR・圧縮・AES暗号化をオフライン実行。",
+        "pdfstudio.redact.title": "永久墨消し（文字・画像の完全削除）",
+        "pdfstudio.redact.warning": "指定したページを高解像度ラスタライズし、不透明な黒マスクで文字・画像データを完全に削除して別ファイルに保存します。元ファイルは上書きしません。",
+        "pdfstudio.redact.prev_page": "前へ",
+        "pdfstudio.redact.next_page": "次へ",
+        "pdfstudio.redact.page_indicator": "%d / %dページ",
+        "pdfstudio.redact.undo": "取り消す",
+        "pdfstudio.redact.clear_page": "このページを消去",
+        "pdfstudio.redact.save": "墨消しPDFを保存",
+        "pdfstudio.redact.strip_metadata": "文書メタデータを削除",
+        "pdfstudio.redact.strip_annotations": "全ページの注釈を削除",
+        "pdfstudio.redact.region_count": "指定領域 %d件",
+        "pdfstudio.redact.done": "墨消しPDFを保存しました (%dページ) · %@",
+        "pdfstudio.redact.error_empty": "先に隠す領域を1つ以上ドラッグして指定してください",
+        "pdfstudio.redact.error_same_file": "元ファイルは上書きできません"
     ]
 
     public static let zhHansTable: [String: String] = [
@@ -374,7 +416,21 @@ public enum L10nPDFStudioTables {
         "pdfstudio.error.failed_generic": "操作失败: %@",
         "pdfstudio.popover.title": "PDF Studio Pro",
         "pdfstudio.popover.badge": "100% 本地",
-        "pdfstudio.popover.desc": "离线支持合并、页面整理、旋转、矢量水印、Vision OCR、压缩与 AES 加密。"
+        "pdfstudio.popover.desc": "离线支持合并、页面整理、旋转、矢量水印、Vision OCR、压缩与 AES 加密。",
+        "pdfstudio.redact.title": "永久遮蔽（彻底移除文字与图像）",
+        "pdfstudio.redact.warning": "目标页面将被高分辨率栅格化并填充不透明黑色遮罩，以彻底移除底层文字与图像字节，并另存为新 PDF，绝不覆盖原文件。",
+        "pdfstudio.redact.prev_page": "上一页",
+        "pdfstudio.redact.next_page": "下一页",
+        "pdfstudio.redact.page_indicator": "第 %d / %d 页",
+        "pdfstudio.redact.undo": "撤销",
+        "pdfstudio.redact.clear_page": "清除本页",
+        "pdfstudio.redact.save": "保存遮蔽 PDF",
+        "pdfstudio.redact.strip_metadata": "清除文档元数据",
+        "pdfstudio.redact.strip_annotations": "清除所有页面注释",
+        "pdfstudio.redact.region_count": "已标记 %d 个区域",
+        "pdfstudio.redact.done": "已保存遮蔽 PDF（%d 页）· %@",
+        "pdfstudio.redact.error_empty": "请先拖动标记至少一个遮蔽区域",
+        "pdfstudio.redact.error_same_file": "不能覆盖原始文件"
     ]
 
     public static let zhHantTable: [String: String] = [
@@ -464,7 +520,21 @@ public enum L10nPDFStudioTables {
         "pdfstudio.error.failed_generic": "操作失敗: %@",
         "pdfstudio.popover.title": "PDF Studio Pro",
         "pdfstudio.popover.badge": "100% 本機",
-        "pdfstudio.popover.desc": "離線支援合併、頁面整理、旋轉、向量浮水印、Vision OCR、壓縮與 AES 加密。"
+        "pdfstudio.popover.desc": "離線支援合併、頁面整理、旋轉、向量浮水印、Vision OCR、壓縮與 AES 加密。",
+        "pdfstudio.redact.title": "永久遮蔽（徹底移除文字與影像）",
+        "pdfstudio.redact.warning": "目標頁面將以高解析度點陣化並填入不透明黑色遮罩，徹底移除底層文字與影像位元組，並另存為新 PDF，絕不覆寫原檔。",
+        "pdfstudio.redact.prev_page": "上一頁",
+        "pdfstudio.redact.next_page": "下一頁",
+        "pdfstudio.redact.page_indicator": "第 %d / %d 頁",
+        "pdfstudio.redact.undo": "復原",
+        "pdfstudio.redact.clear_page": "清除本頁",
+        "pdfstudio.redact.save": "儲存遮蔽 PDF",
+        "pdfstudio.redact.strip_metadata": "移除文件中繼資料",
+        "pdfstudio.redact.strip_annotations": "移除所有頁面註解",
+        "pdfstudio.redact.region_count": "已標記 %d 個區域",
+        "pdfstudio.redact.done": "已儲存遮蔽 PDF（%d 頁）· %@",
+        "pdfstudio.redact.error_empty": "請先拖曳標記至少一個遮蔽區域",
+        "pdfstudio.redact.error_same_file": "無法覆寫原始檔案"
     ]
 
     public static let esTable: [String: String] = [
@@ -554,7 +624,21 @@ public enum L10nPDFStudioTables {
         "pdfstudio.error.failed_generic": "Error en la operación: %@",
         "pdfstudio.popover.title": "PDF Studio Pro",
         "pdfstudio.popover.badge": "100% Local",
-        "pdfstudio.popover.desc": "Combina, organiza, rota, añade marca de agua vectorial, OCR, comprime y cifra PDF sin conexión."
+        "pdfstudio.popover.desc": "Combina, organiza, rota, añade marca de agua vectorial, OCR, comprime y cifra PDF sin conexión.",
+        "pdfstudio.redact.title": "Censura permanente (eliminar texto e imágenes)",
+        "pdfstudio.redact.warning": "Las páginas censuradas se rasterizan en alta resolución con máscaras negras opacas para eliminar los bytes originales. Se guarda como un nuevo PDF sin sobrescribir el original.",
+        "pdfstudio.redact.prev_page": "Anterior",
+        "pdfstudio.redact.next_page": "Siguiente",
+        "pdfstudio.redact.page_indicator": "Página %d / %d",
+        "pdfstudio.redact.undo": "Deshacer",
+        "pdfstudio.redact.clear_page": "Limpiar página",
+        "pdfstudio.redact.save": "Guardar PDF censurado",
+        "pdfstudio.redact.strip_metadata": "Eliminar metadatos del documento",
+        "pdfstudio.redact.strip_annotations": "Eliminar anotaciones en todas las páginas",
+        "pdfstudio.redact.region_count": "%d regiones marcadas",
+        "pdfstudio.redact.done": "PDF censurado guardado (%d páginas) · %@",
+        "pdfstudio.redact.error_empty": "Marca al menos una región antes de guardar",
+        "pdfstudio.redact.error_same_file": "No se puede sobrescribir el archivo original"
     ]
 
     public static let deTable: [String: String] = [
@@ -644,7 +728,21 @@ public enum L10nPDFStudioTables {
         "pdfstudio.error.failed_generic": "Vorgang fehlgeschlagen: %@",
         "pdfstudio.popover.title": "PDF Studio Pro",
         "pdfstudio.popover.badge": "100% Lokal",
-        "pdfstudio.popover.desc": "Verbinden, organisieren, drehen, Vektor-Wasserzeichen, Vision OCR, Komprimierung & AES-Schutz offline."
+        "pdfstudio.popover.desc": "Verbinden, organisieren, drehen, Vektor-Wasserzeichen, Vision OCR, Komprimierung & AES-Schutz offline.",
+        "pdfstudio.redact.title": "Dauerhafte Schwärzung (Text & Bilder entfernen)",
+        "pdfstudio.redact.warning": "Markierte Seiten werden hochauflösend gerastert und deckend geschwärzt, sodass Text- und Bilddaten endgültig entfernt werden. Speichert als neue Datei ohne das Original zu überschreiben.",
+        "pdfstudio.redact.prev_page": "Zurück",
+        "pdfstudio.redact.next_page": "Weiter",
+        "pdfstudio.redact.page_indicator": "Seite %d / %d",
+        "pdfstudio.redact.undo": "Rückgängig",
+        "pdfstudio.redact.clear_page": "Seite leeren",
+        "pdfstudio.redact.save": "Geschwärztes PDF speichern",
+        "pdfstudio.redact.strip_metadata": "Dokument-Metadaten entfernen",
+        "pdfstudio.redact.strip_annotations": "Anmerkungen auf allen Seiten entfernen",
+        "pdfstudio.redact.region_count": "%d Bereiche markiert",
+        "pdfstudio.redact.done": "Geschwärztes PDF gespeichert (%d Seiten) · %@",
+        "pdfstudio.redact.error_empty": "Bitte zuerst mindestens einen Bereich markieren",
+        "pdfstudio.redact.error_same_file": "Die Originaldatei darf nicht überschrieben werden"
     ]
 
     public static let frTable: [String: String] = [
@@ -734,7 +832,21 @@ public enum L10nPDFStudioTables {
         "pdfstudio.error.failed_generic": "Échec de l'opération : %@",
         "pdfstudio.popover.title": "PDF Studio Pro",
         "pdfstudio.popover.badge": "100% Local",
-        "pdfstudio.popover.desc": "Fusion, organisation, rotation, filigrane vectoriel, Vision OCR, compression et chiffrement AES hors ligne."
+        "pdfstudio.popover.desc": "Fusion, organisation, rotation, filigrane vectoriel, Vision OCR, compression et chiffrement AES hors ligne.",
+        "pdfstudio.redact.title": "Caviardage permanent (supprimer texte et images)",
+        "pdfstudio.redact.warning": "Les pages caviardées sont pixellisées en haute résolution avec des masques noirs opaques pour supprimer définitivement le texte et les images. Enregistré dans un nouveau PDF sans écraser l'original.",
+        "pdfstudio.redact.prev_page": "Précédent",
+        "pdfstudio.redact.next_page": "Suivant",
+        "pdfstudio.redact.page_indicator": "Page %d / %d",
+        "pdfstudio.redact.undo": "Annuler",
+        "pdfstudio.redact.clear_page": "Effacer la page",
+        "pdfstudio.redact.save": "Enregistrer le PDF caviardé",
+        "pdfstudio.redact.strip_metadata": "Supprimer les métadonnées",
+        "pdfstudio.redact.strip_annotations": "Supprimer les annotations de toutes les pages",
+        "pdfstudio.redact.region_count": "%d zones marquées",
+        "pdfstudio.redact.done": "PDF caviardé enregistré (%d pages) · %@",
+        "pdfstudio.redact.error_empty": "Sélectionnez au moins une zone avant d'enregistrer",
+        "pdfstudio.redact.error_same_file": "Impossible d'écraser le fichier original"
     ]
 
     public static let ptBRTable: [String: String] = [
@@ -824,7 +936,21 @@ public enum L10nPDFStudioTables {
         "pdfstudio.error.failed_generic": "Falha na operação: %@",
         "pdfstudio.popover.title": "PDF Studio Pro",
         "pdfstudio.popover.badge": "100% Local",
-        "pdfstudio.popover.desc": "Mescle, organize, gire, adicione marca d'água vetorial, Vision OCR, comprima e criptografe PDFs offline."
+        "pdfstudio.popover.desc": "Mescle, organize, gire, adicione marca d'água vetorial, Vision OCR, comprima e criptografe PDFs offline.",
+        "pdfstudio.redact.title": "Tarja permanente (remover texto e imagens)",
+        "pdfstudio.redact.warning": "As páginas tarjadas são rasterizadas em alta resolução com máscaras pretas opacas para remover permanentemente os bytes de texto e imagem. Salvo como novo PDF sem sobrescrever o original.",
+        "pdfstudio.redact.prev_page": "Anterior",
+        "pdfstudio.redact.next_page": "Próxima",
+        "pdfstudio.redact.page_indicator": "Página %d / %d",
+        "pdfstudio.redact.undo": "Desfazer",
+        "pdfstudio.redact.clear_page": "Limpar página",
+        "pdfstudio.redact.save": "Salvar PDF tarjado",
+        "pdfstudio.redact.strip_metadata": "Remover metadados do documento",
+        "pdfstudio.redact.strip_annotations": "Remover anotações em todas as páginas",
+        "pdfstudio.redact.region_count": "%d regiões marcadas",
+        "pdfstudio.redact.done": "PDF tarjado salvo (%d páginas) · %@",
+        "pdfstudio.redact.error_empty": "Marque pelo menos uma região antes de salvar",
+        "pdfstudio.redact.error_same_file": "Não é possível sobrescrever o arquivo original"
     ]
 
     public static let itTable: [String: String] = [
@@ -914,6 +1040,20 @@ public enum L10nPDFStudioTables {
         "pdfstudio.error.failed_generic": "Operazione fallita: %@",
         "pdfstudio.popover.title": "PDF Studio Pro",
         "pdfstudio.popover.badge": "100% Locale",
-        "pdfstudio.popover.desc": "Unisci, organizza, ruota, filigrana vettoriale, Vision OCR, comprimi e proteggi PDF offline."
+        "pdfstudio.popover.desc": "Unisci, organizza, ruota, filigrana vettoriale, Vision OCR, comprimi e proteggi PDF offline.",
+        "pdfstudio.redact.title": "Oscuramento permanente (rimuovi testo e immagini)",
+        "pdfstudio.redact.warning": "Le pagine oscurate vengono rasterizzate ad alta risoluzione con maschere nere opache per rimuovere definitivamente testo e immagini. Salvato come nuovo PDF senza sovrascrivere l'originale.",
+        "pdfstudio.redact.prev_page": "Precedente",
+        "pdfstudio.redact.next_page": "Successiva",
+        "pdfstudio.redact.page_indicator": "Pagina %d / %d",
+        "pdfstudio.redact.undo": "Annulla",
+        "pdfstudio.redact.clear_page": "Pulisci pagina",
+        "pdfstudio.redact.save": "Salva PDF oscurato",
+        "pdfstudio.redact.strip_metadata": "Rimuovi metadati del documento",
+        "pdfstudio.redact.strip_annotations": "Rimuovi annotazioni su tutte le pagine",
+        "pdfstudio.redact.region_count": "%d aree selezionate",
+        "pdfstudio.redact.done": "PDF oscurato salvato (%d pagine) · %@",
+        "pdfstudio.redact.error_empty": "Seleziona almeno un'area prima di salvare",
+        "pdfstudio.redact.error_same_file": "Impossibile sovrascrivere il file originale"
     ]
 }

@@ -40,6 +40,7 @@ public enum PDFUnencryptedOutputOperation: String, Sendable, Equatable {
     case organizePages
     case compressPreserveText
     case compressRasterize
+    case redact
 }
 
 public enum PDFOperationStatus: String, Codable, Sendable, Equatable {
@@ -58,6 +59,8 @@ public enum PDFStudioError: Error, Sendable, Equatable {
     case invalidPageRange(PDFPageRangeError)
     case emptyWatermarkText
     case emptyPassword
+    case noRedactionRegions
+    case outputMatchesInput
     case noPagesProduced
     case writeFailed(String)
     case verificationFailed(expectedPages: Int, actualPages: Int)
@@ -444,6 +447,154 @@ public struct PDFPageOrganizerState: Sendable, Equatable {
         guard hasChanges else { return }
         pushUndoSnapshot()
         pages = initialSnapshot
+    }
+}
+
+// MARK: - Permanent Redaction Models & Pure Coordinate Geometry
+
+public struct PDFRedactionRegion: Identifiable, Codable, Sendable, Equatable {
+    public let id: UUID
+    /// 0-based page index in the source PDF.
+    public let pageIndex: Int
+    /// Normalized rectangle in [0, 1] x [0, 1] relative to the displayed page (top-left origin).
+    public let normalizedRect: CGRect
+
+    public init(id: UUID = UUID(), pageIndex: Int, normalizedRect: CGRect) {
+        self.id = id
+        self.pageIndex = max(0, pageIndex)
+        self.normalizedRect = PDFRedactionGeometry.clampNormalizedRect(normalizedRect)
+    }
+}
+
+public struct PDFRedactionOptions: Codable, Sendable, Equatable {
+    /// High-resolution DPI used to rasterize only the pages containing redaction regions.
+    public var rasterDPI: CGFloat
+    /// Clears document-level metadata (Title, Author, Subject, Keywords, Creator, Producer, Dates).
+    public var stripMetadata: Bool
+    /// Removes annotations on all pages (redacted pages are rebuilt from pixels; non-redacted pages also cleared when true).
+    public var stripAnnotations: Bool
+
+    public init(
+        rasterDPI: CGFloat = 216,
+        stripMetadata: Bool = true,
+        stripAnnotations: Bool = true
+    ) {
+        self.rasterDPI = max(72, min(400, rasterDPI))
+        self.stripMetadata = stripMetadata
+        self.stripAnnotations = stripAnnotations
+    }
+}
+
+public enum PDFRedactionGeometry {
+    /// Clamps any CGRect (including negative drag widths/heights) into normalized [0, 1] x [0, 1].
+    public static func clampNormalizedRect(_ rect: CGRect) -> CGRect {
+        let standardized = rect.standardized
+        let minX = max(0, min(1, standardized.minX))
+        let minY = max(0, min(1, standardized.minY))
+        let maxX = max(0, min(1, standardized.maxX))
+        let maxY = max(0, min(1, standardized.maxY))
+        return CGRect(x: minX, y: minY, width: max(0, maxX - minX), height: max(0, maxY - minY))
+    }
+
+    /// Returns the displayed page dimensions after applying PDF quarter-turn rotation to cropBox.
+    public static func displayedPageSize(cropBox: CGRect, rotation: Int) -> CGSize {
+        let box = cropBox.standardized
+        let rot = PDFRotationMath.normalizeQuarterTurn(rotation)
+        let isSwapped = (rot == 90 || rot == 270)
+        return CGSize(
+            width: isSwapped ? box.height : box.width,
+            height: isSwapped ? box.width : box.height
+        )
+    }
+
+    /// Converts a top-left normalized UI rect into a bottom-left CoreGraphics pixel rect for bitmap masking.
+    public static func pixelRect(
+        fromNormalizedTopLeft normalizedRect: CGRect,
+        imageWidth: Int,
+        imageHeight: Int
+    ) -> CGRect {
+        guard imageWidth > 0, imageHeight > 0 else { return .zero }
+        let r = clampNormalizedRect(normalizedRect)
+        let w = CGFloat(imageWidth)
+        let h = CGFloat(imageHeight)
+        let x = (r.minX * w).rounded(.down)
+        let y = ((1.0 - r.maxY) * h).rounded(.down)
+        let maxX = (r.maxX * w).rounded(.up)
+        let maxY = ((1.0 - r.minY) * h).rounded(.up)
+        let clampedX = max(0, min(w, x))
+        let clampedY = max(0, min(h, y))
+        let clampedMaxX = max(clampedX, min(w, maxX))
+        let clampedMaxY = max(clampedY, min(h, maxY))
+        return CGRect(
+            x: clampedX,
+            y: clampedY,
+            width: clampedMaxX - clampedX,
+            height: clampedMaxY - clampedY
+        )
+    }
+
+    /// Converts a top-left normalized UI point on the displayed page into PDF page coordinate space,
+    /// accounting for cropBox origin/size and PDF quarter-turn clockwise rotation (0, 90, 180, 270).
+    public static func pdfPagePoint(
+        fromNormalizedTopLeft point: CGPoint,
+        cropBox: CGRect,
+        rotation: Int
+    ) -> CGPoint {
+        let box = cropBox.standardized
+        let nx = max(0, min(1, point.x))
+        let ny = max(0, min(1, point.y))
+        let rot = PDFRotationMath.normalizeQuarterTurn(rotation)
+
+        switch rot {
+        case 90:
+            return CGPoint(x: box.minX + ny * box.width, y: box.minY + nx * box.height)
+        case 180:
+            return CGPoint(x: box.minX + (1.0 - nx) * box.width, y: box.minY + ny * box.height)
+        case 270:
+            return CGPoint(x: box.minX + (1.0 - ny) * box.width, y: box.minY + (1.0 - nx) * box.height)
+        default:
+            return CGPoint(x: box.minX + nx * box.width, y: box.minY + (1.0 - ny) * box.height)
+        }
+    }
+
+    /// Converts a top-left normalized UI rect on the displayed page into a PDF page coordinate rect,
+    /// accounting for cropBox origin/size and PDF quarter-turn clockwise rotation.
+    public static func pdfPageRect(
+        fromNormalizedTopLeft normalizedRect: CGRect,
+        cropBox: CGRect,
+        rotation: Int
+    ) -> CGRect {
+        let r = clampNormalizedRect(normalizedRect)
+        let p1 = pdfPagePoint(fromNormalizedTopLeft: CGPoint(x: r.minX, y: r.minY), cropBox: cropBox, rotation: rotation)
+        let p2 = pdfPagePoint(fromNormalizedTopLeft: CGPoint(x: r.maxX, y: r.maxY), cropBox: cropBox, rotation: rotation)
+        return CGRect(
+            x: min(p1.x, p2.x),
+            y: min(p1.y, p2.y),
+            width: abs(p2.x - p1.x),
+            height: abs(p2.y - p1.y)
+        )
+    }
+
+    /// Builds a sibling output URL that never overwrites the original input PDF.
+    public static func makeNonOverwritingOutputURL(
+        for inputURL: URL,
+        fileExists: (URL) -> Bool = { FileManager.default.fileExists(atPath: $0.path) }
+    ) -> URL {
+        let dir = inputURL.deletingLastPathComponent()
+        let stem = inputURL.deletingPathExtension().lastPathComponent
+        let candidate = dir.appendingPathComponent("\(stem)_redacted.pdf")
+        if !fileExists(candidate) && candidate.standardizedFileURL != inputURL.standardizedFileURL {
+            return candidate
+        }
+        var index = 2
+        while index < 10_000 {
+            let next = dir.appendingPathComponent("\(stem)_redacted_\(index).pdf")
+            if !fileExists(next) && next.standardizedFileURL != inputURL.standardizedFileURL {
+                return next
+            }
+            index += 1
+        }
+        return dir.appendingPathComponent("\(stem)_redacted_\(UUID().uuidString.prefix(8)).pdf")
     }
 }
 

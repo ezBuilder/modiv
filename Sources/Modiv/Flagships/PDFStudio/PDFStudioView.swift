@@ -82,12 +82,13 @@ struct PDFStudioView: View {
         case watermark
         case organizePages(inputURL: URL, plan: [PDFPageDraft])
         case compress
+        case redact(inputURL: URL, regions: [PDFRedactionRegion], options: PDFRedactionOptions)
 
         var isRestrictionOnlyNotice: Bool {
             switch self {
             case .merge, .exportPNG:
                 return false
-            case .extractPages, .watermark, .organizePages, .compress:
+            case .extractPages, .watermark, .organizePages, .compress, .redact:
                 return true
             }
         }
@@ -115,6 +116,18 @@ struct PDFStudioView: View {
                         isBusy: isBusy,
                         onSaveOrder: { plan in
                             runSavePageOrder(inputURL: firstURL, plan: plan)
+                        }
+                    )
+                }
+                if let firstURL = selectedURLs.first, let summary, !summary.isLocked, summary.pageCount > 0 {
+                    PDFRedactionView(
+                        documentURL: firstURL,
+                        pageCount: summary.pageCount,
+                        password: activeDocumentPassword,
+                        lang: lang,
+                        isBusy: isBusy,
+                        onSaveRedacted: { regions, options in
+                            runRedact(inputURL: firstURL, regions: regions, options: options)
                         }
                     )
                 }
@@ -160,6 +173,8 @@ struct PDFStudioView: View {
                     performSavePageOrder(inputURL: inputURL, plan: plan)
                 case .compress:
                     performCompress()
+                case .redact(let inputURL, let regions, let options):
+                    performRedact(inputURL: inputURL, regions: regions, options: options)
                 case .none:
                     break
                 }
@@ -543,7 +558,7 @@ struct PDFStudioView: View {
             return L10n.t("pdfstudio.alert.unencrypted_merge_message", lang: lang)
         case .exportPNG:
             return L10n.t("pdfstudio.alert.unencrypted_png_message", lang: lang)
-        case .extractPages, .watermark, .organizePages, .compress:
+        case .extractPages, .watermark, .organizePages, .compress, .redact:
             return L10n.t("pdfstudio.alert.unencrypted_restrictions_message", lang: lang)
         case .none:
             return ""
@@ -876,6 +891,41 @@ struct PDFStudioView: View {
         }
     }
 
+    private func runRedact(inputURL: URL, regions: [PDFRedactionRegion], options: PDFRedactionOptions) {
+        if PDFStudioBroker.shared.willStripEncryptionOrRestrictions(urls: [inputURL], operation: .redact, password: activeDocumentPassword) {
+            pendingUnencryptedAction = .redact(inputURL: inputURL, regions: regions, options: options)
+            return
+        }
+        performRedact(inputURL: inputURL, regions: regions, options: options)
+    }
+
+    private func performRedact(inputURL: URL, regions: [PDFRedactionRegion], options: PDFRedactionOptions) {
+        let out = PDFRedactionGeometry.makeNonOverwritingOutputURL(for: inputURL)
+        let pw = activeDocumentPassword
+        let affectedPages = Set(regions.map(\.pageIndex)).count
+
+        startAsyncTask { token, progress in
+            PDFStudioBroker.shared.redactPDFDetailed(
+                inputURL: inputURL,
+                outputURL: out,
+                regions: regions,
+                options: options,
+                password: pw,
+                cancellation: token,
+                progress: progress
+            )
+        } onComplete: { res in
+            switch res.status {
+            case .completed, .partial:
+                reportStatus(L10n.tf("pdfstudio.redact.done", lang: lang, affectedPages, out.lastPathComponent), tone: res.status == .partial ? .warn : .ok)
+            case .cancelled:
+                reportStatus(L10n.t("pdfstudio.toast.cancelled", lang: lang), tone: .neutral)
+            case .failed:
+                reportError(res.error)
+            }
+        }
+    }
+
     // MARK: - Helpers
 
     private func reportStatus(_ message: String, tone: StatusPill.Tone) {
@@ -906,6 +956,10 @@ struct PDFStudioView: View {
             msg = L10n.tf("pdfstudio.error.failed_generic", lang: lang, name)
         case .verificationFailed(let expected, let actual):
             msg = L10n.tf("pdfstudio.error.failed_generic", lang: lang, "\(actual)/\(expected)")
+        case .noRedactionRegions:
+            msg = L10n.t("pdfstudio.redact.error_empty", lang: lang)
+        case .outputMatchesInput:
+            msg = L10n.t("pdfstudio.redact.error_same_file", lang: lang)
         default:
             msg = L10n.tf("pdfstudio.error.failed_generic", lang: lang, "-")
         }

@@ -1197,6 +1197,117 @@ public final class PDFStudioBroker: @unchecked Sendable {
         }
     }
 
+    // MARK: - Permanent Redaction (Rasterize Target Pages, Burn Opaque Mask, Strip Metadata/Annotations)
+
+    public func redactPDFDetailed(
+        inputURL: URL,
+        outputURL: URL,
+        regions: [PDFRedactionRegion],
+        options: PDFRedactionOptions = PDFRedactionOptions(),
+        password: String? = nil,
+        cancellation: PDFCancellationToken? = nil,
+        progress: (@Sendable (PDFOperationProgress) -> Void)? = nil
+    ) -> PDFDetailedOutcome {
+        if let token = cancellation { registerCancellationToken(token) }
+        defer { if let token = cancellation { unregisterCancellationToken(token) } }
+
+        if inputURL.standardizedFileURL == outputURL.standardizedFileURL {
+            return PDFDetailedOutcome(status: .failed, error: .outputMatchesInput)
+        }
+
+        let validRegions = regions.filter { $0.normalizedRect.width > 0 && $0.normalizedRect.height > 0 }
+        guard !validRegions.isEmpty else {
+            return PDFDetailedOutcome(status: .failed, error: .noRedactionRegions)
+        }
+
+        let src: PDFDocument
+        switch openDocument(url: inputURL, password: password) {
+        case .failure(let err):
+            return PDFDetailedOutcome(status: .failed, error: err)
+        case .success(let doc):
+            src = doc
+        }
+
+        let regionsByPage = Dictionary(grouping: validRegions, by: \.pageIndex)
+        let origBytes = fileByteSize(inputURL)
+        let totalPages = src.pageCount
+        let scale = options.rasterDPI / 72.0
+        let outDoc = PDFDocument()
+        var failures: [PDFItemFailure] = []
+
+        for i in 0..<totalPages {
+            if cancellation?.isCancelled == true {
+                return PDFDetailedOutcome(status: .cancelled, error: .cancelled)
+            }
+            progress?(PDFOperationProgress(completedUnits: i, totalUnits: totalPages, currentPage: i + 1))
+
+            guard let srcPage = src.page(at: i) else {
+                failures.append(PDFItemFailure(fileName: inputURL.lastPathComponent, pageNumber: i + 1, reason: "page_missing"))
+                continue
+            }
+
+            if let pageRegions = regionsByPage[i], !pageRegions.isEmpty {
+                guard let rendered = renderPageRespectingCropAndRotation(page: srcPage, scale: scale),
+                      let maskedImage = burnOpaqueRedactions(
+                          into: rendered.image,
+                          normalizedRegions: pageRegions.map(\.normalizedRect)
+                      ),
+                      let newPage = makeRasterPDFPage(from: maskedImage, displayPoints: rendered.displayPoints) else {
+                    failures.append(PDFItemFailure(fileName: inputURL.lastPathComponent, pageNumber: i + 1, reason: "redaction_render_failed"))
+                    continue
+                }
+                outDoc.insert(newPage, at: outDoc.pageCount)
+            } else if let copied = srcPage.copy() as? PDFPage {
+                if options.stripAnnotations {
+                    for annotation in copied.annotations {
+                        copied.removeAnnotation(annotation)
+                    }
+                }
+                outDoc.insert(copied, at: outDoc.pageCount)
+            } else {
+                failures.append(PDFItemFailure(fileName: inputURL.lastPathComponent, pageNumber: i + 1, reason: "page_copy_failed"))
+            }
+        }
+
+        if cancellation?.isCancelled == true {
+            return PDFDetailedOutcome(status: .cancelled, error: .cancelled)
+        }
+
+        guard outDoc.pageCount > 0 else {
+            return PDFDetailedOutcome(
+                status: .failed,
+                originalBytes: origBytes,
+                expectedPageCount: totalPages,
+                failures: failures,
+                error: .noPagesProduced
+            )
+        }
+
+        // Policy: strip document-level metadata by default to prevent leaks via Title/Author/Keywords.
+        if options.stripMetadata {
+            outDoc.documentAttributes = [:]
+        } else if let attrs = src.documentAttributes {
+            outDoc.documentAttributes = attrs
+        }
+
+        let encOpts = preservedEncryptionOptions(for: src, password: password)
+        switch atomicWritePDF(outDoc, to: outputURL, expectedPageCount: outDoc.pageCount, options: encOpts, unlockPassword: password) {
+        case .failure(let err):
+            return PDFDetailedOutcome(status: .failed, originalBytes: origBytes, expectedPageCount: totalPages, failures: failures, error: err)
+        case .success(let outBytes):
+            progress?(PDFOperationProgress(completedUnits: totalPages, totalUnits: totalPages))
+            return PDFDetailedOutcome(
+                status: failures.isEmpty ? .completed : .partial,
+                outputURL: outputURL,
+                originalBytes: origBytes,
+                outputBytes: outBytes,
+                pageCount: outDoc.pageCount,
+                expectedPageCount: totalPages,
+                failures: failures
+            )
+        }
+    }
+
     // MARK: - Lazy On-Demand Thumbnail Rendering
 
     public func thumbnail(
@@ -1315,7 +1426,7 @@ public final class PDFStudioBroker: @unchecked Sendable {
             return hasPassword || containsEncryptedDocument(urls: urls)
         case .compressPreserveText:
             return false
-        case .extractPages, .watermark, .organizePages, .compressRasterize:
+        case .extractPages, .watermark, .organizePages, .compressRasterize, .redact:
             if hasPassword { return false }
             return urls.contains { isRestrictionOnlyEncryptedDocument(url: $0) }
         }
@@ -1422,6 +1533,54 @@ public final class PDFStudioBroker: @unchecked Sendable {
         return (cgImg, displayPoints)
     }
 
+    private func burnOpaqueRedactions(into image: CGImage, normalizedRegions: [CGRect]) -> CGImage? {
+        let pxW = image.width
+        let pxH = image.height
+        guard pxW > 0, pxH > 0,
+              let ctx = CGContext(
+                  data: nil,
+                  width: pxW,
+                  height: pxH,
+                  bitsPerComponent: 8,
+                  bytesPerRow: 0,
+                  space: CGColorSpaceCreateDeviceRGB(),
+                  bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+              ) else {
+            return nil
+        }
+
+        ctx.draw(image, in: CGRect(x: 0, y: 0, width: pxW, height: pxH))
+        ctx.setFillColor(CGColor(red: 0, green: 0, blue: 0, alpha: 1))
+        for normRect in normalizedRegions {
+            let rect = PDFRedactionGeometry.pixelRect(
+                fromNormalizedTopLeft: normRect,
+                imageWidth: pxW,
+                imageHeight: pxH
+            )
+            if rect.width > 0 && rect.height > 0 {
+                ctx.fill(rect)
+            }
+        }
+        return ctx.makeImage()
+    }
+
+    private func makeRasterPDFPage(from image: CGImage, displayPoints: CGSize) -> PDFPage? {
+        let pngData = NSMutableData()
+        guard let dest = CGImageDestinationCreateWithData(pngData, UTType.png.identifier as CFString, 1, nil) else {
+            return nil
+        }
+        CGImageDestinationAddImage(dest, image, nil)
+        guard CGImageDestinationFinalize(dest),
+              let nsImage = NSImage(data: pngData as Data),
+              let page = PDFPage(image: nsImage) else {
+            return nil
+        }
+        page.rotation = 0
+        page.setBounds(CGRect(origin: .zero, size: displayPoints), for: .mediaBox)
+        page.setBounds(CGRect(origin: .zero, size: displayPoints), for: .cropBox)
+        return page
+    }
+
     private func makeTempURL(near targetURL: URL) -> URL {
         let dir = targetURL.deletingLastPathComponent()
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
@@ -1484,6 +1643,8 @@ public final class PDFStudioBroker: @unchecked Sendable {
         case .invalidPageRange: return "invalid_page_range"
         case .emptyWatermarkText: return "empty_watermark"
         case .emptyPassword: return "empty_password"
+        case .noRedactionRegions: return "no_redaction_regions"
+        case .outputMatchesInput: return "output_matches_input"
         case .noPagesProduced: return "no_pages_produced"
         case .writeFailed: return "write_failed"
         case .verificationFailed: return "verification_failed"
