@@ -93,7 +93,18 @@ public enum L10nExpanderTables {
         "expander.pop.title": "Text Expander",
         "expander.pop.copied_fmt": "Copied %@ expansion",
         "expander.menubar.on_fmt": "Snippets · %d saved",
-        "expander.menubar.off": "Snippets · Off"
+        "expander.menubar.off": "Snippets · Off",
+        "expander.tab.stats": "Stats",
+        "expander.stats.title": "Per-Snippet Expansion Stats",
+        "expander.stats.subtitle": "Stored locally on this Mac only. Typed text and expanded output are never saved or logged.",
+        "expander.stats.reset": "Reset Stats",
+        "expander.stats.reset_toast": "Expansion stats have been reset",
+        "expander.stats.total_expansions_fmt": "Total expansions: %d",
+        "expander.stats.total_saved_fmt": "Chars saved: %d",
+        "expander.stats.expansions_fmt": "%d times",
+        "expander.stats.saved_fmt": "%d chars saved",
+        "expander.stats.empty_title": "No Expansion Stats Yet",
+        "expander.stats.empty_sub": "Use any active snippet trigger to see local usage counts and saved characters here.",
     ]
 
     public static let ko: [String: String] = [
@@ -163,7 +174,18 @@ public enum L10nExpanderTables {
         "expander.pop.title": "텍스트 확장 · 스니펫",
         "expander.pop.copied_fmt": "%@ 확장 결과 복사됨",
         "expander.menubar.on_fmt": "스니펫 · %d타 절약",
-        "expander.menubar.off": "스니펫 · 꺼짐"
+        "expander.menubar.off": "스니펫 · 꺼짐",
+        "expander.tab.stats": "통계",
+        "expander.stats.title": "스니펫별 확장 통계",
+        "expander.stats.subtitle": "이 맥에만 저장됩니다. 입력한 글과 확장 결과 본문은 절대 저장하거나 로그에 남기지 않습니다.",
+        "expander.stats.reset": "통계 초기화",
+        "expander.stats.reset_toast": "확장 통계를 초기화했습니다",
+        "expander.stats.total_expansions_fmt": "총 확장: %d회",
+        "expander.stats.total_saved_fmt": "절약 글자: %d자",
+        "expander.stats.expansions_fmt": "%d회",
+        "expander.stats.saved_fmt": "%d자 절약",
+        "expander.stats.empty_title": "아직 확장 통계가 없습니다",
+        "expander.stats.empty_sub": "스니펫 약어를 사용하면 이 맥에 저장된 확장 횟수와 절약 글자 수가 표시됩니다.",
     ]
 
     public static let ja: [String: String] = [
@@ -233,7 +255,18 @@ public enum L10nExpanderTables {
         "expander.pop.title": "テキスト展開",
         "expander.pop.copied_fmt": "%@ の展開結果をコピーしました",
         "expander.menubar.on_fmt": "スニペット · %d打節約",
-        "expander.menubar.off": "スニペット · オフ"
+        "expander.menubar.off": "スニペット · オフ",
+        "expander.tab.stats": "統計",
+        "expander.stats.title": "スニペット別展開統計",
+        "expander.stats.subtitle": "このMacにのみ保存されます。入力内容や展開本文は一切保存・記録されません。",
+        "expander.stats.reset": "統計をリセット",
+        "expander.stats.reset_toast": "展開統計をリセットしました",
+        "expander.stats.total_expansions_fmt": "合計展開: %d回",
+        "expander.stats.total_saved_fmt": "節約文字: %d文字",
+        "expander.stats.expansions_fmt": "%d回",
+        "expander.stats.saved_fmt": "%d文字節約",
+        "expander.stats.empty_title": "まだ統計がありません",
+        "expander.stats.empty_sub": "スニペットを使うと、ここにローカルの展開回数と節約文字数が表示されます。",
     ]
 
     public static let zhHans: [String: String] = [
@@ -303,7 +336,18 @@ public enum L10nExpanderTables {
         "expander.pop.title": "文本扩展",
         "expander.pop.copied_fmt": "已复制 %@ 展开结果",
         "expander.menubar.on_fmt": "片段 · 省 %d 键",
-        "expander.menubar.off": "片段 · 关闭"
+        "expander.menubar.off": "片段 · 关闭",
+        "expander.tab.stats": "统计",
+        "expander.stats.title": "片段展开统计",
+        "expander.stats.subtitle": "仅保存在本机 Mac。绝不保存或记录您输入的文字和展开正文。",
+        "expander.stats.reset": "重置统计",
+        "expander.stats.reset_toast": "已重置展开统计",
+        "expander.stats.total_expansions_fmt": "累计展开：%d 次",
+        "expander.stats.total_saved_fmt": "节省字数：%d 字",
+        "expander.stats.expansions_fmt": "%d 次",
+        "expander.stats.saved_fmt": "省 %d 字",
+        "expander.stats.empty_title": "暂无展开统计",
+        "expander.stats.empty_sub": "触发任意片段后，此处将显示本机记录的使用次数与节省字数。",
     ]
 
     public static let zhHant: [String: String] = [
@@ -373,7 +417,18 @@ public enum L10nExpanderTables {
         "expander.pop.title": "文字展開",
         "expander.pop.copied_fmt": "已複製 %@ 展開結果",
         "expander.menubar.on_fmt": "片段 · 省 %d 鍵",
-        "expander.menubar.off": "片段 · 關閉"
+        "expander.menubar.off": "片段 · 關閉",
+        "expander.tab.stats": "統計",
+        "expander.stats.title": "片段展開統計",
+        "expander.stats.subtitle": "僅儲存在本機 Mac。絕不儲存或記錄您輸入的文字與展開內文。",
+        "expander.stats.reset": "重設統計",
+        "expander.stats.reset_toast": "已重設展開統計",
+        "expander.stats.total_expansions_fmt": "累計展開：%d 次",
+        "expander.stats.total_saved_fmt": "節省字數：%d 字",
+        "expander.stats.expansions_fmt": "%d 次",
+        "expander.stats.saved_fmt": "省 %d 字",
+        "expander.stats.empty_title": "尚無展開統計",
+        "expander.stats.empty_sub": "觸發任一片段後，此處將顯示本機記錄的使用次數與節省字數。",
     ]
 
     public static let es: [String: String] = [
@@ -443,7 +498,18 @@ public enum L10nExpanderTables {
         "expander.pop.title": "Expansor de texto",
         "expander.pop.copied_fmt": "Expansión %@ copiada",
         "expander.menubar.on_fmt": "Fragmentos · %d ahorradas",
-        "expander.menubar.off": "Fragmentos · Apagado"
+        "expander.menubar.off": "Fragmentos · Apagado",
+        "expander.tab.stats": "Estadísticas",
+        "expander.stats.title": "Estadísticas por fragmento",
+        "expander.stats.subtitle": "Guardado solo en este Mac. Nunca se guarda ni registra el texto escrito ni expandido.",
+        "expander.stats.reset": "Restablecer",
+        "expander.stats.reset_toast": "Estadísticas restablecidas",
+        "expander.stats.total_expansions_fmt": "Expansiones totales: %d",
+        "expander.stats.total_saved_fmt": "Caracteres ahorrados: %d",
+        "expander.stats.expansions_fmt": "%d veces",
+        "expander.stats.saved_fmt": "%d ahorrados",
+        "expander.stats.empty_title": "Aún sin estadísticas",
+        "expander.stats.empty_sub": "Usa cualquier abreviatura activa para ver aquí los conteos locales.",
     ]
 
     public static let de: [String: String] = [
@@ -513,7 +579,18 @@ public enum L10nExpanderTables {
         "expander.pop.title": "Texterweiterung",
         "expander.pop.copied_fmt": "%@ kopiert",
         "expander.menubar.on_fmt": "Snippets · %d gespart",
-        "expander.menubar.off": "Snippets · Aus"
+        "expander.menubar.off": "Snippets · Aus",
+        "expander.tab.stats": "Statistik",
+        "expander.stats.title": "Statistik je Snippet",
+        "expander.stats.subtitle": "Nur lokal auf diesem Mac gespeichert. Eingaben und Erweiterungen werden nie gespeichert oder protokolliert.",
+        "expander.stats.reset": "Zurücksetzen",
+        "expander.stats.reset_toast": "Statistiken zurückgesetzt",
+        "expander.stats.total_expansions_fmt": "Erweiterungen gesamt: %d",
+        "expander.stats.total_saved_fmt": "Gesparte Zeichen: %d",
+        "expander.stats.expansions_fmt": "%d×",
+        "expander.stats.saved_fmt": "%d gespart",
+        "expander.stats.empty_title": "Noch keine Statistiken",
+        "expander.stats.empty_sub": "Nutze ein aktives Kürzel, um lokale Nutzungszahlen hier anzuzeigen.",
     ]
 
     public static let fr: [String: String] = [
@@ -583,7 +660,18 @@ public enum L10nExpanderTables {
         "expander.pop.title": "Expanseur de texte",
         "expander.pop.copied_fmt": "Expansion %@ copiée",
         "expander.menubar.on_fmt": "Extraits · %d gagnées",
-        "expander.menubar.off": "Extraits · Arrêt"
+        "expander.menubar.off": "Extraits · Arrêt",
+        "expander.tab.stats": "Statistiques",
+        "expander.stats.title": "Statistiques par extrait",
+        "expander.stats.subtitle": "Stocké uniquement sur ce Mac. Le texte saisi ou étendu n'est jamais enregistré.",
+        "expander.stats.reset": "Réinitialiser",
+        "expander.stats.reset_toast": "Statistiques réinitialisées",
+        "expander.stats.total_expansions_fmt": "Total d'expansions : %d",
+        "expander.stats.total_saved_fmt": "Caractères économisés : %d",
+        "expander.stats.expansions_fmt": "%d×",
+        "expander.stats.saved_fmt": "%d économisés",
+        "expander.stats.empty_title": "Aucune statistique",
+        "expander.stats.empty_sub": "Utilisez un extrait actif pour afficher les compteurs locaux ici.",
     ]
 
     public static let ptBR: [String: String] = [
@@ -653,7 +741,18 @@ public enum L10nExpanderTables {
         "expander.pop.title": "Expansor de texto",
         "expander.pop.copied_fmt": "Expansão %@ copiada",
         "expander.menubar.on_fmt": "Trechos · %d poupadas",
-        "expander.menubar.off": "Trechos · Desligado"
+        "expander.menubar.off": "Trechos · Desligado",
+        "expander.tab.stats": "Estatísticas",
+        "expander.stats.title": "Estatísticas por trecho",
+        "expander.stats.subtitle": "Salvo apenas neste Mac. O texto digitado ou expandido nunca é salvo ou registrado.",
+        "expander.stats.reset": "Redefinir",
+        "expander.stats.reset_toast": "Estatísticas redefinidas",
+        "expander.stats.total_expansions_fmt": "Expansões totais: %d",
+        "expander.stats.total_saved_fmt": "Caracteres poupados: %d",
+        "expander.stats.expansions_fmt": "%d×",
+        "expander.stats.saved_fmt": "%d poupados",
+        "expander.stats.empty_title": "Sem estatísticas ainda",
+        "expander.stats.empty_sub": "Use um atalho ativo para ver aqui as contagens locais.",
     ]
 
     public static let it: [String: String] = [
@@ -723,6 +822,17 @@ public enum L10nExpanderTables {
         "expander.pop.title": "Espansore di testo",
         "expander.pop.copied_fmt": "Espansione %@ copiata",
         "expander.menubar.on_fmt": "Frammenti · %d risparmiati",
-        "expander.menubar.off": "Frammenti · Spento"
+        "expander.menubar.off": "Frammenti · Spento",
+        "expander.tab.stats": "Statistiche",
+        "expander.stats.title": "Statistiche per frammento",
+        "expander.stats.subtitle": "Salvato solo su questo Mac. Il testo digitato o espanso non viene mai salvato né registrato.",
+        "expander.stats.reset": "Reimposta",
+        "expander.stats.reset_toast": "Statistiche reimpostate",
+        "expander.stats.total_expansions_fmt": "Espansioni totali: %d",
+        "expander.stats.total_saved_fmt": "Caratteri risparmiati: %d",
+        "expander.stats.expansions_fmt": "%d×",
+        "expander.stats.saved_fmt": "%d risparmiati",
+        "expander.stats.empty_title": "Nessuna statistica",
+        "expander.stats.empty_sub": "Usa un'abbreviazione attiva per vedere qui i conteggi locali.",
     ]
 }

@@ -393,6 +393,87 @@ final class TextExpanderRound7Tests: XCTestCase {
         // 새로 추가된 필드는 기본값으로 안전하게 채워진다
         XCTAssertTrue(settings.respectCJKIME)
         XCTAssertEqual(settings.clipboardRestoreDelayMs, 220)
+        XCTAssertEqual(snippets[0].savedCharacters, 0)
+    }
+
+    func testLegacyPersistedJSONWithoutSavedCharactersAndNegativeValueClamps() {
+        let json = """
+        {
+          "snippets": [
+            {
+              "id": "33333333-3333-3333-3333-333333333333",
+              "trigger": ";old",
+              "title": "옛 스니펫",
+              "body": "hello world",
+              "usageCount": 9
+            },
+            {
+              "id": "44444444-4444-4444-4444-444444444444",
+              "trigger": ";neg",
+              "title": "음수 값 방어",
+              "body": "abc",
+              "usageCount": -3,
+              "savedCharacters": -12
+            }
+          ],
+          "settings": {
+            "enabled": true,
+            "totalSavedKeystrokes": 25,
+            "totalExpansions": 9
+          }
+        }
+        """
+
+        let broker = TextExpanderBroker()
+        broker.importJSON(json)
+        let snippets = broker.currentSnippets()
+        XCTAssertEqual(snippets.count, 2)
+        XCTAssertEqual(snippets[0].usageCount, 9)
+        XCTAssertEqual(snippets[0].savedCharacters, 0)
+        XCTAssertEqual(snippets[1].usageCount, 0)
+        XCTAssertEqual(snippets[1].savedCharacters, 0)
+    }
+
+    func testSavedCharacterCountAndPerSnippetStatsReset() {
+        XCTAssertEqual(
+            ExpanderCharacterMetrics.savedCharacterCount(expandedText: "2027-01-01", triggerDeletionCount: 6),
+            4
+        )
+        // 확장 결과가 트리거보다 짧으면 음수 대신 0으로 방어한다
+        XCTAssertEqual(
+            ExpanderCharacterMetrics.savedCharacterCount(expandedText: "hi", triggerDeletionCount: 6),
+            0
+        )
+
+        let broker = TextExpanderBroker()
+        let s1 = TextSnippet(trigger: ";greet", title: "인사", body: "안녕하세요")
+        let s2 = TextSnippet(trigger: ";short", title: "축약", body: "ok")
+        broker.updateSnippets([s1, s2])
+
+        broker.recordExpansionStats(snippetID: s1.id, triggerDeletionCount: 6, expandedText: "안녕하세요. 반갑습니다.")
+        broker.recordExpansionStats(snippetID: s2.id, triggerDeletionCount: 6, expandedText: "ok")
+
+        let after = broker.currentSnippets()
+        XCTAssertEqual(after[0].usageCount, 1)
+        XCTAssertEqual(after[0].savedCharacters, 7)
+        XCTAssertEqual(after[1].usageCount, 1)
+        XCTAssertEqual(after[1].savedCharacters, 0)
+        XCTAssertEqual(broker.currentSettings().totalExpansions, 2)
+        XCTAssertEqual(broker.currentSettings().totalSavedKeystrokes, 7)
+
+        // 저장 JSON에는 통계 숫자만 남고 입력/확장 결과 전용 로그 필드는 없다
+        let savedJSON = broker.exportJSON()
+        XCTAssertTrue(savedJSON.contains("\"savedCharacters\":7"))
+        XCTAssertFalse(savedJSON.contains("반갑습니다"))
+
+        broker.resetStats()
+        let reset = broker.currentSnippets()
+        XCTAssertEqual(reset[0].usageCount, 0)
+        XCTAssertEqual(reset[0].savedCharacters, 0)
+        XCTAssertEqual(reset[1].usageCount, 0)
+        XCTAssertEqual(reset[1].savedCharacters, 0)
+        XCTAssertEqual(broker.currentSettings().totalExpansions, 0)
+        XCTAssertEqual(broker.currentSettings().totalSavedKeystrokes, 0)
     }
 
     // MARK: - 7. 10-Language Localization Parity

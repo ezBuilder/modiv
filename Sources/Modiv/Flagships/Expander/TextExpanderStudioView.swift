@@ -76,6 +76,7 @@ public struct TextExpanderFlagshipModule: FlagshipStudioModule {
 
 enum ExpanderStudioTab: String, CaseIterable, Identifiable {
     case snippets
+    case stats
     case exclusions
 
     var id: String { rawValue }
@@ -135,6 +136,8 @@ struct TextExpanderStudioView: View {
             switch activeTab {
             case .snippets:
                 snippetsTabContent
+            case .stats:
+                statsTabContent
             case .exclusions:
                 exclusionsTabContent
             }
@@ -190,18 +193,30 @@ struct TextExpanderStudioView: View {
                     switch tab {
                     case .snippets:
                         return L10nExpanderTables.t("expander.tab.snippets", lang: lang)
+                    case .stats:
+                        return L10nExpanderTables.t("expander.tab.stats", lang: lang)
                     case .exclusions:
                         return "\(L10nExpanderTables.t("expander.tab.exclusions", lang: lang)) (\(settings.excludedBundleIDs.count))"
                     }
                 }()
+                let iconName: String = {
+                    switch tab {
+                    case .snippets: return "text.quote"
+                    case .stats: return "chart.bar"
+                    case .exclusions: return "nosign"
+                    }
+                }()
                 Button {
                     activeTab = tab
-                    if tab == .exclusions {
+                    if tab == .stats {
+                        snippets = TextExpanderBroker.shared.currentSnippets()
+                        settings = TextExpanderBroker.shared.currentSettings()
+                    } else if tab == .exclusions {
                         refreshRunningApps()
                     }
                 } label: {
                     HStack(spacing: 6) {
-                        Glyph(tab == .snippets ? "text.quote" : "nosign", 12)
+                        Glyph(iconName, 12)
                         Text(title)
                             .font(M.Fonts.caption)
                             .fontWeight(.semibold)
@@ -579,6 +594,121 @@ struct TextExpanderStudioView: View {
                 }
             }
         }
+    }
+
+    // MARK: - Stats Tab
+
+    private var sortedStatsSnippets: [TextSnippet] {
+        snippets.sorted { lhs, rhs in
+            if lhs.usageCount != rhs.usageCount { return lhs.usageCount > rhs.usageCount }
+            if lhs.savedCharacters != rhs.savedCharacters { return lhs.savedCharacters > rhs.savedCharacters }
+            return lhs.trigger.localizedCaseInsensitiveCompare(rhs.trigger) == .orderedAscending
+        }
+    }
+
+    private var statsTabContent: some View {
+        let ordered = sortedStatsSnippets
+        let hasAnyStats = ordered.contains { $0.usageCount > 0 || $0.savedCharacters > 0 }
+        let maxCount = max(1, ordered.map(\.usageCount).max() ?? 1)
+
+        return ScrollView(.vertical, showsIndicators: false) {
+            VStack(alignment: .leading, spacing: 12) {
+                FlagshipSectionCard(
+                    title: L10nExpanderTables.t("expander.stats.title", lang: lang),
+                    icon: "chart.bar.xaxis",
+                    tint: M.accent
+                ) {
+                    VStack(alignment: .leading, spacing: 12) {
+                        Text(L10nExpanderTables.t("expander.stats.subtitle", lang: lang))
+                            .font(M.Fonts.caption)
+                            .foregroundStyle(M.sub)
+
+                        HStack(spacing: 10) {
+                            StatusPill(
+                                label: L10nExpanderTables.tf("expander.stats.total_expansions_fmt", lang: lang, settings.totalExpansions),
+                                icon: "arrow.triangle.2.circlepath",
+                                tone: .accent
+                            )
+                            StatusPill(
+                                label: L10nExpanderTables.tf("expander.stats.total_saved_fmt", lang: lang, settings.totalSavedKeystrokes),
+                                icon: "bolt.fill",
+                                tone: .ok
+                            )
+                            Spacer()
+                            Action("arrow.counterclockwise", L10nExpanderTables.t("expander.stats.reset", lang: lang), kind: .soft) {
+                                TextExpanderBroker.shared.resetStats()
+                                snippets = TextExpanderBroker.shared.currentSnippets()
+                                settings = TextExpanderBroker.shared.currentSettings()
+                                appState.showToast(L10nExpanderTables.t("expander.stats.reset_toast", lang: lang))
+                            }
+                        }
+
+                        if !hasAnyStats {
+                            VStack(spacing: 6) {
+                                Text(L10nExpanderTables.t("expander.stats.empty_title", lang: lang))
+                                    .font(M.Fonts.body)
+                                    .fontWeight(.semibold)
+                                    .foregroundStyle(M.ink)
+                                Text(L10nExpanderTables.t("expander.stats.empty_sub", lang: lang))
+                                    .font(M.Fonts.caption)
+                                    .foregroundStyle(M.sub)
+                            }
+                            .frame(maxWidth: .infinity)
+                            .padding(.vertical, 20)
+                            .background(M.over, in: M.shape(10))
+                        } else {
+                            VStack(spacing: 6) {
+                                ForEach(ordered) { item in
+                                    statsRow(item: item, maxCount: maxCount)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    private func statsRow(item: TextSnippet, maxCount: Int) -> some View {
+        let ratio = item.usageCount > 0 ? max(0.06, Double(item.usageCount) / Double(maxCount)) : 0
+
+        return VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 8) {
+                Text(item.trigger)
+                    .font(M.Fonts.mono(12))
+                    .fontWeight(.semibold)
+                    .foregroundStyle(item.usageCount > 0 ? M.accent : M.muted)
+                    .lineLimit(1)
+                Text(L10nExpanderTables.snippetTitle(for: item.title, lang: lang))
+                    .font(M.Fonts.caption)
+                    .foregroundStyle(M.ink)
+                    .lineLimit(1)
+                Spacer(minLength: 8)
+                Text(L10nExpanderTables.tf("expander.stats.expansions_fmt", lang: lang, item.usageCount))
+                    .font(M.Fonts.caption)
+                    .fontWeight(.semibold)
+                    .foregroundStyle(M.ink)
+                Text(L10nExpanderTables.tf("expander.stats.saved_fmt", lang: lang, item.savedCharacters))
+                    .font(M.Fonts.caption)
+                    .foregroundStyle(M.sub)
+            }
+            GeometryReader { geo in
+                ZStack(alignment: .leading) {
+                    Capsule()
+                        .fill(M.ink.opacity(0.08))
+                        .frame(height: 5)
+                    if ratio > 0 {
+                        Capsule()
+                            .fill(M.accent)
+                            .frame(width: geo.size.width * ratio, height: 5)
+                    }
+                }
+            }
+            .frame(height: 5)
+        }
+        .padding(.horizontal, 10)
+        .padding(.vertical, 8)
+        .background(M.over, in: M.shape(9))
     }
 
     // MARK: - Excluded Apps Tab

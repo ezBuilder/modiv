@@ -127,6 +127,11 @@ public enum ExpanderCharacterMetrics {
         visualCharacterCount(String(suffix))
     }
 
+    /// 확장 1회로 절약된 화면 글자 수를 계산한다 (음수 방지: 확장 결과가 트리거보다 짧으면 0).
+    public static func savedCharacterCount(expandedText: String, triggerDeletionCount: Int) -> Int {
+        max(0, visualCharacterCount(expandedText) - max(0, triggerDeletionCount))
+    }
+
     /// CGEvent UTF-16 코드 유닛에서 안전하게 텍스트를 복원한다.
     /// 길이가 0이면 데드키/조합 시작 키이므로 nil을 반환한다.
     public static func decodeUTF16(_ units: [UniChar], length: Int) -> String? {

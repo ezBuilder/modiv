@@ -15,6 +15,7 @@ public struct TextSnippet: Identifiable, Codable, Sendable, Equatable {
     public var enabled: Bool
     public var caseSensitive: Bool
     public var usageCount: Int
+    public var savedCharacters: Int
 
     public init(
         id: UUID = UUID(),
@@ -24,7 +25,8 @@ public struct TextSnippet: Identifiable, Codable, Sendable, Equatable {
         folder: String = "일반",
         enabled: Bool = true,
         caseSensitive: Bool = false,
-        usageCount: Int = 0
+        usageCount: Int = 0,
+        savedCharacters: Int = 0
     ) {
         self.id = id
         self.trigger = trigger
@@ -34,10 +36,11 @@ public struct TextSnippet: Identifiable, Codable, Sendable, Equatable {
         self.enabled = enabled
         self.caseSensitive = caseSensitive
         self.usageCount = usageCount
+        self.savedCharacters = max(0, savedCharacters)
     }
 
     private enum CodingKeys: String, CodingKey {
-        case id, trigger, title, body, folder, enabled, caseSensitive, usageCount
+        case id, trigger, title, body, folder, enabled, caseSensitive, usageCount, savedCharacters
     }
 
     public init(from decoder: Decoder) throws {
@@ -49,7 +52,8 @@ public struct TextSnippet: Identifiable, Codable, Sendable, Equatable {
         self.folder = try c.decodeIfPresent(String.self, forKey: .folder) ?? "일반"
         self.enabled = try c.decodeIfPresent(Bool.self, forKey: .enabled) ?? true
         self.caseSensitive = try c.decodeIfPresent(Bool.self, forKey: .caseSensitive) ?? false
-        self.usageCount = try c.decodeIfPresent(Int.self, forKey: .usageCount) ?? 0
+        self.usageCount = max(0, try c.decodeIfPresent(Int.self, forKey: .usageCount) ?? 0)
+        self.savedCharacters = max(0, try c.decodeIfPresent(Int.self, forKey: .savedCharacters) ?? 0)
     }
 
     public static let builtInDefaults: [TextSnippet] = [
@@ -563,21 +567,55 @@ public final class TextExpanderBroker: @unchecked Sendable {
 
     // MARK: - Fill-in Completion & Cancellation
 
+    /// 스니펫 확장 통계만 누적한다 (입력한 글과 확장 결과 본문은 저장하거나 로그에 남기지 않는다).
+    public func recordExpansionStats(snippetID: UUID, triggerDeletionCount: Int, expandedText: String) {
+        let saved = ExpanderCharacterMetrics.savedCharacterCount(
+            expandedText: expandedText,
+            triggerDeletionCount: triggerDeletionCount
+        )
+        lock.lock()
+        if let idx = snippets.firstIndex(where: { $0.id == snippetID }) {
+            snippets[idx].usageCount += 1
+            snippets[idx].savedCharacters += saved
+        }
+        settings.totalExpansions += 1
+        settings.totalSavedKeystrokes += saved
+        lock.unlock()
+        persistNow()
+    }
+
+    /// 이 맥에 저장된 스니펫별 확장 횟수·절약 글자 수 및 전체 누적 통계를 모두 초기화한다.
+    public func resetStats() {
+        lock.lock()
+        for idx in snippets.indices {
+            snippets[idx].usageCount = 0
+            snippets[idx].savedCharacters = 0
+        }
+        settings.totalExpansions = 0
+        settings.totalSavedKeystrokes = 0
+        lock.unlock()
+        persistNow()
+    }
+
     /// Fill-in 창에서 사용자가 확인을 눌렀을 때 원래 앱으로 포커스를 되돌리고 확장 텍스트를 삽입한다.
     public func completeFillIn(request: ExpanderFillInRequest, values: [String: String]) {
         lock.lock()
         pendingFillInActive = false
         matcher.reset()
-        if let idx = snippets.firstIndex(where: { $0.id == request.snippet.id }) {
-            snippets[idx].usageCount += 1
-        }
-        settings.totalExpansions += 1
         let expanded = TextExpanderMatcher.expand(
             snippet: request.snippet,
             clipboardText: request.clipboardText,
             fillInValues: values
         )
-        let saved = max(0, ExpanderCharacterMetrics.visualCharacterCount(expanded.text) - request.triggerDeletionCount)
+        let saved = ExpanderCharacterMetrics.savedCharacterCount(
+            expandedText: expanded.text,
+            triggerDeletionCount: request.triggerDeletionCount
+        )
+        if let idx = snippets.firstIndex(where: { $0.id == request.snippet.id }) {
+            snippets[idx].usageCount += 1
+            snippets[idx].savedCharacters += saved
+        }
+        settings.totalExpansions += 1
         settings.totalSavedKeystrokes += saved
         let restoreDelayMs = settings.clipboardRestoreDelayMs
         let cb = onSnippetExpanded
@@ -779,8 +817,14 @@ public final class TextExpanderBroker: @unchecked Sendable {
         DispatchQueue.main.async {
             let clip = NSPasteboard.general.string(forType: .string) ?? ""
             let expanded = TextExpanderMatcher.expand(snippet: matched, clipboardText: clip)
-            let saved = max(0, ExpanderCharacterMetrics.visualCharacterCount(expanded.text) - deletionCount)
+            let saved = ExpanderCharacterMetrics.savedCharacterCount(
+                expandedText: expanded.text,
+                triggerDeletionCount: deletionCount
+            )
             self.lock.lock()
+            if let idx = self.snippets.firstIndex(where: { $0.id == matched.id }) {
+                self.snippets[idx].savedCharacters += saved
+            }
             self.settings.totalSavedKeystrokes += saved
             self.lock.unlock()
 
