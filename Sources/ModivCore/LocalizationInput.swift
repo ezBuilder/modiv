@@ -117,7 +117,24 @@ public enum L10nInputTables {
         "input.popover.caret_badge": "커서 한영 배지 (0.8초)",
         "input.popover.reverse_wheel": "외장 마우스 휠 독립 반전",
         "input.popover.smooth_scroll": "120Hz 부드러운 관성 스크롤",
-        "input.popover.test_badge": "커서 배지 지금 테스트"
+        "input.popover.test_badge": "커서 배지 지금 테스트",
+
+        "input.drag.card_title": "드래그 스크롤 (패닝)",
+        "input.drag.enable_title": "버튼 누른 채 드래그해 스크롤",
+        "input.drag.enable_sub": "기본 꺼짐 · 짧은 클릭은 기존 동작 유지",
+        "input.drag.trigger": "드래그 트리거 버튼",
+        "input.drag.trigger_middle": "휠 미들 클릭 (Button 3)",
+        "input.drag.trigger_button4": "측면 버튼 4 (Back)",
+        "input.drag.trigger_button5": "측면 버튼 5 (Forward)",
+        "input.drag.speed": "드래그 스크롤 속도",
+        "input.drag.natural_title": "자연 방향 패닝",
+        "input.drag.natural_sub": "켜면 마우스 이동 반대 방향으로 스크롤",
+
+        "input.click_through.card_title": "동작별 click-through",
+        "input.click_through.desc": "선택한 동작 실행 시 원본 마우스 클릭도 앱에 전달합니다 (기본 꺼짐)",
+        "input.click_through.enabled_count": "%d개 활성",
+
+        "input.profiles.drag_scroll": "드래그 스크롤"
     ]
 
     public static let enTable: [String: String] = [
@@ -220,7 +237,24 @@ public enum L10nInputTables {
         "input.popover.caret_badge": "Caret IME Badge (0.8s)",
         "input.popover.reverse_wheel": "Reverse External Wheel",
         "input.popover.smooth_scroll": "120Hz Smooth Inertia Scroll",
-        "input.popover.test_badge": "Test Caret Badge Now"
+        "input.popover.test_badge": "Test Caret Badge Now",
+
+        "input.drag.card_title": "Drag Scroll (Panning)",
+        "input.drag.enable_title": "Hold Button and Drag to Scroll",
+        "input.drag.enable_sub": "Off by default · Short clicks keep their action",
+        "input.drag.trigger": "Drag Trigger Button",
+        "input.drag.trigger_middle": "Middle Wheel Click (Button 3)",
+        "input.drag.trigger_button4": "Side Button 4 (Back)",
+        "input.drag.trigger_button5": "Side Button 5 (Forward)",
+        "input.drag.speed": "Drag Scroll Speed",
+        "input.drag.natural_title": "Natural Pan Direction",
+        "input.drag.natural_sub": "Scroll opposite to pointer drag direction",
+
+        "input.click_through.card_title": "Per-Action Click-Through",
+        "input.click_through.desc": "Pass the original mouse click to the app when an enabled action runs (off by default)",
+        "input.click_through.enabled_count": "%d enabled",
+
+        "input.profiles.drag_scroll": "Drag Scroll"
     ]
 
     public static let jaTable: [String: String] = [
@@ -323,7 +357,24 @@ public enum L10nInputTables {
         "input.popover.caret_badge": "カーソルIMEバッジ (0.8秒)",
         "input.popover.reverse_wheel": "外付けホイール反転",
         "input.popover.smooth_scroll": "120Hzスムーズ慣性スクロール",
-        "input.popover.test_badge": "今すぐバッジをテスト"
+        "input.popover.test_badge": "今すぐバッジをテスト",
+
+        "input.drag.card_title": "ドラッグスクロール (パン)",
+        "input.drag.enable_title": "ボタンを押しながらドラッグでスクロール",
+        "input.drag.enable_sub": "初期状態はオフ・短押しは元の動作を維持",
+        "input.drag.trigger": "トリガーボタン",
+        "input.drag.trigger_middle": "ミドルクリック (Button 3)",
+        "input.drag.trigger_button4": "サイドボタン 4 (Back)",
+        "input.drag.trigger_button5": "サイドボタン 5 (Forward)",
+        "input.drag.speed": "ドラッグ速度",
+        "input.drag.natural_title": "ナチュラル方向パン",
+        "input.drag.natural_sub": "オンにすると移動と逆方向にスクロール",
+
+        "input.click_through.card_title": "動作別クリック透過",
+        "input.click_through.desc": "選択した動作の実行時に元のクリックもアプリへ渡します（初期オフ）",
+        "input.click_through.enabled_count": "%d 件有効",
+
+        "input.profiles.drag_scroll": "ドラッグスクロール"
     ]
 
     public static let zhHansTable: [String: String] = [
@@ -426,7 +477,24 @@ public enum L10nInputTables {
         "input.popover.caret_badge": "光标输入法徽章 (0.8秒)",
         "input.popover.reverse_wheel": "外接滚轮独立反转",
         "input.popover.smooth_scroll": "120Hz 平滑惯性滚动",
-        "input.popover.test_badge": "立即测试光标徽章"
+        "input.popover.test_badge": "立即测试光标徽章",
+
+        "input.drag.card_title": "拖动滚动 (平移)",
+        "input.drag.enable_title": "按住按钮拖动以滚动",
+        "input.drag.enable_sub": "默认关闭 · 短按保留原操作",
+        "input.drag.trigger": "触发按钮",
+        "input.drag.trigger_middle": "滚轮中键 (Button 3)",
+        "input.drag.trigger_button4": "侧键 4 (Back)",
+        "input.drag.trigger_button5": "侧键 5 (Forward)",
+        "input.drag.speed": "拖动滚动速度",
+        "input.drag.natural_title": "自然平移方向",
+        "input.drag.natural_sub": "开启后沿拖动反方向滚动",
+
+        "input.click_through.card_title": "按操作穿透点击",
+        "input.click_through.desc": "执行所选操作时也将原始鼠标点击传递给应用（默认关闭）",
+        "input.click_through.enabled_count": "已启用 %d 项",
+
+        "input.profiles.drag_scroll": "拖动滚动"
     ]
 
     public static let zhHantTable: [String: String] = [
@@ -529,7 +597,24 @@ public enum L10nInputTables {
         "input.popover.caret_badge": "游標輸入法徽章 (0.8秒)",
         "input.popover.reverse_wheel": "外接滾輪獨立反轉",
         "input.popover.smooth_scroll": "120Hz 平滑慣性捲動",
-        "input.popover.test_badge": "立即測試游標徽章"
+        "input.popover.test_badge": "立即測試游標徽章",
+
+        "input.drag.card_title": "拖曳捲動 (平移)",
+        "input.drag.enable_title": "按住按鈕拖曳以捲動",
+        "input.drag.enable_sub": "預設關閉 · 短按保留原動作",
+        "input.drag.trigger": "觸發按鈕",
+        "input.drag.trigger_middle": "滾輪中鍵 (Button 3)",
+        "input.drag.trigger_button4": "側鍵 4 (Back)",
+        "input.drag.trigger_button5": "側鍵 5 (Forward)",
+        "input.drag.speed": "拖曳捲動速度",
+        "input.drag.natural_title": "自然平移方向",
+        "input.drag.natural_sub": "開啟後沿拖曳反方向捲動",
+
+        "input.click_through.card_title": "依動作穿透點擊",
+        "input.click_through.desc": "執行所選動作時也將原始滑鼠點擊傳遞給應用程式（預設關閉）",
+        "input.click_through.enabled_count": "已啟用 %d 項",
+
+        "input.profiles.drag_scroll": "拖曳捲動"
     ]
 
     public static let esTable: [String: String] = [
@@ -632,7 +717,24 @@ public enum L10nInputTables {
         "input.popover.caret_badge": "Insignia IME de cursor (0.8s)",
         "input.popover.reverse_wheel": "Invertir rueda externa",
         "input.popover.smooth_scroll": "Scroll suave 120Hz",
-        "input.popover.test_badge": "Probar insignia ahora"
+        "input.popover.test_badge": "Probar insignia ahora",
+
+        "input.drag.card_title": "Desplazamiento por arrastre",
+        "input.drag.enable_title": "Mantener botón y arrastrar para desplazar",
+        "input.drag.enable_sub": "Desactivado por defecto · El clic corto conserva su acción",
+        "input.drag.trigger": "Botón activador",
+        "input.drag.trigger_middle": "Clic central (Button 3)",
+        "input.drag.trigger_button4": "Botón lateral 4 (Back)",
+        "input.drag.trigger_button5": "Botón lateral 5 (Forward)",
+        "input.drag.speed": "Velocidad de arrastre",
+        "input.drag.natural_title": "Dirección natural",
+        "input.drag.natural_sub": "Desplazar en sentido opuesto al arrastre",
+
+        "input.click_through.card_title": "Click-through por acción",
+        "input.click_through.desc": "Envía también el clic original a la app al ejecutar la acción (desactivado por defecto)",
+        "input.click_through.enabled_count": "%d activas",
+
+        "input.profiles.drag_scroll": "Desplazamiento por arrastre"
     ]
 
     public static let deTable: [String: String] = [
@@ -735,7 +837,24 @@ public enum L10nInputTables {
         "input.popover.caret_badge": "Cursor-IME-Badge (0,8s)",
         "input.popover.reverse_wheel": "Externes Rad umkehren",
         "input.popover.smooth_scroll": "120Hz Sanftes Scrollen",
-        "input.popover.test_badge": "Cursor-Badge jetzt testen"
+        "input.popover.test_badge": "Cursor-Badge jetzt testen",
+
+        "input.drag.card_title": "Zieh-Scrollen (Panning)",
+        "input.drag.enable_title": "Taste halten und zum Scrollen ziehen",
+        "input.drag.enable_sub": "Standardmäßig aus · Kurzer Klick behält seine Aktion",
+        "input.drag.trigger": "Auslösetaste",
+        "input.drag.trigger_middle": "Mittelklick (Button 3)",
+        "input.drag.trigger_button4": "Seitentaste 4 (Back)",
+        "input.drag.trigger_button5": "Seitentaste 5 (Forward)",
+        "input.drag.speed": "Zieh-Geschwindigkeit",
+        "input.drag.natural_title": "Natürliche Richtung",
+        "input.drag.natural_sub": "Entgegen der Ziehrichtung scrollen",
+
+        "input.click_through.card_title": "Click-Through je Aktion",
+        "input.click_through.desc": "Leitet den ursprünglichen Klick bei aktiver Aktion an die App weiter (Standard: aus)",
+        "input.click_through.enabled_count": "%d aktiv",
+
+        "input.profiles.drag_scroll": "Zieh-Scrollen"
     ]
 
     public static let frTable: [String: String] = [
@@ -838,7 +957,24 @@ public enum L10nInputTables {
         "input.popover.caret_badge": "Badge IME du curseur (0,8s)",
         "input.popover.reverse_wheel": "Inverser la molette externe",
         "input.popover.smooth_scroll": "Défilement fluide 120Hz",
-        "input.popover.test_badge": "Tester le badge maintenant"
+        "input.popover.test_badge": "Tester le badge maintenant",
+
+        "input.drag.card_title": "Défilement par glisser",
+        "input.drag.enable_title": "Maintenir le bouton et glisser pour défiler",
+        "input.drag.enable_sub": "Désactivé par défaut · Le clic court garde son action",
+        "input.drag.trigger": "Bouton déclencheur",
+        "input.drag.trigger_middle": "Clic central (Button 3)",
+        "input.drag.trigger_button4": "Bouton latéral 4 (Back)",
+        "input.drag.trigger_button5": "Bouton latéral 5 (Forward)",
+        "input.drag.speed": "Vitesse de glisser",
+        "input.drag.natural_title": "Direction naturelle",
+        "input.drag.natural_sub": "Défiler dans le sens opposé au glisser",
+
+        "input.click_through.card_title": "Click-through par action",
+        "input.click_through.desc": "Transmet aussi le clic d’origine à l’app lors de l’action (désactivé par défaut)",
+        "input.click_through.enabled_count": "%d actives",
+
+        "input.profiles.drag_scroll": "Défilement par glisser"
     ]
 
     public static let ptBRTable: [String: String] = [
@@ -941,7 +1077,24 @@ public enum L10nInputTables {
         "input.popover.caret_badge": "Selo IME do cursor (0,8s)",
         "input.popover.reverse_wheel": "Inverter roda externa",
         "input.popover.smooth_scroll": "Rolagem suave 120Hz",
-        "input.popover.test_badge": "Testar selo agora"
+        "input.popover.test_badge": "Testar selo agora",
+
+        "input.drag.card_title": "Rolagem por arraste",
+        "input.drag.enable_title": "Segurar botão e arrastar para rolar",
+        "input.drag.enable_sub": "Desativado por padrão · Clique curto mantém a ação",
+        "input.drag.trigger": "Botão gatilho",
+        "input.drag.trigger_middle": "Clique central (Button 3)",
+        "input.drag.trigger_button4": "Botão lateral 4 (Back)",
+        "input.drag.trigger_button5": "Botão lateral 5 (Forward)",
+        "input.drag.speed": "Velocidade de arraste",
+        "input.drag.natural_title": "Direção natural",
+        "input.drag.natural_sub": "Rolar no sentido oposto ao arraste",
+
+        "input.click_through.card_title": "Click-through por ação",
+        "input.click_through.desc": "Envia também o clique original ao app ao executar a ação (desativado por padrão)",
+        "input.click_through.enabled_count": "%d ativas",
+
+        "input.profiles.drag_scroll": "Rolagem por arraste"
     ]
 
     public static let itTable: [String: String] = [
@@ -1044,6 +1197,23 @@ public enum L10nInputTables {
         "input.popover.caret_badge": "Badge IME cursore (0,8s)",
         "input.popover.reverse_wheel": "Inverti rotella esterna",
         "input.popover.smooth_scroll": "Scorrimento fluido 120Hz",
-        "input.popover.test_badge": "Testa badge ora"
+        "input.popover.test_badge": "Testa badge ora",
+
+        "input.drag.card_title": "Scorrimento per trascinamento",
+        "input.drag.enable_title": "Tieni premuto e trascina per scorrere",
+        "input.drag.enable_sub": "Disattivo per impostazione predefinita · Il clic breve mantiene l’azione",
+        "input.drag.trigger": "Pulsante di attivazione",
+        "input.drag.trigger_middle": "Clic centrale (Button 3)",
+        "input.drag.trigger_button4": "Pulsante laterale 4 (Back)",
+        "input.drag.trigger_button5": "Pulsante laterale 5 (Forward)",
+        "input.drag.speed": "Velocità di trascinamento",
+        "input.drag.natural_title": "Direzione naturale",
+        "input.drag.natural_sub": "Scorre in direzione opposta al trascinamento",
+
+        "input.click_through.card_title": "Click-through per azione",
+        "input.click_through.desc": "Inoltra anche il clic originale all’app quando l’azione è attiva (disattivo per impostazione predefinita)",
+        "input.click_through.enabled_count": "%d attive",
+
+        "input.profiles.drag_scroll": "Scorrimento per trascinamento"
     ]
 }

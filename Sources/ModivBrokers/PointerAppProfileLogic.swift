@@ -1,5 +1,156 @@
 import Foundation
 
+// MARK: - Drag Scroll (Panning) Models & Pure State Machine
+
+/// 드래그 스크롤(패닝)을 시작하는 마우스 버튼 트리거.
+public enum DragScrollTrigger: String, Codable, Sendable, CaseIterable, Identifiable {
+    case middle
+    case button4
+    case button5
+
+    public var id: String { rawValue }
+
+    /// `CGEvent` `.mouseEventButtonNumber` 값(2=중간, 3=버튼4, 4=버튼5).
+    public var mouseButtonNumber: Int64 {
+        switch self {
+        case .middle: return 2
+        case .button4: return 3
+        case .button5: return 4
+        }
+    }
+}
+
+public struct DragScrollMoveResult: Sendable, Equatable {
+    public let shouldConsume: Bool
+    public let didStartDrag: Bool
+    public let deltaX: Double
+    public let deltaY: Double
+
+    public init(shouldConsume: Bool, didStartDrag: Bool, deltaX: Double, deltaY: Double) {
+        self.shouldConsume = shouldConsume
+        self.didStartDrag = didStartDrag
+        self.deltaX = deltaX
+        self.deltaY = deltaY
+    }
+}
+
+public struct DragScrollEndResult: Sendable, Equatable {
+    public let shouldConsume: Bool
+    public let wasDragging: Bool
+    public let shouldSynthesizeClick: Bool
+    public let buttonNumber: Int64?
+
+    public init(
+        shouldConsume: Bool,
+        wasDragging: Bool,
+        shouldSynthesizeClick: Bool,
+        buttonNumber: Int64?
+    ) {
+        self.shouldConsume = shouldConsume
+        self.wasDragging = wasDragging
+        self.shouldSynthesizeClick = shouldSynthesizeClick
+        self.buttonNumber = buttonNumber
+    }
+}
+
+/// 이벤트 탭 콜백 안에서 I/O나 블로킹 없이 동작하는 드래그 스크롤 상태 머신.
+public struct DragScrollState: Sendable, Equatable {
+    public private(set) var isPressed: Bool = false
+    public private(set) var isDragging: Bool = false
+    public private(set) var activeButtonNumber: Int64?
+    private var startX: Double = 0
+    private var startY: Double = 0
+    private var lastX: Double = 0
+    private var lastY: Double = 0
+
+    public init() {}
+
+    public mutating func begin(buttonNumber: Int64, x: Double, y: Double) {
+        isPressed = true
+        isDragging = false
+        activeButtonNumber = buttonNumber
+        startX = x
+        startY = y
+        lastX = x
+        lastY = y
+    }
+
+    public mutating func update(
+        buttonNumber: Int64,
+        x: Double,
+        y: Double,
+        thresholdPx: Double = 4.0,
+        speed: Double = 1.5,
+        natural: Bool = false
+    ) -> DragScrollMoveResult {
+        guard isPressed, activeButtonNumber == buttonNumber else {
+            return DragScrollMoveResult(shouldConsume: false, didStartDrag: false, deltaX: 0, deltaY: 0)
+        }
+
+        let clampedThreshold = max(0.0, min(32.0, thresholdPx))
+        let clampedSpeed = max(0.25, min(5.0, speed))
+        var didStart = false
+
+        if !isDragging {
+            let totalDx = x - startX
+            let totalDy = y - startY
+            let distance = (totalDx * totalDx + totalDy * totalDy).squareRoot()
+            if distance < clampedThreshold {
+                return DragScrollMoveResult(shouldConsume: true, didStartDrag: false, deltaX: 0, deltaY: 0)
+            }
+            isDragging = true
+            didStart = true
+        }
+
+        let rawDx = x - lastX
+        let rawDy = y - lastY
+        lastX = x
+        lastY = y
+
+        // 표준 패닝: 마우스를 아래로(+dy) 끌면 화면 내용도 아래로 스크롤(자연 방향은 반대).
+        let sign = natural ? -1.0 : 1.0
+        let outX = rawDx * clampedSpeed * sign
+        let outY = rawDy * clampedSpeed * sign
+
+        return DragScrollMoveResult(
+            shouldConsume: true,
+            didStartDrag: didStart,
+            deltaX: outX,
+            deltaY: outY
+        )
+    }
+
+    public mutating func end(buttonNumber: Int64) -> DragScrollEndResult {
+        guard isPressed, activeButtonNumber == buttonNumber else {
+            return DragScrollEndResult(
+                shouldConsume: false,
+                wasDragging: false,
+                shouldSynthesizeClick: false,
+                buttonNumber: nil
+            )
+        }
+        let wasDragging = isDragging
+        let active = activeButtonNumber
+        reset()
+        return DragScrollEndResult(
+            shouldConsume: true,
+            wasDragging: wasDragging,
+            shouldSynthesizeClick: !wasDragging,
+            buttonNumber: active
+        )
+    }
+
+    public mutating func reset() {
+        isPressed = false
+        isDragging = false
+        activeButtonNumber = nil
+        startX = 0
+        startY = 0
+        lastX = 0
+        lastY = 0
+    }
+}
+
 // MARK: - Per-App Pointer & Scroll Profile Models
 
 /// 앱별 포인터·스크롤 프로필.
@@ -19,6 +170,11 @@ public struct PointerAppProfile: Identifiable, Codable, Sendable, Equatable {
     public var button4Action: SideButtonAction?
     public var button5Action: SideButtonAction?
     public var middleButtonAction: SideButtonAction?
+    public var dragScrollEnabled: Bool?
+    public var dragScrollTrigger: DragScrollTrigger?
+    public var dragScrollSpeed: Double?
+    public var dragScrollNatural: Bool?
+    public var clickThroughActions: Set<SideButtonAction>?
 
     public init(
         id: UUID = UUID(),
@@ -33,7 +189,12 @@ public struct PointerAppProfile: Identifiable, Codable, Sendable, Equatable {
         smoothSpeedMultiplier: Double? = nil,
         button4Action: SideButtonAction? = nil,
         button5Action: SideButtonAction? = nil,
-        middleButtonAction: SideButtonAction? = nil
+        middleButtonAction: SideButtonAction? = nil,
+        dragScrollEnabled: Bool? = nil,
+        dragScrollTrigger: DragScrollTrigger? = nil,
+        dragScrollSpeed: Double? = nil,
+        dragScrollNatural: Bool? = nil,
+        clickThroughActions: Set<SideButtonAction>? = nil
     ) {
         self.id = id
         self.bundleID = bundleID
@@ -48,6 +209,11 @@ public struct PointerAppProfile: Identifiable, Codable, Sendable, Equatable {
         self.button4Action = button4Action
         self.button5Action = button5Action
         self.middleButtonAction = middleButtonAction
+        self.dragScrollEnabled = dragScrollEnabled
+        self.dragScrollTrigger = dragScrollTrigger
+        self.dragScrollSpeed = dragScrollSpeed
+        self.dragScrollNatural = dragScrollNatural
+        self.clickThroughActions = clickThroughActions
     }
 
     public static func normalizeBundleID(_ raw: String) -> String {
@@ -69,6 +235,11 @@ public struct PointerAppProfile: Identifiable, Codable, Sendable, Equatable {
         if button4Action != nil { count += 1 }
         if button5Action != nil { count += 1 }
         if middleButtonAction != nil { count += 1 }
+        if dragScrollEnabled != nil { count += 1 }
+        if dragScrollTrigger != nil { count += 1 }
+        if dragScrollSpeed != nil { count += 1 }
+        if dragScrollNatural != nil { count += 1 }
+        if clickThroughActions != nil { count += 1 }
         return count
     }
 }
@@ -86,6 +257,11 @@ public struct EffectivePointerConfig: Sendable, Equatable {
     public let button4Action: SideButtonAction
     public let button5Action: SideButtonAction
     public let middleButtonAction: SideButtonAction
+    public let dragScrollEnabled: Bool
+    public let dragScrollTrigger: DragScrollTrigger
+    public let dragScrollSpeed: Double
+    public let dragScrollNatural: Bool
+    public let clickThroughActions: Set<SideButtonAction>
 
     public init(
         isExcluded: Bool,
@@ -98,7 +274,12 @@ public struct EffectivePointerConfig: Sendable, Equatable {
         smoothSpeedMultiplier: Double,
         button4Action: SideButtonAction,
         button5Action: SideButtonAction,
-        middleButtonAction: SideButtonAction
+        middleButtonAction: SideButtonAction,
+        dragScrollEnabled: Bool = false,
+        dragScrollTrigger: DragScrollTrigger = .middle,
+        dragScrollSpeed: Double = 1.5,
+        dragScrollNatural: Bool = false,
+        clickThroughActions: Set<SideButtonAction> = []
     ) {
         self.isExcluded = isExcluded
         self.matchedProfileBundleID = matchedProfileBundleID
@@ -111,6 +292,11 @@ public struct EffectivePointerConfig: Sendable, Equatable {
         self.button4Action = button4Action
         self.button5Action = button5Action
         self.middleButtonAction = middleButtonAction
+        self.dragScrollEnabled = dragScrollEnabled
+        self.dragScrollTrigger = dragScrollTrigger
+        self.dragScrollSpeed = dragScrollSpeed
+        self.dragScrollNatural = dragScrollNatural
+        self.clickThroughActions = clickThroughActions
     }
 
     public static func global(from settings: PointerSettings) -> EffectivePointerConfig {
@@ -125,7 +311,12 @@ public struct EffectivePointerConfig: Sendable, Equatable {
             smoothSpeedMultiplier: settings.smoothSpeedMultiplier,
             button4Action: settings.button4Action,
             button5Action: settings.button5Action,
-            middleButtonAction: settings.middleButtonAction
+            middleButtonAction: settings.middleButtonAction,
+            dragScrollEnabled: settings.dragScrollEnabled,
+            dragScrollTrigger: settings.dragScrollTrigger,
+            dragScrollSpeed: settings.dragScrollSpeed,
+            dragScrollNatural: settings.dragScrollNatural,
+            clickThroughActions: settings.clickThroughActions
         )
     }
 
@@ -141,7 +332,12 @@ public struct EffectivePointerConfig: Sendable, Equatable {
             smoothSpeedMultiplier: settings.smoothSpeedMultiplier,
             button4Action: .none,
             button5Action: .none,
-            middleButtonAction: .none
+            middleButtonAction: .none,
+            dragScrollEnabled: false,
+            dragScrollTrigger: settings.dragScrollTrigger,
+            dragScrollSpeed: settings.dragScrollSpeed,
+            dragScrollNatural: settings.dragScrollNatural,
+            clickThroughActions: []
         )
     }
 
@@ -160,7 +356,12 @@ public struct EffectivePointerConfig: Sendable, Equatable {
             smoothSpeedMultiplier: profile.smoothSpeedMultiplier ?? settings.smoothSpeedMultiplier,
             button4Action: profile.button4Action ?? settings.button4Action,
             button5Action: profile.button5Action ?? settings.button5Action,
-            middleButtonAction: profile.middleButtonAction ?? settings.middleButtonAction
+            middleButtonAction: profile.middleButtonAction ?? settings.middleButtonAction,
+            dragScrollEnabled: profile.dragScrollEnabled ?? settings.dragScrollEnabled,
+            dragScrollTrigger: profile.dragScrollTrigger ?? settings.dragScrollTrigger,
+            dragScrollSpeed: profile.dragScrollSpeed ?? settings.dragScrollSpeed,
+            dragScrollNatural: profile.dragScrollNatural ?? settings.dragScrollNatural,
+            clickThroughActions: profile.clickThroughActions ?? settings.clickThroughActions
         )
     }
 
@@ -178,6 +379,14 @@ public struct EffectivePointerConfig: Sendable, Equatable {
         case 4: return button5Action
         default: return nil
         }
+    }
+
+    /// 해당 버튼 동작 실행 시 원본 마우스 클릭 이벤트를 전면 앱에도 전달(click-through)할지 반환한다.
+    public func shouldPassThrough(action: SideButtonAction) -> Bool {
+        if isExcluded || action == .none {
+            return true
+        }
+        return clickThroughActions.contains(action)
     }
 }
 

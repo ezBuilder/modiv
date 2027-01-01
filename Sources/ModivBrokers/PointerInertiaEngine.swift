@@ -81,6 +81,11 @@ public struct PointerSettings: Codable, Sendable, Equatable {
     public var button5Action: SideButtonAction
     public var middleButtonAction: SideButtonAction
     public var capsLockFastTrack: Bool
+    public var dragScrollEnabled: Bool
+    public var dragScrollTrigger: DragScrollTrigger
+    public var dragScrollSpeed: Double
+    public var dragScrollNatural: Bool
+    public var clickThroughActions: Set<SideButtonAction>
     public var excludedBundleIDs: [String]
     public var appProfiles: [PointerAppProfile]
 
@@ -96,6 +101,11 @@ public struct PointerSettings: Codable, Sendable, Equatable {
         case button5Action
         case middleButtonAction
         case capsLockFastTrack
+        case dragScrollEnabled
+        case dragScrollTrigger
+        case dragScrollSpeed
+        case dragScrollNatural
+        case clickThroughActions
         case excludedBundleIDs
         case appProfiles
     }
@@ -112,6 +122,11 @@ public struct PointerSettings: Codable, Sendable, Equatable {
         button5Action: SideButtonAction = .navigateForward,
         middleButtonAction: SideButtonAction = .missionControl,
         capsLockFastTrack: Bool = false,
+        dragScrollEnabled: Bool = false,
+        dragScrollTrigger: DragScrollTrigger = .middle,
+        dragScrollSpeed: Double = 1.5,
+        dragScrollNatural: Bool = false,
+        clickThroughActions: Set<SideButtonAction> = [],
         excludedBundleIDs: [String] = [],
         appProfiles: [PointerAppProfile] = []
     ) {
@@ -126,6 +141,11 @@ public struct PointerSettings: Codable, Sendable, Equatable {
         self.button5Action = button5Action
         self.middleButtonAction = middleButtonAction
         self.capsLockFastTrack = capsLockFastTrack
+        self.dragScrollEnabled = dragScrollEnabled
+        self.dragScrollTrigger = dragScrollTrigger
+        self.dragScrollSpeed = dragScrollSpeed
+        self.dragScrollNatural = dragScrollNatural
+        self.clickThroughActions = clickThroughActions
         self.excludedBundleIDs = excludedBundleIDs
         self.appProfiles = appProfiles
     }
@@ -144,6 +164,11 @@ public struct PointerSettings: Codable, Sendable, Equatable {
         self.button5Action = try container.decodeIfPresent(SideButtonAction.self, forKey: .button5Action) ?? defaults.button5Action
         self.middleButtonAction = try container.decodeIfPresent(SideButtonAction.self, forKey: .middleButtonAction) ?? defaults.middleButtonAction
         self.capsLockFastTrack = try container.decodeIfPresent(Bool.self, forKey: .capsLockFastTrack) ?? defaults.capsLockFastTrack
+        self.dragScrollEnabled = try container.decodeIfPresent(Bool.self, forKey: .dragScrollEnabled) ?? defaults.dragScrollEnabled
+        self.dragScrollTrigger = try container.decodeIfPresent(DragScrollTrigger.self, forKey: .dragScrollTrigger) ?? defaults.dragScrollTrigger
+        self.dragScrollSpeed = try container.decodeIfPresent(Double.self, forKey: .dragScrollSpeed) ?? defaults.dragScrollSpeed
+        self.dragScrollNatural = try container.decodeIfPresent(Bool.self, forKey: .dragScrollNatural) ?? defaults.dragScrollNatural
+        self.clickThroughActions = try container.decodeIfPresent(Set<SideButtonAction>.self, forKey: .clickThroughActions) ?? defaults.clickThroughActions
         self.excludedBundleIDs = try container.decodeIfPresent([String].self, forKey: .excludedBundleIDs) ?? defaults.excludedBundleIDs
         self.appProfiles = try container.decodeIfPresent([PointerAppProfile].self, forKey: .appProfiles) ?? defaults.appProfiles
     }
@@ -254,6 +279,7 @@ public final class PointerInertiaEngine: @unchecked Sendable {
     private var activeFrontmostBundleID: String?
     private var activeEffectiveConfig: EffectivePointerConfig
     private var physics = InertiaPhysicsState()
+    private var dragScrollState = DragScrollState()
     private var eventTapToken: GlobalEventTapHub.SubscriptionToken?
     private var workspaceObserver: NSObjectProtocol?
     private var inertiaTimer: DispatchSourceTimer?
@@ -375,6 +401,7 @@ public final class PointerInertiaEngine: @unchecked Sendable {
         var timerToCancel: DispatchSourceTimer?
         if didChange {
             physics = InertiaPhysicsState()
+            dragScrollState.reset()
             timerToCancel = inertiaTimer
             inertiaTimer = nil
         }
@@ -451,7 +478,7 @@ public final class PointerInertiaEngine: @unchecked Sendable {
             self?.handleFrontmostAppChanged(bundleID: app?.bundleIdentifier)
         }
 
-        let mask = GlobalEventTapHub.mask(for: [.scrollWheel, .otherMouseDown, .flagsChanged])
+        let mask = GlobalEventTapHub.mask(for: [.scrollWheel, .otherMouseDown, .otherMouseDragged, .otherMouseUp, .flagsChanged])
         let token = GlobalEventTapHub.shared.register(
             owner: Self.ownerID,
             eventsOfInterest: mask,
@@ -494,6 +521,10 @@ public final class PointerInertiaEngine: @unchecked Sendable {
             return handleScrollEvent(event)
         case .otherMouseDown:
             return handleOtherMouseDown(event)
+        case .otherMouseDragged:
+            return handleOtherMouseDragged(event)
+        case .otherMouseUp:
+            return handleOtherMouseUp(event)
         case .flagsChanged:
             return handleFlagsChanged(event)
         default:
@@ -559,9 +590,19 @@ public final class PointerInertiaEngine: @unchecked Sendable {
 
     private func handleOtherMouseDown(_ event: CGEvent) -> Unmanaged<CGEvent>? {
         let buttonNum = event.getIntegerValueField(.mouseEventButtonNumber)
-        lock.lock()
+        // 이벤트 탭 콜백 블로킹 방지: 락 경합 시 대기하지 않고 원본 이벤트를 즉시 통과시킨다.
+        guard lock.try() else {
+            return Unmanaged.passUnretained(event)
+        }
         let effective = activeEffectiveConfig
+        if effective.dragScrollEnabled && !effective.isExcluded && buttonNum == effective.dragScrollTrigger.mouseButtonNumber {
+            let loc = event.location
+            dragScrollState.begin(buttonNumber: buttonNum, x: Double(loc.x), y: Double(loc.y))
+            lock.unlock()
+            return nil
+        }
         lock.unlock()
+
         guard let action = effective.action(forMouseButtonNumber: buttonNum),
               action != .none else {
             return Unmanaged.passUnretained(event)
@@ -569,6 +610,72 @@ public final class PointerInertiaEngine: @unchecked Sendable {
 
         inertiaQueue.async {
             Self.performSideButtonAction(action)
+        }
+        return effective.shouldPassThrough(action: action) ? Unmanaged.passUnretained(event) : nil
+    }
+
+    private func handleOtherMouseDragged(_ event: CGEvent) -> Unmanaged<CGEvent>? {
+        let buttonNum = event.getIntegerValueField(.mouseEventButtonNumber)
+        guard lock.try() else {
+            return Unmanaged.passUnretained(event)
+        }
+        let effective = activeEffectiveConfig
+        guard dragScrollState.isPressed, dragScrollState.activeButtonNumber == buttonNum else {
+            lock.unlock()
+            return Unmanaged.passUnretained(event)
+        }
+        let loc = event.location
+        let move = dragScrollState.update(
+            buttonNumber: buttonNum,
+            x: Double(loc.x),
+            y: Double(loc.y),
+            speed: effective.dragScrollSpeed,
+            natural: effective.dragScrollNatural
+        )
+        lock.unlock()
+
+        guard move.shouldConsume else {
+            return Unmanaged.passUnretained(event)
+        }
+        let pxX = Int32(move.deltaX.rounded())
+        let pxY = Int32(move.deltaY.rounded())
+        if pxX != 0 || pxY != 0 {
+            inertiaQueue.async {
+                Self.postSyntheticScroll(deltaX: pxX, deltaY: pxY)
+            }
+        }
+        return nil
+    }
+
+    private func handleOtherMouseUp(_ event: CGEvent) -> Unmanaged<CGEvent>? {
+        let buttonNum = event.getIntegerValueField(.mouseEventButtonNumber)
+        guard lock.try() else {
+            return Unmanaged.passUnretained(event)
+        }
+        let effective = activeEffectiveConfig
+        let end = dragScrollState.end(buttonNumber: buttonNum)
+        lock.unlock()
+
+        guard end.shouldConsume else {
+            return Unmanaged.passUnretained(event)
+        }
+        if end.shouldSynthesizeClick {
+            if let action = effective.action(forMouseButtonNumber: buttonNum), action != .none {
+                inertiaQueue.async {
+                    Self.performSideButtonAction(action)
+                }
+                if effective.shouldPassThrough(action: action) {
+                    let loc = event.location
+                    inertiaQueue.async {
+                        Self.postOtherMouseClick(buttonNumber: buttonNum, at: loc)
+                    }
+                }
+            } else {
+                let loc = event.location
+                inertiaQueue.async {
+                    Self.postOtherMouseClick(buttonNumber: buttonNum, at: loc)
+                }
+            }
         }
         return nil
     }
@@ -609,6 +716,7 @@ public final class PointerInertiaEngine: @unchecked Sendable {
         let timer = inertiaTimer
         inertiaTimer = nil
         physics = InertiaPhysicsState()
+        dragScrollState.reset()
         lock.unlock()
         timer?.setEventHandler {}
         timer?.cancel()
@@ -663,6 +771,44 @@ public final class PointerInertiaEngine: @unchecked Sendable {
         case .smartZoom:
             postKeyCombo(keyCode: 24, flags: .maskCommand) // Cmd + +
         }
+    }
+
+    private static func postSyntheticScroll(deltaX: Int32, deltaY: Int32) {
+        guard let ev = CGEvent(
+            scrollWheelEvent2Source: nil,
+            units: .pixel,
+            wheelCount: 2,
+            wheel1: deltaY,
+            wheel2: deltaX,
+            wheel3: 0
+        ) else {
+            return
+        }
+        ev.setIntegerValueField(.scrollWheelEventIsContinuous, value: 1)
+        ev.setIntegerValueField(.eventSourceUserData, value: syntheticEventTag)
+        ev.post(tap: .cghidEventTap)
+    }
+
+    private static func postOtherMouseClick(buttonNumber: Int64, at location: CGPoint) {
+        let button = CGMouseButton(rawValue: UInt32(max(0, buttonNumber))) ?? .center
+        guard let down = CGEvent(
+            mouseEventSource: nil,
+            mouseType: .otherMouseDown,
+            mouseCursorPosition: location,
+            mouseButton: button
+        ),
+        let up = CGEvent(
+            mouseEventSource: nil,
+            mouseType: .otherMouseUp,
+            mouseCursorPosition: location,
+            mouseButton: button
+        ) else {
+            return
+        }
+        down.setIntegerValueField(.eventSourceUserData, value: syntheticEventTag)
+        up.setIntegerValueField(.eventSourceUserData, value: syntheticEventTag)
+        down.post(tap: .cghidEventTap)
+        up.post(tap: .cghidEventTap)
     }
 
     private static func postKeyCombo(keyCode: CGKeyCode, flags: CGEventFlags) {
@@ -741,6 +887,12 @@ public final class PointerInertiaEngine: @unchecked Sendable {
         let target: Double = disabled ? -1.0 : 0.6875
         let kr = setAccel(conn, "HIDMouseAcceleration" as CFString, target)
         return kr == KERN_SUCCESS
+    }
+
+    public func isDragScrollActive() -> Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        return dragScrollState.isDragging
     }
 
     public func statsInterceptedCount() -> UInt64 {

@@ -151,6 +151,16 @@ private extension SideButtonAction {
     }
 }
 
+private extension DragScrollTrigger {
+    var l10nKey: String {
+        switch self {
+        case .middle: return "input.drag.trigger_middle"
+        case .button4: return "input.drag.trigger_button4"
+        case .button5: return "input.drag.trigger_button5"
+        }
+    }
+}
+
 // MARK: - InputStudioView (Hub Full Studio)
 
 struct InputStudioView: View {
@@ -615,6 +625,77 @@ struct InputStudioView: View {
                 }
             }
 
+            // Drag Scroll (Panning) — Off by default
+            FlagshipSectionCard(
+                title: t("input.drag.card_title"),
+                icon: "hand.draw",
+                tint: FlagshipPalette.cyan
+            ) {
+                VStack(spacing: 10) {
+                    FlagshipToggleRow(
+                        icon: "arrow.up.and.down.and.arrow.left.and.right",
+                        tint: FlagshipPalette.cyan,
+                        title: t("input.drag.enable_title"),
+                        subtitle: t("input.drag.enable_sub"),
+                        isOn: Binding(
+                            get: { pointerSettings.dragScrollEnabled },
+                            set: { v in updatePointerSettings { $0.dragScrollEnabled = v } }
+                        )
+                    )
+
+                    if pointerSettings.dragScrollEnabled {
+                        HStack(spacing: 10) {
+                            Glyph("computermouse", 14)
+                                .foregroundStyle(FlagshipPalette.cyan)
+                                .frame(width: 28, height: 28)
+                                .background(FlagshipPalette.cyan.opacity(0.14), in: M.shape(8))
+                            Text(t("input.drag.trigger"))
+                                .font(M.Fonts.body)
+                                .fontWeight(.medium)
+                                .foregroundStyle(M.ink)
+                            Spacer()
+                            Picker(t("input.drag.trigger"), selection: Binding(
+                                get: { pointerSettings.dragScrollTrigger },
+                                set: { v in updatePointerSettings { $0.dragScrollTrigger = v } }
+                            )) {
+                                ForEach(DragScrollTrigger.allCases) { trigger in
+                                    Text(t(trigger.l10nKey)).tag(trigger)
+                                }
+                            }
+                            .labelsHidden()
+                            .frame(width: 190)
+                        }
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 9)
+                        .background(M.over, in: M.shape(11))
+
+                        FlagshipSliderRow(
+                            icon: "speedometer",
+                            tint: FlagshipPalette.cyan,
+                            title: t("input.drag.speed"),
+                            valueLabel: String(format: "%.2fx", pointerSettings.dragScrollSpeed),
+                            value: Binding(
+                                get: { pointerSettings.dragScrollSpeed },
+                                set: { v in updatePointerSettings { $0.dragScrollSpeed = v } }
+                            ),
+                            range: 0.5...4.0,
+                            step: 0.1
+                        )
+
+                        FlagshipToggleRow(
+                            icon: "arrow.triangle.2.circlepath",
+                            tint: FlagshipPalette.secondary,
+                            title: t("input.drag.natural_title"),
+                            subtitle: t("input.drag.natural_sub"),
+                            isOn: Binding(
+                                get: { pointerSettings.dragScrollNatural },
+                                set: { v in updatePointerSettings { $0.dragScrollNatural = v } }
+                            )
+                        )
+                    }
+                }
+            }
+
             // Per-App Pointer & Scroll Profiles
             perAppPointerProfilesCard
 
@@ -945,6 +1026,15 @@ struct InputStudioView: View {
                 upsertPointerProfile(updated)
             }
 
+            triStateOverrideRow(
+                title: t("input.profiles.drag_scroll"),
+                value: profile.dragScrollEnabled
+            ) { newVal in
+                var updated = profile
+                updated.dragScrollEnabled = newVal
+                upsertPointerProfile(updated)
+            }
+
             HStack {
                 Spacer()
                 Action("arrow.counterclockwise", t("input.profiles.reset"), kind: .soft) {
@@ -958,6 +1048,11 @@ struct InputStudioView: View {
                     cleared.button4Action = nil
                     cleared.button5Action = nil
                     cleared.middleButtonAction = nil
+                    cleared.dragScrollEnabled = nil
+                    cleared.dragScrollTrigger = nil
+                    cleared.dragScrollSpeed = nil
+                    cleared.dragScrollNatural = nil
+                    cleared.clickThroughActions = nil
                     upsertPointerProfile(cleared)
                 }
             }
@@ -1114,6 +1209,47 @@ struct InputStudioView: View {
                             set: { v in updatePointerSettings { $0.capsLockFastTrack = v } }
                         )
                     )
+                }
+            }
+
+            FlagshipSectionCard(
+                title: t("input.click_through.card_title"),
+                icon: "arrow.uturn.right.circle",
+                tint: FlagshipPalette.indigo
+            ) {
+                StatusPill(
+                    label: L10n.tf("input.click_through.enabled_count", lang: appState.lang, pointerSettings.clickThroughActions.count),
+                    tone: pointerSettings.clickThroughActions.isEmpty ? .neutral : .accent
+                )
+            } content: {
+                VStack(alignment: .leading, spacing: 8) {
+                    Text(t("input.click_through.desc"))
+                        .font(M.Fonts.caption)
+                        .foregroundStyle(M.sub)
+
+                    ForEach(SideButtonAction.allCases.filter { $0 != .none }) { act in
+                        HStack(spacing: 10) {
+                            Text(t(act.l10nKey))
+                                .font(M.Fonts.body)
+                                .foregroundStyle(M.ink)
+                            Spacer()
+                            Button {
+                                updatePointerSettings { cfg in
+                                    if cfg.clickThroughActions.contains(act) {
+                                        cfg.clickThroughActions.remove(act)
+                                    } else {
+                                        cfg.clickThroughActions.insert(act)
+                                    }
+                                }
+                            } label: {
+                                ModivSwitch(isOn: pointerSettings.clickThroughActions.contains(act))
+                            }
+                            .buttonStyle(.plain)
+                        }
+                        .padding(.horizontal, 11)
+                        .padding(.vertical, 8)
+                        .background(M.over, in: M.shape(10))
+                    }
                 }
             }
 
