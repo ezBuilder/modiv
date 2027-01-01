@@ -3,6 +3,7 @@ import CoreGraphics
 import ModivBrokers
 import ModivCore
 import SwiftUI
+import UniformTypeIdentifiers
 
 extension CaptureAnnotationTool {
     var icon: String {
@@ -90,6 +91,8 @@ struct CaptureAnnotatorView: View {
     var onExportPNG: (Data, CGImage) -> Void
     var onExportFailed: () -> Void
     var onPinToScreen: (CGImage) -> Void
+    var onOpenProjectImage: ((CGImage) -> Void)? = nil
+    var onProjectStatus: ((String) -> Void)? = nil
 
     @State private var selectedTool: CaptureAnnotationTool = .arrow
     @State private var selectedColorHex: Int = 0xE11D48
@@ -109,6 +112,7 @@ struct CaptureAnnotatorView: View {
     @State private var redactedPreview: CGImage?
     @State private var keyMonitor: Any?
     @State private var keyContext = CaptureAnnotatorKeyContext()
+    @State private var pendingProjectRestore: CaptureAnnotationProject?
 
     private let paletteHexes: [Int] = [
         0xE11D48, // Rose
@@ -133,12 +137,24 @@ struct CaptureAnnotatorView: View {
                     title: L10nCaptureTables.t("capture.ann.empty_title", lang: lang),
                     subtitle: L10nCaptureTables.t("capture.ann.empty_sub", lang: lang)
                 )
+                HStack {
+                    Spacer()
+                    Action("folder", L10nCaptureTables.t("capture.ann.project_open", lang: lang), kind: .soft) {
+                        openProject()
+                    }
+                    Spacer()
+                }
             }
         }
         .background(CaptureAnnotatorHostReader(context: keyContext, image: sourceImage))
         .onChange(of: sourceToken) { _, _ in
             keyContext.image = sourceImage
-            resetCanvasState()
+            if let pending = pendingProjectRestore {
+                pendingProjectRestore = nil
+                applyRestoredProject(pending, image: sourceImage)
+            } else {
+                resetCanvasState()
+            }
         }
         .onAppear {
             keyContext.image = sourceImage
@@ -538,6 +554,14 @@ struct CaptureAnnotatorView: View {
                         }
                     }
 
+                    Action("doc.badge.plus", L10nCaptureTables.t("capture.ann.project_save", lang: lang), kind: .soft) {
+                        saveProject(rawImage: rawImage)
+                    }
+
+                    Action("folder", L10nCaptureTables.t("capture.ann.project_open", lang: lang), kind: .soft) {
+                        openProject()
+                    }
+
                     Spacer()
                 }
             }
@@ -766,6 +790,114 @@ struct CaptureAnnotatorView: View {
                 pixelateRects: rects.pixelate,
                 blurRects: rects.blur
             )
+        }
+    }
+
+    // MARK: - Editable Project Save / Reopen
+
+    private func saveProject(rawImage: CGImage) {
+        guard let png = VisionCaptureBroker.shared.encodePNG(rawImage) else {
+            onProjectStatus?(L10nCaptureTables.t("capture.ann.project_err_image", lang: lang))
+            return
+        }
+        let panel = NSSavePanel()
+        panel.canCreateDirectories = true
+        panel.nameFieldStringValue = "capture-project.\(CaptureAnnotationProject.fileExtension)"
+        if let projectType = UTType(filenameExtension: CaptureAnnotationProject.fileExtension) {
+            panel.allowedContentTypes = [projectType]
+        } else {
+            panel.allowedContentTypes = [.json]
+        }
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+
+        let project = CaptureAnnotationProject(
+            imageData: png,
+            elements: engine.elements,
+            framePreset: gradientPreset.rawValue,
+            paddingAmount: paddingAmount,
+            cornerRadiusAmount: cornerRadiusAmount
+        )
+        do {
+            try CaptureAnnotationProjectStore.save(project, to: url)
+            onProjectStatus?(L10nCaptureTables.t("capture.ann.project_saved", lang: lang))
+        } catch let error as CaptureAnnotationProjectError {
+            onProjectStatus?(projectErrorMessage(error))
+        } catch {
+            onProjectStatus?(L10nCaptureTables.t("capture.ann.project_err_write", lang: lang))
+        }
+    }
+
+    private func openProject() {
+        let panel = NSOpenPanel()
+        panel.canChooseFiles = true
+        panel.canChooseDirectories = false
+        panel.allowsMultipleSelection = false
+        if let projectType = UTType(filenameExtension: CaptureAnnotationProject.fileExtension) {
+            panel.allowedContentTypes = [projectType, .json]
+        } else {
+            panel.allowedContentTypes = [.json]
+        }
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+
+        do {
+            let project = try CaptureAnnotationProjectStore.load(from: url)
+            guard let decoded = project.decodedImage() else {
+                onProjectStatus?(L10nCaptureTables.t("capture.ann.project_err_image", lang: lang))
+                return
+            }
+            if let onOpenProjectImage {
+                pendingProjectRestore = project
+                onOpenProjectImage(decoded)
+            } else {
+                applyRestoredProject(project, image: decoded)
+            }
+            onProjectStatus?(L10nCaptureTables.t("capture.ann.project_opened", lang: lang))
+        } catch let error as CaptureAnnotationProjectError {
+            onProjectStatus?(projectErrorMessage(error))
+        } catch {
+            onProjectStatus?(L10nCaptureTables.t("capture.ann.project_err_read", lang: lang))
+        }
+    }
+
+    private func applyRestoredProject(_ project: CaptureAnnotationProject, image: CGImage?) {
+        draftElement = nil
+        movingElementID = nil
+        clickedElementID = nil
+        moveStartNorm = nil
+        rulerMeasurement = nil
+        engine.load(elements: project.elements)
+        if let rawPreset = project.framePreset, let preset = PresentationGradientPreset(rawValue: rawPreset) {
+            gradientPreset = preset
+        }
+        if let pad = project.paddingAmount {
+            paddingAmount = min(96, max(12, pad))
+        }
+        if let radius = project.cornerRadiusAmount {
+            cornerRadiusAmount = min(32, max(0, radius))
+        }
+        if let img = image {
+            rebuildRedactedPreview(rawImage: img)
+        } else {
+            redactedPreview = nil
+        }
+    }
+
+    private func projectErrorMessage(_ error: CaptureAnnotationProjectError) -> String {
+        switch error {
+        case .fileTooLarge, .imageTooLarge, .tooManyAnnotations:
+            return L10nCaptureTables.t("capture.ann.project_err_size", lang: lang)
+        case .unsupportedVersion:
+            return L10nCaptureTables.t("capture.ann.project_err_version", lang: lang)
+        case .invalidImageData:
+            return L10nCaptureTables.t("capture.ann.project_err_image", lang: lang)
+        case .cannotOverwriteImageFile:
+            return L10nCaptureTables.t("capture.ann.project_err_overwrite", lang: lang)
+        case .writeFailed:
+            return L10nCaptureTables.t("capture.ann.project_err_write", lang: lang)
+        case .readFailed:
+            return L10nCaptureTables.t("capture.ann.project_err_read", lang: lang)
+        case .corruptedData, .invalidAnnotationData:
+            return L10nCaptureTables.t("capture.ann.project_err_corrupt", lang: lang)
         }
     }
 

@@ -220,6 +220,17 @@ public struct CaptureAnnotationEngine: Sendable, Equatable {
         activeMoveOriginalItem = nil
     }
 
+    /// Replaces elements from a reopened project and clears history/selection so subsequent edits are undoable.
+    public mutating func load(elements newElements: [CaptureAnnotationItem]) {
+        elements = newElements
+        selectedID = nil
+        undoStack.removeAll()
+        redoStack.removeAll()
+        activeMoveSnapshot = nil
+        activeMoveElementID = nil
+        activeMoveOriginalItem = nil
+    }
+
     public mutating func add(_ element: CaptureAnnotationItem) {
         pushUndoSnapshot()
         var item = element

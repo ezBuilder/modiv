@@ -187,6 +187,13 @@ struct CaptureStudioView: View {
                         },
                         onPinToScreen: { cgImg in
                             pinImageToScreen(cgImg)
+                        },
+                        onOpenProjectImage: { cgImg in
+                            loadedAnnotatorImage = cgImg
+                            annotatorSourceToken = UUID()
+                        },
+                        onProjectStatus: { message in
+                            appState.showToast(message)
                         }
                     )
                 case .ocrColor:

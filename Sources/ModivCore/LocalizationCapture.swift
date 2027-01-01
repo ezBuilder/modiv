@@ -190,7 +190,18 @@ public enum L10nCaptureTables {
         "capture.rec.err_invalid_region": "Selected area is invalid.",
         "capture.rec.err_target_missing": "Target window or display missing.",
         "capture.rec.err_failed": "Recording failed. Temp file deleted.",
-        "capture.rec.err_already_active": "Recording already in progress."
+        "capture.rec.err_already_active": "Recording already in progress.",
+        "capture.ann.project_save": "Save Project",
+        "capture.ann.project_open": "Open Project",
+        "capture.ann.project_saved": "Editable project saved",
+        "capture.ann.project_opened": "Annotation project opened",
+        "capture.ann.project_err_corrupt": "Project file is corrupted or invalid",
+        "capture.ann.project_err_version": "Unsupported project format version",
+        "capture.ann.project_err_size": "Project file exceeds the size limit",
+        "capture.ann.project_err_image": "Project image data is invalid",
+        "capture.ann.project_err_overwrite": "Cannot overwrite an image file with a project",
+        "capture.ann.project_err_write": "Failed to save project file",
+        "capture.ann.project_err_read": "Failed to read project file"
     ]
 
     public static let ko: [String: String] = [
@@ -348,7 +359,18 @@ public enum L10nCaptureTables {
         "capture.rec.err_invalid_region": "선택 영역이 올바르지 않습니다.",
         "capture.rec.err_target_missing": "대상 화면 또는 창이 없습니다.",
         "capture.rec.err_failed": "녹화 실패. 임시 파일 정리됨.",
-        "capture.rec.err_already_active": "이미 녹화가 진행 중입니다."
+        "capture.rec.err_already_active": "이미 녹화가 진행 중입니다.",
+        "capture.ann.project_save": "프로젝트 저장",
+        "capture.ann.project_open": "프로젝트 열기",
+        "capture.ann.project_saved": "편집 가능한 프로젝트를 저장했습니다",
+        "capture.ann.project_opened": "주석 프로젝트를 열었습니다",
+        "capture.ann.project_err_corrupt": "프로젝트 파일이 손상되었거나 올바르지 않습니다",
+        "capture.ann.project_err_version": "지원하지 않는 프로젝트 형식 버전입니다",
+        "capture.ann.project_err_size": "프로젝트 파일이 크기 상한을 초과했습니다",
+        "capture.ann.project_err_image": "프로젝트 이미지 데이터가 올바르지 않습니다",
+        "capture.ann.project_err_overwrite": "프로젝트로 원본 이미지 파일을 덮어쓸 수 없습니다",
+        "capture.ann.project_err_write": "프로젝트 파일을 저장하지 못했습니다",
+        "capture.ann.project_err_read": "프로젝트 파일을 읽지 못했습니다"
     ]
 
     public static let ja: [String: String] = [
@@ -506,7 +528,18 @@ public enum L10nCaptureTables {
         "capture.rec.err_invalid_region": "選択範囲が無効です。",
         "capture.rec.err_target_missing": "対象が見つかりません。",
         "capture.rec.err_failed": "収録失敗。一時ファイルを削除。",
-        "capture.rec.err_already_active": "すでに収録中です。"
+        "capture.rec.err_already_active": "すでに収録中です。",
+        "capture.ann.project_save": "プロジェクトを保存",
+        "capture.ann.project_open": "プロジェクトを開く",
+        "capture.ann.project_saved": "編集可能なプロジェクトを保存しました",
+        "capture.ann.project_opened": "注釈プロジェクトを開きました",
+        "capture.ann.project_err_corrupt": "プロジェクトファイルが破損しているか無効です",
+        "capture.ann.project_err_version": "未対応のプロジェクト形式バージョンです",
+        "capture.ann.project_err_size": "プロジェクトファイルがサイズ上限を超えています",
+        "capture.ann.project_err_image": "プロジェクトの画像データが無効です",
+        "capture.ann.project_err_overwrite": "画像ファイルをプロジェクトで上書きできません",
+        "capture.ann.project_err_write": "プロジェクトファイルを保存できませんでした",
+        "capture.ann.project_err_read": "プロジェクトファイルを読み込めませんでした"
     ]
 
     public static let zhHans: [String: String] = [
@@ -664,7 +697,18 @@ public enum L10nCaptureTables {
         "capture.rec.err_invalid_region": "所选区域无效。",
         "capture.rec.err_target_missing": "目标不可用。",
         "capture.rec.err_failed": "录制失败，临时文件已删除。",
-        "capture.rec.err_already_active": "正在录制中。"
+        "capture.rec.err_already_active": "正在录制中。",
+        "capture.ann.project_save": "保存项目",
+        "capture.ann.project_open": "打开项目",
+        "capture.ann.project_saved": "已保存可编辑项目",
+        "capture.ann.project_opened": "已打开标注项目",
+        "capture.ann.project_err_corrupt": "项目文件已损坏或无效",
+        "capture.ann.project_err_version": "不支持的项目格式版本",
+        "capture.ann.project_err_size": "项目文件超过大小上限",
+        "capture.ann.project_err_image": "项目图像数据无效",
+        "capture.ann.project_err_overwrite": "无法用项目文件覆盖图像文件",
+        "capture.ann.project_err_write": "保存项目文件失败",
+        "capture.ann.project_err_read": "读取项目文件失败"
     ]
 
     public static let zhHant: [String: String] = [
@@ -822,7 +866,18 @@ public enum L10nCaptureTables {
         "capture.rec.err_invalid_region": "選取區域無效。",
         "capture.rec.err_target_missing": "目標不可用。",
         "capture.rec.err_failed": "錄製失敗，暫存檔已刪除。",
-        "capture.rec.err_already_active": "正在錄製中。"
+        "capture.rec.err_already_active": "正在錄製中。",
+        "capture.ann.project_save": "儲存專案",
+        "capture.ann.project_open": "開啟專案",
+        "capture.ann.project_saved": "已儲存可編輯專案",
+        "capture.ann.project_opened": "已開啟標註專案",
+        "capture.ann.project_err_corrupt": "專案檔案已損毀或無效",
+        "capture.ann.project_err_version": "不支援的專案格式版本",
+        "capture.ann.project_err_size": "專案檔案超過大小上限",
+        "capture.ann.project_err_image": "專案影像資料無效",
+        "capture.ann.project_err_overwrite": "無法以專案檔案覆寫影像檔案",
+        "capture.ann.project_err_write": "儲存專案檔案失敗",
+        "capture.ann.project_err_read": "讀取專案檔案失敗"
     ]
 
     public static let es: [String: String] = [
@@ -980,7 +1035,18 @@ public enum L10nCaptureTables {
         "capture.rec.err_invalid_region": "Área no válida.",
         "capture.rec.err_target_missing": "Destino no disponible.",
         "capture.rec.err_failed": "Error. Temporal eliminado.",
-        "capture.rec.err_already_active": "Grabación ya en curso."
+        "capture.rec.err_already_active": "Grabación ya en curso.",
+        "capture.ann.project_save": "Guardar proyecto",
+        "capture.ann.project_open": "Abrir proyecto",
+        "capture.ann.project_saved": "Proyecto editable guardado",
+        "capture.ann.project_opened": "Proyecto de anotación abierto",
+        "capture.ann.project_err_corrupt": "El archivo de proyecto está dañado o no es válido",
+        "capture.ann.project_err_version": "Versión de formato de proyecto no compatible",
+        "capture.ann.project_err_size": "El archivo de proyecto supera el límite de tamaño",
+        "capture.ann.project_err_image": "Los datos de imagen del proyecto no son válidos",
+        "capture.ann.project_err_overwrite": "No se puede sobrescribir una imagen con un proyecto",
+        "capture.ann.project_err_write": "No se pudo guardar el archivo de proyecto",
+        "capture.ann.project_err_read": "No se pudo leer el archivo de proyecto"
     ]
 
     public static let de: [String: String] = [
@@ -1138,7 +1204,18 @@ public enum L10nCaptureTables {
         "capture.rec.err_invalid_region": "Ungültiger Bereich.",
         "capture.rec.err_target_missing": "Ziel nicht verfügbar.",
         "capture.rec.err_failed": "Fehler. Temp gelöscht.",
-        "capture.rec.err_already_active": "Aufnahme läuft bereits."
+        "capture.rec.err_already_active": "Aufnahme läuft bereits.",
+        "capture.ann.project_save": "Projekt speichern",
+        "capture.ann.project_open": "Projekt öffnen",
+        "capture.ann.project_saved": "Bearbeitbares Projekt gespeichert",
+        "capture.ann.project_opened": "Anmerkungsprojekt geöffnet",
+        "capture.ann.project_err_corrupt": "Projektdatei ist beschädigt oder ungültig",
+        "capture.ann.project_err_version": "Nicht unterstützte Projektformatversion",
+        "capture.ann.project_err_size": "Projektdatei überschreitet das Größenlimit",
+        "capture.ann.project_err_image": "Bilddaten des Projekts sind ungültig",
+        "capture.ann.project_err_overwrite": "Bilddatei kann nicht durch ein Projekt überschrieben werden",
+        "capture.ann.project_err_write": "Projektdatei konnte nicht gespeichert werden",
+        "capture.ann.project_err_read": "Projektdatei konnte nicht gelesen werden"
     ]
 
     public static let fr: [String: String] = [
@@ -1296,7 +1373,18 @@ public enum L10nCaptureTables {
         "capture.rec.err_invalid_region": "Zone invalide.",
         "capture.rec.err_target_missing": "Cible introuvable.",
         "capture.rec.err_failed": "Échec. Fichier temp supprimé.",
-        "capture.rec.err_already_active": "Enregistrement en cours."
+        "capture.rec.err_already_active": "Enregistrement en cours.",
+        "capture.ann.project_save": "Enregistrer le projet",
+        "capture.ann.project_open": "Ouvrir le projet",
+        "capture.ann.project_saved": "Projet modifiable enregistré",
+        "capture.ann.project_opened": "Projet d'annotation ouvert",
+        "capture.ann.project_err_corrupt": "Le fichier de projet est corrompu ou invalide",
+        "capture.ann.project_err_version": "Version du format de projet non prise en charge",
+        "capture.ann.project_err_size": "Le fichier de projet dépasse la taille maximale",
+        "capture.ann.project_err_image": "Les données d'image du projet sont invalides",
+        "capture.ann.project_err_overwrite": "Impossible d'écraser un fichier image avec un projet",
+        "capture.ann.project_err_write": "Échec de l'enregistrement du fichier de projet",
+        "capture.ann.project_err_read": "Échec de la lecture du fichier de projet"
     ]
 
     public static let ptBR: [String: String] = [
@@ -1454,7 +1542,18 @@ public enum L10nCaptureTables {
         "capture.rec.err_invalid_region": "Área inválida.",
         "capture.rec.err_target_missing": "Alvo indisponível.",
         "capture.rec.err_failed": "Falha. Temp removido.",
-        "capture.rec.err_already_active": "Gravação em andamento."
+        "capture.rec.err_already_active": "Gravação em andamento.",
+        "capture.ann.project_save": "Salvar projeto",
+        "capture.ann.project_open": "Abrir projeto",
+        "capture.ann.project_saved": "Projeto editável salvo",
+        "capture.ann.project_opened": "Projeto de anotação aberto",
+        "capture.ann.project_err_corrupt": "O arquivo de projeto está corrompido ou inválido",
+        "capture.ann.project_err_version": "Versão de formato de projeto não suportada",
+        "capture.ann.project_err_size": "O arquivo de projeto excede o limite de tamanho",
+        "capture.ann.project_err_image": "Os dados de imagem do projeto são inválidos",
+        "capture.ann.project_err_overwrite": "Não é possível sobrescrever um arquivo de imagem com um projeto",
+        "capture.ann.project_err_write": "Falha ao salvar o arquivo de projeto",
+        "capture.ann.project_err_read": "Falha ao ler o arquivo de projeto"
     ]
 
     public static let it: [String: String] = [
@@ -1612,6 +1711,17 @@ public enum L10nCaptureTables {
         "capture.rec.err_invalid_region": "Area non valida.",
         "capture.rec.err_target_missing": "Destinazione assente.",
         "capture.rec.err_failed": "Errore. Temp rimosso.",
-        "capture.rec.err_already_active": "Registrazione attiva."
+        "capture.rec.err_already_active": "Registrazione attiva.",
+        "capture.ann.project_save": "Salva progetto",
+        "capture.ann.project_open": "Apri progetto",
+        "capture.ann.project_saved": "Progetto modificabile salvato",
+        "capture.ann.project_opened": "Progetto di annotazione aperto",
+        "capture.ann.project_err_corrupt": "Il file di progetto è danneggiato o non valido",
+        "capture.ann.project_err_version": "Versione del formato di progetto non supportata",
+        "capture.ann.project_err_size": "Il file di progetto supera il limite di dimensione",
+        "capture.ann.project_err_image": "I dati dell'immagine del progetto non sono validi",
+        "capture.ann.project_err_overwrite": "Impossibile sovrascrivere un file immagine con un progetto",
+        "capture.ann.project_err_write": "Impossibile salvare il file di progetto",
+        "capture.ann.project_err_read": "Impossibile leggere il file di progetto"
     ]
 }
