@@ -680,6 +680,47 @@ struct AudioStudioView: View {
                 .fixedSize()
             }
 
+            HStack(spacing: 8) {
+                Text(L10n.t("audio.mixer.balance", lang: lang))
+                    .font(M.Fonts.caption)
+                    .foregroundStyle(M.sub)
+                    .lineLimit(1)
+                Text("L")
+                    .font(M.Fonts.mono(9.5))
+                    .foregroundStyle(M.quiet)
+                Slider(
+                    value: Binding(
+                        get: { Double((proc.balance * 100).rounded()) },
+                        set: { val in
+                            guard previewFixture == nil else { return }
+                            coordinator.recordManualChange()
+                            let snapped = AudioProcessTapEngine.clampBalance(Float(val.rounded() / 100.0))
+                            AudioProcessTapEngine.shared.setAppBalance(pid: proc.pid, bundleID: proc.bundleID, balance: snapped)
+                            persistMixRules()
+                            updateLocalProcessBalance(pid: proc.pid, balance: snapped)
+                        }
+                    ),
+                    in: -100...100
+                )
+                .tint(FlagshipPalette.primary)
+                Text("R")
+                    .font(M.Fonts.mono(9.5))
+                    .foregroundStyle(M.quiet)
+                Text(balanceReadout(for: proc.balance))
+                    .font(M.Fonts.mono(10))
+                    .foregroundStyle(abs(proc.balance) < 0.005 ? M.sub : FlagshipPalette.primary)
+                    .frame(width: 44, alignment: .trailing)
+                if abs(proc.balance) >= 0.005 {
+                    Action("arrow.counterclockwise", L10n.t("audio.mixer.balance_center", lang: lang), kind: .soft) {
+                        guard previewFixture == nil else { return }
+                        coordinator.recordManualChange()
+                        AudioProcessTapEngine.shared.setAppBalance(pid: proc.pid, bundleID: proc.bundleID, balance: 0.0)
+                        persistMixRules()
+                        updateLocalProcessBalance(pid: proc.pid, balance: 0.0)
+                    }
+                }
+            }
+
             // Dual L/R Real-Time VU Meter Canvas (Zero-Green High-Contrast Palette)
             VUMeterBarCanvas(left: proc.rmsLeft, right: proc.rmsRight, peakLeft: proc.peakLeft, peakRight: proc.peakRight, muted: proc.isMuted)
                 .frame(height: 12)
@@ -1044,6 +1085,22 @@ struct AudioStudioView: View {
         if let idx = appProcesses.firstIndex(where: { $0.pid == pid }) {
             appProcesses[idx].volume = volume
         }
+    }
+
+    private func updateLocalProcessBalance(pid: pid_t, balance: Float) {
+        if let idx = appProcesses.firstIndex(where: { $0.pid == pid }) {
+            appProcesses[idx].balance = balance
+        }
+    }
+
+    private func balanceReadout(for balance: Float) -> String {
+        let pct = Int((AudioProcessTapEngine.clampBalance(balance) * 100).rounded())
+        if pct == 0 {
+            return L10n.t("audio.mixer.balance_center", lang: lang)
+        }
+        return pct < 0
+            ? L10n.tf("audio.mixer.balance_left", lang: lang, abs(pct))
+            : L10n.tf("audio.mixer.balance_right", lang: lang, pct)
     }
 
     private func outputName(for uid: String?) -> String {

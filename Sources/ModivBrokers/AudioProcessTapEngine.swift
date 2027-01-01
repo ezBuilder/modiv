@@ -12,6 +12,7 @@ public struct AppAudioProcess: Identifiable, Codable, Sendable, Equatable {
     public var volume: Float
     public var isMuted: Bool
     public var targetOutputDeviceUID: String?
+    public var balance: Float
     public var isTapped: Bool
     public var peakLeft: Float
     public var peakRight: Float
@@ -29,6 +30,7 @@ public struct AppAudioProcess: Identifiable, Codable, Sendable, Equatable {
         volume: Float = 1.0,
         isMuted: Bool = false,
         targetOutputDeviceUID: String? = nil,
+        balance: Float = 0.0,
         isTapped: Bool = false,
         peakLeft: Float = 0,
         peakRight: Float = 0,
@@ -43,6 +45,7 @@ public struct AppAudioProcess: Identifiable, Codable, Sendable, Equatable {
         self.volume = min(2.0, max(0.0, volume))
         self.isMuted = isMuted
         self.targetOutputDeviceUID = targetOutputDeviceUID
+        self.balance = AudioProcessTapEngine.clampBalance(balance)
         self.isTapped = isTapped
         self.peakLeft = peakLeft
         self.peakRight = peakRight
@@ -56,16 +59,24 @@ public struct AppMixRule: Codable, Sendable, Equatable {
     public var volume: Float
     public var isMuted: Bool
     public var targetOutputDeviceUID: String?
+    public var balance: Float
 
-    public init(bundleID: String, volume: Float = 1.0, isMuted: Bool = false, targetOutputDeviceUID: String? = nil) {
+    public init(
+        bundleID: String,
+        volume: Float = 1.0,
+        isMuted: Bool = false,
+        targetOutputDeviceUID: String? = nil,
+        balance: Float = 0.0
+    ) {
         self.bundleID = bundleID
         self.volume = min(2.0, max(0.0, volume))
         self.isMuted = isMuted
         self.targetOutputDeviceUID = targetOutputDeviceUID
+        self.balance = AudioProcessTapEngine.clampBalance(balance)
     }
 
     private enum CodingKeys: String, CodingKey {
-        case bundleID, volume, isMuted, targetOutputDeviceUID
+        case bundleID, volume, isMuted, targetOutputDeviceUID, balance
     }
 
     public init(from decoder: Decoder) throws {
@@ -75,6 +86,8 @@ public struct AppMixRule: Codable, Sendable, Equatable {
         self.volume = min(2.0, max(0.0, rawVol))
         self.isMuted = try c.decodeIfPresent(Bool.self, forKey: .isMuted) ?? false
         self.targetOutputDeviceUID = try c.decodeIfPresent(String.self, forKey: .targetOutputDeviceUID)
+        let rawBalance = try c.decodeIfPresent(Float.self, forKey: .balance) ?? 0.0
+        self.balance = AudioProcessTapEngine.clampBalance(rawBalance)
     }
 }
 
@@ -166,6 +179,7 @@ public final class AudioProcessTapEngine: @unchecked Sendable {
         let engine: AVAudioEngine
         let eqNode: AVAudioUnitEQ
         let gainMixer: AVAudioMixerNode
+        let isMono: Bool
 
         init(
             pid: pid_t,
@@ -174,7 +188,8 @@ public final class AudioProcessTapEngine: @unchecked Sendable {
             aggregateDeviceID: AudioDeviceID,
             engine: AVAudioEngine,
             eqNode: AVAudioUnitEQ,
-            gainMixer: AVAudioMixerNode
+            gainMixer: AVAudioMixerNode,
+            isMono: Bool
         ) {
             self.pid = pid
             self.bundleID = bundleID
@@ -183,6 +198,7 @@ public final class AudioProcessTapEngine: @unchecked Sendable {
             self.engine = engine
             self.eqNode = eqNode
             self.gainMixer = gainMixer
+            self.isMono = isMono
         }
     }
 
@@ -334,6 +350,7 @@ public final class AudioProcessTapEngine: @unchecked Sendable {
             volume: rule?.volume ?? 1.0,
             isMuted: rule?.isMuted ?? false,
             targetOutputDeviceUID: rule?.targetOutputDeviceUID,
+            balance: rule?.balance ?? 0.0,
             isTapped: tapped,
             peakLeft: meter.peakLeft,
             peakRight: meter.peakRight,
@@ -343,6 +360,43 @@ public final class AudioProcessTapEngine: @unchecked Sendable {
     }
 
     // MARK: - Per-App Volume (0~200%), Mute & Output Routing
+
+    public static func clampBalance(_ balance: Float) -> Float {
+        guard balance.isFinite else { return 0.0 }
+        let clamped = min(1.0, max(-1.0, balance))
+        return clamped == 0.0 ? 0.0 : clamped
+    }
+
+    public static func effectivePan(for balance: Float, channelCount: Int) -> Float {
+        guard channelCount >= 2 else { return 0.0 }
+        return clampBalance(balance)
+    }
+
+    public static func balanceGains(for balance: Float, channelCount: Int) -> (left: Float, right: Float) {
+        guard channelCount >= 2 else { return (1.0, 1.0) }
+        let pan = clampBalance(balance)
+        if pan == 0.0 { return (1.0, 1.0) }
+        if pan < 0.0 { return (1.0, 1.0 + pan) }
+        return (1.0 - pan, 1.0)
+    }
+
+    /// Zero-allocation, lock-free stereo balance DSP helper.
+    /// Returns immediately without touching samples when centered (0.0) or mono (channelCount < 2).
+    public static func applyBalance(
+        _ balance: Float,
+        toStereoBuffers left: UnsafeMutablePointer<Float>,
+        right: UnsafeMutablePointer<Float>,
+        frameCount: Int,
+        channelCount: Int
+    ) {
+        guard channelCount >= 2, frameCount > 0 else { return }
+        let gains = balanceGains(for: balance, channelCount: channelCount)
+        if gains.left == 1.0 && gains.right == 1.0 { return }
+        for i in 0..<frameCount {
+            left[i] *= gains.left
+            right[i] *= gains.right
+        }
+    }
 
     public func setAppVolume(pid: pid_t, bundleID: String, volume: Float) {
         let clamped = min(2.0, max(0.0, volume))
@@ -368,6 +422,20 @@ public final class AudioProcessTapEngine: @unchecked Sendable {
 
         if let session {
             session.gainMixer.outputVolume = muted ? 0.0 : rule.volume
+        }
+    }
+
+    public func setAppBalance(pid: pid_t, bundleID: String, balance: Float) {
+        let clamped = Self.clampBalance(balance)
+        lock.lock()
+        var rule = mixRulesByBundle[bundleID] ?? AppMixRule(bundleID: bundleID)
+        rule.balance = clamped
+        mixRulesByBundle[bundleID] = rule
+        let session = activeSessions[pid]
+        lock.unlock()
+
+        if let session {
+            session.gainMixer.pan = session.isMono ? 0.0 : clamped
         }
     }
 
@@ -400,8 +468,18 @@ public final class AudioProcessTapEngine: @unchecked Sendable {
 
     public func importMixRules(_ rules: [AppMixRule]) {
         lock.lock()
-        mixRulesByBundle = Dictionary(uniqueKeysWithValues: rules.map { ($0.bundleID, $0) })
+        let updated = Dictionary(uniqueKeysWithValues: rules.map { ($0.bundleID, $0) })
+        mixRulesByBundle = updated
+        let updates: [(session: ActiveTapSession, rule: AppMixRule)] = activeSessions.values.compactMap { session in
+            guard let rule = updated[session.bundleID] else { return nil }
+            return (session, rule)
+        }
         lock.unlock()
+
+        for item in updates {
+            item.session.gainMixer.outputVolume = item.rule.isMuted ? 0.0 : item.rule.volume
+            item.session.gainMixer.pan = item.session.isMono ? 0.0 : item.rule.balance
+        }
     }
 
     public func meterLevels(for pid: pid_t) -> VUMeterSample {
@@ -522,6 +600,9 @@ public final class AudioProcessTapEngine: @unchecked Sendable {
             return false
         }
 
+        let isMono = format.channelCount < 2
+        gainMixer.pan = Self.effectivePan(for: rule.balance, channelCount: Int(format.channelCount))
+
         engine.connect(engine.inputNode, to: eqNode, format: format)
         engine.connect(eqNode, to: gainMixer, format: format)
         engine.connect(gainMixer, to: engine.mainMixerNode, format: format)
@@ -550,7 +631,8 @@ public final class AudioProcessTapEngine: @unchecked Sendable {
             aggregateDeviceID: aggDeviceID,
             engine: engine,
             eqNode: eqNode,
-            gainMixer: gainMixer
+            gainMixer: gainMixer,
+            isMono: isMono
         )
         lock.lock()
         activeSessions[pid] = session
