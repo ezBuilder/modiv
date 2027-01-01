@@ -95,6 +95,8 @@ final class DevOpsStudioStore: ObservableObject {
     @Published var ownedPortsOnly: Bool = false
     @Published var outboundSocketsOnly: Bool = true
     @Published var isRefreshing: Bool = false
+    /// 첫 전체 검색이 끝나기 전에는 빈 결과를 "없음"으로 말하지 않는다.
+    @Published private(set) var hasScanned: Bool = false
 
     @Published var listeningPorts: [ListeningPortEntry] = []
     @Published var openSockets: [ProcessSocketConnection] = []
@@ -173,6 +175,7 @@ final class DevOpsStudioStore: ObservableObject {
         isActive = false
         DemandDrivenScheduler.shared.unregister(owner: FlagshipCatalog.devportsID)
         stopLogStream()
+        hasScanned = false
         listeningPorts = []
         openSockets = []
         dockerSnapshot = .offline()
@@ -231,6 +234,7 @@ final class DevOpsStudioStore: ObservableObject {
                 self.dockerSnapshot = docker
                 self.brewSnapshot = brew
                 self.favoriteRepos = finalRepos
+                self.hasScanned = true
                 self.isRefreshing = false
             }
         }
@@ -472,31 +476,43 @@ struct DevOpsHubStudioView: View {
         let brewRunning = store.brewSnapshot.services.filter(\.isRunning).count
         let conflictCount = store.activeConflictGroups.count
 
+        // 첫 검색 전에는 0·미설치·미실행을 사실처럼 보이지 않는다.
+        let scanned = store.hasScanned
+        let pending = L10n.t("devops.scan.title", lang: lang)
+
         return LazyVGrid(columns: cols, spacing: 10) {
             FlagshipKPITile(
                 icon: "network",
                 tint: conflictCount > 0 ? FlagshipPalette.rose : FlagshipPalette.primary,
                 title: L10n.t("devops.kpi.listening_ports", lang: lang),
-                value: "\(store.listeningPorts.count)",
-                subtitle: conflictCount > 0
-                    ? L10n.tf("devops.kpi.conflicts_count", lang: lang, conflictCount)
-                    : "libproc native"
+                value: scanned ? "\(store.listeningPorts.count)" : "—",
+                subtitle: !scanned
+                    ? pending
+                    : conflictCount > 0
+                        ? L10n.tf("devops.kpi.conflicts_count", lang: lang, conflictCount)
+                        : "libproc native"
             )
             FlagshipKPITile(
                 icon: "shippingbox.fill",
                 tint: FlagshipPalette.cyan,
-                title: runtimeDisplayName(store.dockerSnapshot.runtime),
-                value: store.dockerSnapshot.isReachable
-                    ? "\(store.dockerSnapshot.runningCount)/\(store.dockerSnapshot.containers.count)"
-                    : L10n.t("devops.kpi.docker_idle", lang: lang),
-                subtitle: store.dockerSnapshot.isReachable ? "AF_UNIX UDS" : L10n.t("devops.kpi.no_daemon", lang: lang)
+                title: scanned ? runtimeDisplayName(store.dockerSnapshot.runtime) : "Docker",
+                value: !scanned
+                    ? "—"
+                    : store.dockerSnapshot.isReachable
+                        ? "\(store.dockerSnapshot.runningCount)/\(store.dockerSnapshot.containers.count)"
+                        : L10n.t("devops.kpi.docker_idle", lang: lang),
+                subtitle: !scanned
+                    ? pending
+                    : store.dockerSnapshot.isReachable ? "AF_UNIX UDS" : L10n.t("devops.kpi.no_daemon", lang: lang)
             )
             FlagshipKPITile(
                 icon: "cup.and.saucer.fill",
                 tint: FlagshipPalette.amber,
                 title: L10n.t("devops.kpi.brew_services", lang: lang),
-                value: "\(brewRunning)/\(store.brewSnapshot.services.count)",
-                subtitle: store.brewSnapshot.brewAvailable
+                value: scanned ? "\(brewRunning)/\(store.brewSnapshot.services.count)" : "—",
+                subtitle: !scanned
+                    ? pending
+                    : store.brewSnapshot.brewAvailable
                     ? L10n.t("devops.kpi.running", lang: lang)
                     : L10n.t("devops.kpi.not_installed", lang: lang)
             )
@@ -504,8 +520,10 @@ struct DevOpsHubStudioView: View {
                 icon: "arrow.up.right.circle.fill",
                 tint: FlagshipPalette.indigo,
                 title: L10n.t("devops.kpi.outbound_sockets", lang: lang),
-                value: "\(outboundCount)",
-                subtitle: L10n.tf("devops.kpi.total_count", lang: lang, store.openSockets.count)
+                value: scanned ? "\(outboundCount)" : "—",
+                subtitle: scanned
+                    ? L10n.tf("devops.kpi.total_count", lang: lang, store.openSockets.count)
+                    : pending
             )
         }
     }
@@ -572,7 +590,9 @@ struct DevOpsHubStudioView: View {
                     .buttonStyle(.plain)
                 }
             ) {
-                if filtered.isEmpty {
+                if filtered.isEmpty && !store.hasScanned {
+                    scanningState
+                } else if filtered.isEmpty {
                     FlagshipEmptyState(
                         icon: "network.slash",
                         title: L10n.t("devops.ports.empty_title", lang: lang),
@@ -778,6 +798,14 @@ struct DevOpsHubStudioView: View {
         .background(M.over, in: M.shape(11))
     }
 
+    private var scanningState: some View {
+        FlagshipEmptyState(
+            icon: "magnifyingglass",
+            title: L10n.t("devops.scan.title", lang: lang),
+            subtitle: L10n.t("devops.scan.subtitle", lang: lang)
+        )
+    }
+
     // MARK: - Tab 2: Docker / OrbStack Containers & Logs
 
     private var dockerSection: some View {
@@ -785,7 +813,9 @@ struct DevOpsHubStudioView: View {
         let q = store.searchQuery.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
 
         return VStack(alignment: .leading, spacing: 12) {
-            if !snap.isReachable {
+            if !snap.isReachable && !store.hasScanned {
+                scanningState
+            } else if !snap.isReachable {
                 FlagshipEmptyState(
                     icon: "shippingbox",
                     title: L10n.t("devops.docker.standby_title", lang: lang),
@@ -922,7 +952,9 @@ struct DevOpsHubStudioView: View {
         let filtered = snap.services.filter { q.isEmpty || $0.name.lowercased().contains(q) }
 
         return Group {
-            if !snap.brewAvailable {
+            if !store.hasScanned {
+                scanningState
+            } else if !snap.brewAvailable {
                 FlagshipEmptyState(
                     icon: "cup.and.saucer",
                     title: L10n.t("devops.brew.not_detected_title", lang: lang),
@@ -1021,7 +1053,7 @@ struct DevOpsHubStudioView: View {
             }
         ) {
             if filtered.isEmpty {
-                Text(L10n.t("devops.sockets.empty", lang: lang))
+                Text(L10n.t(store.hasScanned ? "devops.sockets.empty" : "devops.scan.title", lang: lang))
                     .font(M.Fonts.label)
                     .foregroundStyle(M.sub)
                     .padding(.vertical, 12)
@@ -1090,7 +1122,7 @@ struct DevOpsPopoverCompactView: View {
             ScrollView(.vertical, showsIndicators: false) {
                 if !showDocker {
                     if store.listeningPorts.isEmpty {
-                        Text(L10n.t("devops.popover.no_ports", lang: lang))
+                        Text(L10n.t(store.hasScanned ? "devops.popover.no_ports" : "devops.scan.title", lang: lang))
                             .font(M.Fonts.label)
                             .foregroundStyle(M.sub)
                             .frame(maxWidth: .infinity)
@@ -1138,7 +1170,7 @@ struct DevOpsPopoverCompactView: View {
                     }
                 } else {
                     if !store.dockerSnapshot.isReachable {
-                        Text(L10n.t("devops.popover.docker_offline", lang: lang))
+                        Text(L10n.t(store.hasScanned ? "devops.popover.docker_offline" : "devops.scan.title", lang: lang))
                             .font(M.Fonts.label)
                             .foregroundStyle(M.sub)
                             .frame(maxWidth: .infinity)
