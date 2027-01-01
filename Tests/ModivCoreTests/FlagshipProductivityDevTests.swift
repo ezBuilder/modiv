@@ -221,6 +221,29 @@ final class FlagshipProductivityDevTests: XCTestCase {
         XCTAssertTrue(korean.first?.dateString.contains("금") == true, korean.first?.dateString ?? "nil")
     }
 
+    func testTimezoneDayDeltaComparesCalendarDaysNotMidnights() throws {
+        func deltas(_ seconds: TimeInterval, from local: String) throws -> [String: Int] {
+            let rows = CalendarFocusBroker.compareTimezones(
+                slots: WorldTimezoneSlot.defaults,
+                baseDate: Date(timeIntervalSince1970: seconds),
+                localTimeZone: try XCTUnwrap(TimeZone(identifier: local))
+            )
+            return Dictionary(uniqueKeysWithValues: rows.map { ($0.slot.identifier, $0.dayDelta) })
+        }
+        // 2027-01-01 14:52 KST: 뉴욕은 같은 1일 00:52, 샌프란시스코는 전날 21:52
+        let seoul = try deltas(1_798_782_720, from: "Asia/Seoul")
+        XCTAssertEqual(seoul["Asia/Seoul"], 0)
+        XCTAssertEqual(seoul["Asia/Tokyo"], 0)
+        XCTAssertEqual(seoul["Europe/London"], 0)
+        XCTAssertEqual(seoul["America/New_York"], 0)
+        XCTAssertEqual(seoul["America/Los_Angeles"], -1)
+        // 같은 시각을 샌프란시스코에서 보면 나머지가 모두 다음 날이다
+        let la = try deltas(1_798_782_720, from: "America/Los_Angeles")
+        XCTAssertEqual(la["America/Los_Angeles"], 0)
+        XCTAssertEqual(la["America/New_York"], 1)
+        XCTAssertEqual(la["Asia/Seoul"], 1)
+    }
+
     func testNaturalLanguageQuickEventParserAndTimezoneComparison() throws {
         var cal = Calendar(identifier: .gregorian)
         cal.timeZone = TimeZone(identifier: "Asia/Seoul")!

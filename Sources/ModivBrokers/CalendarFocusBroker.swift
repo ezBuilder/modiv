@@ -882,11 +882,19 @@ public final class CalendarFocusBroker: @unchecked Sendable {
         slots: [WorldTimezoneSlot],
         baseDate: Date = Date(),
         offsetMinutes: Int = 0,
-        locale: Locale = .current
+        locale: Locale = .current,
+        localTimeZone: TimeZone = .current
     ) -> [TimezoneComparisonRow] {
         let targetDate = baseDate.addingTimeInterval(Double(offsetMinutes) * 60.0)
-        let localCal = Calendar.current
-        let localDayStart = localCal.startOfDay(for: targetDate)
+        // 두 지역의 자정 시각이 아니라 달력 날짜끼리 견준다. 자정 시각의 차이에는 시차가 섞인다.
+        var dayCal = Calendar(identifier: .gregorian)
+        dayCal.timeZone = TimeZone(secondsFromGMT: 0)!
+        func calendarDay(in tz: TimeZone) -> Date {
+            var cal = Calendar(identifier: .gregorian)
+            cal.timeZone = tz
+            return dayCal.date(from: cal.dateComponents([.year, .month, .day], from: targetDate))!
+        }
+        let localDay = calendarDay(in: localTimeZone)
 
         return slots.compactMap { slot in
             guard let tz = TimeZone(identifier: slot.identifier) else { return nil }
@@ -910,8 +918,7 @@ public final class CalendarFocusBroker: @unchecked Sendable {
                 ? String(format: "UTC%+d", offsetHrs)
                 : String(format: "UTC%+d:%02d", offsetHrs, offsetMins)
 
-            let remoteDayStart = cal.startOfDay(for: targetDate)
-            let dayDelta = Int(round(remoteDayStart.timeIntervalSince(localDayStart) / 86400.0))
+            let dayDelta = dayCal.dateComponents([.day], from: localDay, to: calendarDay(in: tz)).day ?? 0
             let isWork = (hour >= 9 && hour < 18)
 
             return TimezoneComparisonRow(
