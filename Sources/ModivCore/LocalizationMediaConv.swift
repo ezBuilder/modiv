@@ -142,7 +142,18 @@ public enum L10nMediaConvTables {
         "mediaconv.tracks.subtitle_container_block": "%@ 컨테이너는 자막을 담을 수 없습니다. 자막 선택을 해제한 뒤 다시 시도하세요",
         "mediaconv.tracks.selected_file": "트랙 파일: %@",
         "mediaconv.warn.subtitles_dropped": "%@ 컨테이너 제한으로 자막 %d개 제외됨",
-        "mediaconv.error.subtitle_container_unsupported": "선택한 컨테이너는 자막 트랙을 지원하지 않습니다"
+        "mediaconv.error.subtitle_container_unsupported": "선택한 컨테이너는 자막 트랙을 지원하지 않습니다",
+        "mediaconv.archive.password_placeholder": "ZIP 비밀번호 (선택, ZipCrypto)",
+        "mediaconv.archive.password_hint": "표준 ZipCrypto만 지원하며 WinZip AES는 지원하지 않습니다. 비밀번호는 저장되지 않습니다.",
+        "mediaconv.archive.extract_password_placeholder": "압축 해제 비밀번호",
+        "mediaconv.archive.unlock_extract": "암호 해제 후 추출",
+        "mediaconv.archive.aes_unsupported_hint": "이 ZIP은 WinZip AES 암호화를 사용합니다. macOS 기본 unzip은 ZipCrypto만 지원합니다.",
+        "mediaconv.zip.status.unsupported_encryption": "미지원 암호화 (AES)",
+        "mediaconv.error.archive_password_required": "암호화된 ZIP을 해제하려면 비밀번호를 입력하세요",
+        "mediaconv.error.archive_wrong_password": "ZIP 비밀번호가 올바르지 않습니다",
+        "mediaconv.error.archive_encryption_unsupported": "지원하지 않는 ZIP 암호화 방식입니다 (ZipCrypto만 지원)",
+        "mediaconv.error.archive_password_format_unsupported": "비밀번호는 클린 ZIP 형식에서만 지원됩니다",
+        "mediaconv.error.archive_password_invalid": "비밀번호는 제어 문자 없이 79바이트(영문 79자, 한글 26자)까지 쓸 수 있습니다"
     ]
 
     public static let enTable: [String: String] = [
@@ -270,7 +281,18 @@ public enum L10nMediaConvTables {
         "mediaconv.tracks.subtitle_container_block": "%@ cannot store subtitles. Deselect subtitles before starting.",
         "mediaconv.tracks.selected_file": "Tracks loaded: %@",
         "mediaconv.warn.subtitles_dropped": "Omitted %2$d subtitle track(s) for %1$@",
-        "mediaconv.error.subtitle_container_unsupported": "Selected container does not support subtitle tracks"
+        "mediaconv.error.subtitle_container_unsupported": "Selected container does not support subtitle tracks",
+        "mediaconv.archive.password_placeholder": "ZIP password (optional, ZipCrypto)",
+        "mediaconv.archive.password_hint": "Supports standard ZipCrypto only; WinZip AES is not supported. Passwords are never saved.",
+        "mediaconv.archive.extract_password_placeholder": "Archive password",
+        "mediaconv.archive.unlock_extract": "Unlock & Extract",
+        "mediaconv.archive.aes_unsupported_hint": "This ZIP uses WinZip AES encryption. Built-in macOS unzip supports ZipCrypto only.",
+        "mediaconv.zip.status.unsupported_encryption": "Unsupported AES",
+        "mediaconv.error.archive_password_required": "Enter a password to extract this encrypted ZIP",
+        "mediaconv.error.archive_wrong_password": "Incorrect ZIP password",
+        "mediaconv.error.archive_encryption_unsupported": "Unsupported ZIP encryption (ZipCrypto only)",
+        "mediaconv.error.archive_password_format_unsupported": "Password protection is only supported for clean ZIP archives",
+        "mediaconv.error.archive_password_invalid": "Use a password of up to 79 bytes without control characters"
     ]
 
     public static let jaTable: [String: String] = [
@@ -398,7 +420,18 @@ public enum L10nMediaConvTables {
         "mediaconv.tracks.subtitle_container_block": "%@ コンテナは字幕を格納できません。字幕の選択を解除してから開始してください。",
         "mediaconv.tracks.selected_file": "読み込み済み: %@",
         "mediaconv.warn.subtitles_dropped": "%1$@ 非対応のため字幕 %2$d件を除外しました",
-        "mediaconv.error.subtitle_container_unsupported": "選択したコンテナは字幕トラックに対応していません"
+        "mediaconv.error.subtitle_container_unsupported": "選択したコンテナは字幕トラックに対応していません",
+        "mediaconv.archive.password_placeholder": "ZIP パスワード（任意・ZipCrypto）",
+        "mediaconv.archive.password_hint": "標準 ZipCrypto のみ対応（WinZip AES 非対応）。パスワードは保存されません。",
+        "mediaconv.archive.extract_password_placeholder": "展開パスワード",
+        "mediaconv.archive.unlock_extract": "ロック解除して展開",
+        "mediaconv.archive.aes_unsupported_hint": "この ZIP は WinZip AES 暗号化を使用しています。macOS 標準の unzip は ZipCrypto のみ対応です。",
+        "mediaconv.zip.status.unsupported_encryption": "非対応の暗号化 (AES)",
+        "mediaconv.error.archive_password_required": "暗号化 ZIP を展開するにはパスワードを入力してください",
+        "mediaconv.error.archive_wrong_password": "ZIP パスワードが正しくありません",
+        "mediaconv.error.archive_encryption_unsupported": "非対応の ZIP 暗号化方式です（ZipCrypto のみ対応）",
+        "mediaconv.error.archive_password_format_unsupported": "パスワードはクリーン ZIP 形式でのみ利用できます",
+        "mediaconv.error.archive_password_invalid": "パスワードは制御文字を含まず 79 バイト以内にしてください"
     ]
 
     public static let zhHansTable: [String: String] = [
@@ -526,7 +559,18 @@ public enum L10nMediaConvTables {
         "mediaconv.tracks.subtitle_container_block": "%@ 容器无法封装字幕，请取消选择字幕后再开始。",
         "mediaconv.tracks.selected_file": "已读取文件: %@",
         "mediaconv.warn.subtitles_dropped": "%1$@ 不支持字幕，已忽略 %2$d 条",
-        "mediaconv.error.subtitle_container_unsupported": "所选容器不支持字幕轨道"
+        "mediaconv.error.subtitle_container_unsupported": "所选容器不支持字幕轨道",
+        "mediaconv.archive.password_placeholder": "ZIP 密码（可选，ZipCrypto）",
+        "mediaconv.archive.password_hint": "仅支持标准 ZipCrypto，不支持 WinZip AES。密码不会被保存。",
+        "mediaconv.archive.extract_password_placeholder": "解压密码",
+        "mediaconv.archive.unlock_extract": "解锁并解压",
+        "mediaconv.archive.aes_unsupported_hint": "此 ZIP 使用 WinZip AES 加密。macOS 内置 unzip 仅支持 ZipCrypto。",
+        "mediaconv.zip.status.unsupported_encryption": "不支持的加密 (AES)",
+        "mediaconv.error.archive_password_required": "请输入密码以解压此加密 ZIP",
+        "mediaconv.error.archive_wrong_password": "ZIP 密码不正确",
+        "mediaconv.error.archive_encryption_unsupported": "不支持的 ZIP 加密方式（仅支持 ZipCrypto）",
+        "mediaconv.error.archive_password_format_unsupported": "仅纯净 ZIP 格式支持密码保护",
+        "mediaconv.error.archive_password_invalid": "密码最长 79 字节且不能包含控制字符"
     ]
 
     public static let zhHantTable: [String: String] = [
@@ -654,7 +698,18 @@ public enum L10nMediaConvTables {
         "mediaconv.tracks.subtitle_container_block": "%@ 容器無法封裝字幕，請取消選取字幕後再開始。",
         "mediaconv.tracks.selected_file": "已讀取檔案: %@",
         "mediaconv.warn.subtitles_dropped": "%1$@ 不支援字幕，已略過 %2$d 條",
-        "mediaconv.error.subtitle_container_unsupported": "所選容器不支援字幕軌道"
+        "mediaconv.error.subtitle_container_unsupported": "所選容器不支援字幕軌道",
+        "mediaconv.archive.password_placeholder": "ZIP 密碼（選填，ZipCrypto）",
+        "mediaconv.archive.password_hint": "僅支援標準 ZipCrypto，不支援 WinZip AES。密碼不會被儲存。",
+        "mediaconv.archive.extract_password_placeholder": "解壓密碼",
+        "mediaconv.archive.unlock_extract": "解鎖並解壓",
+        "mediaconv.archive.aes_unsupported_hint": "此 ZIP 使用 WinZip AES 加密。macOS 內建 unzip 僅支援 ZipCrypto。",
+        "mediaconv.zip.status.unsupported_encryption": "不支援的加密 (AES)",
+        "mediaconv.error.archive_password_required": "請輸入密碼以解壓此加密 ZIP",
+        "mediaconv.error.archive_wrong_password": "ZIP 密碼不正確",
+        "mediaconv.error.archive_encryption_unsupported": "不支援的 ZIP 加密方式（僅支援 ZipCrypto）",
+        "mediaconv.error.archive_password_format_unsupported": "僅純淨 ZIP 格式支援密碼保護",
+        "mediaconv.error.archive_password_invalid": "密碼最長 79 位元組且不能包含控制字元"
     ]
 
     public static let esTable: [String: String] = [
@@ -782,7 +837,18 @@ public enum L10nMediaConvTables {
         "mediaconv.tracks.subtitle_container_block": "%@ no puede almacenar subtítulos. Deselecciónalos antes de iniciar.",
         "mediaconv.tracks.selected_file": "Pistas cargadas: %@",
         "mediaconv.warn.subtitles_dropped": "Se omitieron %2$d pista(s) de subtítulos para %1$@",
-        "mediaconv.error.subtitle_container_unsupported": "El contenedor seleccionado no admite subtítulos"
+        "mediaconv.error.subtitle_container_unsupported": "El contenedor seleccionado no admite subtítulos",
+        "mediaconv.archive.password_placeholder": "Contraseña ZIP (opcional, ZipCrypto)",
+        "mediaconv.archive.password_hint": "Solo admite ZipCrypto estándar; WinZip AES no es compatible. La contraseña nunca se guarda.",
+        "mediaconv.archive.extract_password_placeholder": "Contraseña del archivo",
+        "mediaconv.archive.unlock_extract": "Desbloquear y extraer",
+        "mediaconv.archive.aes_unsupported_hint": "Este ZIP usa cifrado WinZip AES. El unzip integrado de macOS solo admite ZipCrypto.",
+        "mediaconv.zip.status.unsupported_encryption": "AES no compatible",
+        "mediaconv.error.archive_password_required": "Introduce la contraseña para extraer este ZIP cifrado",
+        "mediaconv.error.archive_wrong_password": "La contraseña ZIP es incorrecta",
+        "mediaconv.error.archive_encryption_unsupported": "Cifrado ZIP no compatible (solo ZipCrypto)",
+        "mediaconv.error.archive_password_format_unsupported": "La protección con contraseña solo se admite en ZIP limpio",
+        "mediaconv.error.archive_password_invalid": "Usa una contraseña de hasta 79 bytes sin caracteres de control"
     ]
 
     public static let deTable: [String: String] = [
@@ -910,7 +976,18 @@ public enum L10nMediaConvTables {
         "mediaconv.tracks.subtitle_container_block": "%@ kann keine Untertitel speichern. Bitte Untertitel vor dem Start abwählen.",
         "mediaconv.tracks.selected_file": "Spuren geladen: %@",
         "mediaconv.warn.subtitles_dropped": "%2$d Untertitelspur(en) für %1$@ ausgelassen",
-        "mediaconv.error.subtitle_container_unsupported": "Der gewählte Container unterstützt keine Untertitelspuren"
+        "mediaconv.error.subtitle_container_unsupported": "Der gewählte Container unterstützt keine Untertitelspuren",
+        "mediaconv.archive.password_placeholder": "ZIP-Passwort (optional, ZipCrypto)",
+        "mediaconv.archive.password_hint": "Unterstützt nur Standard-ZipCrypto; WinZip AES wird nicht unterstützt. Passwörter werden nie gespeichert.",
+        "mediaconv.archive.extract_password_placeholder": "Archivpasswort",
+        "mediaconv.archive.unlock_extract": "Entsperren & entpacken",
+        "mediaconv.archive.aes_unsupported_hint": "Dieses ZIP verwendet WinZip-AES-Verschlüsselung. Das integrierte macOS-unzip unterstützt nur ZipCrypto.",
+        "mediaconv.zip.status.unsupported_encryption": "Nicht unterstütztes AES",
+        "mediaconv.error.archive_password_required": "Passwort eingeben, um dieses verschlüsselte ZIP zu entpacken",
+        "mediaconv.error.archive_wrong_password": "Falsches ZIP-Passwort",
+        "mediaconv.error.archive_encryption_unsupported": "Nicht unterstützte ZIP-Verschlüsselung (nur ZipCrypto)",
+        "mediaconv.error.archive_password_format_unsupported": "Passwortschutz wird nur für sauberes ZIP unterstützt",
+        "mediaconv.error.archive_password_invalid": "Verwenden Sie ein Passwort mit höchstens 79 Byte ohne Steuerzeichen"
     ]
 
     public static let frTable: [String: String] = [
@@ -1038,7 +1115,18 @@ public enum L10nMediaConvTables {
         "mediaconv.tracks.subtitle_container_block": "%@ ne peut pas contenir de sous-titres. Désélectionnez-les avant de démarrer.",
         "mediaconv.tracks.selected_file": "Pistes chargées : %@",
         "mediaconv.warn.subtitles_dropped": "%2$d piste(s) de sous-titres omise(s) pour %1$@",
-        "mediaconv.error.subtitle_container_unsupported": "Le conteneur sélectionné ne prend pas en charge les sous-titres"
+        "mediaconv.error.subtitle_container_unsupported": "Le conteneur sélectionné ne prend pas en charge les sous-titres",
+        "mediaconv.archive.password_placeholder": "Mot de passe ZIP (optionnel, ZipCrypto)",
+        "mediaconv.archive.password_hint": "Prend en charge uniquement ZipCrypto standard ; WinZip AES non pris en charge. Aucun mot de passe enregistré.",
+        "mediaconv.archive.extract_password_placeholder": "Mot de passe de l'archive",
+        "mediaconv.archive.unlock_extract": "Déverrouiller et extraire",
+        "mediaconv.archive.aes_unsupported_hint": "Ce ZIP utilise le chiffrement WinZip AES. L'outil unzip de macOS ne gère que ZipCrypto.",
+        "mediaconv.zip.status.unsupported_encryption": "AES non pris en charge",
+        "mediaconv.error.archive_password_required": "Saisissez le mot de passe pour extraire ce ZIP chiffré",
+        "mediaconv.error.archive_wrong_password": "Mot de passe ZIP incorrect",
+        "mediaconv.error.archive_encryption_unsupported": "Chiffrement ZIP non pris en charge (ZipCrypto uniquement)",
+        "mediaconv.error.archive_password_format_unsupported": "La protection par mot de passe est réservée au format ZIP propre",
+        "mediaconv.error.archive_password_invalid": "Utilisez un mot de passe de 79 octets maximum sans caractères de contrôle"
     ]
 
     public static let ptBRTable: [String: String] = [
@@ -1166,7 +1254,18 @@ public enum L10nMediaConvTables {
         "mediaconv.tracks.subtitle_container_block": "%@ não pode armazenar legendas. Desmarque as legendas antes de iniciar.",
         "mediaconv.tracks.selected_file": "Faixas carregadas: %@",
         "mediaconv.warn.subtitles_dropped": "%2$d faixa(s) de legenda omitida(s) para %1$@",
-        "mediaconv.error.subtitle_container_unsupported": "O contêiner selecionado não suporta legendas"
+        "mediaconv.error.subtitle_container_unsupported": "O contêiner selecionado não suporta legendas",
+        "mediaconv.archive.password_placeholder": "Senha ZIP (opcional, ZipCrypto)",
+        "mediaconv.archive.password_hint": "Suporta apenas ZipCrypto padrão; WinZip AES não é suportado. A senha nunca é salva.",
+        "mediaconv.archive.extract_password_placeholder": "Senha do arquivo",
+        "mediaconv.archive.unlock_extract": "Desbloquear e extrair",
+        "mediaconv.archive.aes_unsupported_hint": "Este ZIP usa criptografia WinZip AES. O unzip nativo do macOS suporta apenas ZipCrypto.",
+        "mediaconv.zip.status.unsupported_encryption": "AES não suportado",
+        "mediaconv.error.archive_password_required": "Digite a senha para extrair este ZIP criptografado",
+        "mediaconv.error.archive_wrong_password": "Senha ZIP incorreta",
+        "mediaconv.error.archive_encryption_unsupported": "Criptografia ZIP não suportada (apenas ZipCrypto)",
+        "mediaconv.error.archive_password_format_unsupported": "A proteção por senha é suportada apenas para ZIP limpo",
+        "mediaconv.error.archive_password_invalid": "Use uma senha de até 79 bytes sem caracteres de controle"
     ]
 
     public static let itTable: [String: String] = [
@@ -1294,6 +1393,17 @@ public enum L10nMediaConvTables {
         "mediaconv.tracks.subtitle_container_block": "%@ non può contenere sottotitoli. Deselezionali prima di avviare.",
         "mediaconv.tracks.selected_file": "Tracce caricate: %@",
         "mediaconv.warn.subtitles_dropped": "%2$d traccia/e sottotitoli omessa/e per %1$@",
-        "mediaconv.error.subtitle_container_unsupported": "Il contenitore selezionato non supporta i sottotitoli"
+        "mediaconv.error.subtitle_container_unsupported": "Il contenitore selezionato non supporta i sottotitoli",
+        "mediaconv.archive.password_placeholder": "Password ZIP (opzionale, ZipCrypto)",
+        "mediaconv.archive.password_hint": "Supporta solo ZipCrypto standard; WinZip AES non è supportato. La password non viene salvata.",
+        "mediaconv.archive.extract_password_placeholder": "Password dell'archivio",
+        "mediaconv.archive.unlock_extract": "Sblocca ed estrai",
+        "mediaconv.archive.aes_unsupported_hint": "Questo ZIP usa crittografia WinZip AES. L'unzip integrato di macOS supporta solo ZipCrypto.",
+        "mediaconv.zip.status.unsupported_encryption": "AES non supportato",
+        "mediaconv.error.archive_password_required": "Inserisci la password per estrarre questo ZIP cifrato",
+        "mediaconv.error.archive_wrong_password": "Password ZIP non corretta",
+        "mediaconv.error.archive_encryption_unsupported": "Crittografia ZIP non supportata (solo ZipCrypto)",
+        "mediaconv.error.archive_password_format_unsupported": "La protezione con password è supportata solo per ZIP pulito",
+        "mediaconv.error.archive_password_invalid": "Usa una password di massimo 79 byte senza caratteri di controllo"
     ]
 }

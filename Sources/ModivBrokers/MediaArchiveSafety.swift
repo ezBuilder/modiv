@@ -37,6 +37,11 @@ public enum MediaArchiveError: Error, LocalizedError, Sendable, Equatable {
     case archiveUnreadable(String)
     case archiveEmpty
     case archiveEncrypted
+    case archivePasswordRequired
+    case archiveWrongPassword
+    case archiveEncryptionUnsupported(String)
+    case archivePasswordFormatUnsupported
+    case archivePasswordInvalid
     case archiveUnsafePath([String])
     case archiveContainsSymlinks([String])
     case archiveBombDetected(ZipBombReason)
@@ -64,6 +69,11 @@ public enum MediaArchiveError: Error, LocalizedError, Sendable, Equatable {
         case .archiveUnreadable: return "mediaconv.error.archive_unreadable"
         case .archiveEmpty: return "mediaconv.error.archive_empty"
         case .archiveEncrypted: return "mediaconv.error.archive_encrypted"
+        case .archivePasswordRequired: return "mediaconv.error.archive_password_required"
+        case .archiveWrongPassword: return "mediaconv.error.archive_wrong_password"
+        case .archiveEncryptionUnsupported: return "mediaconv.error.archive_encryption_unsupported"
+        case .archivePasswordFormatUnsupported: return "mediaconv.error.archive_password_format_unsupported"
+        case .archivePasswordInvalid: return "mediaconv.error.archive_password_invalid"
         case .archiveUnsafePath: return "mediaconv.error.archive_unsafe_path"
         case .archiveContainsSymlinks: return "mediaconv.error.archive_symlinks"
         case .archiveBombDetected: return "mediaconv.error.archive_bomb"
@@ -109,7 +119,17 @@ public enum MediaArchiveError: Error, LocalizedError, Sendable, Equatable {
         case .archiveEmpty:
             return "Archive contains no entries."
         case .archiveEncrypted:
-            return "Encrypted ZIP archives are not supported for automatic extraction."
+            return "This ZIP archive is encrypted. Enter the password to extract it (ZipCrypto supported)."
+        case .archivePasswordRequired:
+            return "Enter a password to extract this encrypted ZIP archive."
+        case .archiveWrongPassword:
+            return "The ZIP password is incorrect."
+        case .archiveEncryptionUnsupported(let scheme):
+            return "Unsupported ZIP encryption format: \(scheme). Only standard ZipCrypto is supported."
+        case .archivePasswordInvalid:
+            return "Use a password of up to 79 bytes without control characters."
+        case .archivePasswordFormatUnsupported:
+            return "Password protection is only supported for clean ZIP archives, not TAR.GZ."
         case .archiveUnsafePath:
             return "Archive contains unsafe traversal paths."
         case .archiveContainsSymlinks:
@@ -374,6 +394,8 @@ public struct ZipEntryMetadata: Sendable, Equatable {
     public let compressedSize: Int64
     public let uncompressedSize: Int64
     public let isEncrypted: Bool
+    public let isAESEncrypted: Bool
+    public let compressionMethod: UInt16
     public let isSymlink: Bool
     public let isDirectory: Bool
 
@@ -383,12 +405,16 @@ public struct ZipEntryMetadata: Sendable, Equatable {
         uncompressedSize: Int64,
         isEncrypted: Bool,
         isSymlink: Bool,
-        isDirectory: Bool
+        isDirectory: Bool,
+        isAESEncrypted: Bool = false,
+        compressionMethod: UInt16 = 0
     ) {
         self.name = name
         self.compressedSize = compressedSize
         self.uncompressedSize = uncompressedSize
         self.isEncrypted = isEncrypted
+        self.isAESEncrypted = isAESEncrypted
+        self.compressionMethod = compressionMethod
         self.isSymlink = isSymlink
         self.isDirectory = isDirectory
     }
@@ -399,6 +425,7 @@ public enum ZipInspectionStatus: Sendable, Equatable {
     case empty
     case unreadable(String)
     case encrypted
+    case unsupportedEncryption(String)
     case unsafePath([String])
     case containsSymlinks([String])
     case bombDetected(ZipBombReason)
@@ -410,9 +437,12 @@ public struct ZipInspectionReport: Sendable, Equatable {
     public let entries: [ZipEntryMetadata]
     public let totalCompressedBytes: Int64
     public let totalUncompressedBytes: Int64
+    public let hasAESEncryption: Bool
 
     public var entryNames: [String] { entries.map(\.name) }
+    public var hasEncryptedEntries: Bool { entries.contains(where: \.isEncrypted) }
     public var isSafeToExtract: Bool { status == .safe }
+    public var isSafeToExtractWithPassword: Bool { status == .encrypted && !hasAESEncryption }
 
     public var blockingError: MediaArchiveError? {
         switch status {
@@ -420,6 +450,7 @@ public struct ZipInspectionReport: Sendable, Equatable {
         case .empty: return .archiveEmpty
         case .unreadable(let msg): return .archiveUnreadable(msg)
         case .encrypted: return .archiveEncrypted
+        case .unsupportedEncryption(let scheme): return .archiveEncryptionUnsupported(scheme)
         case .unsafePath(let paths): return .archiveUnsafePath(paths)
         case .containsSymlinks(let links): return .archiveContainsSymlinks(links)
         case .bombDetected(let reason): return .archiveBombDetected(reason)
@@ -431,13 +462,15 @@ public struct ZipInspectionReport: Sendable, Equatable {
         status: ZipInspectionStatus,
         entries: [ZipEntryMetadata],
         totalCompressedBytes: Int64,
-        totalUncompressedBytes: Int64
+        totalUncompressedBytes: Int64,
+        hasAESEncryption: Bool = false
     ) {
         self.archiveURL = archiveURL
         self.status = status
         self.entries = entries
         self.totalCompressedBytes = totalCompressedBytes
         self.totalUncompressedBytes = totalUncompressedBytes
+        self.hasAESEncryption = hasAESEncryption
     }
 }
 
@@ -451,7 +484,8 @@ public enum ZipCentralDirectoryInspector {
         archiveURL: URL,
         destinationDir: URL? = nil,
         limits: ZipSafetyLimits = .default,
-        availableDiskBytesOverride: Int64? = nil
+        availableDiskBytesOverride: Int64? = nil,
+        allowEncrypted: Bool = false
     ) -> ZipInspectionReport {
         let stdURL = archiveURL.standardizedFileURL
         guard FileManager.default.fileExists(atPath: stdURL.path) else {
@@ -542,6 +576,7 @@ public enum ZipCentralDirectoryInspector {
         var unsafePaths: [String] = []
         var symlinkPaths: [String] = []
         var hasEncrypted = false
+        var hasAES = false
 
         while cursor + 46 <= cdData.count {
             let sig = readUInt32(cdData, at: cursor)
@@ -551,6 +586,7 @@ public enum ZipCentralDirectoryInspector {
 
             let versionMadeBy = readUInt16(cdData, at: cursor + 4)
             let flags = readUInt16(cdData, at: cursor + 8)
+            let compressionMethod = readUInt16(cdData, at: cursor + 10)
             var compSize = UInt64(readUInt32(cdData, at: cursor + 20))
             var uncompSize = UInt64(readUInt32(cdData, at: cursor + 24))
             let nameLen = Int(readUInt16(cdData, at: cursor + 28))
@@ -567,15 +603,19 @@ public enum ZipCentralDirectoryInspector {
             let isUTF8Flag = (flags & 0x0800) != 0
             let name = decodeZipFileName(nameSlice, utf8Flag: isUTF8Flag)
 
+            let extraStart = cursor + 46 + nameLen
+            let extraEnd = extraStart + extraLen
+
             // ZIP64 Extra Field 파싱 (headerID == 0x0001)
             if compSize == 0xFFFF_FFFF || uncompSize == 0xFFFF_FFFF {
-                let extraStart = cursor + 46 + nameLen
-                let extraEnd = extraStart + extraLen
                 parseZip64ExtraField(cdData, range: extraStart..<extraEnd, uncompSize: &uncompSize, compSize: &compSize)
             }
 
-            let isEncrypted = (flags & 0x0001) != 0
+            // WinZip AES Extra Field (headerID == 0x9901) 또는 compression method 99 감지
+            let isAES = (compressionMethod == 99) || hasWinZipAESExtraField(cdData, range: extraStart..<extraEnd)
+            let isEncrypted = ((flags & 0x0001) != 0) || isAES
             if isEncrypted { hasEncrypted = true }
+            if isAES { hasAES = true }
 
             let unixMode = (externalAttr >> 16) & 0xFFFF
             let hostOS = versionMadeBy >> 8
@@ -597,7 +637,9 @@ public enum ZipCentralDirectoryInspector {
                 uncompressedSize: clampedUncomp,
                 isEncrypted: isEncrypted,
                 isSymlink: isSymlink,
-                isDirectory: isDirectory
+                isDirectory: isDirectory,
+                isAESEncrypted: isAES,
+                compressionMethod: compressionMethod
             )
             entries.append(meta)
 
@@ -615,14 +657,15 @@ public enum ZipCentralDirectoryInspector {
             return ZipInspectionReport(archiveURL: stdURL, status: .empty, entries: [], totalCompressedBytes: 0, totalUncompressedBytes: 0)
         }
 
-        // 우선순위 판정: 위험 경로 -> 심볼릭 링크 -> 암호화 -> 압축 폭탄 -> 안전
+        // 우선순위 판정: 위험 경로 -> 심볼릭 링크 -> 미지원 AES -> 압축 폭탄 -> (비밀번호 미지정 시) 암호화 -> 안전
         if !unsafePaths.isEmpty {
             return ZipInspectionReport(
                 archiveURL: stdURL,
                 status: .unsafePath(unsafePaths),
                 entries: entries,
                 totalCompressedBytes: totalCompressed,
-                totalUncompressedBytes: totalUncompressed
+                totalUncompressedBytes: totalUncompressed,
+                hasAESEncryption: hasAES
             )
         }
 
@@ -632,17 +675,19 @@ public enum ZipCentralDirectoryInspector {
                 status: .containsSymlinks(symlinkPaths),
                 entries: entries,
                 totalCompressedBytes: totalCompressed,
-                totalUncompressedBytes: totalUncompressed
+                totalUncompressedBytes: totalUncompressed,
+                hasAESEncryption: hasAES
             )
         }
 
-        if hasEncrypted {
+        if hasAES {
             return ZipInspectionReport(
                 archiveURL: stdURL,
-                status: .encrypted,
+                status: .unsupportedEncryption("WinZip AES"),
                 entries: entries,
                 totalCompressedBytes: totalCompressed,
-                totalUncompressedBytes: totalUncompressed
+                totalUncompressedBytes: totalUncompressed,
+                hasAESEncryption: true
             )
         }
 
@@ -652,7 +697,8 @@ public enum ZipCentralDirectoryInspector {
                 status: .bombDetected(.tooManyEntries(count: entries.count, limit: limits.maxEntryCount)),
                 entries: entries,
                 totalCompressedBytes: totalCompressed,
-                totalUncompressedBytes: totalUncompressed
+                totalUncompressedBytes: totalUncompressed,
+                hasAESEncryption: hasAES
             )
         }
 
@@ -662,7 +708,8 @@ public enum ZipCentralDirectoryInspector {
                 status: .bombDetected(.totalUncompressedTooLarge(bytes: totalUncompressed, limit: limits.maxTotalUncompressedBytes)),
                 entries: entries,
                 totalCompressedBytes: totalCompressed,
-                totalUncompressedBytes: totalUncompressed
+                totalUncompressedBytes: totalUncompressed,
+                hasAESEncryption: hasAES
             )
         }
 
@@ -675,7 +722,8 @@ public enum ZipCentralDirectoryInspector {
                     status: .bombDetected(.suspiciousCompressionRatio(ratio: ratio, limit: limits.maxCompressionRatio)),
                     entries: entries,
                     totalCompressedBytes: totalCompressed,
-                    totalUncompressedBytes: totalUncompressed
+                    totalUncompressedBytes: totalUncompressed,
+                    hasAESEncryption: hasAES
                 )
             }
         }
@@ -690,9 +738,21 @@ public enum ZipCentralDirectoryInspector {
                     status: .bombDetected(.insufficientDiskSpace(requiredBytes: requiredBytes, availableBytes: avail)),
                     entries: entries,
                     totalCompressedBytes: totalCompressed,
-                    totalUncompressedBytes: totalUncompressed
+                    totalUncompressedBytes: totalUncompressed,
+                    hasAESEncryption: hasAES
                 )
             }
+        }
+
+        if hasEncrypted && !allowEncrypted {
+            return ZipInspectionReport(
+                archiveURL: stdURL,
+                status: .encrypted,
+                entries: entries,
+                totalCompressedBytes: totalCompressed,
+                totalUncompressedBytes: totalUncompressed,
+                hasAESEncryption: hasAES
+            )
         }
 
         return ZipInspectionReport(
@@ -700,7 +760,8 @@ public enum ZipCentralDirectoryInspector {
             status: .safe,
             entries: entries,
             totalCompressedBytes: totalCompressed,
-            totalUncompressedBytes: totalUncompressed
+            totalUncompressedBytes: totalUncompressed,
+            hasAESEncryption: hasAES
         )
     }
 
@@ -767,6 +828,22 @@ public enum ZipCentralDirectoryInspector {
             }
             pos = fieldEnd
         }
+    }
+
+    public static func hasWinZipAESExtraField(_ data: Data, range: Range<Int>) -> Bool {
+        var pos = range.lowerBound
+        while pos + 4 <= range.upperBound {
+            let headerID = readUInt16(data, at: pos)
+            let fieldLen = Int(readUInt16(data, at: pos + 2))
+            let fieldStart = pos + 4
+            let fieldEnd = fieldStart + fieldLen
+            guard fieldEnd <= range.upperBound else { break }
+            if headerID == 0x9901 {
+                return true
+            }
+            pos = fieldEnd
+        }
+        return false
     }
 
     private static func readBytes(handle: FileHandle, offset: UInt64, count: Int) -> Data? {

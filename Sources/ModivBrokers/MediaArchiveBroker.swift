@@ -590,8 +590,17 @@ public final class MediaArchiveBroker: @unchecked Sendable {
     public func createCleanArchiveDetailed(
         sourceDir: URL,
         outputURL: URL,
-        format: CleanArchiveFormat
+        format: CleanArchiveFormat,
+        password: String? = nil
     ) -> Result<ArchiveCreateResult, MediaArchiveError> {
+        let activePassword: String? = (password?.isEmpty == false) ? password : nil
+        if activePassword != nil && format == .tarGz {
+            return .failure(.archivePasswordFormatUnsupported)
+        }
+        if let activePassword, !MediaArchiveCryptoProcess.isAcceptableSecret(activePassword) {
+            return .failure(.archivePasswordInvalid)
+        }
+
         let fm = FileManager.default
         let stdSource = sourceDir.standardizedFileURL
         var isDir: ObjCBool = false
@@ -629,34 +638,56 @@ public final class MediaArchiveBroker: @unchecked Sendable {
             }
         }
 
-        let task = Process()
-        task.currentDirectoryURL = stdSource.deletingLastPathComponent()
+        let parentURL = stdSource.deletingLastPathComponent()
         let folderName = stdSource.lastPathComponent
-        switch format {
-        case .zipClean:
-            task.executableURL = URL(fileURLWithPath: "/usr/bin/zip")
-            task.arguments = ["-r", "-q", stagingURL.path, folderName, "-x", "*.DS_Store", "*__MACOSX*", "*/._*"]
-        case .tarGz:
-            task.executableURL = URL(fileURLWithPath: "/usr/bin/tar")
-            task.arguments = ["--exclude=.DS_Store", "--exclude=._*", "-czf", stagingURL.path, folderName]
-        }
-        let errPipe = Pipe()
-        task.standardOutput = FileHandle.nullDevice
-        task.standardError = errPipe
-        do {
-            try task.run()
-            let errData = errPipe.fileHandleForReading.readDataToEndOfFile()
-            task.waitUntilExit()
-            guard task.terminationStatus == 0 else {
-                let errMsg = String(decoding: errData, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
-                return .failure(.archiveCreationFailed(errMsg))
+        if let secret = activePassword, format == .zipClean {
+            let args = MediaArchiveCryptoProcess.zipCreateArguments(
+                stagingPath: stagingURL.path,
+                folderName: folderName,
+                encrypted: true
+            )
+            let runResult = MediaArchiveCryptoProcess.runWithPTY(
+                executablePath: "/usr/bin/zip",
+                arguments: args,
+                secret: secret,
+                workingDirectory: parentURL
+            )
+            guard runResult.exitCode == 0 else {
+                return .failure(.archiveCreationFailed(runResult.output))
             }
-        } catch {
-            return .failure(.archiveCreationFailed(error.localizedDescription))
+        } else {
+            let task = Process()
+            task.currentDirectoryURL = parentURL
+            switch format {
+            case .zipClean:
+                task.executableURL = URL(fileURLWithPath: "/usr/bin/zip")
+                task.arguments = MediaArchiveCryptoProcess.zipCreateArguments(
+                    stagingPath: stagingURL.path,
+                    folderName: folderName,
+                    encrypted: false
+                )
+            case .tarGz:
+                task.executableURL = URL(fileURLWithPath: "/usr/bin/tar")
+                task.arguments = ["--exclude=.DS_Store", "--exclude=._*", "-czf", stagingURL.path, folderName]
+            }
+            let errPipe = Pipe()
+            task.standardOutput = FileHandle.nullDevice
+            task.standardError = errPipe
+            do {
+                try task.run()
+                let errData = errPipe.fileHandleForReading.readDataToEndOfFile()
+                task.waitUntilExit()
+                guard task.terminationStatus == 0 else {
+                    let errMsg = String(decoding: errData, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
+                    return .failure(.archiveCreationFailed(errMsg))
+                }
+            } catch {
+                return .failure(.archiveCreationFailed(error.localizedDescription))
+            }
         }
 
         // 생성된 임시 아카이브가 정상적으로 열리는지 검증
-        guard verifyCreatedArchive(at: stagingURL, format: format) else {
+        guard verifyCreatedArchive(at: stagingURL, format: format, password: activePassword) else {
             return .failure(.outputVerificationFailed)
         }
 
@@ -678,15 +709,24 @@ public final class MediaArchiveBroker: @unchecked Sendable {
         return .success(ArchiveCreateResult(outputURL: finalURL, outputBytes: outBytes, warnings: warnings))
     }
 
-    private func verifyCreatedArchive(at url: URL, format: CleanArchiveFormat) -> Bool {
+    private func verifyCreatedArchive(at url: URL, format: CleanArchiveFormat, password: String? = nil) -> Bool {
         guard FileManager.default.fileExists(atPath: url.path) else { return false }
         switch format {
         case .zipClean:
-            let report = ZipCentralDirectoryInspector.inspect(archiveURL: url)
+            let hasSecret = (password?.isEmpty == false)
+            let report = ZipCentralDirectoryInspector.inspect(archiveURL: url, allowEncrypted: hasSecret)
             if case .unreadable = report.status { return false }
+            if let secret = password, hasSecret {
+                let res = MediaArchiveCryptoProcess.runWithPTY(
+                    executablePath: "/usr/bin/unzip",
+                    arguments: MediaArchiveCryptoProcess.unzipTestArguments(archivePath: url.path),
+                    secret: secret
+                )
+                return res.exitCode == 0
+            }
             let task = Process()
             task.executableURL = URL(fileURLWithPath: "/usr/bin/unzip")
-            task.arguments = ["-t", "-qq", url.path]
+            task.arguments = MediaArchiveCryptoProcess.unzipTestArguments(archivePath: url.path)
             task.standardOutput = FileHandle.nullDevice
             task.standardError = FileHandle.nullDevice
             do {
@@ -717,13 +757,15 @@ public final class MediaArchiveBroker: @unchecked Sendable {
         archiveURL: URL,
         destinationDir: URL? = nil,
         limits: ZipSafetyLimits = .default,
-        availableDiskBytesOverride: Int64? = nil
+        availableDiskBytesOverride: Int64? = nil,
+        allowEncrypted: Bool = false
     ) -> ZipInspectionReport {
         ZipCentralDirectoryInspector.inspect(
             archiveURL: archiveURL,
             destinationDir: destinationDir,
             limits: limits,
-            availableDiskBytesOverride: availableDiskBytesOverride
+            availableDiskBytesOverride: availableDiskBytesOverride,
+            allowEncrypted: allowEncrypted
         )
     }
 
@@ -767,19 +809,28 @@ public final class MediaArchiveBroker: @unchecked Sendable {
         archiveURL: URL,
         destinationDir: URL,
         limits: ZipSafetyLimits = .default,
-        availableDiskBytesOverride: Int64? = nil
+        availableDiskBytesOverride: Int64? = nil,
+        password: String? = nil
     ) -> Result<ArchiveExtractResult, MediaArchiveError> {
         let fm = FileManager.default
         let stdArchive = archiveURL.standardizedFileURL
         let stdRequestedDest = destinationDir.standardizedFileURL
+        let activePassword: String? = (password?.isEmpty == false) ? password : nil
+        if let activePassword, !MediaArchiveCryptoProcess.isAcceptableSecret(activePassword) {
+            return .failure(.archivePasswordInvalid)
+        }
 
-        // 1) 미리보기와 동일한 통합 안전 검사 실행
+        // 1) 미리보기와 동일한 통합 안전 검사 실행 (암호화 여부와 무관하게 경로 탈출·심볼릭 링크·압축 폭탄·디스크 공간 모두 검사)
         let report = inspectZipArchive(
             archiveURL: stdArchive,
             destinationDir: stdRequestedDest,
             limits: limits,
-            availableDiskBytesOverride: availableDiskBytesOverride
+            availableDiskBytesOverride: availableDiskBytesOverride,
+            allowEncrypted: activePassword != nil
         )
+        if report.hasAESEncryption {
+            return .failure(.archiveEncryptionUnsupported("WinZip AES"))
+        }
         if let blocking = report.blockingError {
             return .failure(blocking)
         }
@@ -804,25 +855,45 @@ public final class MediaArchiveBroker: @unchecked Sendable {
             }
         }
 
-        let task = Process()
-        task.executableURL = URL(fileURLWithPath: "/usr/bin/unzip")
-        task.arguments = ["-q", stdArchive.path, "-d", stagingDir.path]
         var env = ProcessInfo.processInfo.environment
         env["LC_ALL"] = "en_US.UTF-8"
-        task.environment = env
-        let errPipe = Pipe()
-        task.standardOutput = FileHandle.nullDevice
-        task.standardError = errPipe
-        do {
-            try task.run()
-            let errData = errPipe.fileHandleForReading.readDataToEndOfFile()
-            task.waitUntilExit()
-            guard task.terminationStatus == 0 else {
-                let msg = String(decoding: errData, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
-                return .failure(.archiveExtractionFailed(msg))
+        let unzipArgs = MediaArchiveCryptoProcess.unzipExtractArguments(
+            archivePath: stdArchive.path,
+            destinationPath: stagingDir.path
+        )
+
+        if let secret = activePassword, report.hasEncryptedEntries {
+            let runResult = MediaArchiveCryptoProcess.runWithPTY(
+                executablePath: "/usr/bin/unzip",
+                arguments: unzipArgs,
+                secret: secret,
+                environment: env
+            )
+            guard runResult.exitCode == 0 else {
+                if runResult.exitCode == -3 || MediaArchiveCryptoProcess.isWrongPasswordOutput(runResult.output) {
+                    return .failure(.archiveWrongPassword)
+                }
+                return .failure(.archiveExtractionFailed(runResult.output))
             }
-        } catch {
-            return .failure(.archiveExtractionFailed(error.localizedDescription))
+        } else {
+            let task = Process()
+            task.executableURL = URL(fileURLWithPath: "/usr/bin/unzip")
+            task.arguments = unzipArgs
+            task.environment = env
+            let errPipe = Pipe()
+            task.standardOutput = FileHandle.nullDevice
+            task.standardError = errPipe
+            do {
+                try task.run()
+                let errData = errPipe.fileHandleForReading.readDataToEndOfFile()
+                task.waitUntilExit()
+                guard task.terminationStatus == 0 else {
+                    let msg = String(decoding: errData, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
+                    return .failure(.archiveExtractionFailed(msg))
+                }
+            } catch {
+                return .failure(.archiveExtractionFailed(error.localizedDescription))
+            }
         }
 
         // 3) 해제 후 심볼릭 링크 방어 재검증 (defense-in-depth)

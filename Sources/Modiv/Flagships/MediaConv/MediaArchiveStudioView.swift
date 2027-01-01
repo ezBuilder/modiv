@@ -68,6 +68,8 @@ struct MediaArchiveStudioView: View {
     @State private var mergeClips: [URL] = []
     @State private var mergeAudioOnly: Bool = false
     @State private var archiveFormat: CleanArchiveFormat = .zipClean
+    @State private var archivePassword: String = ""
+    @State private var extractPassword: String = ""
     @State private var inspectedReport: ZipInspectionReport?
     @State private var tweaks: MacSuperchargeState = MediaArchiveBroker.shared.readCurrentTweaks()
 
@@ -953,6 +955,20 @@ struct MediaArchiveStudioView: View {
                             .buttonStyle(.plain)
                         }
                     }
+                    if archiveFormat == .zipClean {
+                        VStack(alignment: .leading, spacing: 4) {
+                            SecureField(t("mediaconv.archive.password_placeholder"), text: $archivePassword)
+                                .textFieldStyle(.plain)
+                                .font(M.Fonts.label)
+                                .foregroundStyle(M.ink)
+                                .padding(.horizontal, 10)
+                                .padding(.vertical, 8)
+                                .background(M.over, in: M.shape(10))
+                            Text(t("mediaconv.archive.password_hint"))
+                                .font(M.Fonts.caption)
+                                .foregroundStyle(M.sub)
+                        }
+                    }
                     Action("doc.zipper", t("mediaconv.archive.choose_folder"), kind: .primary, expand: true) {
                         guard !isBusy else { return }
                         let panel = NSOpenPanel()
@@ -960,13 +976,16 @@ struct MediaArchiveStudioView: View {
                         panel.canChooseDirectories = true
                         if panel.runModal() == .OK, let dir = panel.url {
                             let fmt = archiveFormat
+                            let secret = (fmt == .zipClean && !archivePassword.isEmpty) ? archivePassword : nil
+                            archivePassword = ""
                             let out = dir.deletingLastPathComponent().appendingPathComponent("\(dir.lastPathComponent).\(fmt.fileExtension)")
                             activeTaskLabel = t("mediaconv.status.archive_working")
                             DispatchQueue.global(qos: .userInitiated).async {
                                 let result = MediaArchiveBroker.shared.createCleanArchiveDetailed(
                                     sourceDir: dir,
                                     outputURL: out,
-                                    format: fmt
+                                    format: fmt,
+                                    password: secret
                                 )
                                 DispatchQueue.main.async {
                                     activeTaskLabel = nil
@@ -1051,6 +1070,61 @@ struct MediaArchiveStudioView: View {
                         }
                     }
 
+                    if let report = inspectedReport, report.status == .encrypted, !report.hasAESEncryption {
+                        VStack(alignment: .leading, spacing: 6) {
+                            HStack(spacing: 8) {
+                                SecureField(t("mediaconv.archive.extract_password_placeholder"), text: $extractPassword)
+                                    .textFieldStyle(.plain)
+                                    .font(M.Fonts.label)
+                                    .foregroundStyle(M.ink)
+                                    .padding(.horizontal, 10)
+                                    .padding(.vertical, 8)
+                                    .background(M.over, in: M.shape(10))
+                                Action("lock.open.fill", t("mediaconv.archive.unlock_extract"), kind: .primary) {
+                                    guard !isBusy else { return }
+                                    let secret = extractPassword
+                                    extractPassword = ""
+                                    guard !secret.isEmpty else {
+                                        setStatus(t("mediaconv.error.archive_password_required"), tone: .warn)
+                                        return
+                                    }
+                                    let archiveURL = report.archiveURL
+                                    let dest = archiveURL.deletingPathExtension()
+                                    activeTaskLabel = t("mediaconv.status.extract_working")
+                                    DispatchQueue.global(qos: .userInitiated).async {
+                                        let result = MediaArchiveBroker.shared.safeExtractZipDetailed(
+                                            archiveURL: archiveURL,
+                                            destinationDir: dest,
+                                            password: secret
+                                        )
+                                        DispatchQueue.main.async {
+                                            activeTaskLabel = nil
+                                            switch result {
+                                            case .success(let res):
+                                                let base = tf("mediaconv.status.extract_done", res.destinationURL.lastPathComponent)
+                                                if let warn = warningSummary(res.warnings) {
+                                                    setStatus("\(base) · \(warn)", tone: .warn)
+                                                } else {
+                                                    setStatus(base, tone: .ok)
+                                                }
+                                            case .failure(let err):
+                                                setStatus(t(err.localizationKey), tone: .danger)
+                                            }
+                                        }
+                                    }
+                                }
+                                .disabled(isBusy)
+                            }
+                            Text(t("mediaconv.archive.password_hint"))
+                                .font(M.Fonts.caption)
+                                .foregroundStyle(M.sub)
+                        }
+                    } else if let report = inspectedReport, report.hasAESEncryption {
+                        Text(t("mediaconv.archive.aes_unsupported_hint"))
+                            .font(M.Fonts.caption)
+                            .foregroundStyle(M.danger)
+                    }
+
                     if let report = inspectedReport, !report.entries.isEmpty {
                         VStack(alignment: .leading, spacing: 4) {
                             ForEach(report.entries.prefix(12), id: \.name) { entry in
@@ -1086,7 +1160,9 @@ struct MediaArchiveStudioView: View {
         case .unreadable:
             return StatusPill(label: t("mediaconv.zip.status.unreadable"), tone: .danger)
         case .encrypted:
-            return StatusPill(label: t("mediaconv.zip.status.encrypted"), tone: .danger)
+            return StatusPill(label: t("mediaconv.zip.status.encrypted"), tone: .warn)
+        case .unsupportedEncryption:
+            return StatusPill(label: t("mediaconv.zip.status.unsupported_encryption"), tone: .danger)
         case .unsafePath:
             return StatusPill(label: t("mediaconv.zip.status.unsafe_path"), tone: .danger)
         case .containsSymlinks:
