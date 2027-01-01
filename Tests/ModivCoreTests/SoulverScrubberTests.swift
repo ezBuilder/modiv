@@ -124,7 +124,7 @@ final class SoulverScrubberTests: XCTestCase {
     func testApplyingScrubUpdatesRangeAndRecalculatesSheet() {
         let sheet = """
         price = 1,000원
-        total = price * 2
+        cost = price * 2
         """
         let ns = sheet as NSString
         let idx = ns.range(of: "1,000").location + 2
