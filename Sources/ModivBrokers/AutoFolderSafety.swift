@@ -15,6 +15,7 @@ public enum AutoFolderSkipReason: String, Codable, CaseIterable, Sendable, Equat
     case symlinkBlocked
     case sourceMissing
     case executionFailed
+    case contentUnreadable
 }
 
 public enum AutoFolderExecutionOutcome: Codable, Sendable, Equatable {

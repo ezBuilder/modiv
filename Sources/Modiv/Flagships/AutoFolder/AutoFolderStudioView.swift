@@ -417,7 +417,7 @@ struct AutoFolderStudioView: View {
                         }
                     }
                     .labelsHidden()
-                    .frame(width: 136)
+                    .frame(width: 156)
 
                     Button {
                         group.wrappedValue.conditions[idx].negated.toggle()
@@ -487,23 +487,27 @@ struct AutoFolderStudioView: View {
             Spacer()
             Action("eye", L10n.t("autofolder.rules.preview", lang: lang), kind: .soft) {
                 selectedRuleID = rule.id
-                let plan = AutoFolderBroker.shared.plan(rule: rule)
-                currentPlan = plan
-                appState.showToast(
-                    L10n.tf("autofolder.rules.preview_toast", lang: lang, plan.matchedItems.count, plan.skippedItems.count)
-                )
+                Task {
+                    let plan = await AutoFolderBroker.shared.planAsync(rule: rule)
+                    currentPlan = plan
+                    appState.showToast(
+                        L10n.tf("autofolder.rules.preview_toast", lang: lang, plan.matchedItems.count, plan.skippedItems.count)
+                    )
+                }
             }
             Action("play.fill", L10n.t("autofolder.rules.run", lang: lang), kind: .primary) {
-                let report = AutoFolderBroker.shared.executeWithReport(rule: rule)
-                refreshLogs()
-                currentPlan = AutoFolderBroker.shared.plan(rule: rule)
-                let skippedCount = report.records.filter {
-                    if case .skipped = $0.outcome { return true }
-                    return false
-                }.count
-                appState.showToast(
-                    L10n.tf("autofolder.rules.run_toast", lang: lang, report.executedEntries.count, skippedCount)
-                )
+                Task {
+                    let report = await AutoFolderBroker.shared.executeWithReportAsync(rule: rule)
+                    refreshLogs()
+                    currentPlan = await AutoFolderBroker.shared.planAsync(rule: rule)
+                    let skippedCount = report.records.filter {
+                        if case .skipped = $0.outcome { return true }
+                        return false
+                    }.count
+                    appState.showToast(
+                        L10n.tf("autofolder.rules.run_toast", lang: lang, report.executedEntries.count, skippedCount)
+                    )
+                }
             }
             Button {
                 rules[index].enabled.toggle()
@@ -594,7 +598,7 @@ struct AutoFolderStudioView: View {
                             Spacer()
                             StatusPill(
                                 label: localizedSkipReason(skipped.reason, lang: lang),
-                                tone: skipped.reason == .protectedPath || skipped.reason == .fileInUse ? .warn : .neutral
+                                tone: skipped.reason == .protectedPath || skipped.reason == .fileInUse || skipped.reason == .contentUnreadable ? .warn : .neutral
                             )
                         }
                         .padding(.horizontal, 10)
@@ -827,7 +831,7 @@ struct AutoFolderStudioView: View {
             case .skipped(let reason):
                 StatusPill(
                     label: localizedSkipReason(reason, lang: lang),
-                    tone: reason == .protectedPath || reason == .fileInUse ? .warn : .neutral
+                    tone: reason == .protectedPath || reason == .fileInUse || reason == .contentUnreadable ? .warn : .neutral
                 )
             case .failed:
                 StatusPill(label: L10n.t("autofolder.history.failed_badge", lang: lang), tone: .warn)
@@ -859,11 +863,14 @@ struct AutoFolderPopoverCompactView: View {
                 )
             }
             Action("play.fill", L10n.t("autofolder.popover.run_all", lang: lang), kind: .primary, expand: true) {
-                var total = 0
-                for r in rules where r.enabled {
-                    total += AutoFolderBroker.shared.execute(rule: r).count
+                let activeRules = rules.filter(\.enabled)
+                Task {
+                    var total = 0
+                    for r in activeRules {
+                        total += await AutoFolderBroker.shared.executeWithReportAsync(rule: r).executedEntries.count
+                    }
+                    appState.showToast(L10n.tf("autofolder.popover.run_all_toast", lang: lang, total))
                 }
-                appState.showToast(L10n.tf("autofolder.popover.run_all_toast", lang: lang, total))
             }
             Action("arrow.uturn.backward", L10n.t("autofolder.popover.undo_batch", lang: lang), kind: .soft, expand: true) {
                 let n = AutoFolderBroker.shared.undoLast(count: 10)

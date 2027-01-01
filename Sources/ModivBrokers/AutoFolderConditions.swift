@@ -21,6 +21,7 @@ public enum AutoFolderConditionField: String, Codable, CaseIterable, Sendable, I
     case olderThanDays
     case newerThanDays
     case hasTag
+    case contentContains
 
     public var id: String { rawValue }
 }
@@ -91,6 +92,14 @@ public struct AutoFolderConditionGroup: Identifiable, Codable, Sendable, Equatab
         conditions.isEmpty && subgroups.isEmpty
     }
 
+    /// Returns true when this group or any nested subgroup checks file content.
+    public var usesContentCondition: Bool {
+        if conditions.contains(where: { $0.field == .contentContains }) {
+            return true
+        }
+        return subgroups.contains(where: { $0.usesContentCondition })
+    }
+
     /// Clamps nesting to at most 1 subgroup level (root -> subgroup), discarding deeper subgroups.
     public func normalizedOneLevel() -> AutoFolderConditionGroup {
         let clampedSubs = subgroups.map { sub in
@@ -119,6 +128,7 @@ public struct AutoFolderFileMetadata: Sendable, Equatable {
     public let byteSize: Int64
     public let modificationDate: Date?
     public let tags: [String]
+    public let contentResult: AutoFolderContentReadResult?
 
     public init(
         fileName: String,
@@ -126,7 +136,8 @@ public struct AutoFolderFileMetadata: Sendable, Equatable {
         fileExtension: String? = nil,
         byteSize: Int64 = 0,
         modificationDate: Date? = nil,
-        tags: [String] = []
+        tags: [String] = [],
+        contentResult: AutoFolderContentReadResult? = nil
     ) {
         self.fileName = fileName
         let ns = fileName as NSString
@@ -135,25 +146,35 @@ public struct AutoFolderFileMetadata: Sendable, Equatable {
         self.byteSize = byteSize
         self.modificationDate = modificationDate
         self.tags = tags
+        self.contentResult = contentResult
     }
 
-    public init(url: URL, byteSize: Int64, modificationDate: Date?, tags: [String]) {
+    public init(
+        url: URL,
+        byteSize: Int64,
+        modificationDate: Date?,
+        tags: [String],
+        contentResult: AutoFolderContentReadResult? = nil
+    ) {
         self.fileName = url.lastPathComponent
         self.baseName = url.deletingPathExtension().lastPathComponent
         self.fileExtension = url.pathExtension.lowercased()
         self.byteSize = byteSize
         self.modificationDate = modificationDate
         self.tags = tags
+        self.contentResult = contentResult
     }
 }
 
 public struct AutoFolderConditionEvaluation: Sendable, Equatable {
     public let matched: Bool
     public let matchedReasons: [String]
+    public let isIndeterminate: Bool
 
-    public init(matched: Bool, matchedReasons: [String]) {
+    public init(matched: Bool, matchedReasons: [String], isIndeterminate: Bool = false) {
         self.matched = matched
         self.matchedReasons = matchedReasons
+        self.isIndeterminate = isIndeterminate
     }
 }
 
@@ -225,7 +246,11 @@ public enum AutoFolderConditionEvaluator {
                     matchedReasons: childResults.flatMap(\.matchedReasons)
                 )
             }
-            return AutoFolderConditionEvaluation(matched: false, matchedReasons: [])
+            return AutoFolderConditionEvaluation(
+                matched: false,
+                matchedReasons: [],
+                isIndeterminate: childResults.contains(where: \.isIndeterminate)
+            )
 
         case .any:
             let hits = childResults.filter(\.matched)
@@ -235,9 +260,21 @@ public enum AutoFolderConditionEvaluator {
                     matchedReasons: hits.flatMap(\.matchedReasons)
                 )
             }
-            return AutoFolderConditionEvaluation(matched: false, matchedReasons: [])
+            return AutoFolderConditionEvaluation(
+                matched: false,
+                matchedReasons: [],
+                isIndeterminate: childResults.contains(where: \.isIndeterminate)
+            )
 
         case .none:
+            // Never match a negated group when any child condition could not be evaluated (e.g. encrypted/unreadable).
+            if childResults.contains(where: \.isIndeterminate) {
+                return AutoFolderConditionEvaluation(
+                    matched: false,
+                    matchedReasons: [],
+                    isIndeterminate: true
+                )
+            }
             let noneMatched = childResults.allSatisfy { !$0.matched }
             if noneMatched {
                 let summary = group.conditions.map { describeCondition($0, negatedPrefix: false) }
@@ -334,6 +371,20 @@ public enum AutoFolderConditionEvaluator {
                 let wanted = val.lowercased()
                 rawMatch = file.tags.contains { $0.lowercased() == wanted }
             }
+
+        case .contentContains:
+            if val.isEmpty {
+                rawMatch = true
+            } else if case .text(let text) = file.contentResult {
+                rawMatch = text.localizedCaseInsensitiveContains(val)
+            } else {
+                // Unreadable, encrypted, oversized, or unsupported files never match — even when negated.
+                return AutoFolderConditionEvaluation(
+                    matched: false,
+                    matchedReasons: [],
+                    isIndeterminate: true
+                )
+            }
         }
 
         let effective = condition.negated ? !rawMatch : rawMatch
@@ -360,6 +411,7 @@ public enum AutoFolderConditionEvaluator {
         case .olderThanDays: return "\(prefix)age>=\(val)d"
         case .newerThanDays: return "\(prefix)age<=\(val)d"
         case .hasTag: return "\(prefix)tag(\(val))"
+        case .contentContains: return "\(prefix)contentContains(\(val))"
         }
     }
 

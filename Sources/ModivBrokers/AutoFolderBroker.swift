@@ -313,6 +313,7 @@ public final class AutoFolderBroker: @unchecked Sendable {
     private var undoLog: [AutoFolderUndoEntry] = []
     private var executionLog: [AutoFolderExecutionRecord] = []
     private let loopGuard = AutoFolderLoopGuard()
+    private let contentReader: AutoFolderContentReader
     private var watcherSources: [String: (fd: Int32, source: DispatchSourceFileSystemObject)] = [:]
     private let watchQueue = DispatchQueue(label: "app.ezbuilder.modiv.autofolder.watch", qos: .utility)
 
@@ -321,7 +322,13 @@ public final class AutoFolderBroker: @unchecked Sendable {
     private var rulesPersistenceGuard = ResilientPersistenceGuard()
     public var onFolderActivity: (@Sendable (String) -> Void)?
 
-    public init() {}
+    public init(contentReader: AutoFolderContentReader = AutoFolderContentReader()) {
+        self.contentReader = contentReader
+    }
+
+    public var contentCacheCount: Int {
+        contentReader.cachedCount()
+    }
 
     deinit {
         stopAllWatchers()
@@ -428,6 +435,7 @@ public final class AutoFolderBroker: @unchecked Sendable {
 
         let sortedContents = rawContents.sorted { $0.path < $1.path }
         let conditionGroup = rule.effectiveConditionGroup
+        let needsContent = conditionGroup.usesContentCondition
         let canonWatchDir = AutoFolderPathGuard.canonicalPath(dirPath)
 
         var matched: [AutoFolderPreviewItem] = []
@@ -467,16 +475,21 @@ public final class AutoFolderBroker: @unchecked Sendable {
             let sizeBytes = Int64(rv.fileSize ?? 0)
             let modDate = rv.contentModificationDate
             let tags = rv.tagNames ?? []
+            let contentResult: AutoFolderContentReadResult? = needsContent
+                ? contentReader.readContent(at: fileURL, byteSize: sizeBytes, modificationDate: modDate)
+                : nil
             let meta = AutoFolderFileMetadata(
                 url: fileURL,
                 byteSize: sizeBytes,
                 modificationDate: modDate,
-                tags: tags
+                tags: tags,
+                contentResult: contentResult
             )
 
             let eval = AutoFolderConditionEvaluator.evaluate(group: conditionGroup, file: meta, now: now)
             guard eval.matched else {
-                skipped.append(AutoFolderSkippedItem(sourcePath: fileURL.path, reason: .conditionNotMatched))
+                let skipReason: AutoFolderSkipReason = eval.isIndeterminate ? .contentUnreadable : .conditionNotMatched
+                skipped.append(AutoFolderSkippedItem(sourcePath: fileURL.path, reason: skipReason))
                 continue
             }
 
@@ -633,6 +646,21 @@ public final class AutoFolderBroker: @unchecked Sendable {
 
     public func dryRun(rule: AutoFolderRule, now: Date = Date()) -> [AutoFolderPreviewItem] {
         plan(rule: rule, now: now).matchedItems
+    }
+
+    /// Runs rule planning off the main actor so PDF/OCR content reads never block the UI.
+    public func planAsync(rule: AutoFolderRule, now: Date = Date()) async -> AutoFolderPlan {
+        await Task.detached(priority: .utility) { [self] in
+            self.plan(rule: rule, now: now)
+        }.value
+    }
+
+    /// Executes a rule off the main actor so PDF/OCR content reads never block the UI.
+    @discardableResult
+    public func executeWithReportAsync(rule: AutoFolderRule, now: Date = Date()) async -> AutoFolderExecutionReport {
+        await Task.detached(priority: .utility) { [self] in
+            self.executeWithReport(rule: rule, now: now)
+        }.value
     }
 
     @discardableResult
@@ -1200,6 +1228,7 @@ public final class AutoFolderBroker: @unchecked Sendable {
         executionLog.removeAll()
         lock.unlock()
         loopGuard.reset()
+        contentReader.clearCache()
     }
 
     public func estimatedMemoryBytes() -> UInt64 {
