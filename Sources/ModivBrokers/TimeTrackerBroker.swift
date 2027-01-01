@@ -47,6 +47,7 @@ public struct ActivitySession: Identifiable, Codable, Sendable, Equatable {
     public var note: String
     public var browserURL: String?
     public var documentTitle: String?
+    public var calendarEventID: String?
 
     public init(
         id: UUID = UUID(),
@@ -59,7 +60,8 @@ public struct ActivitySession: Identifiable, Codable, Sendable, Equatable {
         isManual: Bool = false,
         note: String = "",
         browserURL: String? = nil,
-        documentTitle: String? = nil
+        documentTitle: String? = nil,
+        calendarEventID: String? = nil
     ) {
         self.id = id
         self.bundleID = bundleID
@@ -72,10 +74,11 @@ public struct ActivitySession: Identifiable, Codable, Sendable, Equatable {
         self.note = note
         self.browserURL = browserURL
         self.documentTitle = documentTitle
+        self.calendarEventID = calendarEventID
     }
 
     private enum CodingKeys: String, CodingKey {
-        case id, bundleID, appName, category, projectTag, startedAt, durationSeconds, isManual, note, browserURL, documentTitle
+        case id, bundleID, appName, category, projectTag, startedAt, durationSeconds, isManual, note, browserURL, documentTitle, calendarEventID
     }
 
     public init(from decoder: Decoder) throws {
@@ -91,6 +94,7 @@ public struct ActivitySession: Identifiable, Codable, Sendable, Equatable {
         self.note = try c.decodeIfPresent(String.self, forKey: .note) ?? ""
         self.browserURL = try c.decodeIfPresent(String.self, forKey: .browserURL)
         self.documentTitle = try c.decodeIfPresent(String.self, forKey: .documentTitle)
+        self.calendarEventID = try c.decodeIfPresent(String.self, forKey: .calendarEventID)
     }
 }
 
@@ -235,6 +239,7 @@ public enum TimeTrackUndoKind: String, Sendable, Equatable {
     case manualAdd
     case manualEdit
     case manualDelete
+    case calendarImport
     case reapplyRules
 }
 
@@ -255,6 +260,7 @@ public final class TimeTrackerBroker: @unchecked Sendable {
     private var showFocusTimeInMenuBar: Bool = false
     private var isBrowserContextTrackingEnabled: Bool = false
     private var excludedBrowserContextApps: [String] = []
+    private var isCalendarEventImportEnabled: Bool = false
     private var clockState: TimeTrackActivityClockState = TimeTrackActivityClockState(idleCutoffSeconds: 120.0, maxTickCreditSeconds: 30.0)
 
     private var isDirty: Bool = false
@@ -298,6 +304,7 @@ public final class TimeTrackerBroker: @unchecked Sendable {
         var showFocusTimeInMenuBar: Bool?
         var browserContextTrackingEnabled: Bool?
         var excludedBrowserContextApps: [String]?
+        var calendarEventImportEnabled: Bool?
     }
 
     private struct LegacyPersistedState: Codable {
@@ -342,6 +349,12 @@ public final class TimeTrackerBroker: @unchecked Sendable {
         lock.lock()
         defer { lock.unlock() }
         return isBrowserContextTrackingEnabled
+    }
+
+    public func calendarEventImportEnabled() -> Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        return isCalendarEventImportEnabled
     }
 
     public func currentExcludedBrowserContextApps() -> [String] {
@@ -527,6 +540,15 @@ public final class TimeTrackerBroker: @unchecked Sendable {
         flushPersistence()
     }
 
+    public func setCalendarEventImportEnabled(_ enabled: Bool) {
+        lock.lock()
+        isCalendarEventImportEnabled = enabled
+        isDirty = true
+        revision += 1
+        lock.unlock()
+        flushPersistence()
+    }
+
     public func setExcludedBrowserContextApps(_ entries: [String]) {
         let normalized = TimeTrackBrowserContextEngine.normalizeExcludedEntries(entries)
         lock.lock()
@@ -663,6 +685,70 @@ public final class TimeTrackerBroker: @unchecked Sendable {
         lock.unlock()
         flushPersistence()
         return true
+    }
+
+    /// Returns today's finished calendar events that have not been imported yet and still have unlogged time.
+    public func finishedCalendarEventCandidates(
+        events: [CalendarMeetingEvent],
+        referenceDate: Date = Date(),
+        calendar: Calendar = .current
+    ) -> [TimeTrackCalendarCandidate] {
+        lock.lock()
+        let snapshot = sessions
+        lock.unlock()
+        return TimeTrackCalendarImportEngine.finishedUnloggedCandidates(
+            events: events,
+            existingSessions: snapshot,
+            referenceDate: referenceDate,
+            calendar: calendar
+        )
+    }
+
+    /// Adds only the user-selected finished calendar events without duplicating event IDs or double-counting overlaps.
+    @discardableResult
+    public func importCalendarEvents(
+        _ selectedEvents: [CalendarMeetingEvent],
+        category: ActivityCategory = .communication,
+        projectTag: String = TimeTrackCalendarImportEngine.defaultProjectTag,
+        referenceDate: Date = Date(),
+        calendar: Calendar = .current
+    ) -> (addedSessions: [ActivitySession], addedEventCount: Int, addedSeconds: Int) {
+        guard !selectedEvents.isEmpty else { return ([], 0, 0) }
+        lock.lock()
+        var working = sessions
+        var added: [ActivitySession] = []
+        var addedEventCount = 0
+
+        for event in selectedEvents {
+            let built = TimeTrackCalendarImportEngine.buildSessions(
+                for: event,
+                existingSessions: working,
+                category: category,
+                projectTag: projectTag,
+                referenceDate: referenceDate,
+                calendar: calendar
+            )
+            guard !built.isEmpty else { continue }
+            working.append(contentsOf: built)
+            added.append(contentsOf: built)
+            addedEventCount += 1
+        }
+
+        guard !added.isEmpty else {
+            lock.unlock()
+            return ([], 0, 0)
+        }
+
+        pushUndoLocked(kind: .calendarImport, snapshot: sessions)
+        working.sort { $0.startedAt < $1.startedAt }
+        sessions = working
+        isDirty = true
+        revision += 1
+        lock.unlock()
+        flushPersistence()
+
+        let addedSeconds = added.reduce(0) { $0 + $1.durationSeconds }
+        return (added, addedEventCount, addedSeconds)
     }
 
     @discardableResult
@@ -991,7 +1077,8 @@ public final class TimeTrackerBroker: @unchecked Sendable {
             idleCutoffSeconds: clockState.idleCutoffSeconds,
             showFocusTimeInMenuBar: showFocusTimeInMenuBar,
             browserContextTrackingEnabled: isBrowserContextTrackingEnabled,
-            excludedBrowserContextApps: excludedBrowserContextApps
+            excludedBrowserContextApps: excludedBrowserContextApps,
+            calendarEventImportEnabled: isCalendarEventImportEnabled
         )
         lock.unlock()
         let encoder = JSONEncoder()
@@ -1033,6 +1120,7 @@ public final class TimeTrackerBroker: @unchecked Sendable {
             excludedBrowserContextApps = TimeTrackBrowserContextEngine.normalizeExcludedEntries(
                 v2.excludedBrowserContextApps ?? []
             )
+            isCalendarEventImportEnabled = v2.calendarEventImportEnabled ?? false
             clockState.idleCutoffSeconds = max(10.0, v2.idleCutoffSeconds)
             clockState.resetAnchor()
             lastPrunedDayKey = TimeTrackRetentionStore.dayKey(for: now, calendar: .current)
@@ -1059,6 +1147,7 @@ public final class TimeTrackerBroker: @unchecked Sendable {
             retentionDays = 0
             showFocusTimeInMenuBar = false
             isBrowserContextTrackingEnabled = false
+            isCalendarEventImportEnabled = false
             excludedBrowserContextApps = []
             clockState.resetAnchor()
             lastPrunedDayKey = TimeTrackRetentionStore.dayKey(for: now, calendar: .current)

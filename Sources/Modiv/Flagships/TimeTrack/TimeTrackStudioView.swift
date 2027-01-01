@@ -85,6 +85,10 @@ struct TimeTrackStudioView: View {
     @State private var excludedApps: [String] = TimeTrackerBroker.shared.currentExcludedBrowserContextApps()
     @State private var newExcludedApp: String = ""
     @State private var axTrusted: Bool = TimeTrackerBroker.shared.isAccessibilityPermissionGranted()
+    @State private var calendarImportOn: Bool = TimeTrackerBroker.shared.calendarEventImportEnabled()
+    @State private var calendarAuthorized: Bool = false
+    @State private var calendarCandidates: [TimeTrackCalendarCandidate] = []
+    @State private var selectedCalendarEventIDs: Set<String> = []
     @State private var retentionDays: Int = TimeTrackerBroker.shared.currentRetentionDays()
     @State private var isCorrupted: Bool = TimeTrackerBroker.shared.isPersistenceProtectedDueToCorruption()
     @State private var canUndo: Bool = TimeTrackerBroker.shared.canUndo()
@@ -223,6 +227,26 @@ struct TimeTrackStudioView: View {
 
                 if browserContextOn {
                     excludedAppsCard
+                }
+
+                FlagshipToggleRow(
+                    icon: "calendar.badge.plus",
+                    title: L10n.t("timetrack.calendar_toggle.title", lang: lang),
+                    subtitle: L10n.t("timetrack.calendar_toggle.subtitle", lang: lang),
+                    isOn: Binding(
+                        get: { calendarImportOn },
+                        set: { v in
+                            setCalendarImportEnabled(v)
+                        }
+                    )
+                )
+
+                if calendarImportOn && !calendarAuthorized {
+                    calendarPermissionBanner
+                }
+
+                if calendarImportOn && calendarAuthorized {
+                    calendarEventsCard
                 }
 
                 categoryBreakdownCard
@@ -604,6 +628,110 @@ struct TimeTrackStudioView: View {
         .background(M.over, in: M.shape(9))
     }
 
+    private var calendarPermissionBanner: some View {
+        HStack(spacing: 8) {
+            Glyph("calendar.badge.exclamationmark", 13)
+                .foregroundStyle(M.warn)
+            Text(L10n.t("timetrack.calendar_toggle.permission_required", lang: lang))
+                .font(M.Fonts.caption)
+                .foregroundStyle(M.sub)
+                .fixedSize(horizontal: false, vertical: true)
+            Spacer()
+            Action("lock.open", L10n.t("timetrack.calendar_toggle.request_permission", lang: lang), kind: .soft) {
+                requestCalendarPermissionAndRefresh()
+            }
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 8)
+        .background(M.over, in: M.shape(9))
+    }
+
+    private var calendarEventsCard: some View {
+        FlagshipSectionCard(
+            title: L10n.t("timetrack.calendar.section_title", lang: lang),
+            icon: "calendar.badge.clock",
+            tint: FlagshipPalette.cyan
+        ) {
+            VStack(alignment: .leading, spacing: 8) {
+                HStack(spacing: 8) {
+                    Action("arrow.clockwise", L10n.t("timetrack.calendar.refresh", lang: lang), kind: .soft) {
+                        refreshCalendarCandidates()
+                    }
+                    if !calendarCandidates.isEmpty {
+                        let allSelected = selectedCalendarEventIDs.count == calendarCandidates.count
+                        Action(
+                            allSelected ? "square" : "checkmark.square",
+                            L10n.t(
+                                allSelected ? "timetrack.calendar.clear_selection" : "timetrack.calendar.select_all",
+                                lang: lang
+                            ),
+                            kind: .soft
+                        ) {
+                            if allSelected {
+                                selectedCalendarEventIDs.removeAll()
+                            } else {
+                                selectedCalendarEventIDs = Set(calendarCandidates.map(\.id))
+                            }
+                        }
+                    }
+                    Spacer()
+                    Action("plus.circle", L10n.t("timetrack.calendar.add_selected", lang: lang), kind: .primary) {
+                        addSelectedCalendarEvents()
+                    }
+                    .disabled(selectedCalendarEventIDs.isEmpty)
+                }
+
+                if calendarCandidates.isEmpty {
+                    Text(L10n.t("timetrack.calendar.empty", lang: lang))
+                        .font(M.Fonts.caption)
+                        .foregroundStyle(M.sub)
+                } else {
+                    ForEach(calendarCandidates) { candidate in
+                        let isSelected = selectedCalendarEventIDs.contains(candidate.id)
+                        Button {
+                            if isSelected {
+                                selectedCalendarEventIDs.remove(candidate.id)
+                            } else {
+                                selectedCalendarEventIDs.insert(candidate.id)
+                            }
+                        } label: {
+                            HStack(spacing: 8) {
+                                Glyph(isSelected ? "checkmark.square.fill" : "square", 14)
+                                    .foregroundStyle(isSelected ? M.accent : M.sub)
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text(candidate.event.title)
+                                        .font(M.Fonts.label)
+                                        .foregroundStyle(M.ink)
+                                        .lineLimit(1)
+                                    HStack(spacing: 6) {
+                                        Text("\(shortTime(candidate.event.startDate)) - \(shortTime(candidate.event.endDate)) · \(candidate.event.calendarName)")
+                                            .font(M.Fonts.caption)
+                                            .foregroundStyle(M.sub)
+                                            .lineLimit(1)
+                                        if candidate.overlappedSeconds > 0 {
+                                            StatusPill(
+                                                label: L10n.tf("timetrack.calendar.overlap_note", lang: lang, formatDuration(candidate.overlappedSeconds)),
+                                                tone: .neutral
+                                            )
+                                        }
+                                    }
+                                }
+                                Spacer()
+                                Text(formatDuration(candidate.unloggedSeconds))
+                                    .font(M.Fonts.metric)
+                                    .foregroundStyle(M.accent)
+                            }
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 7)
+                            .background(M.over, in: M.shape(8))
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+            }
+        }
+    }
+
     private var excludedAppsCard: some View {
         FlagshipSectionCard(
             title: L10n.t("timetrack.browser_excluded.title", lang: lang),
@@ -805,6 +933,77 @@ struct TimeTrackStudioView: View {
         isCorrupted = TimeTrackerBroker.shared.isPersistenceProtectedDueToCorruption()
         canUndo = TimeTrackerBroker.shared.canUndo()
         rules = TimeTrackerBroker.shared.currentRules()
+        calendarImportOn = TimeTrackerBroker.shared.calendarEventImportEnabled()
+        if calendarImportOn {
+            calendarAuthorized = PermissionCenter.shared.isGranted(.calendar)
+            if calendarAuthorized {
+                refreshCalendarCandidates()
+            } else {
+                calendarCandidates = []
+                selectedCalendarEventIDs.removeAll()
+            }
+        } else {
+            calendarCandidates = []
+            selectedCalendarEventIDs.removeAll()
+        }
+    }
+
+    private func setCalendarImportEnabled(_ enabled: Bool) {
+        calendarImportOn = enabled
+        TimeTrackerBroker.shared.setCalendarEventImportEnabled(enabled)
+        guard enabled else {
+            calendarCandidates = []
+            selectedCalendarEventIDs.removeAll()
+            return
+        }
+        if PermissionCenter.shared.isGranted(.calendar) {
+            calendarAuthorized = true
+            refreshCalendarCandidates()
+        } else {
+            requestCalendarPermissionAndRefresh()
+        }
+    }
+
+    private func requestCalendarPermissionAndRefresh() {
+        Task {
+            let state = await PermissionCenter.shared.request(.calendar, prompt: true)
+            await MainActor.run {
+                calendarAuthorized = (state == .granted)
+                if calendarAuthorized && calendarImportOn {
+                    refreshCalendarCandidates()
+                }
+            }
+        }
+    }
+
+    private func refreshCalendarCandidates() {
+        guard calendarImportOn, PermissionCenter.shared.isGranted(.calendar) else {
+            calendarCandidates = []
+            selectedCalendarEventIDs.removeAll()
+            return
+        }
+        let todayEvents = CalendarFocusBroker.shared.fetchTodayEvents()
+        let next = TimeTrackerBroker.shared.finishedCalendarEventCandidates(events: todayEvents)
+        calendarCandidates = next
+        let validIDs = Set(next.map(\.id))
+        selectedCalendarEventIDs = selectedCalendarEventIDs.intersection(validIDs)
+    }
+
+    private func addSelectedCalendarEvents() {
+        let chosen = calendarCandidates
+            .filter { selectedCalendarEventIDs.contains($0.id) }
+            .map(\.event)
+        guard !chosen.isEmpty else { return }
+        let result = TimeTrackerBroker.shared.importCalendarEvents(chosen)
+        selectedCalendarEventIDs.removeAll()
+        reloadState()
+        if result.addedEventCount > 0 {
+            appState.showToast(
+                L10n.tf("timetrack.calendar.toast_added", lang: lang, result.addedEventCount, formatDuration(result.addedSeconds))
+            )
+        } else {
+            appState.showToast(L10n.t("timetrack.calendar.toast_none_added", lang: lang))
+        }
     }
 
     private func shiftPeriod(by delta: Int) {

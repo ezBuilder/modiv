@@ -697,6 +697,7 @@ public enum L10n {
             .merging(L10nPopActionsGroupsTables.table(for: lang)) { _, popActionsGroupsValue in popActionsGroupsValue }
             .merging(L10nMediaConvTables.table(for: lang)) { _, mediaConvValue in mediaConvValue }
             .merging(L10nTimeTrackTables.table(for: lang)) { _, timeTrackValue in timeTrackValue }
+            .merging(L10nTimeTrackCalendarTables.table(for: lang)) { _, calendarValue in calendarValue }
             .merging(L10nPresenterTables.table(for: lang)) { _, presenterValue in presenterValue }
             .merging(L10nNetGuardTables.table(for: lang)) { _, netGuardValue in netGuardValue }
             .merging(L10nVoiceNoteTables.table(for: lang)) { _, voiceNoteValue in voiceNoteValue }
@@ -750,6 +751,7 @@ public enum L10n {
         if let hit = L10nPopActionsGroupsTables.table(for: lang)[key] { return hit }
         if let hit = L10nMediaConvTables.table(for: lang)[key] { return hit }
         if let hit = L10nTimeTrackTables.table(for: lang)[key] { return hit }
+        if let hit = L10nTimeTrackCalendarTables.table(for: lang)[key] { return hit }
         if let hit = L10nPresenterTables.table(for: lang)[key] { return hit }
         if let hit = L10nNetGuardTables.table(for: lang)[key] { return hit }
         if let hit = L10nVoiceNoteTables.table(for: lang)[key] { return hit }
