@@ -83,12 +83,13 @@ struct PDFStudioView: View {
         case organizePages(inputURL: URL, plan: [PDFPageDraft])
         case compress
         case redact(inputURL: URL, regions: [PDFRedactionRegion], options: PDFRedactionOptions)
+        case fillForm(inputURL: URL, values: [String: PDFFormValue], stamps: [PDFStampPlacement])
 
         var isRestrictionOnlyNotice: Bool {
             switch self {
             case .merge, .exportPNG:
                 return false
-            case .extractPages, .watermark, .organizePages, .compress, .redact:
+            case .extractPages, .watermark, .organizePages, .compress, .redact, .fillForm:
                 return true
             }
         }
@@ -130,6 +131,19 @@ struct PDFStudioView: View {
                             runRedact(inputURL: firstURL, regions: regions, options: options)
                         }
                     )
+                }
+                if let firstURL = selectedURLs.first, let summary, !summary.isLocked, summary.pageCount > 0 {
+                    PDFFormFillView(
+                        documentURL: firstURL,
+                        pageCount: summary.pageCount,
+                        password: activeDocumentPassword,
+                        lang: lang,
+                        isBusy: isBusy,
+                        onSave: { values, stamps in
+                            runFillForm(inputURL: firstURL, values: values, stamps: stamps)
+                        }
+                    )
+                    .id(firstURL)
                 }
                 compressionCard
                 toolsCard
@@ -175,6 +189,8 @@ struct PDFStudioView: View {
                     performCompress()
                 case .redact(let inputURL, let regions, let options):
                     performRedact(inputURL: inputURL, regions: regions, options: options)
+                case .fillForm(let inputURL, let values, let stamps):
+                    performFillForm(inputURL: inputURL, values: values, stamps: stamps)
                 case .none:
                     break
                 }
@@ -558,7 +574,7 @@ struct PDFStudioView: View {
             return L10n.t("pdfstudio.alert.unencrypted_merge_message", lang: lang)
         case .exportPNG:
             return L10n.t("pdfstudio.alert.unencrypted_png_message", lang: lang)
-        case .extractPages, .watermark, .organizePages, .compress, .redact:
+        case .extractPages, .watermark, .organizePages, .compress, .redact, .fillForm:
             return L10n.t("pdfstudio.alert.unencrypted_restrictions_message", lang: lang)
         case .none:
             return ""
@@ -926,6 +942,40 @@ struct PDFStudioView: View {
         }
     }
 
+    private func runFillForm(inputURL: URL, values: [String: PDFFormValue], stamps: [PDFStampPlacement]) {
+        if PDFStudioBroker.shared.willStripEncryptionOrRestrictions(urls: [inputURL], operation: .fillForm, password: activeDocumentPassword) {
+            pendingUnencryptedAction = .fillForm(inputURL: inputURL, values: values, stamps: stamps)
+            return
+        }
+        performFillForm(inputURL: inputURL, values: values, stamps: stamps)
+    }
+
+    private func performFillForm(inputURL: URL, values: [String: PDFFormValue], stamps: [PDFStampPlacement]) {
+        let out = PDFRedactionGeometry.makeNonOverwritingOutputURL(for: inputURL, suffix: "filled")
+        let pw = activeDocumentPassword
+
+        startAsyncTask { token, progress in
+            PDFStudioBroker.shared.fillFormDetailed(
+                inputURL: inputURL,
+                outputURL: out,
+                values: values,
+                stamps: stamps,
+                password: pw,
+                cancellation: token,
+                progress: progress
+            )
+        } onComplete: { res in
+            switch res.status {
+            case .completed, .partial:
+                reportStatus(L10n.tf("pdfstudio.form.done", lang: lang, values.count, stamps.count, out.lastPathComponent), tone: .ok)
+            case .cancelled:
+                reportStatus(L10n.t("pdfstudio.toast.cancelled", lang: lang), tone: .neutral)
+            case .failed:
+                reportError(res.error)
+            }
+        }
+    }
+
     // MARK: - Helpers
 
     private func reportStatus(_ message: String, tone: StatusPill.Tone) {
@@ -958,6 +1008,8 @@ struct PDFStudioView: View {
             msg = L10n.tf("pdfstudio.error.failed_generic", lang: lang, "\(actual)/\(expected)")
         case .noRedactionRegions:
             msg = L10n.t("pdfstudio.redact.error_empty", lang: lang)
+        case .noFormChanges:
+            msg = L10n.t("pdfstudio.form.error_empty", lang: lang)
         case .outputMatchesInput:
             msg = L10n.t("pdfstudio.redact.error_same_file", lang: lang)
         default:

@@ -1426,7 +1426,7 @@ public final class PDFStudioBroker: @unchecked Sendable {
             return hasPassword || containsEncryptedDocument(urls: urls)
         case .compressPreserveText:
             return false
-        case .extractPages, .watermark, .organizePages, .compressRasterize, .redact:
+        case .extractPages, .watermark, .organizePages, .compressRasterize, .redact, .fillForm:
             if hasPassword { return false }
             return urls.contains { isRestrictionOnlyEncryptedDocument(url: $0) }
         }
@@ -1434,7 +1434,7 @@ public final class PDFStudioBroker: @unchecked Sendable {
 
     // MARK: - Private Helpers
 
-    private func preservedEncryptionOptions(for src: PDFDocument, password: String?) -> [PDFDocumentWriteOption: Any] {
+    func preservedEncryptionOptions(for src: PDFDocument, password: String?) -> [PDFDocumentWriteOption: Any] {
         guard src.isEncrypted, let pw = password, !pw.isEmpty else { return [:] }
         return [
             .ownerPasswordOption: pw,
@@ -1466,7 +1466,7 @@ public final class PDFStudioBroker: @unchecked Sendable {
         return reopened.pageCount == expectedPageCount
     }
 
-    private func openDocument(url: URL, password: String?) -> Result<PDFDocument, PDFStudioError> {
+    func openDocument(url: URL, password: String?) -> Result<PDFDocument, PDFStudioError> {
         guard FileManager.default.fileExists(atPath: url.path) else {
             return .failure(.fileNotFound(url.lastPathComponent))
         }
@@ -1587,17 +1587,22 @@ public final class PDFStudioBroker: @unchecked Sendable {
         return dir.appendingPathComponent(".modiv_pdf_\(UUID().uuidString).tmp.pdf")
     }
 
-    private func atomicWritePDF(
+    func atomicWritePDF(
         _ document: PDFDocument,
         to outputURL: URL,
         expectedPageCount: Int,
         options: [PDFDocumentWriteOption: Any] = [:],
-        unlockPassword: String? = nil
+        unlockPassword: String? = nil,
+        finalize: ((URL) -> Bool)? = nil,
+        verifyContent: ((PDFDocument) -> Bool)? = nil
     ) -> Result<Int64, PDFStudioError> {
         let tempURL = makeTempURL(near: outputURL)
         defer { try? FileManager.default.removeItem(at: tempURL) }
 
         guard document.write(to: tempURL, withOptions: options) else {
+            return .failure(.writeFailed(outputURL.lastPathComponent))
+        }
+        if let finalize, !finalize(tempURL) {
             return .failure(.writeFailed(outputURL.lastPathComponent))
         }
 
@@ -1609,6 +1614,14 @@ public final class PDFStudioBroker: @unchecked Sendable {
             unlockPassword: unlockPassword
         ) else {
             return .failure(.verificationFailed(expectedPages: expectedPageCount, actualPages: PDFDocument(url: tempURL)?.pageCount ?? 0))
+        }
+
+        if let verifyContent {
+            guard let reopened = PDFDocument(url: tempURL),
+                  !reopened.isLocked || reopened.unlock(withPassword: unlockPassword ?? ""),
+                  verifyContent(reopened) else {
+                return .failure(.verificationFailed(expectedPages: expectedPageCount, actualPages: expectedPageCount))
+            }
         }
 
         return promoteTempFile(tempURL, to: outputURL)
@@ -1629,7 +1642,7 @@ public final class PDFStudioBroker: @unchecked Sendable {
         }
     }
 
-    private func fileByteSize(_ url: URL) -> Int64 {
+    func fileByteSize(_ url: URL) -> Int64 {
         Int64((try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0)
     }
 
@@ -1644,6 +1657,7 @@ public final class PDFStudioBroker: @unchecked Sendable {
         case .emptyWatermarkText: return "empty_watermark"
         case .emptyPassword: return "empty_password"
         case .noRedactionRegions: return "no_redaction_regions"
+        case .noFormChanges: return "no_form_changes"
         case .outputMatchesInput: return "output_matches_input"
         case .noPagesProduced: return "no_pages_produced"
         case .writeFailed: return "write_failed"

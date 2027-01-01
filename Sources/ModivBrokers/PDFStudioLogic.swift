@@ -41,6 +41,7 @@ public enum PDFUnencryptedOutputOperation: String, Sendable, Equatable {
     case compressPreserveText
     case compressRasterize
     case redact
+    case fillForm
 }
 
 public enum PDFOperationStatus: String, Codable, Sendable, Equatable {
@@ -60,6 +61,7 @@ public enum PDFStudioError: Error, Sendable, Equatable {
     case emptyWatermarkText
     case emptyPassword
     case noRedactionRegions
+    case noFormChanges
     case outputMatchesInput
     case noPagesProduced
     case writeFailed(String)
@@ -578,23 +580,24 @@ public enum PDFRedactionGeometry {
     /// Builds a sibling output URL that never overwrites the original input PDF.
     public static func makeNonOverwritingOutputURL(
         for inputURL: URL,
+        suffix: String = "redacted",
         fileExists: (URL) -> Bool = { FileManager.default.fileExists(atPath: $0.path) }
     ) -> URL {
         let dir = inputURL.deletingLastPathComponent()
         let stem = inputURL.deletingPathExtension().lastPathComponent
-        let candidate = dir.appendingPathComponent("\(stem)_redacted.pdf")
+        let candidate = dir.appendingPathComponent("\(stem)_\(suffix).pdf")
         if !fileExists(candidate) && candidate.standardizedFileURL != inputURL.standardizedFileURL {
             return candidate
         }
         var index = 2
         while index < 10_000 {
-            let next = dir.appendingPathComponent("\(stem)_redacted_\(index).pdf")
+            let next = dir.appendingPathComponent("\(stem)_\(suffix)_\(index).pdf")
             if !fileExists(next) && next.standardizedFileURL != inputURL.standardizedFileURL {
                 return next
             }
             index += 1
         }
-        return dir.appendingPathComponent("\(stem)_redacted_\(UUID().uuidString.prefix(8)).pdf")
+        return dir.appendingPathComponent("\(stem)_\(suffix)_\(UUID().uuidString.prefix(8)).pdf")
     }
 }
 
