@@ -625,4 +625,56 @@ final class TimeTrackRound20Tests: XCTestCase {
         _ = tracker.sampleTick()
         XCTAssertEqual(tracker.summarize().totalActiveSeconds, 120)
     }
+
+    // MARK: - 8. Menu Bar Focus Time Formatter & Default-Off Persistence
+
+    func testMenuBarFocusTimeFormatterAndDefaultOffPersistence() {
+        XCTAssertEqual(TimeTrackMenuBarFormatter.formatCompactDuration(seconds: -10), "0m")
+        XCTAssertEqual(TimeTrackMenuBarFormatter.formatCompactDuration(seconds: 0), "0m")
+        XCTAssertEqual(TimeTrackMenuBarFormatter.formatCompactDuration(seconds: 59), "0m")
+        XCTAssertEqual(TimeTrackMenuBarFormatter.formatCompactDuration(seconds: 60), "1m")
+        XCTAssertEqual(TimeTrackMenuBarFormatter.formatCompactDuration(seconds: 3599), "59m")
+        XCTAssertEqual(TimeTrackMenuBarFormatter.formatCompactDuration(seconds: 3600), "1h")
+        XCTAssertEqual(TimeTrackMenuBarFormatter.formatCompactDuration(seconds: 3900), "1h 05m")
+        XCTAssertEqual(TimeTrackMenuBarFormatter.formatCompactDuration(seconds: 7265), "2h 01m")
+
+        let summary = DailyProductivitySummary(
+            totalActiveSeconds: 5400,
+            deepWorkSeconds: 3900,
+            focusScore: 88,
+            hourlySeconds: Array(repeating: 0, count: 24),
+            categoryTotals: [],
+            topApps: []
+        )
+        let scoreOnly = TimeTrackMenuBarFormatter.summaryText(
+            summary: summary,
+            showFocusTime: false,
+            scoreText: { "Focus · \($0)" },
+            focusTimeText: { "Focus \($0)" }
+        )
+        let focusTime = TimeTrackMenuBarFormatter.summaryText(
+            summary: summary,
+            showFocusTime: true,
+            scoreText: { "Focus · \($0)" },
+            focusTimeText: { "Focus \($0)" }
+        )
+        XCTAssertEqual(scoreOnly, "Focus · 88")
+        XCTAssertEqual(focusTime, "Focus 1h 05m")
+
+        let tracker = TimeTrackerBroker()
+        XCTAssertFalse(tracker.isMenuBarFocusTimeEnabled())
+        tracker.setMenuBarFocusTimeEnabled(true)
+        XCTAssertTrue(tracker.isMenuBarFocusTimeEnabled())
+
+        let encoded = tracker.exportJSON()
+        let restored = TimeTrackerBroker()
+        XCTAssertEqual(restored.importJSON(encoded), .loaded(sessionCount: 0, ruleCount: AppCategoryRule.builtInDefaults.count))
+        XCTAssertTrue(restored.isMenuBarFocusTimeEnabled())
+
+        // Backward compatibility: v2 JSON without showFocusTimeInMenuBar defaults to false
+        let withoutField = encoded.replacingOccurrences(of: ",\"showFocusTimeInMenuBar\":true", with: "")
+        let legacyV2 = TimeTrackerBroker()
+        XCTAssertEqual(legacyV2.importJSON(withoutField), .loaded(sessionCount: 0, ruleCount: AppCategoryRule.builtInDefaults.count))
+        XCTAssertFalse(legacyV2.isMenuBarFocusTimeEnabled())
+    }
 }

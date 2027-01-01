@@ -299,6 +299,83 @@ struct StatsStudioView: View {
             }
 
             privacyMonitorSection
+            bluetoothBatterySection
+        }
+    }
+
+    private var bluetoothBatterySection: some View {
+        let devices = viewModel.snapshot.bluetoothBatteries
+        return FlagshipSectionCard(
+            title: L10n.t("stats.bluetooth.title", lang: appState.lang),
+            icon: "battery.75percent",
+            tint: FlagshipPalette.indigo
+        ) {
+            Text(L10n.t("stats.bluetooth.subtitle", lang: appState.lang))
+                .font(M.Fonts.caption)
+                .foregroundStyle(M.sub)
+                .fixedSize(horizontal: false, vertical: true)
+
+            if devices.isEmpty {
+                Text(L10n.t("stats.bluetooth.empty", lang: appState.lang))
+                    .font(M.Fonts.caption)
+                    .foregroundStyle(M.quiet)
+                    .padding(.vertical, 4)
+            } else {
+                VStack(spacing: 6) {
+                    ForEach(devices) { device in
+                        HStack(spacing: 10) {
+                            Glyph(device.kind.symbolName, 14)
+                                .foregroundStyle(FlagshipPalette.indigo)
+
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(device.name)
+                                    .font(M.Fonts.body)
+                                    .fontWeight(.medium)
+                                    .foregroundStyle(M.ink)
+                                    .lineLimit(1)
+
+                                Text(device.transport)
+                                    .font(M.Fonts.caption)
+                                    .foregroundStyle(M.quiet)
+                            }
+
+                            Spacer(minLength: 6)
+
+                            if let pct = device.batteryPercent {
+                                if device.isCharging == true {
+                                    StatusPill(
+                                        label: L10n.t("stats.bluetooth.charging", lang: appState.lang),
+                                        icon: "bolt.fill",
+                                        tone: .accent
+                                    )
+                                }
+
+                                let tone: StatusPill.Tone = pct <= 15 ? .danger : (pct <= 30 ? .warn : .ok)
+                                StatusPill(label: "\(pct)%", tone: tone)
+
+                                let barColor: Color = pct <= 15 ? M.danger : (pct <= 30 ? M.warn : FlagshipPalette.primary)
+                                GeometryReader { geo in
+                                    ZStack(alignment: .leading) {
+                                        Capsule().fill(M.card)
+                                        Capsule()
+                                            .fill(barColor)
+                                            .frame(width: max(4, geo.size.width * CGFloat(pct) / 100.0))
+                                    }
+                                }
+                                .frame(width: 56, height: 6)
+                            } else {
+                                StatusPill(
+                                    label: L10n.t("stats.bluetooth.unavailable", lang: appState.lang),
+                                    tone: .neutral
+                                )
+                            }
+                        }
+                        .padding(.horizontal, 11)
+                        .padding(.vertical, 8)
+                        .background(M.over, in: M.shape(11))
+                    }
+                }
+            }
         }
     }
 

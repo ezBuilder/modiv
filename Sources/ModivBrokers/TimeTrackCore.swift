@@ -864,6 +864,38 @@ public enum TimeTrackCSVExporter {
     }
 }
 
+// MARK: - Menu Bar Focus Time Formatter
+
+public enum TimeTrackMenuBarFormatter {
+    /// Formats duration into a compact menu bar token (e.g. `0m`, `45m`, `1h 05m`, `2h`).
+    public static func formatCompactDuration(seconds: Int) -> String {
+        let totalMinutes = max(0, seconds) / 60
+        let hours = totalMinutes / 60
+        let minutes = totalMinutes % 60
+        if hours > 0 {
+            if minutes == 0 {
+                return "\(hours)h"
+            }
+            return String(format: "%dh %02dm", hours, minutes)
+        }
+        return "\(minutes)m"
+    }
+
+    /// Returns the menu bar summary string, preserving focus-score output when `showFocusTime` is off.
+    public static func summaryText(
+        summary: DailyProductivitySummary,
+        showFocusTime: Bool,
+        scoreText: (Int) -> String,
+        focusTimeText: (String) -> String
+    ) -> String {
+        if showFocusTime {
+            let duration = formatCompactDuration(seconds: summary.deepWorkSeconds)
+            return focusTimeText(duration)
+        }
+        return scoreText(summary.focusScore)
+    }
+}
+
 // MARK: - Collection Helper
 
 private extension Array {

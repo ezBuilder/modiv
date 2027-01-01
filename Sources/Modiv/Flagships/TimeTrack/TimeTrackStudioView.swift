@@ -22,7 +22,16 @@ public struct TimeTrackFlagshipModule: FlagshipStudioModule {
     public func liveMenuBarSummary() -> String {
         let lang = AppLanguage.system.resolved()
         let sum = TimeTrackerBroker.shared.summarize(period: .day(Date()))
-        return L10n.tf("timetrack.menubar.summary", lang: lang, sum.focusScore)
+        return TimeTrackMenuBarFormatter.summaryText(
+            summary: sum,
+            showFocusTime: TimeTrackerBroker.shared.isMenuBarFocusTimeEnabled(),
+            scoreText: { score in
+                L10n.tf("timetrack.menubar.summary", lang: lang, score)
+            },
+            focusTimeText: { duration in
+                L10n.tf("timetrack.menubar.focus_time", lang: lang, duration)
+            }
+        )
     }
 
     public func estimatedMemoryBytes() -> UInt64 {
@@ -71,6 +80,7 @@ struct TimeTrackStudioView: View {
     @State private var summary: DailyProductivitySummary = TimeTrackerBroker.shared.summarize(period: .day(Date()))
     @State private var periodSessions: [ActivitySession] = []
     @State private var trackingOn: Bool = TimeTrackerBroker.shared.trackingEnabled()
+    @State private var showFocusTimeInMenuBar: Bool = TimeTrackerBroker.shared.isMenuBarFocusTimeEnabled()
     @State private var retentionDays: Int = TimeTrackerBroker.shared.currentRetentionDays()
     @State private var isCorrupted: Bool = TimeTrackerBroker.shared.isPersistenceProtectedDueToCorruption()
     @State private var canUndo: Bool = TimeTrackerBroker.shared.canUndo()
@@ -160,6 +170,20 @@ struct TimeTrackStudioView: View {
                         set: { v in
                             trackingOn = v
                             TimeTrackerBroker.shared.setTrackingEnabled(v)
+                        }
+                    )
+                )
+
+                FlagshipToggleRow(
+                    icon: "menubar.rectangle",
+                    title: L10n.t("timetrack.menubar_toggle.title", lang: lang),
+                    subtitle: L10n.t("timetrack.menubar_toggle.subtitle", lang: lang),
+                    isOn: Binding(
+                        get: { showFocusTimeInMenuBar },
+                        set: { v in
+                            showFocusTimeInMenuBar = v
+                            TimeTrackerBroker.shared.setMenuBarFocusTimeEnabled(v)
+                            host.refreshMenuBarBadge()
                         }
                     )
                 )
@@ -673,6 +697,7 @@ struct TimeTrackStudioView: View {
         summary = TimeTrackerBroker.shared.summarize(period: activePeriod)
         periodSessions = TimeTrackerBroker.shared.sessions(in: activePeriod)
         trackingOn = TimeTrackerBroker.shared.trackingEnabled()
+        showFocusTimeInMenuBar = TimeTrackerBroker.shared.isMenuBarFocusTimeEnabled()
         retentionDays = TimeTrackerBroker.shared.currentRetentionDays()
         isCorrupted = TimeTrackerBroker.shared.isPersistenceProtectedDueToCorruption()
         canUndo = TimeTrackerBroker.shared.canUndo()

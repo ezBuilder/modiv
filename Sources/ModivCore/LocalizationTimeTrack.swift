@@ -19,6 +19,9 @@ public enum L10nTimeTrackTables {
 
     public static let koTable: [String: String] = [
         "timetrack.menubar.summary": "집중 · %d점",
+        "timetrack.menubar.focus_time": "집중 %@",
+        "timetrack.menubar_toggle.title": "메뉴바에 실시간 집중 시간 표시",
+        "timetrack.menubar_toggle.subtitle": "켜면 점수 대신 오늘 집중 시간을 표시합니다 (기본값 꺼짐)",
         "timetrack.popover.title": "자동 타임 트래커",
         "timetrack.popover.summary": "오늘 활성 %@ · 딥워크 %@",
         "timetrack.score_value": "%d점",
@@ -96,6 +99,9 @@ public enum L10nTimeTrackTables {
 
     public static let enTable: [String: String] = [
         "timetrack.menubar.summary": "Focus · %d",
+        "timetrack.menubar.focus_time": "Focus %@",
+        "timetrack.menubar_toggle.title": "Show live focus time in menu bar",
+        "timetrack.menubar_toggle.subtitle": "Shows today's focus time instead of the score when enabled (off by default)",
         "timetrack.popover.title": "Time Tracker",
         "timetrack.popover.summary": "Today %@ · Deep %@",
         "timetrack.score_value": "%d",
@@ -173,6 +179,9 @@ public enum L10nTimeTrackTables {
 
     public static let jaTable: [String: String] = [
         "timetrack.menubar.summary": "集中 · %d点",
+        "timetrack.menubar.focus_time": "集中 %@",
+        "timetrack.menubar_toggle.title": "メニューバーにリアルタイム集中時間を表示",
+        "timetrack.menubar_toggle.subtitle": "オンにするとスコアの代わりに今日の集中時間を表示します (既定: オフ)",
         "timetrack.popover.title": "タイムトラッカー",
         "timetrack.popover.summary": "今日 %@ · 集中 %@",
         "timetrack.score_value": "%d点",
@@ -250,6 +259,9 @@ public enum L10nTimeTrackTables {
 
     public static let zhHansTable: [String: String] = [
         "timetrack.menubar.summary": "专注 · %d分",
+        "timetrack.menubar.focus_time": "专注 %@",
+        "timetrack.menubar_toggle.title": "在菜单栏显示实时专注时间",
+        "timetrack.menubar_toggle.subtitle": "开启后显示今日专注时间而非评分（默认关闭）",
         "timetrack.popover.title": "时间追踪器",
         "timetrack.popover.summary": "今日 %@ · 深度 %@",
         "timetrack.score_value": "%d分",
@@ -327,6 +339,9 @@ public enum L10nTimeTrackTables {
 
     public static let zhHantTable: [String: String] = [
         "timetrack.menubar.summary": "專注 · %d分",
+        "timetrack.menubar.focus_time": "專注 %@",
+        "timetrack.menubar_toggle.title": "在選單列顯示即時專注時間",
+        "timetrack.menubar_toggle.subtitle": "開啟後顯示今日專注時間而非評分（預設關閉）",
         "timetrack.popover.title": "時間追蹤器",
         "timetrack.popover.summary": "今日 %@ · 深度 %@",
         "timetrack.score_value": "%d分",
@@ -404,6 +419,9 @@ public enum L10nTimeTrackTables {
 
     public static let esTable: [String: String] = [
         "timetrack.menubar.summary": "Enfoque · %d",
+        "timetrack.menubar.focus_time": "Enfoque %@",
+        "timetrack.menubar_toggle.title": "Mostrar tiempo de enfoque en la barra de menús",
+        "timetrack.menubar_toggle.subtitle": "Muestra el tiempo de enfoque de hoy en lugar del puntaje (desactivado por defecto)",
         "timetrack.popover.title": "Monitor de Tiempo",
         "timetrack.popover.summary": "Hoy %@ · Profundo %@",
         "timetrack.score_value": "%d",
@@ -481,6 +499,9 @@ public enum L10nTimeTrackTables {
 
     public static let deTable: [String: String] = [
         "timetrack.menubar.summary": "Fokus · %d",
+        "timetrack.menubar.focus_time": "Fokus %@",
+        "timetrack.menubar_toggle.title": "Fokuszeit in der Menüleiste anzeigen",
+        "timetrack.menubar_toggle.subtitle": "Zeigt die heutige Fokuszeit statt des Scores (standardmäßig aus)",
         "timetrack.popover.title": "Zeiterfassung",
         "timetrack.popover.summary": "Heute %@ · Fokus %@",
         "timetrack.score_value": "%d",
@@ -558,6 +579,9 @@ public enum L10nTimeTrackTables {
 
     public static let frTable: [String: String] = [
         "timetrack.menubar.summary": "Focus · %d",
+        "timetrack.menubar.focus_time": "Focus %@",
+        "timetrack.menubar_toggle.title": "Afficher le temps de focus dans la barre des menus",
+        "timetrack.menubar_toggle.subtitle": "Affiche le temps de focus du jour au lieu du score (désactivé par défaut)",
         "timetrack.popover.title": "Suivi du temps",
         "timetrack.popover.summary": "Aujourd'hui %@ · Focus %@",
         "timetrack.score_value": "%d",
@@ -635,6 +659,9 @@ public enum L10nTimeTrackTables {
 
     public static let ptBRTable: [String: String] = [
         "timetrack.menubar.summary": "Foco · %d",
+        "timetrack.menubar.focus_time": "Foco %@",
+        "timetrack.menubar_toggle.title": "Mostrar tempo de foco na barra de menus",
+        "timetrack.menubar_toggle.subtitle": "Mostra o tempo de foco de hoje em vez da pontuação (desativado por padrão)",
         "timetrack.popover.title": "Rastreador de Tempo",
         "timetrack.popover.summary": "Hoje %@ · Foco %@",
         "timetrack.score_value": "%d",
@@ -712,6 +739,9 @@ public enum L10nTimeTrackTables {
 
     public static let itTable: [String: String] = [
         "timetrack.menubar.summary": "Focus · %d",
+        "timetrack.menubar.focus_time": "Focus %@",
+        "timetrack.menubar_toggle.title": "Mostra tempo di focus nella barra dei menu",
+        "timetrack.menubar_toggle.subtitle": "Mostra il tempo di focus di oggi invece del punteggio (disattivato per impostazione predefinita)",
         "timetrack.popover.title": "Monitoraggio Tempo",
         "timetrack.popover.summary": "Oggi %@ · Focus %@",
         "timetrack.score_value": "%d",
