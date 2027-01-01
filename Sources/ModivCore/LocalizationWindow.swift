@@ -188,7 +188,22 @@ public enum L10nWindowTables {
         "window.switcher.throw_trigger_cmd_ctrl": "Cmd+Control",
         "window.switcher.throw_trigger_opt_shift": "Option+Shift",
         "window.switcher.throw_conflict_fmt": "Conflicts with: %@",
-        "window.throw.esc_cancel": "Esc Cancel"
+        "window.throw.esc_cancel": "Esc Cancel",
+        "window.todo.title": "Todo Mode",
+        "window.todo.subtitle": "Pin one app to the edge and snap other windows into the remaining area (Ctrl+Option+B)",
+        "window.todo.app": "Pinned app",
+        "window.todo.select_app": "Select an app",
+        "window.todo.edge_left": "Left",
+        "window.todo.edge_right": "Right",
+        "window.todo.width_fmt": "Width %d px",
+        "window.todo.display": "Display",
+        "window.todo.display_fmt": "Display %d",
+        "window.todo.status_on": "Active",
+        "window.todo.status_off": "Off",
+        "window.todo.toast_enabled": "Todo mode enabled",
+        "window.todo.toast_disabled": "Todo mode disabled and window restored",
+        "window.todo.toast_disabled_no_restore": "Todo mode disabled",
+        "window.todo.toast_no_app": "Select a running app for Todo mode"
     ]
 
     public static let ko: [String: String] = [
@@ -339,7 +354,22 @@ public enum L10nWindowTables {
         "window.switcher.throw_trigger_cmd_ctrl": "Cmd+Control",
         "window.switcher.throw_trigger_opt_shift": "Option+Shift",
         "window.switcher.throw_conflict_fmt": "단축키 충돌: %@",
-        "window.throw.esc_cancel": "Esc 취소"
+        "window.throw.esc_cancel": "Esc 취소",
+        "window.todo.title": "Todo 모드",
+        "window.todo.subtitle": "고른 앱 하나를 화면 가장자리에 고정하고 다른 창은 남은 영역에만 스냅 (Ctrl+Option+B)",
+        "window.todo.app": "고정 앱",
+        "window.todo.select_app": "앱 선택",
+        "window.todo.edge_left": "왼쪽",
+        "window.todo.edge_right": "오른쪽",
+        "window.todo.width_fmt": "폭 %d px",
+        "window.todo.display": "디스플레이",
+        "window.todo.display_fmt": "디스플레이 %d",
+        "window.todo.status_on": "켜짐",
+        "window.todo.status_off": "꺼짐",
+        "window.todo.toast_enabled": "Todo 모드를 켰습니다",
+        "window.todo.toast_disabled": "Todo 모드를 끄고 원래 창 위치와 크기를 복원했습니다",
+        "window.todo.toast_disabled_no_restore": "Todo 모드를 껐습니다",
+        "window.todo.toast_no_app": "Todo 모드에 고정할 실행 중인 앱을 선택하세요"
     ]
 
     public static let ja: [String: String] = [
@@ -490,7 +520,22 @@ public enum L10nWindowTables {
         "window.switcher.throw_trigger_cmd_ctrl": "Cmd+Control",
         "window.switcher.throw_trigger_opt_shift": "Option+Shift",
         "window.switcher.throw_conflict_fmt": "競合: %@",
-        "window.throw.esc_cancel": "Esc キャンセル"
+        "window.throw.esc_cancel": "Esc キャンセル",
+        "window.todo.title": "Todo モード",
+        "window.todo.subtitle": "選択したアプリを画面端に固定し、他のウィンドウは残りの領域にスナップ (Ctrl+Option+B)",
+        "window.todo.app": "固定アプリ",
+        "window.todo.select_app": "アプリを選択",
+        "window.todo.edge_left": "左",
+        "window.todo.edge_right": "右",
+        "window.todo.width_fmt": "幅 %d px",
+        "window.todo.display": "ディスプレイ",
+        "window.todo.display_fmt": "ディスプレイ %d",
+        "window.todo.status_on": "オン",
+        "window.todo.status_off": "オフ",
+        "window.todo.toast_enabled": "Todo モードを有効にしました",
+        "window.todo.toast_disabled": "Todo モードを解除し、ウィンドウを復元しました",
+        "window.todo.toast_disabled_no_restore": "Todo モードを解除しました",
+        "window.todo.toast_no_app": "Todo モードで固定する実行中のアプリを選択してください"
     ]
 
     public static let zhHans: [String: String] = [
@@ -641,7 +686,22 @@ public enum L10nWindowTables {
         "window.switcher.throw_trigger_cmd_ctrl": "Cmd+Control",
         "window.switcher.throw_trigger_opt_shift": "Option+Shift",
         "window.switcher.throw_conflict_fmt": "快捷键冲突：%@",
-        "window.throw.esc_cancel": "Esc 取消"
+        "window.throw.esc_cancel": "Esc 取消",
+        "window.todo.title": "Todo 模式",
+        "window.todo.subtitle": "将一个应用固定在屏幕边缘，其他窗口仅在剩余区域内吸附 (Ctrl+Option+B)",
+        "window.todo.app": "固定应用",
+        "window.todo.select_app": "选择应用",
+        "window.todo.edge_left": "左侧",
+        "window.todo.edge_right": "右侧",
+        "window.todo.width_fmt": "宽度 %d px",
+        "window.todo.display": "显示器",
+        "window.todo.display_fmt": "显示器 %d",
+        "window.todo.status_on": "已开启",
+        "window.todo.status_off": "已关闭",
+        "window.todo.toast_enabled": "已开启 Todo 模式",
+        "window.todo.toast_disabled": "已关闭 Todo 模式并还原窗口",
+        "window.todo.toast_disabled_no_restore": "已关闭 Todo 模式",
+        "window.todo.toast_no_app": "请选择要用于 Todo 模式的运行中应用"
     ]
 
     public static let zhHant: [String: String] = [
@@ -792,7 +852,22 @@ public enum L10nWindowTables {
         "window.switcher.throw_trigger_cmd_ctrl": "Cmd+Control",
         "window.switcher.throw_trigger_opt_shift": "Option+Shift",
         "window.switcher.throw_conflict_fmt": "快速鍵衝突：%@",
-        "window.throw.esc_cancel": "Esc 取消"
+        "window.throw.esc_cancel": "Esc 取消",
+        "window.todo.title": "Todo 模式",
+        "window.todo.subtitle": "將一個 App 固定在螢幕邊緣，其他視窗僅在剩餘區域內吸附 (Ctrl+Option+B)",
+        "window.todo.app": "固定 App",
+        "window.todo.select_app": "選擇 App",
+        "window.todo.edge_left": "左側",
+        "window.todo.edge_right": "右側",
+        "window.todo.width_fmt": "寬度 %d px",
+        "window.todo.display": "顯示器",
+        "window.todo.display_fmt": "顯示器 %d",
+        "window.todo.status_on": "已開啟",
+        "window.todo.status_off": "已關閉",
+        "window.todo.toast_enabled": "已開啟 Todo 模式",
+        "window.todo.toast_disabled": "已關閉 Todo 模式並還原視窗",
+        "window.todo.toast_disabled_no_restore": "已關閉 Todo 模式",
+        "window.todo.toast_no_app": "請選擇要用於 Todo 模式的執行中 App"
     ]
 
     public static let es: [String: String] = [
@@ -943,7 +1018,22 @@ public enum L10nWindowTables {
         "window.switcher.throw_trigger_cmd_ctrl": "Cmd+Control",
         "window.switcher.throw_trigger_opt_shift": "Option+Shift",
         "window.switcher.throw_conflict_fmt": "Conflicto con: %@",
-        "window.throw.esc_cancel": "Esc Cancelar"
+        "window.throw.esc_cancel": "Esc Cancelar",
+        "window.todo.title": "Modo Todo",
+        "window.todo.subtitle": "Fija una app en un borde y ajusta las demás ventanas al área restante (Ctrl+Option+B)",
+        "window.todo.app": "App fijada",
+        "window.todo.select_app": "Seleccionar app",
+        "window.todo.edge_left": "Izquierda",
+        "window.todo.edge_right": "Derecha",
+        "window.todo.width_fmt": "Ancho %d px",
+        "window.todo.display": "Pantalla",
+        "window.todo.display_fmt": "Pantalla %d",
+        "window.todo.status_on": "Activo",
+        "window.todo.status_off": "Apagado",
+        "window.todo.toast_enabled": "Modo Todo activado",
+        "window.todo.toast_disabled": "Modo Todo desactivado y ventana restaurada",
+        "window.todo.toast_disabled_no_restore": "Modo Todo desactivado",
+        "window.todo.toast_no_app": "Selecciona una app abierta para el modo Todo"
     ]
 
     public static let de: [String: String] = [
@@ -1094,7 +1184,22 @@ public enum L10nWindowTables {
         "window.switcher.throw_trigger_cmd_ctrl": "Cmd+Control",
         "window.switcher.throw_trigger_opt_shift": "Option+Shift",
         "window.switcher.throw_conflict_fmt": "Konflikt mit: %@",
-        "window.throw.esc_cancel": "Esc Abbruch"
+        "window.throw.esc_cancel": "Esc Abbruch",
+        "window.todo.title": "Todo-Modus",
+        "window.todo.subtitle": "Eine App am Rand fixieren und andere Fenster im restlichen Bereich einrasten (Ctrl+Option+B)",
+        "window.todo.app": "Fixierte App",
+        "window.todo.select_app": "App wählen",
+        "window.todo.edge_left": "Links",
+        "window.todo.edge_right": "Rechts",
+        "window.todo.width_fmt": "Breite %d px",
+        "window.todo.display": "Display",
+        "window.todo.display_fmt": "Display %d",
+        "window.todo.status_on": "Aktiv",
+        "window.todo.status_off": "Aus",
+        "window.todo.toast_enabled": "Todo-Modus aktiviert",
+        "window.todo.toast_disabled": "Todo-Modus beendet und Fenster wiederhergestellt",
+        "window.todo.toast_disabled_no_restore": "Todo-Modus beendet",
+        "window.todo.toast_no_app": "Bitte eine laufende App für den Todo-Modus wählen"
     ]
 
     public static let fr: [String: String] = [
@@ -1245,7 +1350,22 @@ public enum L10nWindowTables {
         "window.switcher.throw_trigger_cmd_ctrl": "Cmd+Control",
         "window.switcher.throw_trigger_opt_shift": "Option+Shift",
         "window.switcher.throw_conflict_fmt": "Conflit avec : %@",
-        "window.throw.esc_cancel": "Esc Annuler"
+        "window.throw.esc_cancel": "Esc Annuler",
+        "window.todo.title": "Mode Todo",
+        "window.todo.subtitle": "Épinglez une app sur un bord et alignez les autres fenêtres sur l'espace restant (Ctrl+Option+B)",
+        "window.todo.app": "App épinglée",
+        "window.todo.select_app": "Choisir une app",
+        "window.todo.edge_left": "Gauche",
+        "window.todo.edge_right": "Droite",
+        "window.todo.width_fmt": "Largeur %d px",
+        "window.todo.display": "Écran",
+        "window.todo.display_fmt": "Écran %d",
+        "window.todo.status_on": "Actif",
+        "window.todo.status_off": "Désactivé",
+        "window.todo.toast_enabled": "Mode Todo activé",
+        "window.todo.toast_disabled": "Mode Todo désactivé et fenêtre restaurée",
+        "window.todo.toast_disabled_no_restore": "Mode Todo désactivé",
+        "window.todo.toast_no_app": "Sélectionnez une app ouverte pour le mode Todo"
     ]
 
     public static let ptBR: [String: String] = [
@@ -1396,7 +1516,22 @@ public enum L10nWindowTables {
         "window.switcher.throw_trigger_cmd_ctrl": "Cmd+Control",
         "window.switcher.throw_trigger_opt_shift": "Option+Shift",
         "window.switcher.throw_conflict_fmt": "Conflito com: %@",
-        "window.throw.esc_cancel": "Esc Cancelar"
+        "window.throw.esc_cancel": "Esc Cancelar",
+        "window.todo.title": "Modo Todo",
+        "window.todo.subtitle": "Fixe um app na borda e encaixe as outras janelas na área restante (Ctrl+Option+B)",
+        "window.todo.app": "App fixado",
+        "window.todo.select_app": "Selecionar app",
+        "window.todo.edge_left": "Esquerda",
+        "window.todo.edge_right": "Direita",
+        "window.todo.width_fmt": "Largura %d px",
+        "window.todo.display": "Monitor",
+        "window.todo.display_fmt": "Monitor %d",
+        "window.todo.status_on": "Ativo",
+        "window.todo.status_off": "Desligado",
+        "window.todo.toast_enabled": "Modo Todo ativado",
+        "window.todo.toast_disabled": "Modo Todo desativado e janela restaurada",
+        "window.todo.toast_disabled_no_restore": "Modo Todo desativado",
+        "window.todo.toast_no_app": "Selecione um app em execução para o Modo Todo"
     ]
 
     public static let it: [String: String] = [
@@ -1547,6 +1682,21 @@ public enum L10nWindowTables {
         "window.switcher.throw_trigger_cmd_ctrl": "Cmd+Control",
         "window.switcher.throw_trigger_opt_shift": "Option+Shift",
         "window.switcher.throw_conflict_fmt": "Conflitto con: %@",
-        "window.throw.esc_cancel": "Esc Annulla"
+        "window.throw.esc_cancel": "Esc Annulla",
+        "window.todo.title": "Modalità Todo",
+        "window.todo.subtitle": "Fissa un'app al bordo e aggancia le altre finestre nell'area rimanente (Ctrl+Option+B)",
+        "window.todo.app": "App fissata",
+        "window.todo.select_app": "Seleziona un'app",
+        "window.todo.edge_left": "Sinistra",
+        "window.todo.edge_right": "Destra",
+        "window.todo.width_fmt": "Larghezza %d px",
+        "window.todo.display": "Schermo",
+        "window.todo.display_fmt": "Schermo %d",
+        "window.todo.status_on": "Attiva",
+        "window.todo.status_off": "Spenta",
+        "window.todo.toast_enabled": "Modalità Todo attiva",
+        "window.todo.toast_disabled": "Modalità Todo disattivata e finestra ripristinata",
+        "window.todo.toast_disabled_no_restore": "Modalità Todo disattivata",
+        "window.todo.toast_no_app": "Seleziona un'app aperta per la modalità Todo"
     ]
 }

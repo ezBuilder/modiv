@@ -51,6 +51,9 @@ public struct WindowFlagshipModule: FlagshipStudioModule {
         if let swJSON = try? vault.getKV(pluginID: pid, key: "switcher_settings_json") {
             WindowSwitcherEngine.shared.importSettingsJSON(swJSON)
         }
+        if let todoJSON = try? vault.getKV(pluginID: pid, key: "todo_mode_config_json") {
+            WindowBroker.shared.loadTodoConfigJSON(todoJSON)
+        }
 
         WindowBroker.shared.onPersistGap = { gap in
             try? vault.setKV(pluginID: pid, key: "window_gap_px", value: String(format: "%.0f", gap))
@@ -63,6 +66,9 @@ public struct WindowFlagshipModule: FlagshipStudioModule {
         }
         WindowBroker.shared.onPersistStashed = { json in
             try? vault.setKV(pluginID: pid, key: "stashed_windows_json", value: json)
+        }
+        WindowBroker.shared.onPersistTodoConfig = { json in
+            try? vault.setKV(pluginID: pid, key: "todo_mode_config_json", value: json)
         }
         WindowBroker.shared.recoverStashedWindowsOnce {
             try? vault.getKV(pluginID: pid, key: "stashed_windows_json")
@@ -139,6 +145,11 @@ public struct WindowFlagshipModule: FlagshipStudioModule {
                 WindowOverlayController.shared.dismiss()
             }
         }
+        WindowSwitcherEngine.shared.onTodoModeToggled = { _ in
+            Task { @MainActor in
+                // State is updated directly by WindowBroker; listeners can refresh via WindowBroker callbacks.
+            }
+        }
 
         WindowBroker.shared.startAppRuleObserver()
         let sw = WindowSwitcherEngine.shared.currentSettings()
@@ -193,6 +204,8 @@ struct WindowStudioView: View {
     @State private var selectedRulePreset: String = "left_two_thirds"
     @State private var selectedRuleDisplay: Int = 0
     @State private var switcherSettings: WindowSwitcherSettings = WindowSwitcherEngine.shared.currentSettings()
+    @State private var todoConfig: TodoModeConfig = WindowBroker.shared.todoConfigSnapshot()
+    @State private var todoActive: Bool = WindowBroker.shared.isTodoModeActive()
     @State private var axTrusted: Bool = PermissionCenter.shared.isGranted(.accessibility)
     @State private var padResolution: LoopRadialResolution = LoopRadialResolution(preset: "maximize", angleDegrees: 0, distance: 0, isCenterZone: true)
 
@@ -382,6 +395,9 @@ struct WindowStudioView: View {
                     )
                 }
             }
+
+            // Todo Mode (Pinned Sidebar + Remaining Area Snap, Default OFF)
+            todoModeCard
 
             // Target window + Monitor Move + Edge Stash strip
             FlagshipSectionCard(
@@ -1028,6 +1044,144 @@ struct WindowStudioView: View {
         switcherSettings = WindowSwitcherEngine.shared.currentSettings()
     }
 
+    private var todoModeCard: some View {
+        let apps = runningRegularApps
+        let screens = NSScreen.screens
+        let displayUUIDs = screens.map { WindowBroker.persistentDisplayUUID(for: $0) }
+        return FlagshipSectionCard(
+            title: L10n.t("window.todo.title", lang: appState.lang),
+            icon: "sidebar.right",
+            tint: FlagshipPalette.indigo
+        ) {
+            StatusPill(
+                label: L10n.t(todoActive ? "window.todo.status_on" : "window.todo.status_off", lang: appState.lang),
+                tone: todoActive ? .good : .neutral
+            )
+        } content: {
+            VStack(alignment: .leading, spacing: 10) {
+                FlagshipToggleRow(
+                    icon: "pin.fill",
+                    tint: FlagshipPalette.indigo,
+                    title: L10n.t("window.todo.title", lang: appState.lang),
+                    subtitle: L10n.t("window.todo.subtitle", lang: appState.lang),
+                    isOn: Binding(
+                        get: { todoActive },
+                        set: { _ in
+                            handleTodoToggle()
+                        }
+                    )
+                )
+
+                HStack(spacing: 8) {
+                    Text(L10n.t("window.todo.app", lang: appState.lang))
+                        .font(M.Fonts.caption)
+                        .foregroundStyle(M.sub)
+                    Picker(L10n.t("window.todo.app", lang: appState.lang), selection: Binding(
+                        get: { todoConfig.targetBundleID },
+                        set: { bid in
+                            let name = apps.first { $0.bundleID == bid }?.name ?? bid
+                            WindowBroker.shared.updateTodoConfig {
+                                $0.targetBundleID = bid
+                                $0.targetAppName = name
+                            }
+                            todoConfig = WindowBroker.shared.todoConfigSnapshot()
+                        }
+                    )) {
+                        Text(L10n.t("window.todo.select_app", lang: appState.lang)).tag("")
+                        if !todoConfig.targetBundleID.isEmpty,
+                           !apps.contains(where: { $0.bundleID == todoConfig.targetBundleID }) {
+                            Text(todoConfig.targetAppName.isEmpty ? todoConfig.targetBundleID : todoConfig.targetAppName)
+                                .tag(todoConfig.targetBundleID)
+                        }
+                        ForEach(apps, id: \.bundleID) { app in
+                            Text(app.name).tag(app.bundleID)
+                        }
+                    }
+                    .labelsHidden()
+                    Spacer(minLength: 4)
+                    ModivSegmentedControl(
+                        items: TodoModeEdge.allCases,
+                        selection: Binding(
+                            get: { todoConfig.edge },
+                            set: { edge in
+                                WindowBroker.shared.updateTodoConfig { $0.edge = edge }
+                                todoConfig = WindowBroker.shared.todoConfigSnapshot()
+                            }
+                        )
+                    ) { edge in
+                        L10n.t(edge == .left ? "window.todo.edge_left" : "window.todo.edge_right", lang: appState.lang)
+                    }
+                }
+
+                HStack(spacing: 10) {
+                    Text(L10n.tf("window.todo.width_fmt", lang: appState.lang, Int(todoConfig.widthPx.rounded())))
+                        .font(M.Fonts.mono(11))
+                        .foregroundStyle(M.ink)
+                        .frame(width: 96, alignment: .leading)
+                    Slider(
+                        value: Binding(
+                            get: { todoConfig.widthPx },
+                            set: { val in
+                                WindowBroker.shared.updateTodoConfig { $0.widthPx = val }
+                                todoConfig = WindowBroker.shared.todoConfigSnapshot()
+                            }
+                        ),
+                        in: WindowTodoModeLogic.minWidthPx...WindowTodoModeLogic.maxWidthPx,
+                        step: 10
+                    )
+                }
+
+                if screens.count > 1 {
+                    HStack(spacing: 8) {
+                        Text(L10n.t("window.todo.display", lang: appState.lang))
+                            .font(M.Fonts.caption)
+                            .foregroundStyle(M.sub)
+                        Picker(L10n.t("window.todo.display", lang: appState.lang), selection: Binding(
+                            get: {
+                                WindowTodoModeLogic.resolveDisplayIndex(
+                                    preferredUUID: todoConfig.displayUUID,
+                                    fallbackIndex: todoConfig.displayIndex,
+                                    availableUUIDs: displayUUIDs,
+                                    availableCount: screens.count
+                                ) ?? 0
+                            },
+                            set: { idx in
+                                let uuid = displayUUIDs.indices.contains(idx) ? displayUUIDs[idx] : nil
+                                WindowBroker.shared.updateTodoConfig {
+                                    $0.displayIndex = idx
+                                    $0.displayUUID = uuid
+                                }
+                                todoConfig = WindowBroker.shared.todoConfigSnapshot()
+                            }
+                        )) {
+                            ForEach(Array(screens.indices), id: \.self) { idx in
+                                Text(L10n.tf("window.todo.display_fmt", lang: appState.lang, idx + 1)).tag(idx)
+                            }
+                        }
+                        .labelsHidden()
+                        Spacer(minLength: 4)
+                    }
+                }
+            }
+        }
+    }
+
+    private func handleTodoToggle() {
+        let outcome = WindowBroker.shared.toggleTodoMode()
+        todoConfig = WindowBroker.shared.todoConfigSnapshot()
+        todoActive = WindowBroker.shared.isTodoModeActive()
+        switch outcome {
+        case .enabled:
+            appState.showToast(L10n.t("window.todo.toast_enabled", lang: appState.lang))
+        case .disabled(let restored):
+            appState.showToast(L10n.t(restored ? "window.todo.toast_disabled" : "window.todo.toast_disabled_no_restore", lang: appState.lang))
+        case .missingConfig, .appNotRunning:
+            appState.showToast(L10n.t("window.todo.toast_no_app", lang: appState.lang))
+        case .accessibilityRequired:
+            appState.showToast(L10n.t("window.toast.ax_needed", lang: appState.lang))
+        }
+    }
+
     private func refreshAll() {
         axTrusted = PermissionCenter.shared.isGranted(.accessibility)
         windows = WindowSwitcherEngine.shared.enumerateCGWindows()
@@ -1036,6 +1190,8 @@ struct WindowStudioView: View {
         workspaces = WindowBroker.shared.workspacesSnapshot()
         appRules = WindowBroker.shared.appRulesSnapshot()
         switcherSettings = WindowSwitcherEngine.shared.currentSettings()
+        todoConfig = WindowBroker.shared.todoConfigSnapshot()
+        todoActive = WindowBroker.shared.isTodoModeActive()
         gapPx = WindowBroker.shared.windowGapPx
     }
 }

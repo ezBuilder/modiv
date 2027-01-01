@@ -201,7 +201,7 @@ final class WindowOverlayController: ObservableObject {
         ) {
             LoopAndGhostOverlayView(
                 screenFrame: s.frame,
-                visibleFrame: s.visibleFrame,
+                visibleFrame: WindowBroker.shared.effectiveAppKitVisibleFrame(for: s),
                 origin: origin,
                 cursor: cursor,
                 resolution: resolution,
@@ -258,7 +258,7 @@ final class WindowOverlayController: ObservableObject {
         ) {
             LoopAndGhostOverlayView(
                 screenFrame: s.frame,
-                visibleFrame: s.visibleFrame,
+                visibleFrame: WindowBroker.shared.effectiveAppKitVisibleFrame(for: s),
                 origin: origin,
                 cursor: cursor,
                 resolution: loopRes,
@@ -308,7 +308,7 @@ final class WindowOverlayController: ObservableObject {
         ) {
             LoopAndGhostOverlayView(
                 screenFrame: s.frame,
-                visibleFrame: s.visibleFrame,
+                visibleFrame: WindowBroker.shared.effectiveAppKitVisibleFrame(for: s),
                 origin: CGPoint(x: s.frame.midX, y: s.frame.midY),
                 cursor: CGPoint(x: s.frame.midX, y: s.frame.midY),
                 resolution: res,
@@ -341,7 +341,7 @@ final class WindowOverlayController: ObservableObject {
         ) {
             LoopAndGhostOverlayView(
                 screenFrame: s.frame,
-                visibleFrame: s.visibleFrame,
+                visibleFrame: WindowBroker.shared.effectiveAppKitVisibleFrame(for: s),
                 origin: CGPoint(x: s.frame.midX, y: s.frame.midY),
                 cursor: CGPoint(x: s.frame.midX, y: s.frame.midY),
                 resolution: res,

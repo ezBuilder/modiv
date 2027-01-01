@@ -96,6 +96,14 @@ public enum WindowStashEdge: String, Codable, Sendable, CaseIterable {
     case right
 }
 
+public enum TodoModeToggleOutcome: Sendable, Equatable {
+    case enabled
+    case disabled(restored: Bool)
+    case missingConfig
+    case appNotRunning
+    case accessibilityRequired
+}
+
 public struct StashedWindowRecord: Identifiable, Codable, Sendable, Equatable {
     public var id: String { "\(pid):\(windowID)" }
     public let windowID: Int
@@ -337,6 +345,8 @@ public final class WindowBroker: @unchecked Sendable {
     private var workspacesCorrupt: Bool = false
     private var appRulesCorrupt: Bool = false
     private var didRecoverStashes: Bool = false
+    private var todoConfig = TodoModeConfig()
+    private var todoRuntime = TodoModeRuntimeState.inactive
     private var observerGeneration: UInt64 = 0
     private var launchObserver: NSObjectProtocol?
     private var terminateObserver: NSObjectProtocol?
@@ -345,6 +355,9 @@ public final class WindowBroker: @unchecked Sendable {
     public var onPersistWorkspaces: (@Sendable (String) -> Void)?
     public var onPersistAppRules: (@Sendable (String) -> Void)?
     public var onPersistStashed: (@Sendable (String) -> Void)?
+    public var onPersistTodoConfig: (@Sendable (String) -> Void)?
+    public var onTodoModeStateChanged: (@Sendable (_ isActive: Bool) -> Void)?
+    public var onTodoTargetAppTerminated: (@Sendable (_ appName: String) -> Void)?
 
     public init() {}
 
@@ -523,7 +536,8 @@ public final class WindowBroker: @unchecked Sendable {
             lock.unlock()
         }
 
-        let axVisible = axVisibleFrame(for: screen)
+        let resolvedDisplayIdx = screens.firstIndex(of: screen) ?? 0
+        let axVisible = effectiveAXVisibleFrame(for: screen, displayIndex: resolvedDisplayIdx, excludingPID: pid)
         let gap = gapOverride ?? CGFloat(windowGapPx)
         let rect = targetRect(for: preset, visibleBounds: axVisible, gap: gap)
         let applied = applyAXFrame(rect, to: windowElement)
@@ -573,7 +587,8 @@ public final class WindowBroker: @unchecked Sendable {
         )
         lock.unlock()
 
-        let axVisible = axVisibleFrame(for: screen)
+        let resolvedDisplayIdx = screens.firstIndex(of: screen) ?? 0
+        let axVisible = effectiveAXVisibleFrame(for: screen, displayIndex: resolvedDisplayIdx, excludingPID: pid)
         let gap = gapOverride ?? CGFloat(windowGapPx)
         let rect = targetRect(for: cycle.preset, visibleBounds: axVisible, gap: gap)
         guard applyAXFrame(rect, to: windowElement) else { return nil }
@@ -1139,15 +1154,41 @@ public final class WindowBroker: @unchecked Sendable {
                 return
             }
             let pid = app.processIdentifier
+            let terminatedBID = app.bundleIdentifier
             self.lock.lock()
             self.preSnapStore.removeAll(forPID: pid)
             self.snapCycleTracker.removeAll(forPID: pid)
             let removedKeys = self.stashedStore.keys(forPID: pid)
             self.stashedStore.removeAll(forPID: pid)
             for k in removedKeys { self.stashedElementHashes.removeValue(forKey: k) }
+            let shouldReleaseTodo = WindowTodoModeLogic.shouldDeactivateOnAppTermination(
+                terminatedPID: pid,
+                terminatedBundleID: terminatedBID,
+                config: self.todoConfig,
+                runtime: self.todoRuntime
+            )
+            var todoAppName = ""
+            var persistTodo: (@Sendable (String) -> Void)?
+            var todoJSON: String?
+            var stateCB: (@Sendable (Bool) -> Void)?
+            var terminatedCB: (@Sendable (String) -> Void)?
+            if shouldReleaseTodo {
+                todoAppName = self.todoConfig.targetAppName.isEmpty ? (app.localizedName ?? terminatedBID ?? "App") : self.todoConfig.targetAppName
+                self.todoRuntime = .inactive
+                self.todoConfig.isEnabled = false
+                persistTodo = self.onPersistTodoConfig
+                todoJSON = WindowTodoModeLogic.encodeConfigJSON(self.todoConfig)
+                stateCB = self.onTodoModeStateChanged
+                terminatedCB = self.onTodoTargetAppTerminated
+            }
             self.lock.unlock()
             if !removedKeys.isEmpty {
                 self.persistStashed()
+            }
+            if shouldReleaseTodo {
+                if let todoJSON { persistTodo?(todoJSON) }
+                stateCB?(false)
+                terminatedCB?(todoAppName)
             }
         }
 
@@ -1272,6 +1313,7 @@ public final class WindowBroker: @unchecked Sendable {
 
     public func teardown() {
         stopAppRuleObserver()
+        _ = disableTodoMode(restoreWindow: false)
         unstashAll()
         persistStashed()
         lock.lock()
@@ -1280,6 +1322,112 @@ public final class WindowBroker: @unchecked Sendable {
         preSnapStore.removeAll()
         snapCycleTracker.removeAll()
         lock.unlock()
+    }
+
+    // MARK: - Todo Mode (Pinned Sidebar + Remaining Area Snap)
+
+    public func todoConfigSnapshot() -> TodoModeConfig { lock.lock(); defer { lock.unlock() }; return todoConfig }
+    public func todoRuntimeSnapshot() -> TodoModeRuntimeState { lock.lock(); defer { lock.unlock() }; return todoRuntime }
+    public func isTodoModeActive() -> Bool { lock.lock(); defer { lock.unlock() }; return todoConfig.isEnabled && todoRuntime.isActive }
+
+    public func loadTodoConfigJSON(_ json: String) {
+        var decoded = WindowTodoModeLogic.decodeConfigJSON(json)
+        decoded.isEnabled = false // Always start OFF on launch.
+        lock.lock(); todoConfig = decoded; todoRuntime = .inactive; lock.unlock()
+    }
+
+    public func updateTodoConfig(_ mutate: (inout TodoModeConfig) -> Void) {
+        lock.lock()
+        var next = todoConfig
+        mutate(&next)
+        next.widthPx = WindowTodoModeLogic.clampConfiguredWidth(next.widthPx)
+        next.displayIndex = max(0, next.displayIndex)
+        todoConfig = next
+        let active = todoRuntime.isActive, persist = onPersistTodoConfig, json = WindowTodoModeLogic.encodeConfigJSON(next)
+        lock.unlock()
+        persist?(json)
+        if active { applyTodoPinIfActive() }
+    }
+
+    @discardableResult
+    public func toggleTodoMode() -> TodoModeToggleOutcome {
+        lock.lock(); let config = todoConfig, runtime = todoRuntime; lock.unlock()
+        if !runtime.isActive && !AXIsProcessTrusted() { return .accessibilityRequired }
+
+        let bid = config.targetBundleID.trimmingCharacters(in: .whitespacesAndNewlines)
+        let targetPID = bid.isEmpty ? nil : NSRunningApplication.runningApplications(withBundleIdentifier: bid).first?.processIdentifier
+        let targetWin = (!runtime.isActive && targetPID != nil) ? resolveAXWindow(pid: targetPID!, matchingTitle: nil) : nil
+        let currentFrame = targetWin.flatMap { readAXFrame(of: $0) }
+        let screens = NSScreen.screens, uuids = screens.map { Self.persistentDisplayUUID(for: $0) }
+        let dIdx = WindowTodoModeLogic.resolveDisplayIndex(preferredUUID: config.displayUUID, fallbackIndex: config.displayIndex, availableUUIDs: uuids, availableCount: screens.count)
+        let dUUID = dIdx.flatMap { uuids.indices.contains($0) ? uuids[$0] : nil }
+
+        switch WindowTodoModeLogic.resolveToggle(config: config, runtime: runtime, targetPID: targetPID, currentFrame: currentFrame, targetDisplayUUID: dUUID, targetDisplayIndex: dIdx) {
+        case .missingConfig: return .missingConfig
+        case .appNotRunning: return .appNotRunning
+        case .activate(let pid, let bundleID, let aUUID, let aIdx, let saved):
+            guard AXIsProcessTrusted(), let win = targetWin ?? resolveAXWindow(pid: pid, matchingTitle: nil), screens.indices.contains(aIdx) else { return .appNotRunning }
+            let regions = WindowTodoModeLogic.computeRegions(visibleBounds: axVisibleFrame(for: screens[aIdx]), edge: config.edge, width: CGFloat(config.widthPx), gap: CGFloat(windowGapPx))
+            guard applyAXFrame(regions.todoRect, to: win) else { return .appNotRunning }
+            lock.lock()
+            todoConfig.isEnabled = true
+            todoRuntime = TodoModeRuntimeState(isActive: true, activePID: pid, activeBundleID: bundleID, activeDisplayUUID: aUUID, activeDisplayIndex: aIdx, savedOriginalFrame: saved ?? currentFrame, windowHash: UInt(CFHash(win)))
+            let json = WindowTodoModeLogic.encodeConfigJSON(todoConfig), persist = onPersistTodoConfig, stateCB = onTodoModeStateChanged
+            lock.unlock()
+            persist?(json); stateCB?(true)
+            return .enabled
+        case .deactivate(let pid, let frame, let hash):
+            let restored = disableTodoMode(restoreWindow: true, overridePID: pid, overrideFrame: frame, overrideHash: hash)
+            return .disabled(restored: restored)
+        }
+    }
+
+    @discardableResult
+    public func disableTodoMode(restoreWindow: Bool = true, overridePID: Int32? = nil, overrideFrame: CGRect? = nil, overrideHash: UInt? = nil) -> Bool {
+        lock.lock()
+        guard todoRuntime.isActive || todoConfig.isEnabled || overridePID != nil else { lock.unlock(); return false }
+        let pid = overridePID ?? todoRuntime.activePID
+        let frame = overrideFrame ?? todoRuntime.savedOriginalFrame
+        let hash = overrideHash ?? todoRuntime.windowHash
+        todoConfig.isEnabled = false
+        todoRuntime = .inactive
+        let json = WindowTodoModeLogic.encodeConfigJSON(todoConfig), persist = onPersistTodoConfig, stateCB = onTodoModeStateChanged
+        lock.unlock()
+        let restored = (restoreWindow && pid != nil && frame != nil) ? (findTodoWindow(pid: pid!, hash: hash).map { applyAXFrame(frame!, to: $0) } ?? false) : false
+        persist?(json); stateCB?(false)
+        return restored
+    }
+
+    private func findTodoWindow(pid: Int32, hash: UInt?) -> AXUIElement? {
+        guard AXIsProcessTrusted() else { return nil }
+        if let hash {
+            var ref: CFTypeRef?
+            if AXUIElementCopyAttributeValue(AXUIElementCreateApplication(pid), kAXWindowsAttribute as CFString, &ref) == .success,
+               let list = ref as? [AXUIElement], let matched = list.first(where: { UInt(CFHash($0)) == hash }) { return matched }
+        }
+        return resolveAXWindow(pid: pid, matchingTitle: nil)
+    }
+
+    private func applyTodoPinIfActive() {
+        lock.lock(); let config = todoConfig, runtime = todoRuntime, gap = CGFloat(_windowGapPx); lock.unlock()
+        guard config.isEnabled, runtime.isActive, let pid = runtime.activePID, AXIsProcessTrusted() else { return }
+        let screens = NSScreen.screens, uuids = screens.map { Self.persistentDisplayUUID(for: $0) }
+        guard let dIdx = WindowTodoModeLogic.resolveDisplayIndex(preferredUUID: config.displayUUID, fallbackIndex: config.displayIndex, availableUUIDs: uuids, availableCount: screens.count), screens.indices.contains(dIdx) else { return }
+        let regions = WindowTodoModeLogic.computeRegions(visibleBounds: axVisibleFrame(for: screens[dIdx]), edge: config.edge, width: CGFloat(config.widthPx), gap: gap)
+        if let win = findTodoWindow(pid: pid, hash: runtime.windowHash) { _ = applyAXFrame(regions.todoRect, to: win) }
+        lock.lock()
+        if todoRuntime.isActive { todoRuntime.activeDisplayUUID = uuids[dIdx]; todoRuntime.activeDisplayIndex = dIdx }
+        lock.unlock()
+    }
+
+    public func effectiveAXVisibleFrame(for screen: NSScreen, displayIndex: Int, excludingPID: Int32? = nil) -> CGRect {
+        lock.lock(); let config = todoConfig, runtime = todoRuntime, gap = CGFloat(_windowGapPx); lock.unlock()
+        return WindowTodoModeLogic.effectiveVisibleFrame(for: axVisibleFrame(for: screen), displayUUID: Self.persistentDisplayUUID(for: screen), displayIndex: displayIndex, config: config, runtime: runtime, gap: gap, targetPID: excludingPID)
+    }
+
+    public func effectiveAppKitVisibleFrame(for screen: NSScreen) -> CGRect {
+        lock.lock(); let config = todoConfig, runtime = todoRuntime, gap = CGFloat(_windowGapPx); lock.unlock()
+        return WindowTodoModeLogic.effectiveVisibleFrame(for: screen.visibleFrame, displayUUID: Self.persistentDisplayUUID(for: screen), displayIndex: NSScreen.screens.firstIndex(of: screen) ?? 0, config: config, runtime: runtime, gap: gap, targetPID: nil)
     }
 
     // MARK: - AX Helpers

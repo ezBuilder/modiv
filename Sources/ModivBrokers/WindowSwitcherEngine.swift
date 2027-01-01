@@ -95,6 +95,7 @@ public enum GlobalWindowShortcutAction: Equatable, Sendable {
     case snap(String)
     case restore
     case moveMonitor(MonitorDirection)
+    case toggleTodoMode
 }
 
 public struct WindowSwitcherSettings: Codable, Sendable, Equatable {
@@ -324,6 +325,7 @@ public final class WindowSwitcherEngine: @unchecked Sendable {
     public var onDragSnapPreviewChanged: (@Sendable (_ displayIndex: Int?, _ preset: String?) -> Void)?
     public var onDragSnapCommitted: (@Sendable (_ pid: Int32, _ preset: String, _ displayIndex: Int?) -> Void)?
     public var onGlobalShortcutExecuted: (@Sendable (_ preset: String) -> Void)?
+    public var onTodoModeToggled: (@Sendable (_ outcome: TodoModeToggleOutcome) -> Void)?
     public var onWindowThrowPreviewChanged: (@Sendable (_ origin: CGPoint, _ cursor: CGPoint, _ displayIndex: Int?, _ resolution: WindowThrowResolution) -> Void)?
     public var onWindowThrowCommitted: (@Sendable (_ preset: String, _ displayIndex: Int?) -> Void)?
     public var onWindowThrowCancelled: (@Sendable () -> Void)?
@@ -514,6 +516,7 @@ public final class WindowSwitcherEngine: @unchecked Sendable {
         case 5:   return .snap("right_third")      // G
         case 14:  return .snap("left_two_thirds")  // E
         case 17:  return .snap("right_two_thirds") // T
+        case 11:  return .toggleTodoMode           // B (Todo 모드 토글)
         default:  return nil
         }
     }
@@ -783,7 +786,13 @@ public final class WindowSwitcherEngine: @unchecked Sendable {
             if let action = Self.resolveGlobalSnapShortcut(keyCode: keyCode, flags: event.flags) {
                 let showGhost = cfg.showGhostPreview
                 let cb = onGlobalShortcutExecuted
+                let todoCB = onTodoModeToggled
                 DispatchQueue.main.async {
+                    if case .toggleTodoMode = action {
+                        let outcome = WindowBroker.shared.toggleTodoMode()
+                        todoCB?(outcome)
+                        return
+                    }
                     guard let frontPID = NSWorkspace.shared.frontmostApplication?.processIdentifier else { return }
                     switch action {
                     case .snap(let preset):
@@ -795,6 +804,8 @@ public final class WindowSwitcherEngine: @unchecked Sendable {
                         _ = WindowBroker.shared.restorePreSnapFrame(pid: frontPID)
                     case .moveMonitor(let dir):
                         _ = WindowBroker.shared.moveWindowToMonitor(pid: frontPID, direction: dir)
+                    case .toggleTodoMode:
+                        break
                     }
                 }
                 return nil
