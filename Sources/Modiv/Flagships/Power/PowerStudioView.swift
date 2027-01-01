@@ -571,10 +571,8 @@ struct PowerStudioView: View {
         ScrollView(.vertical, showsIndicators: false) {
             VStack(alignment: .leading, spacing: 14) {
                 HStack(spacing: 10) {
-                    ScrollView(.horizontal, showsIndicators: false) {
-                        FlagshipTabBar(items: PowerStudioTab.allCases, selection: $viewModel.selectedTab) { tab in
-                            tab.label(lang: lang)
-                        }
+                    FlagshipTabBar(items: PowerStudioTab.allCases, selection: $viewModel.selectedTab) { tab in
+                        tab.label(lang: lang)
                     }
                     Spacer(minLength: 4)
                     if viewModel.snapshot.keepAwakeActive {

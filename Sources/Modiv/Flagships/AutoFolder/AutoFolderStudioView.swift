@@ -470,7 +470,7 @@ struct AutoFolderStudioView: View {
 
         return HStack(spacing: 10) {
             VStack(alignment: .leading, spacing: 3) {
-                HStack(spacing: 6) {
+                FlowChipLayout(spacing: 6, rowSpacing: 3, hugs: true) {
                     Text(L10nAutoFolderTables.ruleTitle(for: rule.name, lang: lang))
                         .font(M.Fonts.title)
                         .foregroundStyle(M.ink)
@@ -482,7 +482,7 @@ struct AutoFolderStudioView: View {
                 Text("\(rule.watchPath)  |  \(localizedActionTitle(rule.actionKind, lang: lang))")
                     .font(M.Fonts.caption)
                     .foregroundStyle(M.sub)
-                    .lineLimit(1)
+                    .lineLimit(2)
             }
             Spacer()
             Action("eye", L10n.t("autofolder.rules.preview", lang: lang), kind: .soft) {

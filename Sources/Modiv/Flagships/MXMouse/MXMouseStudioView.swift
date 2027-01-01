@@ -259,7 +259,7 @@ struct MXMouseStudioView: View {
     // MARK: - Top Control Ribbon (App Profile Selector + 1:1 Logi Sync + Hardware Apply)
 
     private var topActionRibbon: some View {
-        HStack(spacing: 7) {
+        FlagshipFitRow(spacing: 7) {
             StatusPill(
                 label: hidConnected
                     ? "HID++ 2.0"
@@ -302,8 +302,7 @@ struct MXMouseStudioView: View {
                     .help(L10n.t("mxmouse.status.standalone_help", lang: lang))
             }
 
-            Spacer(minLength: 4)
-
+        } trailing: {
             // 앱별 프로필 스위처 (+ 애플리케이션 추가)
             Menu {
                 Button {
@@ -357,7 +356,8 @@ struct MXMouseStudioView: View {
             .help(L10n.t("mxmouse.action.resync_help", lang: lang))
         }
         .padding(.horizontal, 14)
-        .frame(height: 46)
+        .padding(.vertical, 8)
+        .frame(minHeight: 46)
         .elevatedCard(14)
     }
 

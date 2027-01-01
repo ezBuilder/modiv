@@ -881,7 +881,8 @@ public final class CalendarFocusBroker: @unchecked Sendable {
     public static func compareTimezones(
         slots: [WorldTimezoneSlot],
         baseDate: Date = Date(),
-        offsetMinutes: Int = 0
+        offsetMinutes: Int = 0,
+        locale: Locale = .current
     ) -> [TimezoneComparisonRow] {
         let targetDate = baseDate.addingTimeInterval(Double(offsetMinutes) * 60.0)
         let localCal = Calendar.current
@@ -897,6 +898,7 @@ public final class CalendarFocusBroker: @unchecked Sendable {
 
             let timeStr = String(format: "%02d:%02d", hour, minute)
             let dateFmt = DateFormatter()
+            dateFmt.locale = locale
             dateFmt.timeZone = tz
             dateFmt.dateFormat = "MM/dd (E)"
             let dateStr = dateFmt.string(from: targetDate)

@@ -511,13 +511,13 @@ struct DevOpsHubStudioView: View {
     }
 
     private var tabAndSearchHeader: some View {
-        HStack(spacing: 10) {
+        FlagshipFitRow(spacing: 10) {
             FlagshipTabBar(items: DevOpsStudioTab.allCases, selection: $store.selectedTab) { tab in
                 tab.label(lang: lang)
             }
-            Spacer(minLength: 6)
+        } trailing: {
             Field(hint: L10n.t("devops.search.placeholder", lang: lang), value: $store.searchQuery)
-                .frame(maxWidth: 260)
+                .frame(minWidth: 180, idealWidth: 200, maxWidth: 260)
             Tool("arrow.clockwise", L10n.t("devops.action.refresh", lang: lang), side: 30) {
                 store.refreshAll()
             }
@@ -683,7 +683,7 @@ struct DevOpsHubStudioView: View {
                 .background(isConflicting ? M.danger.opacity(0.14) : M.selectedRow, in: M.shape(9))
 
             VStack(alignment: .leading, spacing: 3) {
-                HStack(spacing: 6) {
+                FlowChipLayout(spacing: 6, rowSpacing: 3, hugs: true) {
                     Text(verbatim: entry.processName)
                         .font(M.Fonts.title)
                         .foregroundStyle(M.ink)
@@ -707,7 +707,7 @@ struct DevOpsHubStudioView: View {
                     }
                 }
 
-                HStack(spacing: 8) {
+                FlowChipLayout(spacing: 8, rowSpacing: 3, hugs: true) {
                     Text(verbatim: "\(entry.address):\(entry.port)")
                         .font(M.Fonts.mono(10.5))
                         .foregroundStyle(M.sub)

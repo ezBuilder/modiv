@@ -832,7 +832,8 @@ struct MeetingHubStudioView: View {
     private var multiTimezoneSliderCard: some View {
         let rows = CalendarFocusBroker.compareTimezones(
             slots: store.timezoneSlots,
-            offsetMinutes: Int(store.timezoneOffsetMinutes)
+            offsetMinutes: Int(store.timezoneOffsetMinutes),
+            locale: MeetingL10n.locale(for: lang)
         )
         let hrs = store.timezoneOffsetMinutes / 60.0
         let offsetBadge = store.timezoneOffsetMinutes == 0

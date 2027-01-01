@@ -116,6 +116,7 @@ struct FlagshipSectionCard<HeaderTrailing: View, Content: View>: View {
                         headerTitle(title)
                             .frame(idealWidth: 160, maxWidth: .infinity, alignment: .leading)
                         headerTrailing()
+                            .fixedSize(horizontal: true, vertical: false)
                     }
                     VStack(alignment: .leading, spacing: 10) {
                         headerTitle(title)
@@ -177,7 +178,8 @@ struct FlagshipKPITile: View {
                 Text(subtitle)
                     .font(M.Fonts.caption)
                     .foregroundStyle(M.sub)
-                    .lineLimit(1)
+                    .lineLimit(2)
+                    .fixedSize(horizontal: false, vertical: true)
             }
 
             if let progress {
@@ -425,6 +427,46 @@ struct FlagshipSliderRow: View {
         .padding(.horizontal, 13)
         .padding(.vertical, 10)
         .background(M.over, in: M.shape(12))
+    }
+}
+
+/// 실행 중인 앱을 고르는 메뉴의 라벨.
+struct FlagshipAppPickerLabel: View {
+    let title: String
+
+    var body: some View {
+        HStack(spacing: 4) {
+            Glyph("macwindow", 11)
+            Text(title)
+                .font(M.Fonts.caption)
+                .fontWeight(.semibold)
+        }
+        .padding(.horizontal, 8)
+        .frame(height: 28)
+        .background(M.over, in: M.shape(8))
+    }
+}
+
+/// 왼쪽·오른쪽 묶음이 한 줄에 온전히 들어가지 않으면 두 줄로 나누는 도구 줄.
+struct FlagshipFitRow<Leading: View, Trailing: View>: View {
+    var spacing: CGFloat = 8
+    @ViewBuilder let leading: () -> Leading
+    @ViewBuilder let trailing: () -> Trailing
+
+    var body: some View {
+        ViewThatFits(in: .horizontal) {
+            HStack(spacing: spacing) {
+                HStack(spacing: spacing) { leading() }
+                    .fixedSize(horizontal: true, vertical: false)
+                Spacer(minLength: 4)
+                trailing()
+            }
+            VStack(alignment: .leading, spacing: 8) {
+                HStack(spacing: spacing) { leading() }
+                HStack(spacing: spacing) { trailing() }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
     }
 }
 

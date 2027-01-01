@@ -288,7 +288,7 @@ struct SmartCalcStudioView: View {
     private func mainWorkspace(sheet: CalcSheet, eval: CalcSheetEvaluation) -> some View {
         VStack(alignment: .leading, spacing: 12) {
             // Note Header Bar: Title / Rename / Delete / FX / Copy Markdown
-            HStack(spacing: 8) {
+            FlagshipFitRow {
                 if isRenaming {
                     TextField(L10n.t("soulver.notes.rename_placeholder", lang: lang), text: $renameDraft)
                         .textFieldStyle(.plain)
@@ -315,8 +315,7 @@ struct SmartCalcStudioView: View {
                     }
                 }
 
-                Spacer(minLength: 4)
-
+            } trailing: {
                 StatusPill(
                     label: L10n.t("soulver.notes.autosaved", lang: lang),
                     icon: "checkmark.circle",
@@ -397,7 +396,7 @@ struct SmartCalcStudioView: View {
             .elevatedCard(16)
 
             // Footer: Totals + Offline FX Badge + Quick Insert Chips
-            HStack(spacing: 8) {
+            FlagshipFitRow {
                 if let err = eval.summaryError {
                     StatusPill(
                         label: L10n.t(err.localizationKey, lang: lang),
@@ -428,7 +427,7 @@ struct SmartCalcStudioView: View {
                         : L10n.tf("soulver.fx.offline_badge", lang: lang, SmartMathEngine.shared.ratesReferenceDate()),
                     tone: .neutral
                 )
-                Spacer(minLength: 4)
+            } trailing: {
                 ForEach(["subtotal", "32평 to m2", "199 USD to KRW"], id: \.self) { sample in
                     Button {
                         appendSample(sample, to: sheet.id)

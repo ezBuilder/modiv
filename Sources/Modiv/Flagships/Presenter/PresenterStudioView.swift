@@ -255,14 +255,7 @@ struct PresenterStudioView: View {
                                 }
                             }
                         } label: {
-                            HStack(spacing: 4) {
-                                Glyph("app.badge.plus", 12)
-                                Text(L10n.t("presenter.dim.exclude_picker", lang: lang))
-                                    .font(M.Fonts.caption)
-                            }
-                            .padding(.horizontal, 10)
-                            .frame(height: 26)
-                            .background(M.over, in: M.shape(8))
+                            FlagshipAppPickerLabel(title: L10n.t("presenter.dim.exclude_picker", lang: lang))
                         }
                         .menuStyle(.borderlessButton)
                         .fixedSize()

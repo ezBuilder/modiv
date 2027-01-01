@@ -157,13 +157,11 @@ struct StatsStudioView: View {
 
     private var topControlsBar: some View {
         HStack(spacing: 10) {
-            ScrollView(.horizontal, showsIndicators: false) {
-                FlagshipTabBar(
-                    items: StatsStudioTab.allCases,
-                    selection: $viewModel.selectedTab
-                ) { tab in
-                    tab.label(lang: appState.lang)
-                }
+            FlagshipTabBar(
+                items: StatsStudioTab.allCases,
+                selection: $viewModel.selectedTab
+            ) { tab in
+                tab.label(lang: appState.lang)
             }
 
             Spacer(minLength: 4)

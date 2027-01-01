@@ -418,39 +418,55 @@ struct Primary: View {
 struct FlowChipLayout: Layout {
     var spacing: CGFloat = 6
     var rowSpacing: CGFloat = 6
+    /// true면 제안된 폭을 채우지 않고 내용 폭만 차지한다.
+    var hugs = false
+
+    private struct Row {
+        var items: [(index: Int, size: CGSize)] = []
+        var width: CGFloat = 0
+        var height: CGFloat = 0
+    }
+
+    private func rows(maxWidth: CGFloat, subviews: Subviews) -> [Row] {
+        var rows: [Row] = []
+        var row = Row()
+        for (index, view) in subviews.enumerated() {
+            var size = view.sizeThatFits(.unspecified)
+            if size.width > maxWidth {
+                size = view.sizeThatFits(ProposedViewSize(width: maxWidth, height: nil))
+            }
+            if !row.items.isEmpty && row.width + spacing + size.width > maxWidth {
+                rows.append(row)
+                row = Row()
+            }
+            row.width += (row.items.isEmpty ? 0 : spacing) + size.width
+            row.height = max(row.height, size.height)
+            row.items.append((index, size))
+        }
+        if !row.items.isEmpty { rows.append(row) }
+        return rows
+    }
 
     func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
-        let maxW = proposal.width ?? 600
-        var x: CGFloat = 0
-        var y: CGFloat = 0
-        var rowH: CGFloat = 0
-        for view in subviews {
-            let sz = view.sizeThatFits(.unspecified)
-            if x > 0 && x + sz.width > maxW {
-                x = 0
-                y += rowH + rowSpacing
-                rowH = 0
-            }
-            x += sz.width + spacing
-            rowH = max(rowH, sz.height)
-        }
-        return CGSize(width: maxW, height: y + rowH)
+        let maxWidth = proposal.width ?? (hugs ? .infinity : 600)
+        let rows = rows(maxWidth: maxWidth, subviews: subviews)
+        let height = rows.reduce(0) { $0 + $1.height } + rowSpacing * CGFloat(max(0, rows.count - 1))
+        return CGSize(width: hugs ? (rows.map(\.width).max() ?? 0) : maxWidth, height: height)
     }
 
     func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
-        var x = bounds.minX
         var y = bounds.minY
-        var rowH: CGFloat = 0
-        for view in subviews {
-            let sz = view.sizeThatFits(.unspecified)
-            if x > bounds.minX && x + sz.width > bounds.maxX {
-                x = bounds.minX
-                y += rowH + rowSpacing
-                rowH = 0
+        // 잰 폭과 놓인 폭의 반올림 차이로 줄이 바뀌지 않게 여유를 둔다.
+        for row in rows(maxWidth: bounds.width + 0.5, subviews: subviews) {
+            var x = bounds.minX
+            for item in row.items {
+                subviews[item.index].place(
+                    at: CGPoint(x: x, y: y + (row.height - item.size.height) / 2),
+                    proposal: ProposedViewSize(item.size)
+                )
+                x += item.size.width + spacing
             }
-            view.place(at: CGPoint(x: x, y: y), proposal: ProposedViewSize(sz))
-            x += sz.width + spacing
-            rowH = max(rowH, sz.height)
+            y += row.height + rowSpacing
         }
     }
 }
@@ -637,7 +653,8 @@ struct ModivSegmentedControl<Item: Hashable>: View {
     @Environment(\.colorScheme) private var scheme
 
     var body: some View {
-        HStack(spacing: 2) {
+        // 폭이 모자라면 글자를 줄이지 않고 다음 줄로 넘긴다.
+        FlowChipLayout(spacing: 2, rowSpacing: 2, hugs: true) {
             ForEach(items, id: \.self) { item in
                 let active = selection == item
                 Button {

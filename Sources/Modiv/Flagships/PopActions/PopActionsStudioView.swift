@@ -379,6 +379,51 @@ struct PopActionsStudioView: View {
 
     // MARK: - Per-App Rules & Excluded Apps
 
+    private var bundleIDField: some View {
+        TextField(L10n.t("popactions.apps.bundle_placeholder", lang: lang), text: $newBundleID)
+            .textFieldStyle(.roundedBorder)
+            .frame(minWidth: 160, idealWidth: 200)
+    }
+
+    private var runningAppPicker: some View {
+        Menu {
+            ForEach(runningApps) { app in
+                Button("\(app.name) (\(app.bundleID))") {
+                    newBundleID = app.bundleID
+                }
+            }
+        } label: {
+            FlagshipAppPickerLabel(title: L10n.t("popactions.apps.running_picker", lang: lang))
+        }
+        .menuStyle(.borderlessButton)
+        .fixedSize()
+    }
+
+    @ViewBuilder private var appRuleActions: some View {
+        Action("nosign", L10n.t("popactions.apps.exclude_add", lang: lang), kind: .soft) {
+            let b = newBundleID.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !b.isEmpty else { return }
+            update { st in
+                if !st.excludedBundleIDs.contains(where: { $0.caseInsensitiveCompare(b) == .orderedSame }) {
+                    st.excludedBundleIDs.append(b)
+                }
+            }
+            newBundleID = ""
+        }
+
+        Action("slider.horizontal.3", L10n.t("popactions.apps.override_add", lang: lang), kind: .soft) {
+            let b = newBundleID.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !b.isEmpty else { return }
+            let display = runningApps.first(where: { $0.bundleID.caseInsensitiveCompare(b) == .orderedSame })?.name
+            update { st in
+                if !st.appOverrides.contains(where: { $0.bundleID.caseInsensitiveCompare(b) == .orderedSame }) {
+                    st.appOverrides.append(PopAppOverride(bundleID: b, displayName: display, disabled: false, customActions: st.enabledActions))
+                }
+            }
+            newBundleID = ""
+        }
+    }
+
     private var perAppAndExcludedSection: some View {
         FlagshipSectionCard(
             title: L10n.t("popactions.apps.title", lang: lang),
@@ -386,51 +431,18 @@ struct PopActionsStudioView: View {
             tint: FlagshipPalette.amber
         ) {
             VStack(alignment: .leading, spacing: 8) {
-                HStack(spacing: 8) {
-                    TextField(L10n.t("popactions.apps.bundle_placeholder", lang: lang), text: $newBundleID)
-                        .textFieldStyle(.roundedBorder)
-
-                    Menu {
-                        ForEach(runningApps) { app in
-                            Button("\(app.name) (\(app.bundleID))") {
-                                newBundleID = app.bundleID
-                            }
-                        }
-                    } label: {
-                        HStack(spacing: 4) {
-                            Glyph("macwindow", 11)
-                            Text(L10n.t("popactions.apps.running_picker", lang: lang))
-                                .font(M.Fonts.caption)
-                                .fontWeight(.semibold)
-                        }
-                        .padding(.horizontal, 8)
-                        .frame(height: 28)
-                        .background(M.over, in: M.shape(8))
+                ViewThatFits(in: .horizontal) {
+                    HStack(spacing: 8) {
+                        bundleIDField
+                        runningAppPicker
+                        appRuleActions
                     }
-                    .menuStyle(.borderlessButton)
-                    .fixedSize()
-
-                    Action("nosign", L10n.t("popactions.apps.exclude_add", lang: lang), kind: .soft) {
-                        let b = newBundleID.trimmingCharacters(in: .whitespacesAndNewlines)
-                        guard !b.isEmpty else { return }
-                        update { st in
-                            if !st.excludedBundleIDs.contains(where: { $0.caseInsensitiveCompare(b) == .orderedSame }) {
-                                st.excludedBundleIDs.append(b)
-                            }
+                    VStack(alignment: .leading, spacing: 8) {
+                        HStack(spacing: 8) {
+                            bundleIDField
+                            runningAppPicker
                         }
-                        newBundleID = ""
-                    }
-
-                    Action("slider.horizontal.3", L10n.t("popactions.apps.override_add", lang: lang), kind: .soft) {
-                        let b = newBundleID.trimmingCharacters(in: .whitespacesAndNewlines)
-                        guard !b.isEmpty else { return }
-                        let display = runningApps.first(where: { $0.bundleID.caseInsensitiveCompare(b) == .orderedSame })?.name
-                        update { st in
-                            if !st.appOverrides.contains(where: { $0.bundleID.caseInsensitiveCompare(b) == .orderedSame }) {
-                                st.appOverrides.append(PopAppOverride(bundleID: b, displayName: display, disabled: false, customActions: st.enabledActions))
-                            }
-                        }
-                        newBundleID = ""
+                        HStack(spacing: 8) { appRuleActions }
                     }
                 }
 

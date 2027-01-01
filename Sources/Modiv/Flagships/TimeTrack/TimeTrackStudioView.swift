@@ -199,7 +199,7 @@ struct TimeTrackStudioView: View {
     }
 
     private var periodToolbar: some View {
-        HStack(spacing: 8) {
+        FlagshipFitRow {
             Picker("", selection: $granularity) {
                 Text(L10n.t("timetrack.period.day", lang: lang)).tag(TimeTrackViewGranularity.day)
                 Text(L10n.t("timetrack.period.week", lang: lang)).tag(TimeTrackViewGranularity.week)
@@ -225,8 +225,7 @@ struct TimeTrackStudioView: View {
                 reloadState()
             }
 
-            Spacer(minLength: 8)
-
+        } trailing: {
             HStack(spacing: 4) {
                 Text(L10n.t("timetrack.retention.label", lang: lang))
                     .font(M.Fonts.caption)

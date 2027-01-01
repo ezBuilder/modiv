@@ -211,6 +211,16 @@ final class FlagshipProductivityDevTests: XCTestCase {
         XCTAssertNil(MeetingLinkParser.extract(from: "Read docs at https://example.com/blog/post"))
     }
 
+    func testWorldClockWeekdayFollowsAppLanguage() {
+        let slot = WorldTimezoneSlot.defaults.filter { $0.identifier == "Asia/Seoul" }
+        XCTAssertEqual(slot.count, 1)
+        let friday = Date(timeIntervalSince1970: 1_798_761_600) // 2027-01-01 09:00 KST
+        let german = CalendarFocusBroker.compareTimezones(slots: slot, baseDate: friday, locale: Locale(identifier: "de_DE"))
+        let korean = CalendarFocusBroker.compareTimezones(slots: slot, baseDate: friday, locale: Locale(identifier: "ko_KR"))
+        XCTAssertTrue(german.first?.dateString.contains("Fr") == true, german.first?.dateString ?? "nil")
+        XCTAssertTrue(korean.first?.dateString.contains("금") == true, korean.first?.dateString ?? "nil")
+    }
+
     func testNaturalLanguageQuickEventParserAndTimezoneComparison() throws {
         var cal = Calendar(identifier: .gregorian)
         cal.timeZone = TimeZone(identifier: "Asia/Seoul")!

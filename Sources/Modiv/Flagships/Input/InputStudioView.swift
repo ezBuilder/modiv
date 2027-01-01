@@ -279,7 +279,7 @@ struct InputStudioView: View {
                 icon: "globe",
                 tint: badge.isKorean ? FlagshipPalette.primary : FlagshipPalette.cyan,
                 title: t("input.kpi.active_input"),
-                value: "\(badge.symbol) · \(String(currentName.prefix(10)))",
+                value: "\(badge.symbol) · \(currentName)",
                 subtitle: L10n.tf("input.kpi.rules_count", lang: appState.lang, appRules.count, urlRules.count)
             )
             FlagshipKPITile(
