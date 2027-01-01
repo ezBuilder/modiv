@@ -483,6 +483,13 @@ struct TextExpanderStudioView: View {
                                         snippets[idx].body += L10nExpanderTables.t("expander.editor.choice_token", lang: lang)
                                         saveSnippets()
                                     }
+                                    tokenChip(
+                                        label: L10nExpanderTables.t("expander.editor.insert_date", lang: lang),
+                                        tint: M.ok
+                                    ) {
+                                        snippets[idx].body += L10nExpanderTables.t("expander.editor.date_token", lang: lang)
+                                        saveSnippets()
+                                    }
                                 }
                             }
 

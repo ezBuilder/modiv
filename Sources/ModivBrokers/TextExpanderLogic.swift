@@ -414,6 +414,7 @@ public struct ExpanderFillInField: Identifiable, Sendable, Equatable {
         case singleLine
         case multiLine
         case choice([String])
+        case date(format: String)
     }
 
     public let id: String
@@ -435,22 +436,49 @@ public struct ExpanderFillInField: Identifiable, Sendable, Equatable {
 /// - `{{fill:이름|기본값}}`
 /// - `{{fill:메모|기본값|multiline}}` 또는 `{{fill:메모|multiline}}`
 /// - `{{choice:역할|개발자,디자이너,기획자}}` 또는 `{{fill:역할|choice:개발자,디자이너}}`
+/// - `{{date:날짜}}`, `{{date:날짜|yyyy/MM/dd}}`, 또는 `{{fill:날짜|date}}` / `{{fill:날짜|date:yyyy/MM/dd}}`
 public enum ExpanderFillInParser {
+    public static let defaultDateFormat = "yyyy-MM-dd"
+
     private struct TokenMatch {
         let range: Range<String.Index>
         let field: ExpanderFillInField
     }
 
     private static let tokenRegex: NSRegularExpression? = {
-        try? NSRegularExpression(pattern: #"\{\{(fill|choice):([^{}]+)\}\}"#, options: [])
+        try? NSRegularExpression(pattern: #"\{\{(fill|choice|date):([^{}]+)\}\}"#, options: [])
     }()
+
+    public static func formatDate(
+        _ date: Date,
+        format: String = defaultDateFormat,
+        locale: Locale = Locale(identifier: "ko_KR")
+    ) -> String {
+        let trimmed = format.trimmingCharacters(in: .whitespacesAndNewlines)
+        let formatter = DateFormatter()
+        formatter.locale = locale
+        formatter.dateFormat = trimmed.isEmpty ? defaultDateFormat : trimmed
+        return formatter.string(from: date)
+    }
+
+    public static func parseDate(
+        _ string: String,
+        format: String = defaultDateFormat,
+        locale: Locale = Locale(identifier: "ko_KR")
+    ) -> Date? {
+        let trimmedFormat = format.trimmingCharacters(in: .whitespacesAndNewlines)
+        let formatter = DateFormatter()
+        formatter.locale = locale
+        formatter.dateFormat = trimmedFormat.isEmpty ? defaultDateFormat : trimmedFormat
+        return formatter.date(from: string.trimmingCharacters(in: .whitespacesAndNewlines))
+    }
 
     public static func hasFillInFields(_ body: String) -> Bool {
         !parseTokens(in: body).isEmpty
     }
 
-    public static func parseFields(in body: String) -> [ExpanderFillInField] {
-        let tokens = parseTokens(in: body)
+    public static func parseFields(in body: String, now: Date = Date()) -> [ExpanderFillInField] {
+        let tokens = parseTokens(in: body, now: now)
         var seen: Set<String> = []
         var ordered: [ExpanderFillInField] = []
         for token in tokens {
@@ -461,16 +489,20 @@ public enum ExpanderFillInParser {
         return ordered
     }
 
-    public static func defaultValues(for fields: [ExpanderFillInField]) -> [String: String] {
+    public static func defaultValues(for fields: [ExpanderFillInField], now: Date = Date()) -> [String: String] {
         var result: [String: String] = [:]
         for field in fields {
-            result[field.label] = field.defaultValue
+            if case .date(let format) = field.kind, field.defaultValue.isEmpty {
+                result[field.label] = formatDate(now, format: format)
+            } else {
+                result[field.label] = field.defaultValue
+            }
         }
         return result
     }
 
-    public static func render(body: String, values: [String: String]) -> String {
-        let tokens = parseTokens(in: body)
+    public static func render(body: String, values: [String: String], now: Date = Date()) -> String {
+        let tokens = parseTokens(in: body, now: now)
         guard !tokens.isEmpty else { return body }
         var output = body
         // 뒤에서부터 치환해 인덱스 안정성을 유지한다.
@@ -481,7 +513,7 @@ public enum ExpanderFillInParser {
         return output
     }
 
-    private static func parseTokens(in body: String) -> [TokenMatch] {
+    private static func parseTokens(in body: String, now: Date = Date()) -> [TokenMatch] {
         guard let regex = tokenRegex else { return [] }
         let nsRange = NSRange(body.startIndex..<body.endIndex, in: body)
         let matches = regex.matches(in: body, options: [], range: nsRange)
@@ -511,6 +543,15 @@ public enum ExpanderFillInParser {
                 continue
             }
 
+            if tagKind == "date" {
+                let rawFormat = parts.dropFirst().joined(separator: "|").trimmingCharacters(in: .whitespacesAndNewlines)
+                let fmt = rawFormat.isEmpty ? defaultDateFormat : rawFormat
+                let defaultVal = formatDate(now, format: fmt)
+                let field = ExpanderFillInField(label: label, defaultValue: defaultVal, kind: .date(format: fmt))
+                results.append(TokenMatch(range: fullRange, field: field))
+                continue
+            }
+
             // tagKind == "fill"
             if parts.count >= 2 {
                 let second = parts[1].trimmingCharacters(in: .whitespacesAndNewlines)
@@ -524,6 +565,16 @@ public enum ExpanderFillInParser {
                         .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
                         .filter { !$0.isEmpty }
                     let field = ExpanderFillInField(label: label, defaultValue: options.first ?? "", kind: .choice(options))
+                    results.append(TokenMatch(range: fullRange, field: field))
+                } else if second.lowercased() == "date" {
+                    let defaultVal = formatDate(now, format: defaultDateFormat)
+                    let field = ExpanderFillInField(label: label, defaultValue: defaultVal, kind: .date(format: defaultDateFormat))
+                    results.append(TokenMatch(range: fullRange, field: field))
+                } else if second.lowercased().hasPrefix("date:") {
+                    let rawFormat = String(second.dropFirst("date:".count)).trimmingCharacters(in: .whitespacesAndNewlines)
+                    let fmt = rawFormat.isEmpty ? defaultDateFormat : rawFormat
+                    let defaultVal = formatDate(now, format: fmt)
+                    let field = ExpanderFillInField(label: label, defaultValue: defaultVal, kind: .date(format: fmt))
                     results.append(TokenMatch(range: fullRange, field: field))
                 } else if parts.count >= 3 && parts[2].trimmingCharacters(in: .whitespacesAndNewlines).lowercased() == "multiline" {
                     let field = ExpanderFillInField(label: label, defaultValue: second, kind: .multiLine)

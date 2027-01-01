@@ -212,7 +212,7 @@ public struct TextExpanderMatcher: Sendable {
         return nil
     }
 
-    /// 동적 매크로 변수(`{{date}}`, `{{time}}`, `{{datetime}}`, `{{weekday_ko}}`, `{{clipboard}}`, `{{uuid}}`, `{{cursor}}`, `{{fill:...}}`, `{{choice:...}}`) 치환.
+    /// 동적 매크로 변수(`{{date}}`, `{{time}}`, `{{datetime}}`, `{{weekday_ko}}`, `{{clipboard}}`, `{{uuid}}`, `{{cursor}}`, `{{fill:...}}`, `{{choice:...}}`, `{{date:...}}`) 치환.
     public static func expand(
         snippet: TextSnippet,
         clipboardText: String = "",
@@ -235,7 +235,7 @@ public struct TextExpanderMatcher: Sendable {
 
         var body = snippet.body
         if let fillInValues {
-            body = ExpanderFillInParser.render(body: body, values: fillInValues)
+            body = ExpanderFillInParser.render(body: body, values: fillInValues, now: now)
         }
 
         var out = body

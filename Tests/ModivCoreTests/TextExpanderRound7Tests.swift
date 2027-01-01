@@ -251,6 +251,76 @@ final class TextExpanderRound7Tests: XCTestCase {
         XCTAssertFalse(expanded.text.contains("{{choice:"))
     }
 
+    func testFillInDateTokenParsingFormattingAndLegacyDateMacroCompatibility() {
+        // Existing {{date}} macro must NOT be treated as a fill-in dialog field.
+        XCTAssertFalse(ExpanderFillInParser.hasFillInFields("Today is {{date}}"))
+        XCTAssertTrue(ExpanderFillInParser.parseFields(in: "Today is {{date}}").isEmpty)
+
+        var components = DateComponents()
+        components.year = 2027
+        components.month = 3
+        components.day = 15
+        components.hour = 9
+        components.minute = 30
+        let fixedNow = Calendar(identifier: .gregorian).date(from: components)!
+
+        let body = """
+        작성일: {{date}}
+        마감일: {{date:마감일}}
+        회의일: {{date:회의일|yyyy/MM/dd}}
+        제출일: {{fill:제출일|date}}
+        결제일: {{fill:결제일|date:MM/dd/yyyy}}
+        재확인 마감일: {{date:마감일}}
+        """
+
+        XCTAssertTrue(ExpanderFillInParser.hasFillInFields(body))
+        let fields = ExpanderFillInParser.parseFields(in: body, now: fixedNow)
+        XCTAssertEqual(fields.count, 4)
+        XCTAssertEqual(fields[0], ExpanderFillInField(label: "마감일", defaultValue: "2027-03-15", kind: .date(format: "yyyy-MM-dd")))
+        XCTAssertEqual(fields[1], ExpanderFillInField(label: "회의일", defaultValue: "2027/03/15", kind: .date(format: "yyyy/MM/dd")))
+        XCTAssertEqual(fields[2], ExpanderFillInField(label: "제출일", defaultValue: "2027-03-15", kind: .date(format: "yyyy-MM-dd")))
+        XCTAssertEqual(fields[3], ExpanderFillInField(label: "결제일", defaultValue: "03/15/2027", kind: .date(format: "MM/dd/yyyy")))
+
+        // parseDate round-trip & invalid input handling
+        let parsed = ExpanderFillInParser.parseDate("2027/03/20", format: "yyyy/MM/dd")
+        XCTAssertNotNil(parsed)
+        XCTAssertEqual(ExpanderFillInParser.formatDate(parsed!, format: "yyyy/MM/dd"), "2027/03/20")
+        XCTAssertNil(ExpanderFillInParser.parseDate("not-a-date", format: "yyyy-MM-dd"))
+
+        let snippet = TextSnippet(trigger: ";schedule", title: "일정", body: body)
+        let expanded = TextExpanderMatcher.expand(
+            snippet: snippet,
+            now: fixedNow,
+            fillInValues: ["마감일": "2027-03-22", "회의일": "2027/03/25", "제출일": "2027-03-29", "결제일": "04/01/2027"]
+        )
+        XCTAssertTrue(expanded.text.contains("작성일: 2027-03-15"))
+        XCTAssertTrue(expanded.text.contains("마감일: 2027-03-22"))
+        XCTAssertTrue(expanded.text.contains("재확인 마감일: 2027-03-22"))
+        XCTAssertTrue(expanded.text.contains("회의일: 2027/03/25"))
+        XCTAssertTrue(expanded.text.contains("제출일: 2027-03-29"))
+        XCTAssertTrue(expanded.text.contains("결제일: 04/01/2027"))
+        XCTAssertFalse(expanded.text.contains("{{date:"))
+        XCTAssertFalse(expanded.text.contains("{{fill:"))
+    }
+
+    func testFillInDateCancelLeavesStatsUnchanged() {
+        let broker = TextExpanderBroker()
+        let snippet = TextSnippet(trigger: ";due", title: "마감", body: "마감: {{date:마감일}}")
+        broker.updateSnippets([snippet])
+        let fields = ExpanderFillInParser.parseFields(in: snippet.body)
+        let req = ExpanderFillInRequest(
+            snippet: snippet,
+            fields: fields,
+            clipboardText: "",
+            triggerDeletionCount: ExpanderCharacterMetrics.triggerDeletionCount(for: snippet.trigger),
+            previousAppPID: nil
+        )
+        broker.cancelFillIn(request: req)
+        XCTAssertEqual(broker.currentSettings().totalExpansions, 0)
+        XCTAssertEqual(broker.currentSettings().totalSavedKeystrokes, 0)
+        XCTAssertEqual(broker.currentSnippets().first?.usageCount, 0)
+    }
+
     // MARK: - 5. Abbreviation Conflict Detection
 
     func testAbbreviationConflictDetectionDuplicateAndPrefix() {
@@ -338,6 +408,22 @@ final class TextExpanderRound7Tests: XCTestCase {
             for key in baseKeys {
                 let value = L10nExpanderTables.t(key, lang: lang)
                 XCTAssertFalse(value.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+            }
+        }
+    }
+
+    func testExpanderDateTokenLocalizesAndParsesInEveryLanguage() {
+        let hasHangul: (String) -> Bool = { text in
+            text.unicodeScalars.contains { (0xAC00...0xD7A3).contains($0.value) }
+        }
+        for lang in ResolvedLanguage.allCases {
+            let insertLabel = L10nExpanderTables.t("expander.editor.insert_date", lang: lang)
+            let token = L10nExpanderTables.t("expander.editor.date_token", lang: lang)
+            let fields = ExpanderFillInParser.parseFields(in: token)
+            XCTAssertEqual(fields.count, 1, lang.rawValue)
+            XCTAssertEqual(fields.first?.kind, .date(format: ExpanderFillInParser.defaultDateFormat), lang.rawValue)
+            if lang != .ko {
+                XCTAssertFalse(hasHangul(insertLabel + token), lang.rawValue)
             }
         }
     }

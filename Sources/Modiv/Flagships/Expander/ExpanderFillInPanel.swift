@@ -200,6 +200,15 @@ struct ExpanderFillInSheetView: View {
                                 .padding(.vertical, 6)
                                 .frame(maxWidth: .infinity, alignment: .leading)
                                 .background(M.over, in: M.shape(9))
+
+                            case .date(let format):
+                                DatePicker("", selection: dateBinding(for: field, format: format), displayedComponents: .date)
+                                    .labelsHidden()
+                                    .datePickerStyle(.field)
+                                    .padding(.horizontal, 10)
+                                    .padding(.vertical, 6)
+                                    .frame(maxWidth: .infinity, alignment: .leading)
+                                    .background(M.over, in: M.shape(9))
                             }
                         }
                     }
@@ -249,6 +258,18 @@ struct ExpanderFillInSheetView: View {
         Binding(
             get: { values[field.label] ?? field.defaultValue },
             set: { values[field.label] = $0 }
+        )
+    }
+
+    private func dateBinding(for field: ExpanderFillInField, format: String) -> Binding<Date> {
+        Binding(
+            get: {
+                let raw = values[field.label] ?? field.defaultValue
+                return ExpanderFillInParser.parseDate(raw, format: format) ?? Date()
+            },
+            set: { newDate in
+                values[field.label] = ExpanderFillInParser.formatDate(newDate, format: format)
+            }
         )
     }
 }
