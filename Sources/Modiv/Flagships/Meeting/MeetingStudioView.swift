@@ -647,28 +647,44 @@ struct MeetingHubStudioView: View {
     // MARK: - Natural Language Quick Event Bar
 
     private var quickEventBar: some View {
-        HStack(spacing: 10) {
-            Field(
-                hint: L10n.t("meeting.quick.hint", lang: lang),
-                value: $store.quickEventInput,
-                icon: "calendar.badge.plus"
-            )
-            .onSubmit { store.submitQuickEvent(appState: appState) }
-
-            Primary(title: L10n.t("meeting.quick.add", lang: lang), icon: "plus") {
-                store.submitQuickEvent(appState: appState)
+        // 예시 문구가 잘리지 않게, 한 줄에 다 들어가지 않으면 입력칸을 윗줄로 올린다.
+        ViewThatFits(in: .horizontal) {
+            HStack(spacing: 10) {
+                quickEventField
+                    .frame(minWidth: 420, idealWidth: 420, maxWidth: .infinity)
+                quickEventButtons
             }
-
-            Action("bell.badge.fill", L10n.t("meeting.action.preview_alert", lang: lang), kind: .soft) {
-                store.previewPreMeetingAlert()
-            }
-
-            Tool("arrow.clockwise", L10n.t("meeting.action.refresh", lang: lang), side: 30) {
-                store.refreshCalendar()
+            VStack(alignment: .leading, spacing: 10) {
+                quickEventField
+                HStack(spacing: 10) { quickEventButtons }
             }
         }
         .padding(12)
         .elevatedCard(16)
+    }
+
+    private var quickEventField: some View {
+        Field(
+            hint: L10n.t("meeting.quick.hint", lang: lang),
+            value: $store.quickEventInput,
+            icon: "calendar.badge.plus"
+        )
+        .onSubmit { store.submitQuickEvent(appState: appState) }
+    }
+
+    @ViewBuilder
+    private var quickEventButtons: some View {
+        Primary(title: L10n.t("meeting.quick.add", lang: lang), icon: "plus") {
+            store.submitQuickEvent(appState: appState)
+        }
+
+        Action("bell.badge.fill", L10n.t("meeting.action.preview_alert", lang: lang), kind: .soft) {
+            store.previewPreMeetingAlert()
+        }
+
+        Tool("arrow.clockwise", L10n.t("meeting.action.refresh", lang: lang), side: 30) {
+            store.refreshCalendar()
+        }
     }
 
     // MARK: - Left Column: Mini Calendar + Calendar Selection + Upcoming Meetings + Multi-Timezone Slider
