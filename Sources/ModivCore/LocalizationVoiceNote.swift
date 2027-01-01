@@ -68,7 +68,16 @@ public enum L10nVoiceNoteTables {
         "voicenote.compact.badge_offline": "오프라인",
         "voicenote.compact.badge_recording": "녹음 중",
         "voicenote.compact.desc": "100% 온디바이스 Apple Speech로 받아쓰기 및 SRT·VTT·TXT·MD 자막을 생성합니다.",
-        "voicenote.compact.records_fmt": "저장된 기록 %d건"
+        "voicenote.compact.records_fmt": "저장된 기록 %d건",
+        "voicenote.diarization.toggle_on": "온디바이스 화자 분리 켜짐",
+        "voicenote.diarization.toggle_off": "온디바이스 화자 분리 꺼짐",
+        "voicenote.diarization.estimate": "화자 추정",
+        "voicenote.diarization.speakers_title": "화자 이름 일괄 편집",
+        "voicenote.diarization.name_placeholder": "화자 이름",
+        "voicenote.diarization.default_fmt": "화자 %d",
+        "voicenote.diarization.estimated_fmt": "화자 %d명 구간을 추정했습니다",
+        "voicenote.diarization.none": "화자 없음",
+        "voicenote.export.include_speakers": "내보내기 시 화자 태그 포함"
     ]
 
     public static let enTable: [String: String] = [
@@ -122,7 +131,16 @@ public enum L10nVoiceNoteTables {
         "voicenote.compact.badge_offline": "Offline",
         "voicenote.compact.badge_recording": "Recording",
         "voicenote.compact.desc": "100% on-device Apple Speech dictation and SRT/VTT/TXT/MD subtitle export.",
-        "voicenote.compact.records_fmt": "%d saved transcripts"
+        "voicenote.compact.records_fmt": "%d saved transcripts",
+        "voicenote.diarization.toggle_on": "On-device speakers: On",
+        "voicenote.diarization.toggle_off": "On-device speakers: Off",
+        "voicenote.diarization.estimate": "Detect Speakers",
+        "voicenote.diarization.speakers_title": "Batch rename speakers",
+        "voicenote.diarization.name_placeholder": "Speaker name",
+        "voicenote.diarization.default_fmt": "Speaker %d",
+        "voicenote.diarization.estimated_fmt": "Detected %d speaker(s)",
+        "voicenote.diarization.none": "No speaker",
+        "voicenote.export.include_speakers": "Include speaker tags on export"
     ]
 
     public static let jaTable: [String: String] = [
@@ -176,7 +194,16 @@ public enum L10nVoiceNoteTables {
         "voicenote.compact.badge_offline": "オフライン",
         "voicenote.compact.badge_recording": "録音中",
         "voicenote.compact.desc": "100%オンデバイスのApple Speechで文字起こしとSRT/VTT/TXT/MD書き出しを行います。",
-        "voicenote.compact.records_fmt": "保存済み %d件"
+        "voicenote.compact.records_fmt": "保存済み %d件",
+        "voicenote.diarization.toggle_on": "端末内話者分離: オン",
+        "voicenote.diarization.toggle_off": "端末内話者分離: オフ",
+        "voicenote.diarization.estimate": "話者を推定",
+        "voicenote.diarization.speakers_title": "話者名を一括編集",
+        "voicenote.diarization.name_placeholder": "話者名",
+        "voicenote.diarization.default_fmt": "話者 %d",
+        "voicenote.diarization.estimated_fmt": "%d名の話者区間を推定しました",
+        "voicenote.diarization.none": "話者なし",
+        "voicenote.export.include_speakers": "書き出し時に話者タグを含める"
     ]
 
     public static let zhHansTable: [String: String] = [
@@ -230,7 +257,16 @@ public enum L10nVoiceNoteTables {
         "voicenote.compact.badge_offline": "离线",
         "voicenote.compact.badge_recording": "录音中",
         "voicenote.compact.desc": "100% 本机 Apple Speech 听写与 SRT/VTT/TXT/MD 字幕导出。",
-        "voicenote.compact.records_fmt": "已保存 %d 条记录"
+        "voicenote.compact.records_fmt": "已保存 %d 条记录",
+        "voicenote.diarization.toggle_on": "端侧说话人分离: 开",
+        "voicenote.diarization.toggle_off": "端侧说话人分离: 关",
+        "voicenote.diarization.estimate": "识别说话人",
+        "voicenote.diarization.speakers_title": "批量重命名说话人",
+        "voicenote.diarization.name_placeholder": "说话人名称",
+        "voicenote.diarization.default_fmt": "说话人 %d",
+        "voicenote.diarization.estimated_fmt": "已估算 %d 位说话人区间",
+        "voicenote.diarization.none": "无说话人",
+        "voicenote.export.include_speakers": "导出时包含说话人标签"
     ]
 
     public static let zhHantTable: [String: String] = [
@@ -284,7 +320,16 @@ public enum L10nVoiceNoteTables {
         "voicenote.compact.badge_offline": "離線",
         "voicenote.compact.badge_recording": "錄音中",
         "voicenote.compact.desc": "100% 本機 Apple Speech 聽寫與 SRT/VTT/TXT/MD 字幕匯出。",
-        "voicenote.compact.records_fmt": "已儲存 %d 筆紀錄"
+        "voicenote.compact.records_fmt": "已儲存 %d 筆紀錄",
+        "voicenote.diarization.toggle_on": "端側說話者分離: 開",
+        "voicenote.diarization.toggle_off": "端側說話者分離: 關",
+        "voicenote.diarization.estimate": "辨識說話者",
+        "voicenote.diarization.speakers_title": "批次重新命名說話者",
+        "voicenote.diarization.name_placeholder": "說話者名稱",
+        "voicenote.diarization.default_fmt": "說話者 %d",
+        "voicenote.diarization.estimated_fmt": "已估算 %d 位說話者區間",
+        "voicenote.diarization.none": "無說話者",
+        "voicenote.export.include_speakers": "匯出時包含說話者標籤"
     ]
 
     public static let esTable: [String: String] = [
@@ -338,7 +383,16 @@ public enum L10nVoiceNoteTables {
         "voicenote.compact.badge_offline": "Sin conexión",
         "voicenote.compact.badge_recording": "Grabando",
         "voicenote.compact.desc": "Dictado 100% local con Apple Speech y exportación SRT/VTT/TXT/MD.",
-        "voicenote.compact.records_fmt": "%d transcripciones guardadas"
+        "voicenote.compact.records_fmt": "%d transcripciones guardadas",
+        "voicenote.diarization.toggle_on": "Hablantes locales: Sí",
+        "voicenote.diarization.toggle_off": "Hablantes locales: No",
+        "voicenote.diarization.estimate": "Estimar hablantes",
+        "voicenote.diarization.speakers_title": "Renombrar hablantes en lote",
+        "voicenote.diarization.name_placeholder": "Nombre del hablante",
+        "voicenote.diarization.default_fmt": "Hablante %d",
+        "voicenote.diarization.estimated_fmt": "Se estimaron %d hablante(s)",
+        "voicenote.diarization.none": "Sin hablante",
+        "voicenote.export.include_speakers": "Incluir etiquetas de hablante al exportar"
     ]
 
     public static let deTable: [String: String] = [
@@ -392,7 +446,16 @@ public enum L10nVoiceNoteTables {
         "voicenote.compact.badge_offline": "Offline",
         "voicenote.compact.badge_recording": "Aufnahme",
         "voicenote.compact.desc": "100% lokales Apple-Speech-Diktat und SRT/VTT/TXT/MD-Export.",
-        "voicenote.compact.records_fmt": "%d gespeicherte Transkripte"
+        "voicenote.compact.records_fmt": "%d gespeicherte Transkripte",
+        "voicenote.diarization.toggle_on": "Lokale Sprecher: Ein",
+        "voicenote.diarization.toggle_off": "Lokale Sprecher: Aus",
+        "voicenote.diarization.estimate": "Sprecher schätzen",
+        "voicenote.diarization.speakers_title": "Sprecher gemeinsam umbenennen",
+        "voicenote.diarization.name_placeholder": "Sprechername",
+        "voicenote.diarization.default_fmt": "Sprecher %d",
+        "voicenote.diarization.estimated_fmt": "%d Sprecher geschätzt",
+        "voicenote.diarization.none": "Kein Sprecher",
+        "voicenote.export.include_speakers": "Sprecher-Tags beim Export einfügen"
     ]
 
     public static let frTable: [String: String] = [
@@ -446,7 +509,16 @@ public enum L10nVoiceNoteTables {
         "voicenote.compact.badge_offline": "Hors ligne",
         "voicenote.compact.badge_recording": "Enregistrement",
         "voicenote.compact.desc": "Dictée Apple Speech 100% locale et export SRT/VTT/TXT/MD.",
-        "voicenote.compact.records_fmt": "%d transcriptions enregistrées"
+        "voicenote.compact.records_fmt": "%d transcriptions enregistrées",
+        "voicenote.diarization.toggle_on": "Locuteurs locaux : Oui",
+        "voicenote.diarization.toggle_off": "Locuteurs locaux : Non",
+        "voicenote.diarization.estimate": "Estimer les locuteurs",
+        "voicenote.diarization.speakers_title": "Renommer les locuteurs",
+        "voicenote.diarization.name_placeholder": "Nom du locuteur",
+        "voicenote.diarization.default_fmt": "Locuteur %d",
+        "voicenote.diarization.estimated_fmt": "%d locuteur(s) estimé(s)",
+        "voicenote.diarization.none": "Aucun locuteur",
+        "voicenote.export.include_speakers": "Inclure les balises locuteur à l'export"
     ]
 
     public static let ptBRTable: [String: String] = [
@@ -500,7 +572,16 @@ public enum L10nVoiceNoteTables {
         "voicenote.compact.badge_offline": "Offline",
         "voicenote.compact.badge_recording": "Gravando",
         "voicenote.compact.desc": "Ditado Apple Speech 100% local e exportação SRT/VTT/TXT/MD.",
-        "voicenote.compact.records_fmt": "%d transcrições salvas"
+        "voicenote.compact.records_fmt": "%d transcrições salvas",
+        "voicenote.diarization.toggle_on": "Locutores locais: Ativo",
+        "voicenote.diarization.toggle_off": "Locutores locais: Desativado",
+        "voicenote.diarization.estimate": "Estimar locutores",
+        "voicenote.diarization.speakers_title": "Renomear locutores em lote",
+        "voicenote.diarization.name_placeholder": "Nome do locutor",
+        "voicenote.diarization.default_fmt": "Locutor %d",
+        "voicenote.diarization.estimated_fmt": "%d locutor(es) estimado(s)",
+        "voicenote.diarization.none": "Sem locutor",
+        "voicenote.export.include_speakers": "Incluir tags de locutor ao exportar"
     ]
 
     public static let itTable: [String: String] = [
@@ -554,6 +635,15 @@ public enum L10nVoiceNoteTables {
         "voicenote.compact.badge_offline": "Offline",
         "voicenote.compact.badge_recording": "Registrazione",
         "voicenote.compact.desc": "Dettatura Apple Speech 100% locale ed esportazione SRT/VTT/TXT/MD.",
-        "voicenote.compact.records_fmt": "%d trascrizioni salvate"
+        "voicenote.compact.records_fmt": "%d trascrizioni salvate",
+        "voicenote.diarization.toggle_on": "Parlanti locali: Attivo",
+        "voicenote.diarization.toggle_off": "Parlanti locali: Disattivo",
+        "voicenote.diarization.estimate": "Stima parlanti",
+        "voicenote.diarization.speakers_title": "Rinomina parlanti in blocco",
+        "voicenote.diarization.name_placeholder": "Nome parlante",
+        "voicenote.diarization.default_fmt": "Parlante %d",
+        "voicenote.diarization.estimated_fmt": "%d parlante/i stimati",
+        "voicenote.diarization.none": "Nessun parlante",
+        "voicenote.export.include_speakers": "Includi tag parlante nell'esportazione"
     ]
 }

@@ -69,6 +69,9 @@ struct VoiceNoteStudioView: View {
     @State private var fileProgress: FileTranscriptionProgress?
     @State private var editingTitle: String = ""
     @State private var segmentDrafts: [UUID: String] = [:]
+    @State private var diarizationEnabled: Bool = VoiceNoteBroker.shared.isDiarizationEnabled()
+    @State private var includeSpeakersInExport: Bool = true
+    @State private var speakerNameDrafts: [String: String] = [:]
 
     private var lang: ResolvedLanguage { appState.lang }
     private var selectedRecord: VoiceTranscriptRecord? {
@@ -208,6 +211,24 @@ struct VoiceNoteStudioView: View {
                         }
                     }
                 }
+
+                Button {
+                    diarizationEnabled.toggle()
+                    VoiceNoteBroker.shared.setDiarizationEnabled(diarizationEnabled)
+                } label: {
+                    HStack(spacing: 6) {
+                        Glyph(diarizationEnabled ? "person.2.wave.2.fill" : "person.2.slash", 12)
+                            .foregroundStyle(diarizationEnabled ? M.accent : M.sub)
+                        Text(diarizationEnabled ? t("voicenote.diarization.toggle_on") : t("voicenote.diarization.toggle_off"))
+                            .font(M.Fonts.caption)
+                            .fontWeight(.semibold)
+                            .foregroundStyle(diarizationEnabled ? M.ink : M.sub)
+                    }
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 5)
+                    .background(diarizationEnabled ? M.selectedRow : M.over, in: M.shape(8))
+                }
+                .buttonStyle(.plain)
 
                 if isRecording || isFinalizing || !liveText.isEmpty {
                     VStack(alignment: .leading, spacing: 6) {
@@ -350,6 +371,13 @@ struct VoiceNoteStudioView: View {
                                 refreshRecords(selecting: updated.id)
                             }
                         }
+                    Action("person.2.wave.2", t("voicenote.diarization.estimate"), kind: .soft) {
+                        if let updated = VoiceNoteBroker.shared.estimateSpeakers(recordID: rec.id) {
+                            refreshRecords(selecting: updated.id)
+                            let speakerCount = SpeakerDiarizer.orderedSpeakerIDs(in: updated).count
+                            appState.showToast(tf("voicenote.diarization.estimated_fmt", speakerCount))
+                        }
+                    }
                     Action("text.line.first.and.arrowtriangle.forward", t("voicenote.editor.regroup"), kind: .soft) {
                         if let updated = VoiceNoteBroker.shared.regroupRecordSegments(recordID: rec.id) {
                             refreshRecords(selecting: updated.id)
@@ -361,6 +389,11 @@ struct VoiceNoteStudioView: View {
                         refreshRecords(selecting: nil)
                         appState.showToast(t("voicenote.toast.deleted"))
                     }
+                }
+
+                let speakerIDs = SpeakerDiarizer.orderedSpeakerIDs(in: rec)
+                if !speakerIDs.isEmpty {
+                    speakerRenameSection(for: rec, speakerIDs: speakerIDs)
                 }
 
                 // Format selector (SRT / WebVTT / Markdown / TXT)
@@ -380,9 +413,30 @@ struct VoiceNoteStudioView: View {
                     }
                 }
 
+                Button {
+                    includeSpeakersInExport.toggle()
+                } label: {
+                    HStack(spacing: 6) {
+                        Glyph(includeSpeakersInExport ? "checkmark.circle.fill" : "circle", 12)
+                            .foregroundStyle(includeSpeakersInExport ? M.accent : M.sub)
+                        Text(t("voicenote.export.include_speakers"))
+                            .font(M.Fonts.caption)
+                            .fontWeight(.semibold)
+                            .foregroundStyle(includeSpeakersInExport ? M.ink : M.sub)
+                    }
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 5)
+                    .background(includeSpeakersInExport ? M.selectedRow : M.over, in: M.shape(8))
+                }
+                .buttonStyle(.plain)
+
                 HStack(spacing: 8) {
                     Action("doc.on.clipboard", tf("voicenote.editor.copy_fmt", selectedExportFormat.title), kind: .soft, expand: true) {
-                        let out = SubtitleFormatter.export(rec, format: selectedExportFormat)
+                        let out = SubtitleFormatter.export(
+                            rec,
+                            format: selectedExportFormat,
+                            includeSpeakerLabels: includeSpeakersInExport
+                        )
                         ClipboardProBroker.shared.copyPlainString(out)
                         appState.showToast(tf("voicenote.toast.copied_fmt", selectedExportFormat.title))
                     }
@@ -413,7 +467,7 @@ struct VoiceNoteStudioView: View {
                 } else {
                     VStack(spacing: 6) {
                         ForEach(filtered) { seg in
-                            cueRow(recordID: rec.id, segment: seg)
+                            cueRow(record: rec, segment: seg)
                         }
                     }
                 }
@@ -421,28 +475,136 @@ struct VoiceNoteStudioView: View {
         }
     }
 
-    private func cueRow(recordID: UUID, segment: TranscriptSegment) -> some View {
+    private func speakerTint(for speakerID: String) -> Color {
+        let nonGreenPalette: [Color] = [
+            M.accent,
+            FlagshipPalette.indigo,
+            FlagshipPalette.rose,
+            FlagshipPalette.amber,
+            FlagshipPalette.cyan
+        ]
+        let idx = (SpeakerDiarizer.speakerNumber(from: speakerID) ?? 1) - 1
+        let safe = ((idx % nonGreenPalette.count) + nonGreenPalette.count) % nonGreenPalette.count
+        return nonGreenPalette[safe]
+    }
+
+    private func speakerLabel(for speakerID: String, in speakerNames: [String: String]) -> String {
+        if let custom = speakerNames[speakerID]?.trimmingCharacters(in: .whitespacesAndNewlines),
+           !custom.isEmpty,
+           custom != SpeakerDiarizer.defaultDisplayName(for: speakerID) {
+            return custom
+        }
+        if let num = SpeakerDiarizer.speakerNumber(from: speakerID) {
+            return tf("voicenote.diarization.default_fmt", num)
+        }
+        return SpeakerDiarizer.displayName(for: speakerID, in: speakerNames) ?? speakerID
+    }
+
+    private func speakerRenameSection(for rec: VoiceTranscriptRecord, speakerIDs: [String]) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text(t("voicenote.diarization.speakers_title"))
+                .font(M.Fonts.caption)
+                .fontWeight(.semibold)
+                .foregroundStyle(M.sub)
+            VStack(spacing: 6) {
+                ForEach(speakerIDs, id: \.self) { spkID in
+                    let tint = speakerTint(for: spkID)
+                    let nameBinding = Binding<String>(
+                        get: {
+                            speakerNameDrafts[spkID] ?? speakerLabel(for: spkID, in: rec.speakerNames)
+                        },
+                        set: { newValue in
+                            speakerNameDrafts[spkID] = newValue
+                            if VoiceNoteBroker.shared.renameSpeaker(recordID: rec.id, speakerID: spkID, newName: newValue) != nil {
+                                records = VoiceNoteBroker.shared.records()
+                            }
+                        }
+                    )
+                    HStack(spacing: 8) {
+                        Circle()
+                            .fill(tint)
+                            .frame(width: 8, height: 8)
+                        TextField(t("voicenote.diarization.name_placeholder"), text: nameBinding)
+                            .textFieldStyle(.plain)
+                            .font(M.Fonts.label)
+                            .foregroundStyle(M.ink)
+                    }
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 6)
+                    .background(M.over, in: M.shape(8))
+                }
+            }
+        }
+    }
+
+    private func cycleSpeaker(record: VoiceTranscriptRecord, segment: TranscriptSegment) {
+        var pool = SpeakerDiarizer.orderedSpeakerIDs(in: record)
+        if pool.isEmpty {
+            pool = [SpeakerDiarizer.defaultSpeakerID(index: 0), SpeakerDiarizer.defaultSpeakerID(index: 1)]
+        }
+        let nextID: String?
+        if let current = segment.speakerID, let idx = pool.firstIndex(of: current) {
+            nextID = (idx + 1 < pool.count) ? pool[idx + 1] : nil
+        } else {
+            nextID = pool.first
+        }
+        if let updated = VoiceNoteBroker.shared.setSegmentSpeaker(
+            recordID: record.id,
+            segmentID: segment.id,
+            speakerID: nextID
+        ) {
+            refreshRecords(selecting: updated.id)
+        }
+    }
+
+    private func cueRow(record: VoiceTranscriptRecord, segment: TranscriptSegment) -> some View {
         let binding = Binding<String>(
             get: { segmentDrafts[segment.id] ?? segment.text },
             set: { newValue in
                 segmentDrafts[segment.id] = newValue
-                if let updated = VoiceNoteBroker.shared.updateSegment(recordID: recordID, segmentID: segment.id, text: newValue) {
+                if let updated = VoiceNoteBroker.shared.updateSegment(recordID: record.id, segmentID: segment.id, text: newValue) {
                     records = VoiceNoteBroker.shared.records()
                     if selectedRecordID == nil { selectedRecordID = updated.id }
                 }
             }
         )
+        let activeSpeakerID = segment.speakerID
         return HStack(alignment: .center, spacing: 8) {
             Text("\(SubtitleFormatter.formatShortMMSS(segment.startSeconds))-\(SubtitleFormatter.formatShortMMSS(segment.endSeconds))")
                 .font(M.Fonts.mono(10.5))
                 .foregroundStyle(M.accent)
                 .frame(width: 74, alignment: .leading)
+            Button {
+                cycleSpeaker(record: record, segment: segment)
+            } label: {
+                HStack(spacing: 4) {
+                    if let spkID = activeSpeakerID {
+                        Circle()
+                            .fill(speakerTint(for: spkID))
+                            .frame(width: 6, height: 6)
+                        Text(speakerLabel(for: spkID, in: record.speakerNames))
+                            .font(M.Fonts.caption)
+                            .fontWeight(.semibold)
+                            .foregroundStyle(speakerTint(for: spkID))
+                            .lineLimit(1)
+                    } else {
+                        Text(t("voicenote.diarization.none"))
+                            .font(M.Fonts.caption)
+                            .foregroundStyle(M.sub)
+                            .lineLimit(1)
+                    }
+                }
+                .padding(.horizontal, 7)
+                .padding(.vertical, 3)
+                .background(M.raised, in: M.shape(6))
+            }
+            .buttonStyle(.plain)
             TextField("", text: binding)
                 .textFieldStyle(.plain)
                 .font(M.Fonts.label)
                 .foregroundStyle(M.ink)
             Button {
-                if let updated = VoiceNoteBroker.shared.deleteSegment(recordID: recordID, segmentID: segment.id) {
+                if let updated = VoiceNoteBroker.shared.deleteSegment(recordID: record.id, segmentID: segment.id) {
                     refreshRecords(selecting: updated.id)
                 }
             } label: {
@@ -556,7 +718,7 @@ struct VoiceNoteStudioView: View {
         let panel = NSSavePanel()
         panel.nameFieldStringValue = "\(rec.title).\(format.fileExtension)"
         if panel.runModal() == .OK, let outURL = panel.url {
-            let content = SubtitleFormatter.export(rec, format: format)
+            let content = SubtitleFormatter.export(rec, format: format, includeSpeakerLabels: includeSpeakersInExport)
             do {
                 try content.write(to: outURL, atomically: true, encoding: .utf8)
                 appState.showToast(tf("voicenote.toast.saved_file_fmt", format.title))
@@ -569,6 +731,7 @@ struct VoiceNoteStudioView: View {
     private func syncFromBroker() {
         records = VoiceNoteBroker.shared.records()
         storageStatus = VoiceNoteBroker.shared.storageStatus()
+        diarizationEnabled = VoiceNoteBroker.shared.isDiarizationEnabled()
         fileProgress = VoiceNoteBroker.shared.activeFileTranscriptionProgress()
         if let first = selectedRecord ?? records.first {
             selectRecord(first)
@@ -586,6 +749,7 @@ struct VoiceNoteStudioView: View {
             selectedRecordID = nil
             editingTitle = ""
             segmentDrafts = [:]
+            speakerNameDrafts = [:]
         }
     }
 
@@ -597,6 +761,11 @@ struct VoiceNoteStudioView: View {
             drafts[seg.id] = seg.text
         }
         segmentDrafts = drafts
+        var nameDrafts: [String: String] = [:]
+        for spkID in SpeakerDiarizer.orderedSpeakerIDs(in: rec) {
+            nameDrafts[spkID] = speakerLabel(for: spkID, in: rec.speakerNames)
+        }
+        speakerNameDrafts = nameDrafts
     }
 
     private func handleNotice(_ notice: VoiceNoteNotice) {

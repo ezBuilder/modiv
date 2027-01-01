@@ -85,6 +85,7 @@ public enum SubtitleCueBuilder {
         var curEnd: Double = 0
         var curConfSum: Double = 0
         var curTokenCount: Int = 0
+        var curSpeakerID: String?
 
         func flushCurrent() {
             guard curTokenCount > 0, !curText.isEmpty else { return }
@@ -94,7 +95,8 @@ public enum SubtitleCueBuilder {
                     startSeconds: curStart,
                     endSeconds: max(curStart + config.minCueDurationSeconds, curEnd),
                     text: curText,
-                    confidence: avgConf
+                    confidence: avgConf,
+                    speakerID: curSpeakerID
                 )
             )
             curText = ""
@@ -102,6 +104,7 @@ public enum SubtitleCueBuilder {
             curEnd = 0
             curConfSum = 0
             curTokenCount = 0
+            curSpeakerID = nil
         }
 
         for item in sorted {
@@ -115,6 +118,7 @@ public enum SubtitleCueBuilder {
                 curEnd = tokEnd
                 curConfSum = item.seg.confidence
                 curTokenCount = 1
+                curSpeakerID = item.seg.speakerID
                 continue
             }
 
@@ -125,8 +129,10 @@ public enum SubtitleCueBuilder {
             let candidateDuration = max(curEnd, tokEnd) - curStart
             let endedSentence = curText.last.map { sentenceEndings.contains($0) } ?? false
 
+            let speakerChanged = (curSpeakerID != nil || item.seg.speakerID != nil) && curSpeakerID != item.seg.speakerID
             let shouldSplit =
-                pause >= config.maxPauseSeconds
+                speakerChanged
+                || pause >= config.maxPauseSeconds
                 || candidate.count > charLimit
                 || candidateDuration > config.maxDurationSeconds
                 || (endedSentence && (curText.count >= max(6, charLimit / 3) || pause >= 0.2))
@@ -138,6 +144,7 @@ public enum SubtitleCueBuilder {
                 curEnd = tokEnd
                 curConfSum = item.seg.confidence
                 curTokenCount = 1
+                curSpeakerID = item.seg.speakerID
             } else {
                 curText = candidate
                 curEnd = max(curEnd, tokEnd)
@@ -190,7 +197,8 @@ public enum SubtitleCueBuilder {
                     startSeconds: start,
                     endSeconds: end,
                     text: seg.text,
-                    confidence: seg.confidence
+                    confidence: seg.confidence,
+                    speakerID: seg.speakerID
                 )
             )
             cursor = end

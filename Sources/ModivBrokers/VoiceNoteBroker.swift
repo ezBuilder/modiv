@@ -37,13 +37,22 @@ public struct TranscriptSegment: Identifiable, Codable, Sendable, Equatable {
     public var endSeconds: Double
     public var text: String
     public var confidence: Double
+    public var speakerID: String?
 
-    public init(id: UUID = UUID(), startSeconds: Double, endSeconds: Double, text: String, confidence: Double = 0.95) {
+    public init(
+        id: UUID = UUID(),
+        startSeconds: Double,
+        endSeconds: Double,
+        text: String,
+        confidence: Double = 0.95,
+        speakerID: String? = nil
+    ) {
         self.id = id
         self.startSeconds = max(0, startSeconds)
         self.endSeconds = max(self.startSeconds, endSeconds)
         self.text = text
         self.confidence = confidence
+        self.speakerID = speakerID
     }
 }
 
@@ -56,6 +65,7 @@ public struct VoiceTranscriptRecord: Identifiable, Codable, Sendable, Equatable 
     public var durationSeconds: Double
     public var segments: [TranscriptSegment]
     public var fullText: String
+    public var speakerNames: [String: String]
 
     public init(
         id: UUID = UUID(),
@@ -65,7 +75,8 @@ public struct VoiceTranscriptRecord: Identifiable, Codable, Sendable, Equatable 
         createdAt: Date = Date(),
         durationSeconds: Double,
         segments: [TranscriptSegment],
-        fullText: String
+        fullText: String,
+        speakerNames: [String: String] = [:]
     ) {
         self.id = id
         self.title = title
@@ -75,6 +86,24 @@ public struct VoiceTranscriptRecord: Identifiable, Codable, Sendable, Equatable 
         self.durationSeconds = durationSeconds
         self.segments = segments
         self.fullText = fullText
+        self.speakerNames = speakerNames
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case id, title, localeID, sourceKind, createdAt, durationSeconds, segments, fullText, speakerNames
+    }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        id = try container.decode(UUID.self, forKey: .id)
+        title = try container.decode(String.self, forKey: .title)
+        localeID = try container.decode(String.self, forKey: .localeID)
+        sourceKind = try container.decode(String.self, forKey: .sourceKind)
+        createdAt = try container.decode(Date.self, forKey: .createdAt)
+        durationSeconds = try container.decode(Double.self, forKey: .durationSeconds)
+        segments = try container.decode([TranscriptSegment].self, forKey: .segments)
+        fullText = try container.decode(String.self, forKey: .fullText)
+        speakerNames = try container.decodeIfPresent([String: String].self, forKey: .speakerNames) ?? [:]
     }
 }
 
@@ -126,10 +155,24 @@ public enum SubtitleFormatter {
         return String(format: "%02d:%02d", total / 60, total % 60)
     }
 
-    public static func export(_ record: VoiceTranscriptRecord, format: SubtitleExportFormat) -> String {
+    public static func export(
+        _ record: VoiceTranscriptRecord,
+        format: SubtitleExportFormat,
+        includeSpeakerLabels: Bool = false
+    ) -> String {
         let normalized = record.segments.isEmpty
             ? []
             : SubtitleCueBuilder.normalizeTimeline(record.segments, minDuration: 0.1)
+
+        func renderedText(for seg: TranscriptSegment, format: SubtitleExportFormat) -> String {
+            guard includeSpeakerLabels else { return seg.text }
+            return SpeakerDiarizer.applySpeakerLabel(
+                text: seg.text,
+                speakerID: seg.speakerID,
+                speakerNames: record.speakerNames,
+                format: format
+            )
+        }
 
         switch format {
         case .srt:
@@ -137,7 +180,7 @@ public enum SubtitleFormatter {
                 return "1\n00:00:00,000 --> \(formatSRTTimestamp(max(1.0, record.durationSeconds)))\n\(record.fullText)\n"
             }
             return normalized.enumerated().map { idx, seg in
-                "\(idx + 1)\n\(formatSRTTimestamp(seg.startSeconds)) --> \(formatSRTTimestamp(seg.endSeconds))\n\(seg.text)"
+                "\(idx + 1)\n\(formatSRTTimestamp(seg.startSeconds)) --> \(formatSRTTimestamp(seg.endSeconds))\n\(renderedText(for: seg, format: .srt))"
             }.joined(separator: "\n\n") + "\n"
 
         case .vtt:
@@ -146,7 +189,7 @@ public enum SubtitleFormatter {
                 body = "00:00:00.000 --> \(formatVTTTimestamp(max(1.0, record.durationSeconds)))\n\(record.fullText)"
             } else {
                 body = normalized.map { seg in
-                    "\(formatVTTTimestamp(seg.startSeconds)) --> \(formatVTTTimestamp(seg.endSeconds))\n\(seg.text)"
+                    "\(formatVTTTimestamp(seg.startSeconds)) --> \(formatVTTTimestamp(seg.endSeconds))\n\(renderedText(for: seg, format: .vtt))"
                 }.joined(separator: "\n\n")
             }
             return "WEBVTT\n\n\(body)\n"
@@ -157,12 +200,21 @@ public enum SubtitleFormatter {
                 lines.append(record.fullText)
             } else {
                 for seg in normalized {
-                    lines.append("- **[\(formatShortMMSS(seg.startSeconds))]** \(seg.text)")
+                    lines.append("- **[\(formatShortMMSS(seg.startSeconds))]** \(renderedText(for: seg, format: .markdown))")
                 }
             }
             return lines.joined(separator: "\n") + "\n"
 
         case .plainText:
+            if includeSpeakerLabels, !normalized.isEmpty {
+                let hasAnySpeaker = normalized.contains {
+                    guard let id = $0.speakerID?.trimmingCharacters(in: .whitespacesAndNewlines) else { return false }
+                    return !id.isEmpty
+                }
+                if hasAnySpeaker {
+                    return normalized.map { renderedText(for: $0, format: .plainText) }.joined(separator: "\n")
+                }
+            }
             if !record.fullText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                 return record.fullText
             }
@@ -446,6 +498,7 @@ public final class VoiceNoteBroker: @unchecked Sendable {
 
     // Active file transcription jobs (cancellable + progress reporting)
     private var activeFileJobs: [UUID: ActiveFileJob] = [:]
+    private var diarizationConfigStorage: SpeakerDiarizationConfig = .default
 
     public var groupingConfig: SubtitleGroupingConfig = .default
     public var onPersistRecords: (@Sendable (String) -> Void)?
@@ -658,6 +711,107 @@ public final class VoiceNoteBroker: @unchecked Sendable {
         let regrouped = SubtitleCueBuilder.group(history[rIdx].segments, localeID: history[rIdx].localeID, config: cfg)
         history[rIdx].segments = regrouped
         history[rIdx].fullText = SubtitleCueBuilder.rebuildFullText(from: regrouped, localeID: history[rIdx].localeID)
+        let updated = history[rIdx]
+        let snapshot = history
+        let cb = storageProtectedByCorruption ? nil : onPersistRecords
+        lock.unlock()
+        persist(snapshot, via: cb)
+        return updated
+    }
+
+    // MARK: - On-Device Speaker Diarization & Batch Rename
+
+    public func isDiarizationEnabled() -> Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        return diarizationConfigStorage.enabled
+    }
+
+    public func setDiarizationEnabled(_ enabled: Bool) {
+        lock.lock()
+        diarizationConfigStorage.enabled = enabled
+        lock.unlock()
+    }
+
+    public func currentDiarizationConfig() -> SpeakerDiarizationConfig {
+        lock.lock()
+        defer { lock.unlock() }
+        return diarizationConfigStorage
+    }
+
+    public func setDiarizationConfig(_ config: SpeakerDiarizationConfig) {
+        lock.lock()
+        diarizationConfigStorage = config
+        lock.unlock()
+    }
+
+    @discardableResult
+    public func estimateSpeakers(
+        recordID: UUID,
+        config: SpeakerDiarizationConfig? = nil
+    ) -> VoiceTranscriptRecord? {
+        lock.lock()
+        guard let rIdx = history.firstIndex(where: { $0.id == recordID }) else {
+            lock.unlock()
+            return nil
+        }
+        var cfg = config ?? diarizationConfigStorage
+        cfg.enabled = true
+        let existingNames = history[rIdx].speakerNames
+        let result = SpeakerDiarizer.assignSpeakers(history[rIdx].segments, config: cfg)
+        history[rIdx].segments = result.segments
+        var mergedNames = result.speakerNames
+        for (spkID, customName) in existingNames {
+            let trimmed = customName.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !trimmed.isEmpty {
+                mergedNames[spkID] = trimmed
+            }
+        }
+        history[rIdx].speakerNames = mergedNames
+        let updated = history[rIdx]
+        let snapshot = history
+        let cb = storageProtectedByCorruption ? nil : onPersistRecords
+        lock.unlock()
+        persist(snapshot, via: cb)
+        return updated
+    }
+
+    @discardableResult
+    public func renameSpeaker(
+        recordID: UUID,
+        speakerID: String,
+        newName: String
+    ) -> VoiceTranscriptRecord? {
+        lock.lock()
+        guard let rIdx = history.firstIndex(where: { $0.id == recordID }) else {
+            lock.unlock()
+            return nil
+        }
+        history[rIdx] = SpeakerDiarizer.renameSpeaker(in: history[rIdx], speakerID: speakerID, newName: newName)
+        let updated = history[rIdx]
+        let snapshot = history
+        let cb = storageProtectedByCorruption ? nil : onPersistRecords
+        lock.unlock()
+        persist(snapshot, via: cb)
+        return updated
+    }
+
+    @discardableResult
+    public func setSegmentSpeaker(
+        recordID: UUID,
+        segmentID: UUID,
+        speakerID: String?
+    ) -> VoiceTranscriptRecord? {
+        lock.lock()
+        guard let rIdx = history.firstIndex(where: { $0.id == recordID }) else {
+            lock.unlock()
+            return nil
+        }
+        history[rIdx] = SpeakerDiarizer.assignSegmentSpeaker(
+            in: history[rIdx],
+            segmentID: segmentID,
+            speakerID: speakerID
+        )
         let updated = history[rIdx]
         let snapshot = history
         let cb = storageProtectedByCorruption ? nil : onPersistRecords
@@ -1033,7 +1187,8 @@ public final class VoiceNoteBroker: @unchecked Sendable {
                 "on_device_ja": supportsOnDeviceRecognition(locale: .japanese),
                 "on_device_zh": supportsOnDeviceRecognition(locale: .chineseSimplified),
                 "is_recording": isLiveDictationActive(),
-                "corrupted_storage": st.hasCorruptedBackup
+                "corrupted_storage": st.hasCorruptedBackup,
+                "diarization_enabled": isDiarizationEnabled()
             ]
         default:
             return ["ok": false, "error": "unknown_voicenote_command", "command": command]
@@ -1163,15 +1318,18 @@ public final class VoiceNoteBroker: @unchecked Sendable {
         let started = liveStartDate ?? Date()
         let loc = liveLocaleID
         let grouped = SubtitleCueBuilder.group(liveRawSegments, localeID: loc, config: groupingConfig)
-        let dur = max(1.0, max(Date().timeIntervalSince(started), grouped.last?.endSeconds ?? 0))
-        let finalText = grouped.isEmpty ? text : SubtitleCueBuilder.rebuildFullText(from: grouped, localeID: loc)
+        let diarized = SpeakerDiarizer.assignSpeakers(grouped, config: diarizationConfigStorage)
+        let finalSegments = diarized.segments
+        let dur = max(1.0, max(Date().timeIntervalSince(started), finalSegments.last?.endSeconds ?? 0))
+        let finalText = finalSegments.isEmpty ? text : SubtitleCueBuilder.rebuildFullText(from: finalSegments, localeID: loc)
         return VoiceTranscriptRecord(
             title: "VoiceNote \(SubtitleFormatter.formatShortMMSS(dur))",
             localeID: loc,
             sourceKind: "live",
             durationSeconds: dur,
-            segments: grouped,
-            fullText: finalText.isEmpty ? text : finalText
+            segments: finalSegments,
+            fullText: finalText.isEmpty ? text : finalText,
+            speakerNames: diarized.speakerNames
         )
     }
 
@@ -1218,23 +1376,27 @@ public final class VoiceNoteBroker: @unchecked Sendable {
         let progCB = job.onProgress
         let locID = job.localeID
         let cfg = groupingConfig
+        let diarCfg = diarizationConfigStorage
         lock.unlock()
 
         progCB?(prog)
 
         if update.isFinal {
             let grouped = SubtitleCueBuilder.group(update.segments, localeID: locID, config: cfg)
-            let dur = max(1.0, max(job.totalDuration ?? 0, grouped.last?.endSeconds ?? 0))
+            let diarized = SpeakerDiarizer.assignSpeakers(grouped, config: diarCfg)
+            let finalSegments = diarized.segments
+            let dur = max(1.0, max(job.totalDuration ?? 0, finalSegments.last?.endSeconds ?? 0))
             let fullText = update.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-                ? SubtitleCueBuilder.rebuildFullText(from: grouped, localeID: locID)
+                ? SubtitleCueBuilder.rebuildFullText(from: finalSegments, localeID: locID)
                 : update.text
             let rec = VoiceTranscriptRecord(
                 title: url.deletingPathExtension().lastPathComponent,
                 localeID: locID,
                 sourceKind: "file",
                 durationSeconds: dur,
-                segments: grouped,
-                fullText: fullText
+                segments: finalSegments,
+                fullText: fullText,
+                speakerNames: diarized.speakerNames
             )
             addRecord(rec)
             finishFileJob(jobID: jobID, result: .success(rec))
