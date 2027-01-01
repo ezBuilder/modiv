@@ -45,6 +45,8 @@ public struct ActivitySession: Identifiable, Codable, Sendable, Equatable {
     public var durationSeconds: Int
     public var isManual: Bool
     public var note: String
+    public var browserURL: String?
+    public var documentTitle: String?
 
     public init(
         id: UUID = UUID(),
@@ -55,7 +57,9 @@ public struct ActivitySession: Identifiable, Codable, Sendable, Equatable {
         startedAt: Date = Date(),
         durationSeconds: Int,
         isManual: Bool = false,
-        note: String = ""
+        note: String = "",
+        browserURL: String? = nil,
+        documentTitle: String? = nil
     ) {
         self.id = id
         self.bundleID = bundleID
@@ -66,10 +70,12 @@ public struct ActivitySession: Identifiable, Codable, Sendable, Equatable {
         self.durationSeconds = durationSeconds
         self.isManual = isManual
         self.note = note
+        self.browserURL = browserURL
+        self.documentTitle = documentTitle
     }
 
     private enum CodingKeys: String, CodingKey {
-        case id, bundleID, appName, category, projectTag, startedAt, durationSeconds, isManual, note
+        case id, bundleID, appName, category, projectTag, startedAt, durationSeconds, isManual, note, browserURL, documentTitle
     }
 
     public init(from decoder: Decoder) throws {
@@ -83,6 +89,8 @@ public struct ActivitySession: Identifiable, Codable, Sendable, Equatable {
         self.durationSeconds = try c.decode(Int.self, forKey: .durationSeconds)
         self.isManual = try c.decodeIfPresent(Bool.self, forKey: .isManual) ?? false
         self.note = try c.decodeIfPresent(String.self, forKey: .note) ?? ""
+        self.browserURL = try c.decodeIfPresent(String.self, forKey: .browserURL)
+        self.documentTitle = try c.decodeIfPresent(String.self, forKey: .documentTitle)
     }
 }
 
@@ -245,6 +253,8 @@ public final class TimeTrackerBroker: @unchecked Sendable {
     private var isTracking: Bool = true
     private var retentionDays: Int = TimeTrackRetentionStore.defaultRetentionDays
     private var showFocusTimeInMenuBar: Bool = false
+    private var isBrowserContextTrackingEnabled: Bool = false
+    private var excludedBrowserContextApps: [String] = []
     private var clockState: TimeTrackActivityClockState = TimeTrackActivityClockState(idleCutoffSeconds: 120.0, maxTickCreditSeconds: 30.0)
 
     private var isDirty: Bool = false
@@ -269,6 +279,8 @@ public final class TimeTrackerBroker: @unchecked Sendable {
     public var monotonicSecondsProvider: @Sendable () -> Double = { ProcessInfo.processInfo.systemUptime }
     public var wallDateProvider: @Sendable () -> Date = { Date() }
     public var frontmostAppProvider: (@Sendable () -> (bundleID: String, appName: String)?)?
+    public var windowContextProvider: (@Sendable (_ pid: pid_t, _ bundleID: String, _ appName: String) -> TimeTrackRawAXSnapshot?)?
+    public var accessibilityTrustedProvider: @Sendable () -> Bool = { TimeTrackAXContextReader.isAccessibilityTrusted() }
 
     public init() {}
 
@@ -284,6 +296,8 @@ public final class TimeTrackerBroker: @unchecked Sendable {
         var retentionDays: Int
         var idleCutoffSeconds: Double
         var showFocusTimeInMenuBar: Bool?
+        var browserContextTrackingEnabled: Bool?
+        var excludedBrowserContextApps: [String]?
     }
 
     private struct LegacyPersistedState: Codable {
@@ -322,6 +336,22 @@ public final class TimeTrackerBroker: @unchecked Sendable {
         lock.lock()
         defer { lock.unlock() }
         return showFocusTimeInMenuBar
+    }
+
+    public func browserContextTrackingEnabled() -> Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        return isBrowserContextTrackingEnabled
+    }
+
+    public func currentExcludedBrowserContextApps() -> [String] {
+        lock.lock()
+        defer { lock.unlock() }
+        return excludedBrowserContextApps
+    }
+
+    public func isAccessibilityPermissionGranted() -> Bool {
+        accessibilityTrustedProvider()
     }
 
     public func currentRetentionDays() -> Int {
@@ -482,6 +512,48 @@ public final class TimeTrackerBroker: @unchecked Sendable {
     public func setMenuBarFocusTimeEnabled(_ enabled: Bool) {
         lock.lock()
         showFocusTimeInMenuBar = enabled
+        isDirty = true
+        revision += 1
+        lock.unlock()
+        flushPersistence()
+    }
+
+    public func setBrowserContextTrackingEnabled(_ enabled: Bool) {
+        lock.lock()
+        isBrowserContextTrackingEnabled = enabled
+        isDirty = true
+        revision += 1
+        lock.unlock()
+        flushPersistence()
+    }
+
+    public func setExcludedBrowserContextApps(_ entries: [String]) {
+        let normalized = TimeTrackBrowserContextEngine.normalizeExcludedEntries(entries)
+        lock.lock()
+        excludedBrowserContextApps = normalized
+        isDirty = true
+        revision += 1
+        lock.unlock()
+        flushPersistence()
+    }
+
+    public func addExcludedBrowserContextApp(_ entry: String) {
+        let trimmed = entry.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return }
+        lock.lock()
+        excludedBrowserContextApps = TimeTrackBrowserContextEngine.normalizeExcludedEntries(
+            excludedBrowserContextApps + [trimmed]
+        )
+        isDirty = true
+        revision += 1
+        lock.unlock()
+        flushPersistence()
+    }
+
+    public func removeExcludedBrowserContextApp(_ entry: String) {
+        let target = entry.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        lock.lock()
+        excludedBrowserContextApps.removeAll { $0 == target }
         isDirty = true
         revision += 1
         lock.unlock()
@@ -651,22 +723,44 @@ public final class TimeTrackerBroker: @unchecked Sendable {
         appName: String,
         durationSeconds: Int = 5,
         now: Date = Date(),
-        idleSeconds: Double = 0
+        idleSeconds: Double = 0,
+        browserURL: String? = nil,
+        documentTitle: String? = nil
     ) {
         lock.lock()
         let cutoff = clockState.idleCutoffSeconds
         let paused = clockState.isPaused
+        let contextOn = isBrowserContextTrackingEnabled
+        let excluded = excludedBrowserContextApps
         lock.unlock()
 
         guard !paused, idleSeconds.isFinite, idleSeconds < cutoff, durationSeconds > 0 else { return }
-        recordMeasuredSample(bundleID: bundleID, appName: appName, startedAt: now, durationSeconds: durationSeconds)
+        let sanitized = TimeTrackBrowserContextEngine.evaluateContext(
+            isEnabled: contextOn,
+            bundleID: bundleID,
+            appName: appName,
+            excludedEntries: excluded,
+            snapshot: (browserURL != nil || documentTitle != nil)
+                ? TimeTrackRawAXSnapshot(windowTitle: documentTitle, addressBarValue: browserURL)
+                : nil
+        )
+        recordMeasuredSample(
+            bundleID: bundleID,
+            appName: appName,
+            startedAt: now,
+            durationSeconds: durationSeconds,
+            browserURL: sanitized?.browserURL,
+            documentTitle: sanitized?.documentTitle
+        )
     }
 
     private func recordMeasuredSample(
         bundleID: String,
         appName: String,
         startedAt: Date,
-        durationSeconds: Int
+        durationSeconds: Int,
+        browserURL: String? = nil,
+        documentTitle: String? = nil
     ) {
         guard durationSeconds > 0 else { return }
         let (cat, tag) = classify(bundleID: bundleID, appName: appName)
@@ -676,7 +770,9 @@ public final class TimeTrackerBroker: @unchecked Sendable {
            !sessions[lastIdx].isManual,
            sessions[lastIdx].bundleID == bundleID,
            sessions[lastIdx].category == cat,
-           sessions[lastIdx].projectTag == tag {
+           sessions[lastIdx].projectTag == tag,
+           sessions[lastIdx].browserURL == browserURL,
+           sessions[lastIdx].documentTitle == documentTitle {
             let lastEnd = sessions[lastIdx].startedAt.addingTimeInterval(Double(sessions[lastIdx].durationSeconds))
             let gap = startedAt.timeIntervalSince(lastEnd)
             if gap >= -1.0 && gap < 30.0 {
@@ -689,7 +785,9 @@ public final class TimeTrackerBroker: @unchecked Sendable {
                         category: cat,
                         projectTag: tag,
                         startedAt: startedAt,
-                        durationSeconds: durationSeconds
+                        durationSeconds: durationSeconds,
+                        browserURL: browserURL,
+                        documentTitle: documentTitle
                     )
                 )
             }
@@ -701,7 +799,9 @@ public final class TimeTrackerBroker: @unchecked Sendable {
                     category: cat,
                     projectTag: tag,
                     startedAt: startedAt,
-                    durationSeconds: durationSeconds
+                    durationSeconds: durationSeconds,
+                    browserURL: browserURL,
+                    documentTitle: documentTitle
                 )
             )
         }
@@ -743,6 +843,10 @@ public final class TimeTrackerBroker: @unchecked Sendable {
             }
         }
         let customFrontmost = frontmostAppProvider
+        let contextOn = isBrowserContextTrackingEnabled
+        let excludedApps = excludedBrowserContextApps
+        let customContextProvider = windowContextProvider
+        let trustProvider = accessibilityTrustedProvider
         lock.unlock()
 
         _ = pruneIfDayChanged(referenceDate: now, calendar: .current)
@@ -753,28 +857,53 @@ public final class TimeTrackerBroker: @unchecked Sendable {
         if case .record(let startedAt, let durationSeconds) = decision {
             if let customFrontmost {
                 if let app = customFrontmost(), !app.bundleID.isEmpty {
+                    let ctx = Self.resolveWindowContext(
+                        pid: 0, bundleID: app.bundleID, appName: app.appName,
+                        isEnabled: contextOn, excludedApps: excludedApps,
+                        customProvider: customContextProvider, trustProvider: trustProvider
+                    )
                     recordMeasuredSample(
-                        bundleID: app.bundleID,
-                        appName: app.appName,
-                        startedAt: startedAt,
-                        durationSeconds: durationSeconds
+                        bundleID: app.bundleID, appName: app.appName,
+                        startedAt: startedAt, durationSeconds: durationSeconds,
+                        browserURL: ctx?.browserURL, documentTitle: ctx?.documentTitle
                     )
                 }
             } else {
                 DispatchQueue.main.async { [weak self] in
-                    guard let self else { return }
-                    guard let app = NSWorkspace.shared.frontmostApplication,
+                    guard let self, let app = NSWorkspace.shared.frontmostApplication,
                           let bid = app.bundleIdentifier else { return }
+                    let appName = app.localizedName ?? bid
+                    let ctx = Self.resolveWindowContext(
+                        pid: app.processIdentifier, bundleID: bid, appName: appName,
+                        isEnabled: contextOn, excludedApps: excludedApps,
+                        customProvider: customContextProvider, trustProvider: trustProvider
+                    )
                     self.recordMeasuredSample(
-                        bundleID: bid,
-                        appName: app.localizedName ?? bid,
-                        startedAt: startedAt,
-                        durationSeconds: durationSeconds
+                        bundleID: bid, appName: appName,
+                        startedAt: startedAt, durationSeconds: durationSeconds,
+                        browserURL: ctx?.browserURL, documentTitle: ctx?.documentTitle
                     )
                 }
             }
         }
         return decision
+    }
+
+    private static func resolveWindowContext(
+        pid: pid_t, bundleID: String, appName: String,
+        isEnabled: Bool, excludedApps: [String],
+        customProvider: (@Sendable (_ pid: pid_t, _ bundleID: String, _ appName: String) -> TimeTrackRawAXSnapshot?)?,
+        trustProvider: @Sendable () -> Bool
+    ) -> TimeTrackWindowContext? {
+        guard isEnabled, trustProvider(),
+              !TimeTrackBrowserContextEngine.isExcludedApp(bundleID: bundleID, appName: appName, excludedEntries: excludedApps) else {
+            return nil
+        }
+        let raw = customProvider?(pid, bundleID, appName)
+            ?? (pid > 0 ? TimeTrackAXContextReader.readFocusedWindowSnapshot(pid: pid, bundleID: bundleID) : nil)
+        return TimeTrackBrowserContextEngine.evaluateContext(
+            isEnabled: true, bundleID: bundleID, appName: appName, excludedEntries: excludedApps, snapshot: raw
+        )
     }
 
     public func pauseForSystemEvent(_ reason: TimeTrackPauseReason) {
@@ -860,7 +989,9 @@ public final class TimeTrackerBroker: @unchecked Sendable {
             isTracking: isTracking,
             retentionDays: retentionDays,
             idleCutoffSeconds: clockState.idleCutoffSeconds,
-            showFocusTimeInMenuBar: showFocusTimeInMenuBar
+            showFocusTimeInMenuBar: showFocusTimeInMenuBar,
+            browserContextTrackingEnabled: isBrowserContextTrackingEnabled,
+            excludedBrowserContextApps: excludedBrowserContextApps
         )
         lock.unlock()
         let encoder = JSONEncoder()
@@ -898,6 +1029,10 @@ public final class TimeTrackerBroker: @unchecked Sendable {
             isTracking = v2.isTracking
             retentionDays = loadedRetention
             showFocusTimeInMenuBar = v2.showFocusTimeInMenuBar ?? false
+            isBrowserContextTrackingEnabled = v2.browserContextTrackingEnabled ?? false
+            excludedBrowserContextApps = TimeTrackBrowserContextEngine.normalizeExcludedEntries(
+                v2.excludedBrowserContextApps ?? []
+            )
             clockState.idleCutoffSeconds = max(10.0, v2.idleCutoffSeconds)
             clockState.resetAnchor()
             lastPrunedDayKey = TimeTrackRetentionStore.dayKey(for: now, calendar: .current)
@@ -923,6 +1058,8 @@ public final class TimeTrackerBroker: @unchecked Sendable {
             // are never silently deleted before the user explicitly chooses a retention window.
             retentionDays = 0
             showFocusTimeInMenuBar = false
+            isBrowserContextTrackingEnabled = false
+            excludedBrowserContextApps = []
             clockState.resetAnchor()
             lastPrunedDayKey = TimeTrackRetentionStore.dayKey(for: now, calendar: .current)
             persistenceBlockedDueToCorruption = false
@@ -1117,6 +1254,7 @@ public final class TimeTrackerBroker: @unchecked Sendable {
                 "focus_score": sum.focusScore,
                 "is_tracking": trackingEnabled(),
                 "show_focus_time_in_menubar": isMenuBarFocusTimeEnabled(),
+                "browser_context_tracking_enabled": browserContextTrackingEnabled(),
                 "is_running": isSamplingRunning()
             ]
         default:

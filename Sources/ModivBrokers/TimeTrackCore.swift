@@ -843,7 +843,7 @@ public enum TimeTrackCSVExporter {
             projectTag: projectTag,
             calendar: calendar
         )
-        var lines = ["started_at,app_name,bundle_id,category,project,duration_seconds,source,note"]
+        var lines = ["started_at,app_name,bundle_id,category,project,duration_seconds,source,note,browser_url,document_title"]
         let iso = ISO8601DateFormatter()
         iso.formatOptions = [.withInternetDateTime]
 
@@ -856,7 +856,9 @@ public enum TimeTrackCSVExporter {
                 escapeField(s.projectTag),
                 String(s.durationSeconds),
                 s.isManual ? "manual" : "auto",
-                escapeField(s.note)
+                escapeField(s.note),
+                escapeField(s.browserURL ?? ""),
+                escapeField(s.documentTitle ?? "")
             ]
             lines.append(row.joined(separator: ","))
         }

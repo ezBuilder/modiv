@@ -94,7 +94,17 @@ public enum L10nTimeTrackTables {
         "timetrack.toast.manual_added": "수동 시간 기록을 추가했습니다",
         "timetrack.toast.session_updated": "기록을 수정했습니다",
         "timetrack.toast.session_deleted": "기록을 삭제했습니다",
-        "timetrack.toast.undone": "마지막 변경을 되돌렸습니다"
+        "timetrack.toast.undone": "마지막 변경을 되돌렸습니다",
+        "timetrack.browser_toggle.title": "브라우저 URL·문서 제목 추적",
+        "timetrack.browser_toggle.subtitle": "손쉬운 사용 권한으로만 읽고 쿼리(?)·프래그먼트(#) 제거 후 저장 (기본값 꺼짐)",
+        "timetrack.browser_toggle.ax_required": "손쉬운 사용 권한이 없어 URL·제목이 기록되지 않습니다.",
+        "timetrack.browser_excluded.title": "URL·문서 제목 추적 제외 앱",
+        "timetrack.browser_excluded.placeholder": "Bundle ID 또는 앱 이름 (예: com.1password.1password)",
+        "timetrack.browser_excluded.add": "제외 추가",
+        "timetrack.browser_excluded.empty": "제외된 앱이 없습니다. 시크릿·비공개 창은 항상 제외됩니다.",
+        "timetrack.browser_excluded.remove": "제외 해제",
+        "timetrack.toast.excluded_added": "제외 앱에 추가했습니다",
+        "timetrack.toast.excluded_removed": "제외 앱에서 제거했습니다"
     ]
 
     public static let enTable: [String: String] = [
@@ -174,7 +184,17 @@ public enum L10nTimeTrackTables {
         "timetrack.toast.manual_added": "Added manual time entry",
         "timetrack.toast.session_updated": "Updated session",
         "timetrack.toast.session_deleted": "Deleted session",
-        "timetrack.toast.undone": "Undid last change"
+        "timetrack.toast.undone": "Undid last change",
+        "timetrack.browser_toggle.title": "Track browser URLs & document titles",
+        "timetrack.browser_toggle.subtitle": "Reads via Accessibility only; strips query (?) & fragment (#) before saving (off by default)",
+        "timetrack.browser_toggle.ax_required": "Accessibility permission is not granted, so URLs and titles will not be recorded.",
+        "timetrack.browser_excluded.title": "Excluded apps for URL & title tracking",
+        "timetrack.browser_excluded.placeholder": "Bundle ID or app name (e.g. com.1password.1password)",
+        "timetrack.browser_excluded.add": "Add Exclusion",
+        "timetrack.browser_excluded.empty": "No excluded apps. Private and incognito windows are always skipped.",
+        "timetrack.browser_excluded.remove": "Remove exclusion",
+        "timetrack.toast.excluded_added": "Added to excluded apps",
+        "timetrack.toast.excluded_removed": "Removed from excluded apps"
     ]
 
     public static let jaTable: [String: String] = [
@@ -254,7 +274,17 @@ public enum L10nTimeTrackTables {
         "timetrack.toast.manual_added": "手動時間を追加しました",
         "timetrack.toast.session_updated": "記録を更新しました",
         "timetrack.toast.session_deleted": "記録を削除しました",
-        "timetrack.toast.undone": "直前の変更を元に戻しました"
+        "timetrack.toast.undone": "直前の変更を元に戻しました",
+        "timetrack.browser_toggle.title": "ブラウザURL・文書タイトルを追跡",
+        "timetrack.browser_toggle.subtitle": "アクセシビリティ権限のみで取得し、クエリ(?)・フラグメント(#)を除去して保存 (既定オフ)",
+        "timetrack.browser_toggle.ax_required": "アクセシビリティ権限がないため、URL・タイトルは記録されません。",
+        "timetrack.browser_excluded.title": "URL・タイトル追跡の除外アプリ",
+        "timetrack.browser_excluded.placeholder": "Bundle ID またはアプリ名 (例: com.1password.1password)",
+        "timetrack.browser_excluded.add": "除外に追加",
+        "timetrack.browser_excluded.empty": "除外アプリはありません。シークレット・プライベートウィンドウは常に除外されます。",
+        "timetrack.browser_excluded.remove": "除外を解除",
+        "timetrack.toast.excluded_added": "除外アプリに追加しました",
+        "timetrack.toast.excluded_removed": "除外アプリから削除しました"
     ]
 
     public static let zhHansTable: [String: String] = [
@@ -334,7 +364,17 @@ public enum L10nTimeTrackTables {
         "timetrack.toast.manual_added": "已添加手动时间记录",
         "timetrack.toast.session_updated": "已更新记录",
         "timetrack.toast.session_deleted": "已删除记录",
-        "timetrack.toast.undone": "已撤销上次更改"
+        "timetrack.toast.undone": "已撤销上次更改",
+        "timetrack.browser_toggle.title": "追踪浏览器 URL 与文档标题",
+        "timetrack.browser_toggle.subtitle": "仅通过辅助功能读取，保存前移除查询(?)与片段(#) (默认关闭)",
+        "timetrack.browser_toggle.ax_required": "未授予辅助功能权限，不会记录 URL 与文档标题。",
+        "timetrack.browser_excluded.title": "URL 与标题追踪排除应用",
+        "timetrack.browser_excluded.placeholder": "Bundle ID 或应用名称 (例如 com.1password.1password)",
+        "timetrack.browser_excluded.add": "添加排除",
+        "timetrack.browser_excluded.empty": "暂无排除应用。无痕与隐私窗口始终跳过。",
+        "timetrack.browser_excluded.remove": "移除排除",
+        "timetrack.toast.excluded_added": "已添加到排除应用",
+        "timetrack.toast.excluded_removed": "已从排除应用中移除"
     ]
 
     public static let zhHantTable: [String: String] = [
@@ -414,7 +454,17 @@ public enum L10nTimeTrackTables {
         "timetrack.toast.manual_added": "已新增手動時間紀錄",
         "timetrack.toast.session_updated": "已更新紀錄",
         "timetrack.toast.session_deleted": "已刪除紀錄",
-        "timetrack.toast.undone": "已復原上次變更"
+        "timetrack.toast.undone": "已復原上次變更",
+        "timetrack.browser_toggle.title": "追蹤瀏覽器 URL 與文件標題",
+        "timetrack.browser_toggle.subtitle": "僅透過輔助使用讀取，儲存前移除查詢(?)與片段(#) (預設關閉)",
+        "timetrack.browser_toggle.ax_required": "未授予輔助使用權限，不會記錄 URL 與文件標題。",
+        "timetrack.browser_excluded.title": "URL 與標題追蹤排除 App",
+        "timetrack.browser_excluded.placeholder": "Bundle ID 或 App 名稱 (例如 com.1password.1password)",
+        "timetrack.browser_excluded.add": "新增排除",
+        "timetrack.browser_excluded.empty": "尚無排除 App。無痕與私密視窗一律略過。",
+        "timetrack.browser_excluded.remove": "移除排除",
+        "timetrack.toast.excluded_added": "已加入排除 App",
+        "timetrack.toast.excluded_removed": "已從排除 App 中移除"
     ]
 
     public static let esTable: [String: String] = [
@@ -494,7 +544,17 @@ public enum L10nTimeTrackTables {
         "timetrack.toast.manual_added": "Entrada manual añadida",
         "timetrack.toast.session_updated": "Sesión actualizada",
         "timetrack.toast.session_deleted": "Sesión eliminada",
-        "timetrack.toast.undone": "Último cambio deshecho"
+        "timetrack.toast.undone": "Último cambio deshecho",
+        "timetrack.browser_toggle.title": "Rastrear URLs del navegador y títulos de documentos",
+        "timetrack.browser_toggle.subtitle": "Solo mediante Accesibilidad; elimina consulta (?) y fragmento (#) antes de guardar (desactivado por defecto)",
+        "timetrack.browser_toggle.ax_required": "No hay permiso de Accesibilidad, por lo que no se registrarán URLs ni títulos.",
+        "timetrack.browser_excluded.title": "Apps excluidas del rastreo de URL y título",
+        "timetrack.browser_excluded.placeholder": "Bundle ID o nombre de la app (p. ej. com.1password.1password)",
+        "timetrack.browser_excluded.add": "Excluir",
+        "timetrack.browser_excluded.empty": "Sin apps excluidas. Las ventanas privadas y de incógnito siempre se omiten.",
+        "timetrack.browser_excluded.remove": "Quitar exclusión",
+        "timetrack.toast.excluded_added": "App añadida a exclusiones",
+        "timetrack.toast.excluded_removed": "App quitada de exclusiones"
     ]
 
     public static let deTable: [String: String] = [
@@ -574,7 +634,17 @@ public enum L10nTimeTrackTables {
         "timetrack.toast.manual_added": "Manuelle Zeit hinzugefügt",
         "timetrack.toast.session_updated": "Eintrag aktualisiert",
         "timetrack.toast.session_deleted": "Eintrag gelöscht",
-        "timetrack.toast.undone": "Letzte Änderung rückgängig gemacht"
+        "timetrack.toast.undone": "Letzte Änderung rückgängig gemacht",
+        "timetrack.browser_toggle.title": "Browser-URLs und Dokumenttitel erfassen",
+        "timetrack.browser_toggle.subtitle": "Nur über Bedienungshilfen; entfernt Query (?) und Fragment (#) vor dem Speichern (standardmäßig aus)",
+        "timetrack.browser_toggle.ax_required": "Keine Bedienungshilfen-Berechtigung erteilt; URLs und Titel werden nicht gespeichert.",
+        "timetrack.browser_excluded.title": "Ausgeschlossene Apps für URL- und Titelerfassung",
+        "timetrack.browser_excluded.placeholder": "Bundle-ID oder App-Name (z. B. com.1password.1password)",
+        "timetrack.browser_excluded.add": "Ausschließen",
+        "timetrack.browser_excluded.empty": "Keine ausgeschlossenen Apps. Private und Inkognito-Fenster werden immer übersprungen.",
+        "timetrack.browser_excluded.remove": "Ausschluss entfernen",
+        "timetrack.toast.excluded_added": "Zu ausgeschlossenen Apps hinzugefügt",
+        "timetrack.toast.excluded_removed": "Aus ausgeschlossenen Apps entfernt"
     ]
 
     public static let frTable: [String: String] = [
@@ -654,7 +724,17 @@ public enum L10nTimeTrackTables {
         "timetrack.toast.manual_added": "Temps manuel ajouté",
         "timetrack.toast.session_updated": "Session mise à jour",
         "timetrack.toast.session_deleted": "Session supprimée",
-        "timetrack.toast.undone": "Dernière modification annulée"
+        "timetrack.toast.undone": "Dernière modification annulée",
+        "timetrack.browser_toggle.title": "Suivre les URL du navigateur et les titres de documents",
+        "timetrack.browser_toggle.subtitle": "Lecture via Accessibilité uniquement ; supprime requête (?) et fragment (#) avant enregistrement (désactivé par défaut)",
+        "timetrack.browser_toggle.ax_required": "Autorisation d'Accessibilité absente ; les URL et titres ne seront pas enregistrés.",
+        "timetrack.browser_excluded.title": "Apps exclues du suivi des URL et titres",
+        "timetrack.browser_excluded.placeholder": "Bundle ID ou nom de l'app (ex. com.1password.1password)",
+        "timetrack.browser_excluded.add": "Exclure",
+        "timetrack.browser_excluded.empty": "Aucune app exclue. Les fenêtres privées et de navigation privée sont toujours ignorées.",
+        "timetrack.browser_excluded.remove": "Retirer l'exclusion",
+        "timetrack.toast.excluded_added": "App ajoutée aux exclusions",
+        "timetrack.toast.excluded_removed": "App retirée des exclusions"
     ]
 
     public static let ptBRTable: [String: String] = [
@@ -734,7 +814,17 @@ public enum L10nTimeTrackTables {
         "timetrack.toast.manual_added": "Tempo manual adicionado",
         "timetrack.toast.session_updated": "Sessão atualizada",
         "timetrack.toast.session_deleted": "Sessão excluída",
-        "timetrack.toast.undone": "Última alteração desfeita"
+        "timetrack.toast.undone": "Última alteração desfeita",
+        "timetrack.browser_toggle.title": "Rastrear URLs do navegador e títulos de documentos",
+        "timetrack.browser_toggle.subtitle": "Lê apenas via Acessibilidade; remove consulta (?) e fragmento (#) antes de salvar (desativado por padrão)",
+        "timetrack.browser_toggle.ax_required": "Permissão de Acessibilidade ausente; URLs e títulos não serão gravados.",
+        "timetrack.browser_excluded.title": "Apps excluídos do rastreio de URL e título",
+        "timetrack.browser_excluded.placeholder": "Bundle ID ou nome do app (ex.: com.1password.1password)",
+        "timetrack.browser_excluded.add": "Excluir",
+        "timetrack.browser_excluded.empty": "Nenhum app excluído. Janelas anônimas e privadas são sempre ignoradas.",
+        "timetrack.browser_excluded.remove": "Remover exclusão",
+        "timetrack.toast.excluded_added": "App adicionado às exclusões",
+        "timetrack.toast.excluded_removed": "App removido das exclusões"
     ]
 
     public static let itTable: [String: String] = [
@@ -814,6 +904,16 @@ public enum L10nTimeTrackTables {
         "timetrack.toast.manual_added": "Voce manuale aggiunta",
         "timetrack.toast.session_updated": "Sessione aggiornata",
         "timetrack.toast.session_deleted": "Sessione eliminata",
-        "timetrack.toast.undone": "Ultima modifica annullata"
+        "timetrack.toast.undone": "Ultima modifica annullata",
+        "timetrack.browser_toggle.title": "Traccia URL del browser e titoli dei documenti",
+        "timetrack.browser_toggle.subtitle": "Legge solo tramite Accessibilità; rimuove query (?) e frammento (#) prima di salvare (disattivo per impostazione predefinita)",
+        "timetrack.browser_toggle.ax_required": "Permesso Accessibilità non concesso; URL e titoli non verranno salvati.",
+        "timetrack.browser_excluded.title": "App escluse dal tracciamento di URL e titoli",
+        "timetrack.browser_excluded.placeholder": "Bundle ID o nome app (es. com.1password.1password)",
+        "timetrack.browser_excluded.add": "Escludi",
+        "timetrack.browser_excluded.empty": "Nessuna app esclusa. Le finestre private e in incognito vengono sempre ignorate.",
+        "timetrack.browser_excluded.remove": "Rimuovi esclusione",
+        "timetrack.toast.excluded_added": "App aggiunta alle esclusioni",
+        "timetrack.toast.excluded_removed": "App rimossa dalle esclusioni"
     ]
 }

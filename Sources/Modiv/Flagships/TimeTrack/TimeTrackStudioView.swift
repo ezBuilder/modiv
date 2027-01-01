@@ -81,6 +81,10 @@ struct TimeTrackStudioView: View {
     @State private var periodSessions: [ActivitySession] = []
     @State private var trackingOn: Bool = TimeTrackerBroker.shared.trackingEnabled()
     @State private var showFocusTimeInMenuBar: Bool = TimeTrackerBroker.shared.isMenuBarFocusTimeEnabled()
+    @State private var browserContextOn: Bool = TimeTrackerBroker.shared.browserContextTrackingEnabled()
+    @State private var excludedApps: [String] = TimeTrackerBroker.shared.currentExcludedBrowserContextApps()
+    @State private var newExcludedApp: String = ""
+    @State private var axTrusted: Bool = TimeTrackerBroker.shared.isAccessibilityPermissionGranted()
     @State private var retentionDays: Int = TimeTrackerBroker.shared.currentRetentionDays()
     @State private var isCorrupted: Bool = TimeTrackerBroker.shared.isPersistenceProtectedDueToCorruption()
     @State private var canUndo: Bool = TimeTrackerBroker.shared.canUndo()
@@ -187,6 +191,39 @@ struct TimeTrackStudioView: View {
                         }
                     )
                 )
+
+                FlagshipToggleRow(
+                    icon: "globe",
+                    title: L10n.t("timetrack.browser_toggle.title", lang: lang),
+                    subtitle: L10n.t("timetrack.browser_toggle.subtitle", lang: lang),
+                    isOn: Binding(
+                        get: { browserContextOn },
+                        set: { v in
+                            browserContextOn = v
+                            TimeTrackerBroker.shared.setBrowserContextTrackingEnabled(v)
+                            axTrusted = TimeTrackerBroker.shared.isAccessibilityPermissionGranted()
+                        }
+                    )
+                )
+
+                if browserContextOn && !axTrusted {
+                    HStack(spacing: 8) {
+                        Glyph("lock.shield", 13)
+                            .foregroundStyle(M.warn)
+                        Text(L10n.t("timetrack.browser_toggle.ax_required", lang: lang))
+                            .font(M.Fonts.caption)
+                            .foregroundStyle(M.sub)
+                            .fixedSize(horizontal: false, vertical: true)
+                        Spacer()
+                    }
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 8)
+                    .background(M.over, in: M.shape(9))
+                }
+
+                if browserContextOn {
+                    excludedAppsCard
+                }
 
                 categoryBreakdownCard
                 timelineCard
@@ -488,6 +525,18 @@ struct TimeTrackStudioView: View {
                                     .font(M.Fonts.caption)
                                     .foregroundStyle(M.sub)
                                     .lineLimit(1)
+                                if let docTitle = session.documentTitle, !docTitle.isEmpty {
+                                    Text(docTitle)
+                                        .font(M.Fonts.caption)
+                                        .foregroundStyle(M.ink)
+                                        .lineLimit(1)
+                                }
+                                if let pageURL = session.browserURL, !pageURL.isEmpty {
+                                    Text(pageURL)
+                                        .font(M.Fonts.mono(9.5))
+                                        .foregroundStyle(M.sub)
+                                        .lineLimit(1)
+                                }
                             }
                             Spacer()
                             Text(formatDuration(session.durationSeconds))
@@ -553,6 +602,57 @@ struct TimeTrackStudioView: View {
         }
         .padding(10)
         .background(M.over, in: M.shape(9))
+    }
+
+    private var excludedAppsCard: some View {
+        FlagshipSectionCard(
+            title: L10n.t("timetrack.browser_excluded.title", lang: lang),
+            icon: "nosign",
+            tint: FlagshipPalette.indigo
+        ) {
+            VStack(alignment: .leading, spacing: 8) {
+                HStack(spacing: 6) {
+                    TextField(
+                        L10n.t("timetrack.browser_excluded.placeholder", lang: lang),
+                        text: $newExcludedApp
+                    )
+                    .textFieldStyle(.roundedBorder)
+
+                    Action("plus", L10n.t("timetrack.browser_excluded.add", lang: lang), kind: .soft) {
+                        let entry = newExcludedApp.trimmingCharacters(in: .whitespacesAndNewlines)
+                        guard !entry.isEmpty else { return }
+                        TimeTrackerBroker.shared.addExcludedBrowserContextApp(entry)
+                        excludedApps = TimeTrackerBroker.shared.currentExcludedBrowserContextApps()
+                        newExcludedApp = ""
+                        appState.showToast(L10n.t("timetrack.toast.excluded_added", lang: lang))
+                    }
+                }
+
+                if excludedApps.isEmpty {
+                    Text(L10n.t("timetrack.browser_excluded.empty", lang: lang))
+                        .font(M.Fonts.caption)
+                        .foregroundStyle(M.sub)
+                } else {
+                    ForEach(excludedApps, id: \.self) { entry in
+                        HStack(spacing: 6) {
+                            Text(entry)
+                                .font(M.Fonts.mono(10.5))
+                                .foregroundStyle(M.ink)
+                                .lineLimit(1)
+                            Spacer()
+                            Tool("trash", L10n.t("timetrack.browser_excluded.remove", lang: lang), side: 22) {
+                                TimeTrackerBroker.shared.removeExcludedBrowserContextApp(entry)
+                                excludedApps = TimeTrackerBroker.shared.currentExcludedBrowserContextApps()
+                                appState.showToast(L10n.t("timetrack.toast.excluded_removed", lang: lang))
+                            }
+                        }
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 6)
+                        .background(M.over, in: M.shape(8))
+                    }
+                }
+            }
+        }
     }
 
     private var rulesCard: some View {
@@ -698,6 +798,9 @@ struct TimeTrackStudioView: View {
         periodSessions = TimeTrackerBroker.shared.sessions(in: activePeriod)
         trackingOn = TimeTrackerBroker.shared.trackingEnabled()
         showFocusTimeInMenuBar = TimeTrackerBroker.shared.isMenuBarFocusTimeEnabled()
+        browserContextOn = TimeTrackerBroker.shared.browserContextTrackingEnabled()
+        excludedApps = TimeTrackerBroker.shared.currentExcludedBrowserContextApps()
+        axTrusted = TimeTrackerBroker.shared.isAccessibilityPermissionGranted()
         retentionDays = TimeTrackerBroker.shared.currentRetentionDays()
         isCorrupted = TimeTrackerBroker.shared.isPersistenceProtectedDueToCorruption()
         canUndo = TimeTrackerBroker.shared.canUndo()
