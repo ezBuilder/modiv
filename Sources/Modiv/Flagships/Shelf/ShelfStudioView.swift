@@ -48,9 +48,15 @@ public struct ShelfFlagshipModule: FlagshipStudioModule {
         if let itemsJSON = try? vault.getKV(pluginID: pid, key: "shelf_items_json") {
             NotchShelfBroker.shared.importItemsJSON(itemsJSON)
         }
+        let lang = host.language.resolved()
+        MenuBarManagerBroker.shared.setLocalizedLabels(
+            tooltip: L10n.t("shelf.ice.toggle_tooltip", lang: lang),
+            toggleAccessibilityLabel: L10n.t("shelf.ice.toggle_accessibility", lang: lang)
+        )
         if let mbJSON = try? vault.getKV(pluginID: pid, key: "menubar_config_json") {
             MenuBarManagerBroker.shared.importConfigJSON(mbJSON)
         }
+        MenuBarManagerBroker.shared.activate()
 
         NotchShelfBroker.shared.onPersistSettings = { json in
             try? vault.setKV(pluginID: pid, key: "shelf_settings_json", value: json)
@@ -90,6 +96,7 @@ public struct ShelfFlagshipModule: FlagshipStudioModule {
     public func suspend() {
         NotchShelfBroker.shared.stopShakeMonitoring()
         NotchShelfBroker.shared.stopLANShare()
+        MenuBarManagerBroker.shared.suspend()
         NotchOverlayController.shared.hide()
         DemandDrivenScheduler.shared.unregister(owner: Self.pluginID)
     }
@@ -693,7 +700,39 @@ struct ShelfStudioView: View {
                         )
                     )
 
-                    if cfg.separatorEnabled {
+                    FlagshipToggleRow(
+                        icon: "cursorarrow.motionlines",
+                        tint: FlagshipPalette.cyan,
+                        title: t("shelf.ice.hover_title"),
+                        subtitle: t("shelf.ice.hover_sub"),
+                        isOn: Binding(
+                            get: { cfg.hoverToExpandEnabled },
+                            set: { enabled in
+                                MenuBarManagerBroker.shared.setHoverToExpandEnabled(enabled)
+                                refreshAll()
+                            }
+                        )
+                    )
+
+                    if menuBarAnalysis.dividerOrder == .reversed || menuBarAnalysis.lastCollapseRefusedOrder == .reversed {
+                        HStack(spacing: 8) {
+                            Glyph("exclamationmark.triangle.fill", 13)
+                                .foregroundStyle(M.warn)
+                            Text(t("shelf.ice.order_reversed_warning"))
+                                .font(M.Fonts.caption)
+                                .foregroundStyle(M.ink)
+                                .fixedSize(horizontal: false, vertical: true)
+                            Spacer(minLength: 4)
+                            Action("arrow.left.and.right", t("shelf.ice.force_expand"), kind: .soft) {
+                                MenuBarManagerBroker.shared.forceExpand()
+                                refreshAll()
+                            }
+                        }
+                        .padding(10)
+                        .background(M.warn.opacity(0.14), in: M.shape(10))
+                    }
+
+                    if cfg.separatorEnabled || cfg.isCollapsed {
                         HStack(spacing: 8) {
                             Action(
                                 cfg.isCollapsed ? "chevron.right.circle.fill" : "chevron.left.circle.fill",
@@ -702,7 +741,11 @@ struct ShelfStudioView: View {
                                     : t("shelf.ice.collapse_overflow"),
                                 kind: .primary
                             ) {
-                                MenuBarManagerBroker.shared.toggleOverflowCollapsed()
+                                if cfg.isCollapsed {
+                                    MenuBarManagerBroker.shared.forceExpand()
+                                } else {
+                                    MenuBarManagerBroker.shared.toggleOverflowCollapsed()
+                                }
                                 refreshAll()
                             }
 
@@ -732,17 +775,50 @@ struct ShelfStudioView: View {
                         subtitle: t("shelf.ice.empty_sub")
                     )
                 } else {
-                    VStack(spacing: 6) {
+                    VStack(alignment: .leading, spacing: 8) {
+                        HStack(spacing: 8) {
+                            Glyph("hand.draw", 13)
+                                .foregroundStyle(FlagshipPalette.cyan)
+                            Text(t("shelf.ice.cmd_drag_hint"))
+                                .font(M.Fonts.caption)
+                                .foregroundStyle(M.sub)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+                        .padding(10)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .background(M.over, in: M.shape(10))
+
                         ForEach(menuBarAnalysis.items) { entry in
+                            let labelText = entry.ownerName.isEmpty
+                                ? t(entry.isSystemHost ? "shelf.ice.owner_system" : "shelf.ice.owner_unknown")
+                                : entry.ownerName
+                            let posLabel: String = {
+                                switch entry.barrierPosition {
+                                case .leftOfBarrier: return t("shelf.ice.pos_left")
+                                case .rightOfBarrier: return t("shelf.ice.pos_right")
+                                case .unknown: return t("shelf.ice.pos_unknown")
+                                }
+                            }()
                             HStack(spacing: 10) {
-                                AppGlyph(bundle: entry.bundleID, size: 20)
+                                if entry.isOwnerKnown && !entry.isSystemHost && !entry.bundleID.isEmpty {
+                                    AppGlyph(bundle: entry.bundleID, size: 20)
+                                } else {
+                                    Glyph(entry.isSystemHost ? "slider.horizontal.3" : "menubar.rectangle", 15)
+                                        .foregroundStyle(M.sub)
+                                        .frame(width: 20, height: 20)
+                                }
                                 VStack(alignment: .leading, spacing: 1) {
                                     HStack(spacing: 6) {
-                                        Text(entry.ownerName)
+                                        Text(labelText)
                                             .font(M.Fonts.body)
                                             .fontWeight(.medium)
                                             .foregroundStyle(M.ink)
                                             .lineLimit(1)
+                                        if entry.isSystemHost {
+                                            StatusPill(label: t("shelf.ice.owner_system"), tone: .neutral)
+                                        } else if !entry.isOwnerKnown {
+                                            StatusPill(label: t("shelf.ice.owner_unknown"), tone: .neutral)
+                                        }
                                         if entry.isHiddenBehindNotch {
                                             StatusPill(label: t("shelf.ice.behind_notch"), tone: .warn)
                                         }
@@ -752,22 +828,10 @@ struct ShelfStudioView: View {
                                         .foregroundStyle(M.sub)
                                 }
                                 Spacer(minLength: 6)
-                                ModivSegmentedControl(
-                                    items: MenuBarItemSection.allCases,
-                                    selection: Binding(
-                                        get: { entry.section },
-                                        set: { next in
-                                            MenuBarManagerBroker.shared.setSection(next, for: entry.bundleID)
-                                            refreshAll()
-                                        }
-                                    )
-                                ) { sec in
-                                    switch sec {
-                                    case .visible: return t("shelf.ice.section_visible")
-                                    case .hidden: return t("shelf.ice.section_hidden")
-                                    case .alwaysHidden: return t("shelf.ice.section_always")
-                                    }
-                                }
+                                StatusPill(
+                                    label: posLabel,
+                                    tone: entry.barrierPosition == .leftOfBarrier ? .warn : (entry.barrierPosition == .rightOfBarrier ? .ok : .neutral)
+                                )
                             }
                             .padding(.horizontal, 11)
                             .padding(.vertical, 8)
@@ -962,8 +1026,12 @@ struct ShelfPopoverCompactView: View {
                     menuBarCollapsed ? t("shelf.popover.expand_bar") : t("shelf.popover.hide_bar"),
                     kind: menuBarCollapsed ? .selected : .soft
                 ) {
-                    MenuBarManagerBroker.shared.setSeparatorEnabled(true)
-                    MenuBarManagerBroker.shared.toggleOverflowCollapsed()
+                    if menuBarCollapsed {
+                        MenuBarManagerBroker.shared.forceExpand()
+                    } else {
+                        MenuBarManagerBroker.shared.setSeparatorEnabled(true)
+                        MenuBarManagerBroker.shared.toggleOverflowCollapsed()
+                    }
                     menuBarCollapsed = MenuBarManagerBroker.shared.currentConfig().isCollapsed
                 }
             }

@@ -495,16 +495,34 @@ struct NotchFloatingPanelView: View {
                 ScrollView(.horizontal, showsIndicators: false) {
                     HStack(spacing: 8) {
                         ForEach(displayItems) { entry in
-                            HStack(spacing: 6) {
-                                AppGlyph(bundle: entry.bundleID, size: 16)
-                                Text(entry.ownerName)
-                                    .font(M.Fonts.caption)
-                                    .foregroundStyle(.white)
-                                    .lineLimit(1)
+                            let labelText = entry.ownerName.isEmpty
+                                ? t(entry.isSystemHost ? "shelf.ice.owner_system" : "shelf.ice.owner_unknown")
+                                : entry.ownerName
+                            Button {
+                                MenuBarManagerBroker.shared.expandOverflow()
+                                controller.syncFromBrokers()
+                                controller.statusNote = t("shelf.notch.ice_expanded_note")
+                            } label: {
+                                HStack(spacing: 6) {
+                                    if entry.isOwnerKnown && !entry.isSystemHost && !entry.bundleID.isEmpty {
+                                        AppGlyph(bundle: entry.bundleID, size: 16)
+                                    } else {
+                                        Glyph(entry.isSystemHost ? "slider.horizontal.3" : "menubar.rectangle", 13)
+                                            .foregroundStyle(Color.white.opacity(0.75))
+                                            .frame(width: 16, height: 16)
+                                    }
+                                    Text(labelText)
+                                        .font(M.Fonts.caption)
+                                        .foregroundStyle(.white)
+                                        .lineLimit(1)
+                                }
+                                .padding(.horizontal, 10)
+                                .padding(.vertical, 7)
+                                .background(Color.white.opacity(0.10), in: M.shape(10))
                             }
-                            .padding(.horizontal, 10)
-                            .padding(.vertical, 7)
-                            .background(Color.white.opacity(0.10), in: M.shape(10))
+                            .buttonStyle(.plain)
+                            .accessibilityLabel(L10n.tf("shelf.notch.ice_item_a11y", lang: lang, labelText))
+                            .help(t("shelf.notch.ice_expanded_note"))
                         }
                     }
                 }
@@ -512,10 +530,25 @@ struct NotchFloatingPanelView: View {
 
             HStack {
                 let collapsed = controller.menuBarAnalysis.config.isCollapsed
+                let orderReversed = controller.menuBarAnalysis.dividerOrder == .reversed
+                    || controller.menuBarAnalysis.lastCollapseRefusedOrder == .reversed
                 notchActionButton(collapsed ? "chevron.right.circle" : "chevron.left.circle", collapsed ? t("shelf.notch.expand_hidden") : t("shelf.notch.collapse_overflow")) {
-                    MenuBarManagerBroker.shared.setSeparatorEnabled(true)
-                    MenuBarManagerBroker.shared.toggleOverflowCollapsed()
+                    if collapsed {
+                        MenuBarManagerBroker.shared.forceExpand()
+                    } else {
+                        MenuBarManagerBroker.shared.setSeparatorEnabled(true)
+                        MenuBarManagerBroker.shared.toggleOverflowCollapsed()
+                    }
                     controller.syncFromBrokers()
+                    if MenuBarManagerBroker.shared.currentDividerOrder() == .reversed {
+                        controller.statusNote = t("shelf.ice.order_reversed_warning")
+                    }
+                }
+                if orderReversed {
+                    notchActionButton("arrow.left.and.right", t("shelf.ice.force_expand")) {
+                        MenuBarManagerBroker.shared.forceExpand()
+                        controller.syncFromBrokers()
+                    }
                 }
                 Spacer()
                 notchActionButton("arrow.clockwise", t("shelf.notch.rescan")) {

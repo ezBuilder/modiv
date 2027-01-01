@@ -154,7 +154,21 @@ public enum L10nShelfTables {
         "shelf.notch.ice_empty": "No menu bar overflow items detected.",
         "shelf.notch.expand_hidden": "Expand Hidden",
         "shelf.notch.collapse_overflow": "Collapse Overflow",
-        "shelf.notch.rescan": "Rescan"
+        "shelf.notch.rescan": "Rescan",
+        "shelf.ice.toggle_tooltip": "Modiv Menu Bar Overflow",
+        "shelf.ice.toggle_accessibility": "Menu Bar Overflow Toggle",
+        "shelf.ice.cmd_drag_hint": "macOS public APIs cannot move other apps' icons. Hold Command and drag icons left of the divider to hide them, or right to keep them visible.",
+        "shelf.ice.pos_left": "Left of divider",
+        "shelf.ice.pos_right": "Right of divider",
+        "shelf.ice.pos_unknown": "Position unknown",
+        "shelf.ice.order_reversed_warning": "Collapse blocked: the toggle button is left of the divider. Hold Command and drag the toggle button to the right of the divider.",
+        "shelf.ice.force_expand": "Force Expand",
+        "shelf.ice.owner_system": "System Host",
+        "shelf.ice.owner_unknown": "Unknown App",
+        "shelf.ice.hover_title": "Hover to Expand (Opt-in)",
+        "shelf.ice.hover_sub": "Temporarily expands hidden icons after hovering over the menu bar (no Accessibility permission required)",
+        "shelf.notch.ice_expanded_note": "Hidden icons expanded. macOS does not allow opening another app's menu directly.",
+        "shelf.notch.ice_item_a11y": "Expand hidden icons for %1$@"
     ]
 
     static let ko: [String: String] = [
@@ -294,7 +308,21 @@ public enum L10nShelfTables {
         "shelf.notch.ice_empty": "감지된 메뉴바 오버플로 항목이 없습니다.",
         "shelf.notch.expand_hidden": "숨김 아이콘 펼치기",
         "shelf.notch.collapse_overflow": "오버플로 접기",
-        "shelf.notch.rescan": "다시 스캔"
+        "shelf.notch.rescan": "다시 스캔",
+        "shelf.ice.toggle_tooltip": "Modiv 메뉴바 오버플로",
+        "shelf.ice.toggle_accessibility": "메뉴바 오버플로 전환",
+        "shelf.ice.cmd_drag_hint": "macOS 공개 API는 다른 앱 아이콘을 이동할 수 없습니다. Command 키를 누른 채 구분선 왼쪽으로 드래그해 숨기거나 오른쪽으로 옮겨 표시하세요.",
+        "shelf.ice.pos_left": "구분선 왼쪽",
+        "shelf.ice.pos_right": "구분선 오른쪽",
+        "shelf.ice.pos_unknown": "위치 확인 불가",
+        "shelf.ice.order_reversed_warning": "접기 차단됨: 토글 버튼이 구분선 왼쪽에 있습니다. Command 키를 누른 채 토글 버튼을 구분선 오른쪽으로 이동하세요.",
+        "shelf.ice.force_expand": "강제 펼치기",
+        "shelf.ice.owner_system": "시스템 호스트",
+        "shelf.ice.owner_unknown": "알 수 없는 앱",
+        "shelf.ice.hover_title": "마우스 올림 시 펼치기 (선택)",
+        "shelf.ice.hover_sub": "메뉴바에 잠시 마우스를 올리면 숨긴 아이콘을 임시로 펼칩니다 (손쉬운 사용 권한 불필요)",
+        "shelf.notch.ice_expanded_note": "숨긴 아이콘을 펼쳤습니다. macOS는 다른 앱 메뉴를 직접 열 수 없습니다.",
+        "shelf.notch.ice_item_a11y": "%1$@ 접근을 위해 숨긴 아이콘 펼치기"
     ]
 
     static let ja: [String: String] = [
@@ -434,7 +462,21 @@ public enum L10nShelfTables {
         "shelf.notch.ice_empty": "溢れたメニューバー項目は検出されていません。",
         "shelf.notch.expand_hidden": "非表示を展開",
         "shelf.notch.collapse_overflow": "溢れを畳む",
-        "shelf.notch.rescan": "再スキャン"
+        "shelf.notch.rescan": "再スキャン",
+        "shelf.ice.toggle_tooltip": "Modiv メニューバーオーバーフロー",
+        "shelf.ice.toggle_accessibility": "メニューバーオーバーフロー切替",
+        "shelf.ice.cmd_drag_hint": "macOSの公開APIでは他アプリのアイコンを移動できません。Commandキーを押しながら区切り線の左へドラッグして非表示、右へドラッグして表示してください。",
+        "shelf.ice.pos_left": "区切り線の左側",
+        "shelf.ice.pos_right": "区切り線の右側",
+        "shelf.ice.pos_unknown": "位置不明",
+        "shelf.ice.order_reversed_warning": "折りたたみを中止しました: 切替ボタンが区切り線の左側にあります。Commandキーを押しながら右側へ移動してください。",
+        "shelf.ice.force_expand": "強制展開",
+        "shelf.ice.owner_system": "システムホスト",
+        "shelf.ice.owner_unknown": "不明なアプリ",
+        "shelf.ice.hover_title": "ホバーで展開（オプション）",
+        "shelf.ice.hover_sub": "メニューバーにカーソルを置くと非表示アイコンを一時的に展開します（アクセシビリティ権限不要）",
+        "shelf.notch.ice_expanded_note": "非表示アイコンを展開しました。macOSは他アプリのメニューを直接開けません。",
+        "shelf.notch.ice_item_a11y": "%1$@ のため非表示アイコンを展開"
     ]
 
     static let zhHans: [String: String] = [
@@ -574,7 +616,21 @@ public enum L10nShelfTables {
         "shelf.notch.ice_empty": "未检测到溢出的菜单栏项目。",
         "shelf.notch.expand_hidden": "展开隐藏项",
         "shelf.notch.collapse_overflow": "折叠溢出项",
-        "shelf.notch.rescan": "重新扫描"
+        "shelf.notch.rescan": "重新扫描",
+        "shelf.ice.toggle_tooltip": "Modiv 菜单栏溢出",
+        "shelf.ice.toggle_accessibility": "切换菜单栏溢出",
+        "shelf.ice.cmd_drag_hint": "macOS 公开 API 无法移动其他应用的图标。请按住 Command 键将图标拖到分隔线左侧以隐藏，或拖到右侧以保持显示。",
+        "shelf.ice.pos_left": "分隔线左侧",
+        "shelf.ice.pos_right": "分隔线右侧",
+        "shelf.ice.pos_unknown": "位置未知",
+        "shelf.ice.order_reversed_warning": "已阻止折叠：切换按钮位于分隔线左侧。请按住 Command 键将其拖回分隔线右侧。",
+        "shelf.ice.force_expand": "强制展开",
+        "shelf.ice.owner_system": "系统托管",
+        "shelf.ice.owner_unknown": "未知应用",
+        "shelf.ice.hover_title": "悬停展开（可选）",
+        "shelf.ice.hover_sub": "将指针悬停在菜单栏上时临时展开隐藏图标（无需辅助功能权限）",
+        "shelf.notch.ice_expanded_note": "已展开隐藏图标。macOS 不允许直接打开其他应用的菜单。",
+        "shelf.notch.ice_item_a11y": "展开隐藏图标以访问 %1$@"
     ]
 
     static let zhHant: [String: String] = [
@@ -714,7 +770,21 @@ public enum L10nShelfTables {
         "shelf.notch.ice_empty": "未偵測到溢位的選單列項目。",
         "shelf.notch.expand_hidden": "展開隱藏項",
         "shelf.notch.collapse_overflow": "收合溢位項",
-        "shelf.notch.rescan": "重新掃描"
+        "shelf.notch.rescan": "重新掃描",
+        "shelf.ice.toggle_tooltip": "Modiv 選單列溢位",
+        "shelf.ice.toggle_accessibility": "切換選單列溢位",
+        "shelf.ice.cmd_drag_hint": "macOS 公開 API 無法移動其他 App 的圖示。請按住 Command 鍵將圖示拖曳至分隔線左側以隱藏，或右側以保持顯示。",
+        "shelf.ice.pos_left": "分隔線左側",
+        "shelf.ice.pos_right": "分隔線右側",
+        "shelf.ice.pos_unknown": "位置不明",
+        "shelf.ice.order_reversed_warning": "已阻止收合：切換按鈕位於分隔線左側。請按住 Command 鍵將其拖回分隔線右側。",
+        "shelf.ice.force_expand": "強制展開",
+        "shelf.ice.owner_system": "系統託管",
+        "shelf.ice.owner_unknown": "未知 App",
+        "shelf.ice.hover_title": "懸停展開（選用）",
+        "shelf.ice.hover_sub": "將指標懸停在選單列上時暫時展開隱藏圖示（無需輔助使用權限）",
+        "shelf.notch.ice_expanded_note": "已展開隱藏圖示。macOS 不允許直接開啟其他 App 的選單。",
+        "shelf.notch.ice_item_a11y": "展開隱藏圖示以存取 %1$@"
     ]
 
     static let es: [String: String] = [
@@ -854,7 +924,21 @@ public enum L10nShelfTables {
         "shelf.notch.ice_empty": "No se detectaron elementos desbordados.",
         "shelf.notch.expand_hidden": "Mostrar ocultos",
         "shelf.notch.collapse_overflow": "Contraer barra",
-        "shelf.notch.rescan": "Reescanear"
+        "shelf.notch.rescan": "Reescanear",
+        "shelf.ice.toggle_tooltip": "Desbordamiento de barra de menús de Modiv",
+        "shelf.ice.toggle_accessibility": "Alternar desbordamiento de barra de menús",
+        "shelf.ice.cmd_drag_hint": "Las API públicas de macOS no permiten mover iconos de otras apps. Mantén Comando y arrastra los iconos a la izquierda del separador para ocultarlos, o a la derecha para mostrarlos.",
+        "shelf.ice.pos_left": "Izquierda del separador",
+        "shelf.ice.pos_right": "Derecha del separador",
+        "shelf.ice.pos_unknown": "Posición desconocida",
+        "shelf.ice.order_reversed_warning": "Ocultación bloqueada: el botón de control está a la izquierda del separador. Mantén Comando y arrástralo a la derecha del separador.",
+        "shelf.ice.force_expand": "Forzar expansión",
+        "shelf.ice.owner_system": "Anfitrión del sistema",
+        "shelf.ice.owner_unknown": "App desconocida",
+        "shelf.ice.hover_title": "Expandir al pasar el cursor (opcional)",
+        "shelf.ice.hover_sub": "Expande temporalmente los iconos ocultos al situar el cursor en la barra de menús (sin permiso de Accesibilidad)",
+        "shelf.notch.ice_expanded_note": "Iconos ocultos expandidos. macOS no permite abrir directamente el menú de otra app.",
+        "shelf.notch.ice_item_a11y": "Expandir iconos ocultos para %1$@"
     ]
 
     static let de: [String: String] = [
@@ -994,7 +1078,21 @@ public enum L10nShelfTables {
         "shelf.notch.ice_empty": "Kein Menüleisten-Überlauf erkannt.",
         "shelf.notch.expand_hidden": "Ausgeblendete zeigen",
         "shelf.notch.collapse_overflow": "Überlauf einklappen",
-        "shelf.notch.rescan": "Neu scannen"
+        "shelf.notch.rescan": "Neu scannen",
+        "shelf.ice.toggle_tooltip": "Modiv-Menüleisten-Überlauf",
+        "shelf.ice.toggle_accessibility": "Menüleisten-Überlauf umschalten",
+        "shelf.ice.cmd_drag_hint": "Öffentliche macOS-APIs können keine Symbole anderer Apps verschieben. Halte Command gedrückt und ziehe Symbole links neben die Trennlinie zum Ausblenden oder rechts zum Anzeigen.",
+        "shelf.ice.pos_left": "Links der Trennlinie",
+        "shelf.ice.pos_right": "Rechts der Trennlinie",
+        "shelf.ice.pos_unknown": "Position unbekannt",
+        "shelf.ice.order_reversed_warning": "Einklappen blockiert: Der Umschalter liegt links der Trennlinie. Ziehe ihn mit gedrückter Command-Taste nach rechts.",
+        "shelf.ice.force_expand": "Ausklappen erzwingen",
+        "shelf.ice.owner_system": "System-Host",
+        "shelf.ice.owner_unknown": "Unbekannte App",
+        "shelf.ice.hover_title": "Bei Hover ausklappen (optional)",
+        "shelf.ice.hover_sub": "Klapp ausgeblendete Symbole beim Verweilen in der Menüleiste vorübergehend aus (keine Bedienungshilfen erforderlich)",
+        "shelf.notch.ice_expanded_note": "Ausgeblendete Symbole wurden erweitert. macOS erlaubt das direkte Öffnen fremder App-Menüs nicht.",
+        "shelf.notch.ice_item_a11y": "Ausgeblendete Symbole für %1$@ erweitern"
     ]
 
     static let fr: [String: String] = [
@@ -1134,7 +1232,21 @@ public enum L10nShelfTables {
         "shelf.notch.ice_empty": "Aucun débordement détecté.",
         "shelf.notch.expand_hidden": "Afficher masquées",
         "shelf.notch.collapse_overflow": "Replier le surplus",
-        "shelf.notch.rescan": "Rebalayer"
+        "shelf.notch.rescan": "Rebalayer",
+        "shelf.ice.toggle_tooltip": "Débordement de barre des menus Modiv",
+        "shelf.ice.toggle_accessibility": "Basculer le débordement de barre des menus",
+        "shelf.ice.cmd_drag_hint": "Les API publiques de macOS ne permettent pas de déplacer les icônes d'autres apps. Maintenez Commande et faites-les glisser à gauche du séparateur pour les masquer, ou à droite pour les afficher.",
+        "shelf.ice.pos_left": "À gauche du séparateur",
+        "shelf.ice.pos_right": "À droite du séparateur",
+        "shelf.ice.pos_unknown": "Position inconnue",
+        "shelf.ice.order_reversed_warning": "Repli bloqué : le bouton de bascule est à gauche du séparateur. Maintenez Commande et glissez-le à droite du séparateur.",
+        "shelf.ice.force_expand": "Forcer l'affichage",
+        "shelf.ice.owner_system": "Hôte système",
+        "shelf.ice.owner_unknown": "App inconnue",
+        "shelf.ice.hover_title": "Déplier au survol (optionnel)",
+        "shelf.ice.hover_sub": "Déplie temporairement les icônes masquées au survol de la barre des menus (aucune autorisation d'accessibilité requise)",
+        "shelf.notch.ice_expanded_note": "Icônes masquées affichées. macOS ne permet pas d'ouvrir directement le menu d'une autre app.",
+        "shelf.notch.ice_item_a11y": "Afficher les icônes masquées pour %1$@"
     ]
 
     static let ptBR: [String: String] = [
@@ -1274,7 +1386,21 @@ public enum L10nShelfTables {
         "shelf.notch.ice_empty": "Nenhum item excedente detectado.",
         "shelf.notch.expand_hidden": "Expandir ocultos",
         "shelf.notch.collapse_overflow": "Recolher excedentes",
-        "shelf.notch.rescan": "Reescanear"
+        "shelf.notch.rescan": "Reescanear",
+        "shelf.ice.toggle_tooltip": "Excedente da barra de menus do Modiv",
+        "shelf.ice.toggle_accessibility": "Alternar excedente da barra de menus",
+        "shelf.ice.cmd_drag_hint": "As APIs públicas do macOS não permitem mover ícones de outros apps. Segure Command e arraste os ícones à esquerda do separador para ocultá-los, ou à direita para mantê-los visíveis.",
+        "shelf.ice.pos_left": "À esquerda do separador",
+        "shelf.ice.pos_right": "À direita do separador",
+        "shelf.ice.pos_unknown": "Posição desconhecida",
+        "shelf.ice.order_reversed_warning": "Recolhimento bloqueado: o botão de alternância está à esquerda do separador. Segure Command e arraste-o para a direita.",
+        "shelf.ice.force_expand": "Forçar expansão",
+        "shelf.ice.owner_system": "Host do sistema",
+        "shelf.ice.owner_unknown": "App desconhecido",
+        "shelf.ice.hover_title": "Expandir ao passar o cursor (opcional)",
+        "shelf.ice.hover_sub": "Expande temporariamente os ícones ocultos ao passar o cursor na barra de menus (sem permissão de Acessibilidade)",
+        "shelf.notch.ice_expanded_note": "Ícones ocultos expandidos. O macOS não permite abrir diretamente o menu de outro app.",
+        "shelf.notch.ice_item_a11y": "Expandir ícones ocultos para %1$@"
     ]
 
     static let it: [String: String] = [
@@ -1414,6 +1540,20 @@ public enum L10nShelfTables {
         "shelf.notch.ice_empty": "Nessun elemento in eccesso rilevato.",
         "shelf.notch.expand_hidden": "Mostra nascoste",
         "shelf.notch.collapse_overflow": "Comprimi eccesso",
-        "shelf.notch.rescan": "Scansiona"
+        "shelf.notch.rescan": "Scansiona",
+        "shelf.ice.toggle_tooltip": "Overflow barra dei menu di Modiv",
+        "shelf.ice.toggle_accessibility": "Attiva/disattiva overflow barra dei menu",
+        "shelf.ice.cmd_drag_hint": "Le API pubbliche di macOS non consentono di spostare le icone di altre app. Tieni premuto Comando e trascina le icone a sinistra del separatore per nasconderle o a destra per mostrarle.",
+        "shelf.ice.pos_left": "A sinistra del separatore",
+        "shelf.ice.pos_right": "A destra del separatore",
+        "shelf.ice.pos_unknown": "Posizione sconosciuta",
+        "shelf.ice.order_reversed_warning": "Chiusura bloccata: il pulsante si trova a sinistra del separatore. Tieni premuto Comando e trascinalo a destra del separatore.",
+        "shelf.ice.force_expand": "Forza espansione",
+        "shelf.ice.owner_system": "Host di sistema",
+        "shelf.ice.owner_unknown": "App sconosciuta",
+        "shelf.ice.hover_title": "Espandi al passaggio (opzionale)",
+        "shelf.ice.hover_sub": "Espande temporaneamente le icone nascoste sostando sulla barra dei menu (nessun permesso di Accessibilità richiesto)",
+        "shelf.notch.ice_expanded_note": "Icone nascoste espanse. macOS non consente di aprire direttamente il menu di un'altra app.",
+        "shelf.notch.ice_item_a11y": "Espandi icone nascoste per %1$@"
     ]
 }

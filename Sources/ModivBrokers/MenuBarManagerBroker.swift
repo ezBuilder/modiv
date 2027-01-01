@@ -52,11 +52,15 @@ public struct MenuBarIconEntry: Identifiable, Sendable, Equatable {
     public let ownerName: String
     public let bundleID: String
     public let title: String
+    /// X coordinate relative to the analyzed screen's left edge.
     public let x: CGFloat
     public let width: CGFloat
     public let height: CGFloat
     public let isHiddenBehindNotch: Bool
     public let section: MenuBarItemSection
+    public let barrierPosition: MenuBarBarrierPosition
+    public let isOwnerKnown: Bool
+    public let isSystemHost: Bool
 
     public init(
         id: Int,
@@ -68,7 +72,10 @@ public struct MenuBarIconEntry: Identifiable, Sendable, Equatable {
         width: CGFloat,
         height: CGFloat,
         isHiddenBehindNotch: Bool,
-        section: MenuBarItemSection
+        section: MenuBarItemSection,
+        barrierPosition: MenuBarBarrierPosition = .unknown,
+        isOwnerKnown: Bool = true,
+        isSystemHost: Bool = false
     ) {
         self.id = id
         self.ownerPID = ownerPID
@@ -80,6 +87,9 @@ public struct MenuBarIconEntry: Identifiable, Sendable, Equatable {
         self.height = height
         self.isHiddenBehindNotch = isHiddenBehindNotch
         self.section = section
+        self.barrierPosition = barrierPosition
+        self.isOwnerKnown = isOwnerKnown
+        self.isSystemHost = isSystemHost
     }
 }
 
@@ -89,19 +99,53 @@ public struct MenuBarOverflowConfig: Codable, Sendable, Equatable {
     public var showSecondaryIceBar: Bool
     public var autoCollapseSeconds: Int
     public var sectionOverrides: [String: MenuBarItemSection]
+    public var hoverToExpandEnabled: Bool
+
+    private enum CodingKeys: String, CodingKey {
+        case separatorEnabled
+        case isCollapsed
+        case showSecondaryIceBar
+        case autoCollapseSeconds
+        case sectionOverrides
+        case hoverToExpandEnabled
+    }
 
     public init(
         separatorEnabled: Bool = false,
         isCollapsed: Bool = false,
         showSecondaryIceBar: Bool = true,
         autoCollapseSeconds: Int = 10,
-        sectionOverrides: [String: MenuBarItemSection] = [:]
+        sectionOverrides: [String: MenuBarItemSection] = [:],
+        hoverToExpandEnabled: Bool = false
     ) {
         self.separatorEnabled = separatorEnabled
         self.isCollapsed = isCollapsed
         self.showSecondaryIceBar = showSecondaryIceBar
-        self.autoCollapseSeconds = autoCollapseSeconds
+        self.autoCollapseSeconds = max(0, autoCollapseSeconds)
         self.sectionOverrides = sectionOverrides
+        self.hoverToExpandEnabled = hoverToExpandEnabled
+    }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        self.separatorEnabled = try container.decodeIfPresent(Bool.self, forKey: .separatorEnabled) ?? false
+        self.isCollapsed = try container.decodeIfPresent(Bool.self, forKey: .isCollapsed) ?? false
+        self.showSecondaryIceBar = try container.decodeIfPresent(Bool.self, forKey: .showSecondaryIceBar) ?? true
+        let decodedSeconds = try container.decodeIfPresent(Int.self, forKey: .autoCollapseSeconds) ?? 10
+        self.autoCollapseSeconds = max(0, decodedSeconds)
+        self.hoverToExpandEnabled = try container.decodeIfPresent(Bool.self, forKey: .hoverToExpandEnabled) ?? false
+
+        if let rawOverrides = try container.decodeIfPresent([String: String].self, forKey: .sectionOverrides) {
+            var parsed: [String: MenuBarItemSection] = [:]
+            for (key, rawValue) in rawOverrides {
+                if let section = MenuBarItemSection(rawValue: rawValue) {
+                    parsed[key] = section
+                }
+            }
+            self.sectionOverrides = parsed
+        } else {
+            self.sectionOverrides = [:]
+        }
     }
 }
 
@@ -111,6 +155,8 @@ public struct MenuBarAnalysisSnapshot: Sendable, Equatable {
     public let occupiedRightWidth: CGFloat
     public let overflowCount: Int
     public let config: MenuBarOverflowConfig
+    public let dividerOrder: MenuBarDividerOrder
+    public let lastCollapseRefusedOrder: MenuBarDividerOrder?
 
     public var rightOccupancyPercent: Double {
         guard geometry.rightSafeWidth > 1 else { return 0 }
@@ -122,41 +168,141 @@ public struct MenuBarAnalysisSnapshot: Sendable, Equatable {
         items: [MenuBarIconEntry],
         occupiedRightWidth: CGFloat,
         overflowCount: Int,
-        config: MenuBarOverflowConfig
+        config: MenuBarOverflowConfig,
+        dividerOrder: MenuBarDividerOrder = .unknown,
+        lastCollapseRefusedOrder: MenuBarDividerOrder? = nil
     ) {
         self.geometry = geometry
         self.items = items
         self.occupiedRightWidth = occupiedRightWidth
         self.overflowCount = overflowCount
         self.config = config
+        self.dividerOrder = dividerOrder
+        self.lastCollapseRefusedOrder = lastCollapseRefusedOrder
     }
 }
 
 // MARK: - MenuBarManagerBroker
 
-/// 플래그십 #5 메뉴바 오버플로·노치 폭 실측·Ice 접이식 구분선 브로커.
-/// - `NSScreen.auxiliaryTopRightArea` 기반 노치 물리 폭 정밀 계측
-/// - `CGWindowListCopyWindowInfo` 레이어 25 메뉴바 아이콘 분석 및 노치 뒤 가려짐 진단
-/// - `NSStatusItem` 가변 길이 구분선(Separator) 제어로 서드파티 아이콘 접기/펼치기 지원
+/// Flagship #5 menu bar overflow, notch geometry, and collapsible separator broker.
+/// - `NSScreen.auxiliaryTopRightArea` notch geometry measurement
+/// - `CGWindowListCopyWindowInfo` Layer-25 menu bar icon inspection (screen-scoped)
+/// - `NSStatusItem` variable-length barrier control (Ice / Hidden Bar pattern)
 public final class MenuBarManagerBroker: @unchecked Sendable {
     public static let shared = MenuBarManagerBroker()
 
     private let lock = NSLock()
     private var config = MenuBarOverflowConfig()
+    private var isSuspended: Bool = false
+    private var lifecycleGeneration: UInt64 = 0
+    private var localizedTooltip: String = "Modiv Menu Bar Overflow"
+    private var localizedToggleA11yLabel: String = "Menu Bar Toggle"
+    private var lastCollapseRefusedOrder: MenuBarDividerOrder?
 
-    // AppKit NSStatusItem (메인 스레드 전용 관리)
+    // AppKit NSStatusItem and timers (main thread only)
     private var toggleStatusItem: NSStatusItem?
     private var collapsibleBarrierItem: NSStatusItem?
+    private var statusItemsSettled = false
+    private var settleWorkItem: DispatchWorkItem?
     private var autoCollapseWorkItem: DispatchWorkItem?
+    private var hoverDwellWorkItem: DispatchWorkItem?
+    private var hoverGlobalMonitor: Any?
 
     public var onConfigChanged: (@Sendable (MenuBarOverflowConfig) -> Void)?
     public var onPersistConfig: (@Sendable (String) -> Void)?
     public var onToggleIceBarRequested: (@Sendable (Bool) -> Void)?
+    public var onCollapseRefused: (@Sendable (MenuBarDividerOrder) -> Void)?
 
     public init() {}
 
     deinit {
-        teardown()
+        // `self` cannot be captured weakly here, so clean up directly.
+        if Thread.isMainThread { removeStatusItemsOnMain() }
+    }
+
+    // MARK: - Localized Labels (Injected from ModivCore)
+
+    public func setLocalizedLabels(tooltip: String, toggleAccessibilityLabel: String) {
+        lock.lock()
+        localizedTooltip = tooltip
+        localizedToggleA11yLabel = toggleAccessibilityLabel
+        lock.unlock()
+
+        let work = { [weak self] in
+            guard let self else { return }
+            let labels = self.currentLabels()
+            if let btn = self.toggleStatusItem?.button {
+                btn.toolTip = labels.tooltip
+                btn.setAccessibilityLabel(labels.a11y)
+                btn.image?.accessibilityDescription = labels.a11y
+            }
+        }
+        if Thread.isMainThread {
+            work()
+        } else {
+            DispatchQueue.main.async(execute: work)
+        }
+    }
+
+    private func currentLabels() -> (tooltip: String, a11y: String) {
+        lock.lock()
+        defer { lock.unlock() }
+        return (localizedTooltip, localizedToggleA11yLabel)
+    }
+
+    // MARK: - Lifecycle
+
+    public func isCurrentlySuspended() -> Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        return isSuspended
+    }
+
+    public func activate() {
+        lock.lock()
+        isSuspended = false
+        lifecycleGeneration &+= 1
+        let gen = lifecycleGeneration
+        lock.unlock()
+        reconcileStatusItems(generation: gen)
+    }
+
+    public func suspend() {
+        lock.lock()
+        isSuspended = true
+        lifecycleGeneration &+= 1
+        let gen = lifecycleGeneration
+        lock.unlock()
+        scheduleRemovalOnMain(generation: gen)
+    }
+
+    public func teardown() {
+        lock.lock()
+        isSuspended = true
+        lifecycleGeneration &+= 1
+        let gen = lifecycleGeneration
+        lock.unlock()
+        scheduleRemovalOnMain(generation: gen)
+    }
+
+    private func currentGenerationAndSuspension() -> (generation: UInt64, suspended: Bool) {
+        lock.lock()
+        defer { lock.unlock() }
+        return (lifecycleGeneration, isSuspended)
+    }
+
+    private func scheduleRemovalOnMain(generation: UInt64) {
+        let work = { [weak self] in
+            guard let self else { return }
+            let state = self.currentGenerationAndSuspension()
+            guard state.generation == generation else { return }
+            self.removeStatusItemsOnMain()
+        }
+        if Thread.isMainThread {
+            work()
+        } else {
+            DispatchQueue.main.async(execute: work)
+        }
     }
 
     // MARK: - Config Persistence (Vault-Only JSON)
@@ -185,28 +331,39 @@ public final class MenuBarManagerBroker: @unchecked Sendable {
         }
         lock.lock()
         config = decoded
+        let gen = lifecycleGeneration
         lock.unlock()
-        reconcileStatusItems()
+        reconcileStatusItems(generation: gen)
     }
 
     public func updateConfig(_ mutate: (inout MenuBarOverflowConfig) -> Void) {
         lock.lock()
         mutate(&config)
+        config.autoCollapseSeconds = max(0, config.autoCollapseSeconds)
         let copy = config
+        let gen = lifecycleGeneration
         let persist = onPersistConfig
         let cb = onConfigChanged
         lock.unlock()
 
-        reconcileStatusItems()
+        reconcileStatusItems(generation: gen)
         if let data = try? JSONEncoder().encode(copy), let json = String(data: data, encoding: .utf8) {
             persist?(json)
         }
         DispatchQueue.main.async { cb?(copy) }
     }
 
+    /// Legacy section override setter retained for API compatibility.
+    /// Public macOS APIs cannot move other apps' status items across the divider.
     public func setSection(_ section: MenuBarItemSection, for bundleKey: String) {
         updateConfig { cfg in
             cfg.sectionOverrides[bundleKey] = section
+        }
+    }
+
+    public func setHoverToExpandEnabled(_ enabled: Bool) {
+        updateConfig { cfg in
+            cfg.hoverToExpandEnabled = enabled
         }
     }
 
@@ -236,7 +393,7 @@ public final class MenuBarManagerBroker: @unchecked Sendable {
         )
     }
 
-    /// 순수 지오메트리 계산 함수(단위 테스트 가능).
+    /// Pure geometry calculation (unit-testable).
     public static func computeGeometry(
         frame: CGRect,
         visibleFrame: CGRect,
@@ -265,7 +422,6 @@ public final class MenuBarManagerBroker: @unchecked Sendable {
                 displayName: displayName
             )
         } else {
-            // 비노치 외장 모니터: 상단 중앙 가상 Dynamic Island 필 앵커 자동 생성
             let virtualPillW: CGFloat = 196
             let halfSafe = max(0, (frame.width - virtualPillW) / 2.0)
             let pillX = frame.midX - virtualPillW / 2.0
@@ -284,18 +440,59 @@ public final class MenuBarManagerBroker: @unchecked Sendable {
         }
     }
 
-    // MARK: - Layer 25 Menu Bar Icon Analysis
+    // MARK: - Divider Order Inspection
+
+    public func currentDividerOrder() -> MenuBarDividerOrder {
+        guard Thread.isMainThread else {
+            return .unknown
+        }
+        let barrierMinX = collapsibleBarrierItem?.button?.window?.frame.minX
+        let toggleMinX = toggleStatusItem?.button?.window?.frame.minX
+        return MenuBarLogic.evaluateDividerOrder(barrierMinX: barrierMinX, toggleMinX: toggleMinX)
+    }
+
+    private func currentBarrierLocalMinX(for screenFrame: CGRect) -> CGFloat? {
+        guard Thread.isMainThread,
+              let windowFrame = collapsibleBarrierItem?.button?.window?.frame else {
+            return nil
+        }
+        let midX = windowFrame.midX
+        guard midX >= screenFrame.minX && midX <= screenFrame.maxX else {
+            return nil
+        }
+        return MenuBarLogic.localX(globalX: windowFrame.minX, screenMinX: screenFrame.minX)
+    }
+
+    // MARK: - Layer 25 Menu Bar Icon Analysis (Multi-Monitor Scoped)
 
     public func analyzeMenuBar(for screen: NSScreen? = nil) -> MenuBarAnalysisSnapshot {
-        let geo = measureNotchGeometry(for: screen)
+        let targetScreen = screen ?? NSScreen.main ?? NSScreen.screens.first
+        let primaryHeight = NSScreen.screens.first?.frame.height ?? targetScreen?.frame.height ?? 900
+        let screenFrame = targetScreen?.frame ?? CGRect(x: 0, y: 0, width: 1440, height: 900)
+        let geo = measureNotchGeometry(for: targetScreen)
         let cfg = currentConfig()
+
+        let screenBounds = MenuBarScreenBounds(
+            appKitFrame: screenFrame,
+            primaryScreenHeight: primaryHeight,
+            menuBarHeight: geo.menuBarHeight,
+            hasNotch: geo.hasNotch,
+            notchFrame: geo.notchFrame,
+            leftSafeWidth: geo.leftSafeWidth,
+            rightSafeWidth: geo.rightSafeWidth
+        )
+
+        let barrierLocalX = currentBarrierLocalMinX(for: screenFrame)
+        let order = currentDividerOrder()
+
+        lock.lock()
+        let refusedOrder = lastCollapseRefusedOrder
+        lock.unlock()
 
         let options: CGWindowListOption = [.optionOnScreenOnly]
         let rawList = (CGWindowListCopyWindowInfo(options, kCGNullWindowID) as? [[String: Any]]) ?? []
 
         var parsed: [MenuBarIconEntry] = []
-        let notchRightEdgeX = geo.notchFrame.maxX
-        let screenRightX = geo.screenWidth
 
         for dict in rawList {
             let layer = dict[kCGWindowLayer as String] as? Int ?? 0
@@ -307,45 +504,95 @@ public final class MenuBarManagerBroker: @unchecked Sendable {
                 continue
             }
 
-            let wid = dict[kCGWindowNumber as String] as? Int ?? 0
-            let pid = dict[kCGWindowOwnerPID as String] as? Int32 ?? 0
-            let ownerName = (dict[kCGWindowOwnerName as String] as? String) ?? ""
-            let title = (dict[kCGWindowName as String] as? String) ?? ""
-            guard !ownerName.isEmpty else { continue }
-
-            // 좌측 앱 메뉴(x < leftSafeWidth) 제외하고 우측 상태 아이콘 영역만 수집
-            if bounds.minX < geo.leftSafeWidth * 0.45 && bounds.width > 120 {
+            // Strictly filter to the selected screen's menu bar band (CG top-left coords)
+            guard MenuBarLogic.belongsToScreen(windowBounds: bounds, screen: screenBounds) else {
                 continue
             }
 
-            let bundleID = NSRunningApplication(processIdentifier: pid)?.bundleIdentifier ?? ownerName
-            let hiddenByNotch = geo.hasNotch && (bounds.minX < notchRightEdgeX && bounds.maxX > geo.notchFrame.minX)
-            let overrideSection = cfg.sectionOverrides[bundleID] ?? cfg.sectionOverrides[ownerName]
-            let section: MenuBarItemSection = overrideSection ?? (hiddenByNotch ? .hidden : .visible)
+            let localMinX = MenuBarLogic.localX(globalX: bounds.minX, screenMinX: screenBounds.screenMinX)
+
+            // Exclude wide left-side app menu titles
+            if localMinX < screenBounds.leftSafeWidth * 0.45 && bounds.width > 120 {
+                continue
+            }
+
+            let wid = dict[kCGWindowNumber as String] as? Int ?? 0
+            let pid = dict[kCGWindowOwnerPID as String] as? Int32 ?? 0
+            let rawOwnerName = (dict[kCGWindowOwnerName as String] as? String) ?? ""
+            let rawTitle = (dict[kCGWindowName as String] as? String) ?? ""
+
+            let runningApp = pid > 0 ? NSRunningApplication(processIdentifier: pid) : nil
+            let owner = MenuBarLogic.resolveOwner(
+                runningAppName: runningApp?.localizedName,
+                runningAppBundleID: runningApp?.bundleIdentifier,
+                windowOwnerName: rawOwnerName,
+                windowTitle: rawTitle
+            )
+
+            let displayName: String
+            let resolvedBundleID: String
+            let isOwnerKnown: Bool
+            let isSystemHost: Bool
+
+            switch owner {
+            case .app(let name, let bundleID):
+                displayName = name
+                resolvedBundleID = bundleID
+                isOwnerKnown = true
+                isSystemHost = false
+            case .systemHost(let hostName, let itemTitle):
+                displayName = itemTitle ?? hostName
+                resolvedBundleID = ""
+                isOwnerKnown = false
+                isSystemHost = true
+            case .unknown(let fallbackLabel):
+                displayName = fallbackLabel
+                resolvedBundleID = ""
+                isOwnerKnown = false
+                isSystemHost = false
+            }
+
+            let hiddenByNotch = MenuBarLogic.isHiddenBehindNotch(
+                localMinX: localMinX,
+                width: bounds.width,
+                screen: screenBounds
+            )
+            let position = MenuBarLogic.barrierPosition(
+                itemLocalMinX: localMinX,
+                barrierLocalMinX: barrierLocalX
+            )
+
+            let section: MenuBarItemSection
+            if position == .leftOfBarrier || hiddenByNotch {
+                section = .hidden
+            } else {
+                section = .visible
+            }
 
             parsed.append(MenuBarIconEntry(
                 id: wid,
                 ownerPID: pid,
-                ownerName: ownerName,
-                bundleID: bundleID,
-                title: title,
-                x: bounds.minX,
+                ownerName: displayName,
+                bundleID: resolvedBundleID,
+                title: rawTitle,
+                x: localMinX,
                 width: bounds.width,
                 height: bounds.height,
                 isHiddenBehindNotch: hiddenByNotch,
-                section: section
+                section: section,
+                barrierPosition: position,
+                isOwnerKnown: isOwnerKnown,
+                isSystemHost: isSystemHost
             ))
         }
 
-        // 우측에서 좌측 순 정렬
+        // Sort right to left in screen-relative coordinates
         parsed.sort { $0.x > $1.x }
 
-        let occupiedRight: CGFloat
-        if let leftmostRightIcon = parsed.filter({ $0.x >= geo.notchFrame.minX || !geo.hasNotch }).map(\.x).min() {
-            occupiedRight = max(0, screenRightX - leftmostRightIcon)
-        } else {
-            occupiedRight = parsed.reduce(0) { $0 + $1.width }
-        }
+        let occupiedRight = MenuBarLogic.computeOccupiedRightWidth(
+            items: parsed.map { (localX: $0.x, width: $0.width) },
+            screen: screenBounds
+        )
         let overflowCount = parsed.filter { $0.isHiddenBehindNotch || $0.section != .visible }.count
 
         return MenuBarAnalysisSnapshot(
@@ -353,7 +600,9 @@ public final class MenuBarManagerBroker: @unchecked Sendable {
             items: parsed,
             occupiedRightWidth: occupiedRight,
             overflowCount: overflowCount,
-            config: cfg
+            config: cfg,
+            dividerOrder: order,
+            lastCollapseRefusedOrder: refusedOrder
         )
     }
 
@@ -363,29 +612,81 @@ public final class MenuBarManagerBroker: @unchecked Sendable {
         updateConfig { cfg in
             cfg.isCollapsed.toggle()
         }
-        let cfg = currentConfig()
-        if !cfg.isCollapsed && cfg.autoCollapseSeconds > 0 {
-            scheduleAutoCollapse(after: cfg.autoCollapseSeconds)
+    }
+
+    public func expandOverflow() {
+        updateConfig { cfg in
+            cfg.separatorEnabled = true
+            cfg.isCollapsed = false
+        }
+    }
+
+    /// Always forces the barrier open regardless of divider ordering.
+    public func forceExpand() {
+        lock.lock()
+        lastCollapseRefusedOrder = nil
+        lock.unlock()
+        updateConfig { cfg in
+            cfg.isCollapsed = false
         }
     }
 
     public func setSeparatorEnabled(_ enabled: Bool) {
         updateConfig { cfg in
             cfg.separatorEnabled = enabled
-            if !enabled { cfg.isCollapsed = false }
+            if !enabled {
+                cfg.isCollapsed = false
+            }
         }
     }
 
-    private func reconcileStatusItems() {
+    private func reconcileStatusItems(generation: UInt64) {
         let cfg = currentConfig()
         let work = { [weak self] in
             guard let self else { return }
+            let state = self.currentGenerationAndSuspension()
+            guard state.generation == generation, !state.suspended else {
+                return
+            }
+
             guard cfg.separatorEnabled else {
                 self.removeStatusItemsOnMain()
                 return
             }
+
             self.ensureStatusItemsOnMain()
-            self.applyCollapsedStateOnMain(collapsed: cfg.isCollapsed)
+            guard self.statusItemsSettled || !cfg.isCollapsed else {
+                // New items have no final position yet: judging the order now could
+                // misread it as reversed and overwrite the saved collapsed state.
+                self.applyCollapsedStateOnMain(collapsed: false)
+                self.syncHoverMonitorOnMain(generation: generation)
+                return
+            }
+            let appliedCollapsed = self.applyCollapsedStateOnMain(collapsed: cfg.isCollapsed)
+
+            // If collapse was refused due to reversed divider order, persist uncollapsed state
+            if cfg.isCollapsed && !appliedCollapsed {
+                self.lock.lock()
+                self.config.isCollapsed = false
+                let updated = self.config
+                let persist = self.onPersistConfig
+                let refusedCb = self.onCollapseRefused
+                let refusedOrder = self.lastCollapseRefusedOrder ?? .reversed
+                let changedCb = self.onConfigChanged
+                self.lock.unlock()
+
+                if let data = try? JSONEncoder().encode(updated),
+                   let json = String(data: data, encoding: .utf8) {
+                    persist?(json)
+                }
+                refusedCb?(refusedOrder)
+                changedCb?(updated)
+            }
+
+            // Centralized auto-collapse scheduling on every state change
+            self.rescheduleAutoCollapseOnMain(generation: generation)
+            // Opt-in hover-to-expand monitor sync
+            self.syncHoverMonitorOnMain(generation: generation)
         }
         if Thread.isMainThread {
             work()
@@ -395,6 +696,21 @@ public final class MenuBarManagerBroker: @unchecked Sendable {
     }
 
     private func ensureStatusItemsOnMain() {
+        let isCreating = toggleStatusItem == nil || collapsibleBarrierItem == nil
+        // macOS places each new item to the left of existing ones, so the toggle comes first
+        // and the barrier ends up on its left.
+        if toggleStatusItem == nil {
+            let item = NSStatusBar.system.statusItem(withLength: 22)
+            item.autosaveName = "app.ezbuilder.modiv.menubar.toggle"
+            let labels = currentLabels()
+            if let btn = item.button {
+                btn.target = self
+                btn.action = #selector(handleStatusSeparatorClick(_:))
+                btn.toolTip = labels.tooltip
+                btn.setAccessibilityLabel(labels.a11y)
+            }
+            toggleStatusItem = item
+        }
         if collapsibleBarrierItem == nil {
             let barrier = NSStatusBar.system.statusItem(withLength: 8)
             barrier.autosaveName = "app.ezbuilder.modiv.menubar.barrier"
@@ -405,30 +721,69 @@ public final class MenuBarManagerBroker: @unchecked Sendable {
             }
             collapsibleBarrierItem = barrier
         }
-        if toggleStatusItem == nil {
-            let item = NSStatusBar.system.statusItem(withLength: 22)
-            item.autosaveName = "app.ezbuilder.modiv.menubar.toggle"
-            if let btn = item.button {
-                btn.target = self
-                btn.action = #selector(handleStatusSeparatorClick(_:))
-                btn.toolTip = "Modiv Menu Bar Overflow"
-            }
-            toggleStatusItem = item
-        }
+        if isCreating { scheduleSettleOnMain() }
     }
 
-    private func applyCollapsedStateOnMain(collapsed: Bool) {
-        collapsibleBarrierItem?.length = collapsed ? 10_000 : 6
-        if let btn = toggleStatusItem?.button {
-            let symbol = collapsed ? "chevron.left.circle.fill" : "chevron.right.circle"
-            btn.image = NSImage(systemSymbolName: symbol, accessibilityDescription: "Menu Bar Toggle")
-            btn.image?.isTemplate = true
+    private func scheduleSettleOnMain() {
+        statusItemsSettled = false
+        settleWorkItem?.cancel()
+        let item = DispatchWorkItem { [weak self] in
+            guard let self else { return }
+            self.settleWorkItem = nil
+            self.statusItemsSettled = true
+            self.reconcileStatusItems(generation: self.currentGenerationAndSuspension().generation)
         }
+        settleWorkItem = item
+        DispatchQueue.main.asyncAfter(
+            deadline: .now() + .milliseconds(MenuBarLogic.statusItemSettleMilliseconds),
+            execute: item
+        )
+    }
+
+    /// Returns the effective collapsed state actually applied (false if collapse was refused).
+    @discardableResult
+    private func applyCollapsedStateOnMain(collapsed: Bool) -> Bool {
+        let effectiveCollapsed: Bool
+        if collapsed {
+            let order = currentDividerOrder()
+            if order == .reversed {
+                // Refuse to collapse: barrier length 10,000 would push toggle offscreen.
+                lock.lock()
+                lastCollapseRefusedOrder = .reversed
+                lock.unlock()
+                effectiveCollapsed = false
+            } else {
+                lock.lock()
+                lastCollapseRefusedOrder = nil
+                lock.unlock()
+                effectiveCollapsed = true
+            }
+        } else {
+            lock.lock()
+            lastCollapseRefusedOrder = nil
+            lock.unlock()
+            effectiveCollapsed = false
+        }
+
+        collapsibleBarrierItem?.length = effectiveCollapsed ? 10_000 : 6
+        if let btn = toggleStatusItem?.button {
+            let labels = currentLabels()
+            let symbol = effectiveCollapsed ? "chevron.left.circle.fill" : "chevron.right.circle"
+            let img = NSImage(systemSymbolName: symbol, accessibilityDescription: labels.a11y)
+            img?.isTemplate = true
+            btn.image = img
+            btn.toolTip = labels.tooltip
+            btn.setAccessibilityLabel(labels.a11y)
+        }
+        return effectiveCollapsed
     }
 
     private func removeStatusItemsOnMain() {
-        autoCollapseWorkItem?.cancel()
-        autoCollapseWorkItem = nil
+        settleWorkItem?.cancel()
+        settleWorkItem = nil
+        statusItemsSettled = false
+        cancelAutoCollapseOnMain()
+        stopHoverMonitorOnMain()
         if let item = toggleStatusItem {
             NSStatusBar.system.removeStatusItem(item)
             toggleStatusItem = nil
@@ -447,36 +802,164 @@ public final class MenuBarManagerBroker: @unchecked Sendable {
         }
     }
 
-    private func scheduleAutoCollapse(after seconds: Int) {
-        DispatchQueue.main.async { [weak self] in
+    // MARK: - Centralized Auto-Collapse Scheduling
+
+    private func cancelAutoCollapseOnMain() {
+        autoCollapseWorkItem?.cancel()
+        autoCollapseWorkItem = nil
+    }
+
+    private func rescheduleAutoCollapseOnMain(generation: UInt64) {
+        let state = currentGenerationAndSuspension()
+        let cfg = currentConfig()
+        guard state.generation == generation else { return }
+
+        let action = MenuBarLogic.autoCollapseAction(
+            isSuspended: state.suspended,
+            separatorEnabled: cfg.separatorEnabled,
+            isCollapsed: cfg.isCollapsed,
+            autoCollapseSeconds: cfg.autoCollapseSeconds
+        )
+
+        cancelAutoCollapseOnMain()
+        guard case .schedule(let delaySeconds) = action else { return }
+        scheduleAutoCollapseCheckOnMain(after: delaySeconds, generation: generation)
+    }
+
+    private func scheduleAutoCollapseCheckOnMain(after seconds: Int, generation: UInt64) {
+        let item = DispatchWorkItem { [weak self] in
             guard let self else { return }
-            self.autoCollapseWorkItem?.cancel()
-            let item = DispatchWorkItem { [weak self] in
-                guard let self else { return }
-                let cfg = self.currentConfig()
-                if cfg.separatorEnabled && !cfg.isCollapsed {
-                    self.updateConfig { $0.isCollapsed = true }
-                }
+            let state = self.currentGenerationAndSuspension()
+            guard state.generation == generation, !state.suspended else { return }
+
+            let cfg = self.currentConfig()
+            guard cfg.separatorEnabled, !cfg.isCollapsed, cfg.autoCollapseSeconds > 0 else {
+                self.autoCollapseWorkItem = nil
+                return
             }
-            self.autoCollapseWorkItem = item
-            DispatchQueue.main.asyncAfter(deadline: .now() + .seconds(max(3, seconds)), execute: item)
+
+            if MenuBarLogic.shouldDeferAutoCollapse(
+                cursorInMenuBar: self.isCursorInAnyMenuBar(),
+                isMenuOpen: self.isAnyMenuOpen()
+            ) {
+                self.scheduleAutoCollapseCheckOnMain(
+                    after: MenuBarLogic.deferCheckSeconds,
+                    generation: generation
+                )
+                return
+            }
+
+            self.autoCollapseWorkItem = nil
+            self.updateConfig { $0.isCollapsed = true }
         }
+        autoCollapseWorkItem = item
+        DispatchQueue.main.asyncAfter(deadline: .now() + .seconds(seconds), execute: item)
+    }
+
+    private func isCursorInAnyMenuBar() -> Bool {
+        let mouse = NSEvent.mouseLocation
+        for screen in NSScreen.screens {
+            let barHeight = max(
+                24,
+                screen.auxiliaryTopRightArea?.height ?? (screen.frame.maxY - screen.visibleFrame.maxY)
+            )
+            if MenuBarLogic.isCursorInMenuBar(
+                mouseLocation: mouse,
+                screenFrame: screen.frame,
+                menuBarHeight: barHeight
+            ) {
+                return true
+            }
+        }
+        return false
+    }
+
+    private func isAnyMenuOpen() -> Bool {
+        if NSApp.mainMenu?.highlightedItem != nil {
+            return true
+        }
+        if NSEvent.pressedMouseButtons != 0 && isCursorInAnyMenuBar() {
+            return true
+        }
+        return NSApp.windows.contains { $0.isVisible && $0.level == .popUpMenu }
+    }
+
+    // MARK: - Opt-In Hover-to-Expand (No Accessibility Permission Required)
+
+    private func syncHoverMonitorOnMain(generation: UInt64) {
+        let state = currentGenerationAndSuspension()
+        let cfg = currentConfig()
+        guard state.generation == generation,
+              !state.suspended,
+              cfg.separatorEnabled,
+              cfg.hoverToExpandEnabled else {
+            stopHoverMonitorOnMain()
+            return
+        }
+
+        if hoverGlobalMonitor != nil { return }
+        hoverGlobalMonitor = NSEvent.addGlobalMonitorForEvents(matching: .mouseMoved) { [weak self] _ in
+            guard let self else { return }
+            self.handleGlobalMouseMoved()
+        }
+    }
+
+    private func stopHoverMonitorOnMain() {
+        hoverDwellWorkItem?.cancel()
+        hoverDwellWorkItem = nil
+        if let monitor = hoverGlobalMonitor {
+            NSEvent.removeMonitor(monitor)
+            hoverGlobalMonitor = nil
+        }
+    }
+
+    private func handleGlobalMouseMoved() {
+        let state = currentGenerationAndSuspension()
+        let generation = state.generation
+        let cfg = currentConfig()
+        let inBar = isCursorInAnyMenuBar()
+
+        guard MenuBarLogic.shouldTriggerHoverExpand(
+            isSuspended: state.suspended,
+            hoverToExpandEnabled: cfg.hoverToExpandEnabled,
+            separatorEnabled: cfg.separatorEnabled,
+            isCollapsed: cfg.isCollapsed,
+            cursorInMenuBar: inBar
+        ) else {
+            hoverDwellWorkItem?.cancel()
+            hoverDwellWorkItem = nil
+            return
+        }
+
+        guard hoverDwellWorkItem == nil else { return }
+        let dwell = DispatchWorkItem { [weak self] in
+            guard let self else { return }
+            self.hoverDwellWorkItem = nil
+            let latestState = self.currentGenerationAndSuspension()
+            guard latestState.generation == generation, !latestState.suspended else { return }
+            let latestCfg = self.currentConfig()
+            guard MenuBarLogic.shouldTriggerHoverExpand(
+                isSuspended: latestState.suspended,
+                hoverToExpandEnabled: latestCfg.hoverToExpandEnabled,
+                separatorEnabled: latestCfg.separatorEnabled,
+                isCollapsed: latestCfg.isCollapsed,
+                cursorInMenuBar: self.isCursorInAnyMenuBar()
+            ) else {
+                return
+            }
+            self.updateConfig { $0.isCollapsed = false }
+        }
+        hoverDwellWorkItem = dwell
+        DispatchQueue.main.asyncAfter(
+            deadline: .now() + .milliseconds(MenuBarLogic.hoverDwellMilliseconds),
+            execute: dwell
+        )
     }
 
     public func estimatedMemoryBytes() -> UInt64 {
         lock.lock()
-        let active = config.separatorEnabled
+        let active = config.separatorEnabled && !isSuspended
         lock.unlock()
         return active ? 49_152 : 16_384
-    }
-
-    public func teardown() {
-        if Thread.isMainThread {
-            removeStatusItemsOnMain()
-        } else {
-            DispatchQueue.main.async { [weak self] in
-                self?.removeStatusItemsOnMain()
-            }
-        }
     }
 }
