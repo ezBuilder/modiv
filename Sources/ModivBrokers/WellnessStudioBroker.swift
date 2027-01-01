@@ -385,6 +385,21 @@ public struct EyeBreakStateMachine: Codable, Sendable, Equatable {
     public func recentSevenDays(now: Date = Date(), calendar: Calendar = .current) -> [WellnessDayStats] {
         WellnessDayHistory.paddedSeries(from: dailyHistory, endingOn: now, count: 7, calendar: calendar)
     }
+
+    public func weeklyComplianceStats(now: Date = Date(), calendar: Calendar = .current) -> WellnessWeeklyComplianceStats {
+        WellnessComplianceAggregator.aggregate(
+            history: dailyHistory,
+            endingOn: now,
+            windowDays: WellnessComplianceAggregator.defaultWindowDays,
+            calendar: calendar
+        )
+    }
+
+    public mutating func clearBreakHistory(now: Date = Date(), calendar: Calendar = .current) {
+        dailyHistory = []
+        completedBreaksToday = 0
+        lastStatsDateKey = WellnessDayHistory.dayKey(for: now, calendar: calendar)
+    }
 }
 
 public struct WellnessSettings: Codable, Sendable, Equatable {
@@ -869,6 +884,10 @@ public final class WellnessStudioBroker: @unchecked Sendable {
         let cur = currentSettings()
         guard let data = try? JSONEncoder().encode(cur), let s = String(data: data, encoding: .utf8) else { return "{}" }
         return s
+    }
+
+    public func clearBreakStats(now: Date = Date(), calendar: Calendar = .current) {
+        updateSettings { $0.eyeBreak.clearBreakHistory(now: now, calendar: calendar) }
     }
 
     public func availableCameraDevices() -> [CameraDeviceInfo] {

@@ -144,14 +144,16 @@ struct WellnessStudioView: View {
     @State private var availableShortcuts: [String] = []
     @State private var loadingShortcuts: Bool = false
     @State private var mirrorActive: Bool = false
+    @State private var showClearStatsConfirm: Bool = false
 
     private var lang: ResolvedLanguage { appState.lang }
 
     var body: some View {
-        let sevenDays = settings.eyeBreak.recentSevenDays()
-        let totalCompleted = sevenDays.reduce(0) { $0 + $1.completed }
-        let totalSkipped = sevenDays.reduce(0) { $0 + $1.skipped }
-        let totalSnoozed = sevenDays.reduce(0) { $0 + $1.snoozed }
+        let compliance = settings.eyeBreak.weeklyComplianceStats()
+        let sevenDays = compliance.days
+        let totalCompleted = compliance.completed
+        let totalSkipped = compliance.skipped
+        let totalSnoozed = compliance.snoozed
 
         ScrollView(.vertical, showsIndicators: false) {
             VStack(alignment: .leading, spacing: 14) {
@@ -350,11 +352,19 @@ struct WellnessStudioView: View {
 
                         // Last 7 days history (completed / skipped / snoozed)
                         VStack(alignment: .leading, spacing: 8) {
-                            HStack {
+                            HStack(spacing: 8) {
                                 Text(L10n.t("wellness.history.title", lang: lang))
                                     .font(M.Fonts.label)
                                     .fontWeight(.semibold)
                                     .foregroundStyle(M.ink)
+                                Text(
+                                    compliance.compliancePercent.map {
+                                        L10n.tf("wellness.history.compliance_fmt", lang: lang, $0)
+                                    } ?? L10n.t("wellness.history.compliance_empty", lang: lang)
+                                )
+                                .font(M.Fonts.caption.monospacedDigit())
+                                .fontWeight(.semibold)
+                                .foregroundStyle(compliance.hasData ? M.accent : M.sub)
                                 Spacer()
                                 Text(L10n.tf("wellness.history.summary_fmt", lang: lang, totalCompleted, totalSkipped, totalSnoozed))
                                     .font(M.Fonts.caption.monospacedDigit())
@@ -385,6 +395,14 @@ struct WellnessStudioView: View {
                                 Text("\(L10n.t("wellness.history.skipped", lang: lang)) / \(L10n.t("wellness.history.snoozed", lang: lang))")
                                     .font(M.Fonts.caption)
                                     .foregroundStyle(M.sub)
+                                Text(L10n.t("wellness.history.local_only", lang: lang))
+                                    .font(M.Fonts.caption)
+                                    .foregroundStyle(M.sub)
+                                Spacer()
+                                Action("trash", L10n.t("wellness.history.clear", lang: lang), kind: .soft) {
+                                    showClearStatsConfirm = true
+                                }
+                                .disabled(!compliance.hasData)
                             }
                         }
                         .padding(10)
@@ -475,6 +493,16 @@ struct WellnessStudioView: View {
         .onDisappear {
             mirrorActive = false
             WellnessStudioBroker.shared.stopCameraSession()
+        }
+        .alert(L10n.t("wellness.history.clear_confirm_title", lang: lang), isPresented: $showClearStatsConfirm) {
+            Button(L10n.t("wellness.history.cancel", lang: lang), role: .cancel) {}
+            Button(L10n.t("wellness.history.clear_confirm_action", lang: lang), role: .destructive) {
+                WellnessStudioBroker.shared.clearBreakStats()
+                settings = WellnessStudioBroker.shared.currentSettings()
+                appState.showToast(L10n.t("wellness.history.toast_cleared", lang: lang))
+            }
+        } message: {
+            Text(L10n.t("wellness.history.clear_confirm_body", lang: lang))
         }
     }
 
