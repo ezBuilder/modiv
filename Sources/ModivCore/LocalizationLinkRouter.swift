@@ -73,7 +73,27 @@ public enum L10nLinkRouterTables {
         "linkrouter.picker.hints": "1-9 즉시 선택 · 방향키 이동 · Return 열기 · Esc 취소",
         "linkrouter.picker.cancel": "취소",
         "linkrouter.picker.open": "열기",
-        "linkrouter.picker.no_browsers": "사용 가능한 외부 브라우저가 없습니다."
+        "linkrouter.picker.no_browsers": "사용 가능한 외부 브라우저가 없습니다.",
+        "linkrouter.rewrite.title": "정규식 URL 바꿔쓰기 규칙",
+        "linkrouter.rewrite.hint": "라우팅 전에 규칙을 위에서 아래로 한 번씩만 적용합니다(기본 꺼짐). http/https 결과만 허용하며 로그인·서명 링크는 변경하지 않습니다.",
+        "linkrouter.rewrite.enable": "정규식 URL 바꿔쓰기 사용",
+        "linkrouter.rewrite.name_placeholder": "규칙명",
+        "linkrouter.rewrite.pattern_placeholder": "정규식 패턴 (예: ^https://example\\.com/(.*)$)",
+        "linkrouter.rewrite.replacement_placeholder": "치환문 (예: https://www.example.com/$1)",
+        "linkrouter.rewrite.add": "추가",
+        "linkrouter.rewrite.empty": "등록된 URL 바꿔쓰기 규칙이 없습니다.",
+        "linkrouter.rewrite.move_up": "바꿔쓰기 규칙 위로 이동",
+        "linkrouter.rewrite.move_down": "바꿔쓰기 규칙 아래로 이동",
+        "linkrouter.rewrite.delete": "바꿔쓰기 규칙 삭제",
+        "linkrouter.rewrite.applied_badge": "바꿔쓰기 %d건",
+        "linkrouter.rewrite.blocked_scheme": "http/https 외 스킴 결과가 차단되었습니다",
+        "linkrouter.rewrite.input_too_long": "URL 길이 상한을 초과해 바꿔쓰기를 건너뛰었습니다",
+        "linkrouter.rewrite.output_too_long": "치환 결과가 길이 상한을 초과해 차단되었습니다",
+        "linkrouter.rewrite.error_empty": "정규식 패턴을 입력하세요.",
+        "linkrouter.rewrite.error_pattern_length": "정규식 패턴은 최대 %d자까지 입력할 수 있습니다.",
+        "linkrouter.rewrite.error_replacement_length": "치환문은 최대 %d자까지 입력할 수 있습니다.",
+        "linkrouter.rewrite.error_invalid_regex": "올바른 정규식이 아닙니다.",
+        "linkrouter.rewrite.toast_added": "새 URL 바꿔쓰기 규칙을 추가했습니다"
     ]
 
     public static let enTable: [String: String] = [
@@ -132,7 +152,27 @@ public enum L10nLinkRouterTables {
         "linkrouter.picker.hints": "1-9 pick · Arrows move · Return open · Esc cancel",
         "linkrouter.picker.cancel": "Cancel",
         "linkrouter.picker.open": "Open",
-        "linkrouter.picker.no_browsers": "No external browsers available."
+        "linkrouter.picker.no_browsers": "No external browsers available.",
+        "linkrouter.rewrite.title": "Regex URL Rewrite Rules",
+        "linkrouter.rewrite.hint": "Runs once per rule before routing (off by default). Only http/https results are allowed; auth and signed URLs remain unchanged.",
+        "linkrouter.rewrite.enable": "Enable Regex URL Rewrite",
+        "linkrouter.rewrite.name_placeholder": "Rule name",
+        "linkrouter.rewrite.pattern_placeholder": "Regex pattern (e.g. ^https://example\\.com/(.*)$)",
+        "linkrouter.rewrite.replacement_placeholder": "Replacement (e.g. https://www.example.com/$1)",
+        "linkrouter.rewrite.add": "Add",
+        "linkrouter.rewrite.empty": "No URL rewrite rules configured.",
+        "linkrouter.rewrite.move_up": "Move Rewrite Rule Up",
+        "linkrouter.rewrite.move_down": "Move Rewrite Rule Down",
+        "linkrouter.rewrite.delete": "Delete Rewrite Rule",
+        "linkrouter.rewrite.applied_badge": "Rewritten %d",
+        "linkrouter.rewrite.blocked_scheme": "Rewrite blocked (only http/https allowed)",
+        "linkrouter.rewrite.input_too_long": "Rewrite skipped (URL exceeds length limit)",
+        "linkrouter.rewrite.output_too_long": "Rewrite blocked (result exceeds length limit)",
+        "linkrouter.rewrite.error_empty": "Enter a regex pattern.",
+        "linkrouter.rewrite.error_pattern_length": "Regex pattern must be at most %d characters.",
+        "linkrouter.rewrite.error_replacement_length": "Replacement must be at most %d characters.",
+        "linkrouter.rewrite.error_invalid_regex": "Invalid regular expression.",
+        "linkrouter.rewrite.toast_added": "Added URL rewrite rule"
     ]
 
     public static let jaTable: [String: String] = [
@@ -191,7 +231,27 @@ public enum L10nLinkRouterTables {
         "linkrouter.picker.hints": "1-9 即時選択 · 矢印移動 · Return 開く · Esc キャンセル",
         "linkrouter.picker.cancel": "キャンセル",
         "linkrouter.picker.open": "開く",
-        "linkrouter.picker.no_browsers": "利用可能な外部ブラウザがありません。"
+        "linkrouter.picker.no_browsers": "利用可能な外部ブラウザがありません。",
+        "linkrouter.rewrite.title": "正規表現 URL 書き換えルール",
+        "linkrouter.rewrite.hint": "ルーティング前に各ルールを上から1回だけ適用します（既定でオフ）。http/https の結果のみ許可し、ログイン・署名URLは変更しません。",
+        "linkrouter.rewrite.enable": "正規表現 URL 書き換えを有効にする",
+        "linkrouter.rewrite.name_placeholder": "ルール名",
+        "linkrouter.rewrite.pattern_placeholder": "正規表現パターン (例: ^https://example\\.com/(.*)$)",
+        "linkrouter.rewrite.replacement_placeholder": "置換先 (例: https://www.example.com/$1)",
+        "linkrouter.rewrite.add": "追加",
+        "linkrouter.rewrite.empty": "登録された URL 書き換えルールはありません。",
+        "linkrouter.rewrite.move_up": "書き換えルールを上へ移動",
+        "linkrouter.rewrite.move_down": "書き換えルールを下へ移動",
+        "linkrouter.rewrite.delete": "書き換えルールを削除",
+        "linkrouter.rewrite.applied_badge": "書き換え %d件",
+        "linkrouter.rewrite.blocked_scheme": "http/https 以外のスキームのためブロックされました",
+        "linkrouter.rewrite.input_too_long": "URLの長さ上限を超えたためスキップしました",
+        "linkrouter.rewrite.output_too_long": "置換結果が長さ上限を超えたためブロックされました",
+        "linkrouter.rewrite.error_empty": "正規表現パターンを入力してください。",
+        "linkrouter.rewrite.error_pattern_length": "正規表現パターンは最大 %d 文字までです。",
+        "linkrouter.rewrite.error_replacement_length": "置換先は最大 %d 文字までです。",
+        "linkrouter.rewrite.error_invalid_regex": "無効な正規表現です。",
+        "linkrouter.rewrite.toast_added": "URL 書き換えルールを追加しました"
     ]
 
     public static let zhHansTable: [String: String] = [
@@ -250,7 +310,27 @@ public enum L10nLinkRouterTables {
         "linkrouter.picker.hints": "1-9 快速选择 · 方向键移动 · Return 打开 · Esc 取消",
         "linkrouter.picker.cancel": "取消",
         "linkrouter.picker.open": "打开",
-        "linkrouter.picker.no_browsers": "没有可用的外部浏览器。"
+        "linkrouter.picker.no_browsers": "没有可用的外部浏览器。",
+        "linkrouter.rewrite.title": "正则 URL 重写规则",
+        "linkrouter.rewrite.hint": "在路由前按顺序每条规则仅执行一次（默认关闭）。仅允许 http/https 结果，登录与签名链接保持不变。",
+        "linkrouter.rewrite.enable": "启用正则 URL 重写",
+        "linkrouter.rewrite.name_placeholder": "规则名称",
+        "linkrouter.rewrite.pattern_placeholder": "正则表达式 (例: ^https://example\\.com/(.*)$)",
+        "linkrouter.rewrite.replacement_placeholder": "替换模板 (例: https://www.example.com/$1)",
+        "linkrouter.rewrite.add": "添加",
+        "linkrouter.rewrite.empty": "尚未配置 URL 重写规则。",
+        "linkrouter.rewrite.move_up": "上移重写规则",
+        "linkrouter.rewrite.move_down": "下移重写规则",
+        "linkrouter.rewrite.delete": "删除重写规则",
+        "linkrouter.rewrite.applied_badge": "已重写 %d 项",
+        "linkrouter.rewrite.blocked_scheme": "已阻止非 http/https 协议结果",
+        "linkrouter.rewrite.input_too_long": "URL 超出长度上限，已跳过重写",
+        "linkrouter.rewrite.output_too_long": "重写结果超出长度上限，已阻止",
+        "linkrouter.rewrite.error_empty": "请输入正则表达式。",
+        "linkrouter.rewrite.error_pattern_length": "正则表达式最多 %d 个字符。",
+        "linkrouter.rewrite.error_replacement_length": "替换模板最多 %d 个字符。",
+        "linkrouter.rewrite.error_invalid_regex": "正则表达式无效。",
+        "linkrouter.rewrite.toast_added": "已添加 URL 重写规则"
     ]
 
     public static let zhHantTable: [String: String] = [
@@ -309,7 +389,27 @@ public enum L10nLinkRouterTables {
         "linkrouter.picker.hints": "1-9 快速選擇 · 方向鍵移動 · Return 開啟 · Esc 取消",
         "linkrouter.picker.cancel": "取消",
         "linkrouter.picker.open": "開啟",
-        "linkrouter.picker.no_browsers": "沒有可用的外部瀏覽器。"
+        "linkrouter.picker.no_browsers": "沒有可用的外部瀏覽器。",
+        "linkrouter.rewrite.title": "正規表示式 URL 重寫規則",
+        "linkrouter.rewrite.hint": "在路由前依序每條規則僅套用一次（預設關閉）。僅允許 http/https 結果，登入與簽章連結維持不變。",
+        "linkrouter.rewrite.enable": "啟用正規表示式 URL 重寫",
+        "linkrouter.rewrite.name_placeholder": "規則名稱",
+        "linkrouter.rewrite.pattern_placeholder": "正規表示式 (例: ^https://example\\.com/(.*)$)",
+        "linkrouter.rewrite.replacement_placeholder": "取代樣板 (例: https://www.example.com/$1)",
+        "linkrouter.rewrite.add": "新增",
+        "linkrouter.rewrite.empty": "尚未設定 URL 重寫規則。",
+        "linkrouter.rewrite.move_up": "上移重寫規則",
+        "linkrouter.rewrite.move_down": "下移重寫規則",
+        "linkrouter.rewrite.delete": "刪除重寫規則",
+        "linkrouter.rewrite.applied_badge": "已重寫 %d 項",
+        "linkrouter.rewrite.blocked_scheme": "已阻擋非 http/https 通訊協定結果",
+        "linkrouter.rewrite.input_too_long": "URL 超過長度上限，已略過重寫",
+        "linkrouter.rewrite.output_too_long": "重寫結果超過長度上限，已阻擋",
+        "linkrouter.rewrite.error_empty": "請輸入正規表示式。",
+        "linkrouter.rewrite.error_pattern_length": "正規表示式最多 %d 個字元。",
+        "linkrouter.rewrite.error_replacement_length": "取代樣板最多 %d 個字元。",
+        "linkrouter.rewrite.error_invalid_regex": "正規表示式無效。",
+        "linkrouter.rewrite.toast_added": "已新增 URL 重寫規則"
     ]
 
     public static let esTable: [String: String] = [
@@ -368,7 +468,27 @@ public enum L10nLinkRouterTables {
         "linkrouter.picker.hints": "1-9 elegir · Flechas mover · Return abrir · Esc cancelar",
         "linkrouter.picker.cancel": "Cancelar",
         "linkrouter.picker.open": "Abrir",
-        "linkrouter.picker.no_browsers": "No hay navegadores externos disponibles."
+        "linkrouter.picker.no_browsers": "No hay navegadores externos disponibles.",
+        "linkrouter.rewrite.title": "Reglas de Reescritura Regex de URL",
+        "linkrouter.rewrite.hint": "Se aplica una vez por regla antes del enrutamiento (desactivado por defecto). Solo permite http/https; las URL de acceso y firmadas no cambian.",
+        "linkrouter.rewrite.enable": "Activar reescritura regex de URL",
+        "linkrouter.rewrite.name_placeholder": "Nombre",
+        "linkrouter.rewrite.pattern_placeholder": "Patrón regex (ej. ^https://example\\.com/(.*)$)",
+        "linkrouter.rewrite.replacement_placeholder": "Reemplazo (ej. https://www.example.com/$1)",
+        "linkrouter.rewrite.add": "Añadir",
+        "linkrouter.rewrite.empty": "No hay reglas de reescritura configuradas.",
+        "linkrouter.rewrite.move_up": "Subir regla de reescritura",
+        "linkrouter.rewrite.move_down": "Bajar regla de reescritura",
+        "linkrouter.rewrite.delete": "Eliminar regla de reescritura",
+        "linkrouter.rewrite.applied_badge": "Reescrita %d",
+        "linkrouter.rewrite.blocked_scheme": "Reescritura bloqueada (solo se permite http/https)",
+        "linkrouter.rewrite.input_too_long": "Reescritura omitida (URL supera el límite de longitud)",
+        "linkrouter.rewrite.output_too_long": "Reescritura bloqueada (resultado supera el límite)",
+        "linkrouter.rewrite.error_empty": "Introduce un patrón regex.",
+        "linkrouter.rewrite.error_pattern_length": "El patrón regex admite hasta %d caracteres.",
+        "linkrouter.rewrite.error_replacement_length": "El reemplazo admite hasta %d caracteres.",
+        "linkrouter.rewrite.error_invalid_regex": "Expresión regular no válida.",
+        "linkrouter.rewrite.toast_added": "Regla de reescritura añadida"
     ]
 
     public static let deTable: [String: String] = [
@@ -427,7 +547,27 @@ public enum L10nLinkRouterTables {
         "linkrouter.picker.hints": "1-9 wählen · Pfeile bewegen · Return öffnen · Esc abbrechen",
         "linkrouter.picker.cancel": "Abbrechen",
         "linkrouter.picker.open": "Öffnen",
-        "linkrouter.picker.no_browsers": "Keine externen Browser verfügbar."
+        "linkrouter.picker.no_browsers": "Keine externen Browser verfügbar.",
+        "linkrouter.rewrite.title": "Regex-URL-Umschreiberegeln",
+        "linkrouter.rewrite.hint": "Wird vor dem Routing einmal pro Regel angewendet (standardmäßig aus). Nur http/https erlaubt; Login- und signierte URLs bleiben unverändert.",
+        "linkrouter.rewrite.enable": "Regex-URL-Umschreibung aktivieren",
+        "linkrouter.rewrite.name_placeholder": "Regelname",
+        "linkrouter.rewrite.pattern_placeholder": "Regex-Muster (z. B. ^https://example\\.com/(.*)$)",
+        "linkrouter.rewrite.replacement_placeholder": "Ersetzung (z. B. https://www.example.com/$1)",
+        "linkrouter.rewrite.add": "Hinzufügen",
+        "linkrouter.rewrite.empty": "Keine URL-Umschreiberegeln eingerichtet.",
+        "linkrouter.rewrite.move_up": "Umschreiberegel nach oben",
+        "linkrouter.rewrite.move_down": "Umschreiberegel nach unten",
+        "linkrouter.rewrite.delete": "Umschreiberegel löschen",
+        "linkrouter.rewrite.applied_badge": "Umgeschrieben %d",
+        "linkrouter.rewrite.blocked_scheme": "Umschreibung blockiert (nur http/https erlaubt)",
+        "linkrouter.rewrite.input_too_long": "Umschreibung übersprungen (URL zu lang)",
+        "linkrouter.rewrite.output_too_long": "Umschreibung blockiert (Ergebnis zu lang)",
+        "linkrouter.rewrite.error_empty": "Bitte ein Regex-Muster eingeben.",
+        "linkrouter.rewrite.error_pattern_length": "Das Regex-Muster darf höchstens %d Zeichen haben.",
+        "linkrouter.rewrite.error_replacement_length": "Die Ersetzung darf höchstens %d Zeichen haben.",
+        "linkrouter.rewrite.error_invalid_regex": "Ungültiger regulärer Ausdruck.",
+        "linkrouter.rewrite.toast_added": "URL-Umschreiberegel hinzugefügt"
     ]
 
     public static let frTable: [String: String] = [
@@ -486,7 +626,27 @@ public enum L10nLinkRouterTables {
         "linkrouter.picker.hints": "1-9 choisir · Flèches déplacer · Return ouvrir · Esc annuler",
         "linkrouter.picker.cancel": "Annuler",
         "linkrouter.picker.open": "Ouvrir",
-        "linkrouter.picker.no_browsers": "Aucun navigateur externe disponible."
+        "linkrouter.picker.no_browsers": "Aucun navigateur externe disponible.",
+        "linkrouter.rewrite.title": "Règles de Réécriture Regex d'URL",
+        "linkrouter.rewrite.hint": "Exécutée une fois par règle avant le routage (désactivée par défaut). Seuls http/https sont autorisés ; les URL de connexion et signées restent intactes.",
+        "linkrouter.rewrite.enable": "Activer la réécriture regex d'URL",
+        "linkrouter.rewrite.name_placeholder": "Nom",
+        "linkrouter.rewrite.pattern_placeholder": "Motif regex (ex. ^https://example\\.com/(.*)$)",
+        "linkrouter.rewrite.replacement_placeholder": "Remplacement (ex. https://www.example.com/$1)",
+        "linkrouter.rewrite.add": "Ajouter",
+        "linkrouter.rewrite.empty": "Aucune règle de réécriture configurée.",
+        "linkrouter.rewrite.move_up": "Monter la règle de réécriture",
+        "linkrouter.rewrite.move_down": "Descendre la règle de réécriture",
+        "linkrouter.rewrite.delete": "Supprimer la règle de réécriture",
+        "linkrouter.rewrite.applied_badge": "Réécrite %d",
+        "linkrouter.rewrite.blocked_scheme": "Réécriture bloquée (seuls http/https sont autorisés)",
+        "linkrouter.rewrite.input_too_long": "Réécriture ignorée (URL trop longue)",
+        "linkrouter.rewrite.output_too_long": "Réécriture bloquée (résultat trop long)",
+        "linkrouter.rewrite.error_empty": "Saisissez un motif regex.",
+        "linkrouter.rewrite.error_pattern_length": "Le motif regex est limité à %d caractères.",
+        "linkrouter.rewrite.error_replacement_length": "Le remplacement est limité à %d caractères.",
+        "linkrouter.rewrite.error_invalid_regex": "Expression régulière invalide.",
+        "linkrouter.rewrite.toast_added": "Règle de réécriture ajoutée"
     ]
 
     public static let ptBRTable: [String: String] = [
@@ -545,7 +705,27 @@ public enum L10nLinkRouterTables {
         "linkrouter.picker.hints": "1-9 escolher · Setas mover · Return abrir · Esc cancelar",
         "linkrouter.picker.cancel": "Cancelar",
         "linkrouter.picker.open": "Abrir",
-        "linkrouter.picker.no_browsers": "Nenhum navegador externo disponível."
+        "linkrouter.picker.no_browsers": "Nenhum navegador externo disponível.",
+        "linkrouter.rewrite.title": "Regras de Reescrita Regex de URL",
+        "linkrouter.rewrite.hint": "Aplicada uma vez por regra antes do roteamento (desativado por padrão). Apenas http/https permitidos; URLs de login e assinadas não mudam.",
+        "linkrouter.rewrite.enable": "Ativar reescrita regex de URL",
+        "linkrouter.rewrite.name_placeholder": "Nome",
+        "linkrouter.rewrite.pattern_placeholder": "Padrão regex (ex. ^https://example\\.com/(.*)$)",
+        "linkrouter.rewrite.replacement_placeholder": "Substituição (ex. https://www.example.com/$1)",
+        "linkrouter.rewrite.add": "Adicionar",
+        "linkrouter.rewrite.empty": "Nenhuma regra de reescrita configurada.",
+        "linkrouter.rewrite.move_up": "Subir regra de reescrita",
+        "linkrouter.rewrite.move_down": "Descer regra de reescrita",
+        "linkrouter.rewrite.delete": "Excluir regra de reescrita",
+        "linkrouter.rewrite.applied_badge": "Reescrita %d",
+        "linkrouter.rewrite.blocked_scheme": "Reescrita bloqueada (apenas http/https permitido)",
+        "linkrouter.rewrite.input_too_long": "Reescrita ignorada (URL excede o limite)",
+        "linkrouter.rewrite.output_too_long": "Reescrita bloqueada (resultado excede o limite)",
+        "linkrouter.rewrite.error_empty": "Informe um padrão regex.",
+        "linkrouter.rewrite.error_pattern_length": "O padrão regex deve ter no máximo %d caracteres.",
+        "linkrouter.rewrite.error_replacement_length": "A substituição deve ter no máximo %d caracteres.",
+        "linkrouter.rewrite.error_invalid_regex": "Expressão regular inválida.",
+        "linkrouter.rewrite.toast_added": "Regra de reescrita adicionada"
     ]
 
     public static let itTable: [String: String] = [
@@ -604,6 +784,26 @@ public enum L10nLinkRouterTables {
         "linkrouter.picker.hints": "1-9 scegli · Frecce sposta · Return apri · Esc annulla",
         "linkrouter.picker.cancel": "Annulla",
         "linkrouter.picker.open": "Apri",
-        "linkrouter.picker.no_browsers": "Nessun browser esterno disponibile."
+        "linkrouter.picker.no_browsers": "Nessun browser esterno disponibile.",
+        "linkrouter.rewrite.title": "Regole di Riscrittura Regex URL",
+        "linkrouter.rewrite.hint": "Eseguita una sola volta per regola prima del routing (disattiva di default). Solo http/https consentiti; URL di accesso e firmati invariati.",
+        "linkrouter.rewrite.enable": "Abilita riscrittura regex URL",
+        "linkrouter.rewrite.name_placeholder": "Nome",
+        "linkrouter.rewrite.pattern_placeholder": "Modello regex (es. ^https://example\\.com/(.*)$)",
+        "linkrouter.rewrite.replacement_placeholder": "Sostituzione (es. https://www.example.com/$1)",
+        "linkrouter.rewrite.add": "Aggiungi",
+        "linkrouter.rewrite.empty": "Nessuna regola di riscrittura configurata.",
+        "linkrouter.rewrite.move_up": "Sposta su regola di riscrittura",
+        "linkrouter.rewrite.move_down": "Sposta giù regola di riscrittura",
+        "linkrouter.rewrite.delete": "Elimina regola di riscrittura",
+        "linkrouter.rewrite.applied_badge": "Riscritto %d",
+        "linkrouter.rewrite.blocked_scheme": "Riscrittura bloccata (solo http/https consentito)",
+        "linkrouter.rewrite.input_too_long": "Riscrittura saltata (URL oltre il limite)",
+        "linkrouter.rewrite.output_too_long": "Riscrittura bloccata (risultato oltre il limite)",
+        "linkrouter.rewrite.error_empty": "Inserisci un modello regex.",
+        "linkrouter.rewrite.error_pattern_length": "Il modello regex può avere al massimo %d caratteri.",
+        "linkrouter.rewrite.error_replacement_length": "La sostituzione può avere al massimo %d caratteri.",
+        "linkrouter.rewrite.error_invalid_regex": "Espressione regolare non valida.",
+        "linkrouter.rewrite.toast_added": "Regola di riscrittura aggiunta"
     ]
 }

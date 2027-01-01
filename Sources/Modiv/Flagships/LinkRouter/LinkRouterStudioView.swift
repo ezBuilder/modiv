@@ -54,8 +54,23 @@ public struct LinkRouterFlagshipModule: FlagshipStudioModule {
                 )
             }
         }
+        LinkRouterBroker.shared.onBackupCorruptRewriteRules = { raw in
+            (try? vault.setKV(pluginID: pid, key: ResilientPersistenceGuard.backupKVKey(for: "linkrouter_rewrite_rules_json"), value: raw)) != nil
+        }
+        LinkRouterBroker.shared.onPersistRewriteRules = { json in
+            try? vault.setKV(pluginID: pid, key: "linkrouter_rewrite_rules_json", value: json)
+        }
+        LinkRouterBroker.shared.onPersistRewriteEnabled = { enabled in
+            try? vault.setKV(pluginID: pid, key: "linkrouter_rewrite_enabled", value: enabled ? "1" : "0")
+        }
         if let json = try? vault.getKV(pluginID: pid, key: "linkrouter_rules_json"), !json.isEmpty {
             LinkRouterBroker.shared.importRulesJSON(json)
+        }
+        if let rewriteEnabledRaw = try? vault.getKV(pluginID: pid, key: "linkrouter_rewrite_enabled") {
+            LinkRouterBroker.shared.setRewriteEnabled(rewriteEnabledRaw == "1")
+        }
+        if let rewriteJSON = try? vault.getKV(pluginID: pid, key: "linkrouter_rewrite_rules_json"), !rewriteJSON.isEmpty {
+            LinkRouterBroker.shared.importRewriteRulesJSON(rewriteJSON)
         }
     }
 
@@ -89,6 +104,12 @@ struct LinkRouterStudioView: View {
     @State private var newRequiredModifiers: Set<LinkRouteModifier> = []
     @State private var newTargetBundleID: String = "com.apple.Safari"
     @State private var newProfileDirectory: String = ""
+    @State private var rewriteEnabled: Bool = LinkRouterBroker.shared.isRewriteEnabled()
+    @State private var rewriteRules: [LinkRewriteRule] = LinkRouterBroker.shared.currentRewriteRules()
+    @State private var newRewriteName: String = ""
+    @State private var newRewritePattern: String = ""
+    @State private var newRewriteReplacement: String = ""
+    @State private var rewriteErrorMessage: String?
 
     private var lang: ResolvedLanguage { appState.lang }
 
@@ -114,6 +135,7 @@ struct LinkRouterStudioView: View {
                 kpiHeader
                 routeTesterCard
                 routingRulesCard
+                rewriteRulesCard
                 historyCard
             }
             .padding(.bottom, 16)
@@ -196,11 +218,20 @@ struct LinkRouterStudioView: View {
                                     tone: .accent
                                 )
                             }
+                            if !res.appliedRewriteRules.isEmpty {
+                                StatusPill(label: L10n.tf("linkrouter.rewrite.applied_badge", lang: lang, res.appliedRewriteRules.count), tone: .accent)
+                            }
                             if res.preservedForAuthOrSignature {
                                 StatusPill(label: L10n.t("linkrouter.tester.auth_preserved", lang: lang), tone: .ok)
                             } else if !res.strippedParams.isEmpty {
                                 StatusPill(label: L10n.tf("linkrouter.tester.stripped_count", lang: lang, res.strippedParams.count), tone: .ok)
                             }
+                        }
+
+                        if let notice = rewriteSkipNotice(for: res.rewriteSkipReason) {
+                            Text(notice)
+                                .font(M.Fonts.caption)
+                                .foregroundStyle(M.warn)
                         }
 
                         if res.fallbackReason != .none {
@@ -425,6 +456,112 @@ struct LinkRouterStudioView: View {
         .background(M.over, in: M.shape(10))
     }
 
+    // MARK: - Regex URL Rewrite Rules
+
+    private var rewriteRulesCard: some View {
+        FlagshipSectionCard(
+            title: L10n.t("linkrouter.rewrite.title", lang: lang),
+            icon: "arrow.left.arrow.right",
+            tint: M.accent
+        ) {
+            VStack(alignment: .leading, spacing: 8) {
+                HStack(spacing: 10) {
+                    Text(L10n.t("linkrouter.rewrite.enable", lang: lang))
+                        .font(M.Fonts.title)
+                        .foregroundStyle(M.ink)
+                    Spacer()
+                    Button {
+                        rewriteEnabled.toggle()
+                        LinkRouterBroker.shared.setRewriteEnabled(rewriteEnabled)
+                    } label: {
+                        ModivSwitch(isOn: rewriteEnabled)
+                    }
+                    .buttonStyle(.plain)
+                }
+
+                Text(L10n.t("linkrouter.rewrite.hint", lang: lang))
+                    .font(M.Fonts.caption)
+                    .foregroundStyle(M.sub)
+
+                HStack(spacing: 8) {
+                    TextField(L10n.t("linkrouter.rewrite.name_placeholder", lang: lang), text: $newRewriteName)
+                        .textFieldStyle(.roundedBorder)
+                        .frame(width: 130)
+                    TextField(L10n.t("linkrouter.rewrite.pattern_placeholder", lang: lang), text: $newRewritePattern)
+                        .textFieldStyle(.roundedBorder)
+                        .frame(minWidth: 200, maxWidth: .infinity)
+                }
+
+                HStack(spacing: 8) {
+                    TextField(L10n.t("linkrouter.rewrite.replacement_placeholder", lang: lang), text: $newRewriteReplacement)
+                        .textFieldStyle(.roundedBorder)
+                        .frame(minWidth: 200, maxWidth: .infinity)
+                    Action("plus", L10n.t("linkrouter.rewrite.add", lang: lang), kind: .primary) {
+                        addNewRewriteRule()
+                    }
+                    .fixedSize()
+                }
+
+                if let errText = rewriteErrorMessage {
+                    Text(errText)
+                        .font(M.Fonts.caption)
+                        .foregroundStyle(M.warn)
+                }
+
+                if rewriteRules.isEmpty {
+                    Text(L10n.t("linkrouter.rewrite.empty", lang: lang))
+                        .font(M.Fonts.caption)
+                        .foregroundStyle(M.sub)
+                } else {
+                    ForEach(Array(rewriteRules.enumerated()), id: \.element.id) { idx, rule in
+                        rewriteRuleRow(idx: idx, rule: rule)
+                    }
+                }
+            }
+        }
+    }
+
+    private func rewriteRuleRow(idx: Int, rule: LinkRewriteRule) -> some View {
+        HStack(spacing: 10) {
+            VStack(alignment: .leading, spacing: 3) {
+                Text(rule.name)
+                    .font(M.Fonts.title)
+                    .foregroundStyle(M.ink)
+                    .lineLimit(1)
+                Text("\(rule.pattern)  ->  \(rule.replacement)")
+                    .font(M.Fonts.mono(10.5))
+                    .foregroundStyle(M.sub)
+                    .lineLimit(1)
+            }
+            Spacer(minLength: 4)
+            Tool("chevron.up", L10n.t("linkrouter.rewrite.move_up", lang: lang), side: 22) {
+                guard idx > 0 else { return }
+                LinkRouterBroker.shared.moveRewriteRule(from: idx, to: idx - 1)
+                rewriteRules = LinkRouterBroker.shared.currentRewriteRules()
+            }
+            .disabled(idx == 0)
+            Tool("chevron.down", L10n.t("linkrouter.rewrite.move_down", lang: lang), side: 22) {
+                guard idx + 1 < rewriteRules.count else { return }
+                LinkRouterBroker.shared.moveRewriteRule(from: idx, to: idx + 1)
+                rewriteRules = LinkRouterBroker.shared.currentRewriteRules()
+            }
+            .disabled(idx + 1 >= rewriteRules.count)
+            Button {
+                rewriteRules[idx].enabled.toggle()
+                _ = LinkRouterBroker.shared.setRewriteRules(rewriteRules)
+            } label: {
+                ModivSwitch(isOn: rule.enabled)
+            }
+            .buttonStyle(.plain)
+            Tool("trash", L10n.t("linkrouter.rewrite.delete", lang: lang), side: 24) {
+                rewriteRules.removeAll { $0.id == rule.id }
+                _ = LinkRouterBroker.shared.setRewriteRules(rewriteRules)
+            }
+        }
+        .padding(10)
+        .background(M.over, in: M.shape(10))
+    }
+
     // MARK: - Recent History
 
     private var historyCard: some View {
@@ -480,6 +617,8 @@ struct LinkRouterStudioView: View {
             newProfileDirectory = ""
         }
         rules = LinkRouterBroker.shared.currentRules()
+        rewriteEnabled = LinkRouterBroker.shared.isRewriteEnabled()
+        rewriteRules = LinkRouterBroker.shared.currentRewriteRules()
         history = LinkRouterBroker.shared.recentHistory(limit: 15)
     }
 
@@ -521,6 +660,58 @@ struct LinkRouterStudioView: View {
             ? L10n.t("linkrouter.action.askEveryTime", lang: lang)
             : browserDisplayName(for: rule.targetBundleID)
         return "\(rule.pattern)  ->  \(dest)"
+    }
+
+    private func addNewRewriteRule() {
+        let pat = newRewritePattern.trimmingCharacters(in: .whitespacesAndNewlines)
+        let rep = newRewriteReplacement
+        if let err = LinkRouterRewriteLogic.validateRule(pattern: pat, replacement: rep) {
+            rewriteErrorMessage = rewriteValidationMessage(for: err)
+            return
+        }
+        let ruleName = newRewriteName.trimmingCharacters(in: .whitespacesAndNewlines)
+        let rule = LinkRewriteRule(
+            name: ruleName.isEmpty ? pat : ruleName,
+            pattern: pat,
+            replacement: rep,
+            enabled: true
+        )
+        if let err = LinkRouterBroker.shared.addRewriteRule(rule) {
+            rewriteErrorMessage = rewriteValidationMessage(for: err)
+            return
+        }
+        rewriteRules = LinkRouterBroker.shared.currentRewriteRules()
+        newRewriteName = ""
+        newRewritePattern = ""
+        newRewriteReplacement = ""
+        rewriteErrorMessage = nil
+        appState.showToast(L10n.t("linkrouter.rewrite.toast_added", lang: lang))
+    }
+
+    private func rewriteValidationMessage(for error: LinkRewriteValidationError) -> String {
+        switch error {
+        case .emptyPattern:
+            return L10n.t("linkrouter.rewrite.error_empty", lang: lang)
+        case .patternTooLong:
+            return L10n.tf("linkrouter.rewrite.error_pattern_length", lang: lang, LinkRouterRewriteLogic.maxPatternLength)
+        case .replacementTooLong:
+            return L10n.tf("linkrouter.rewrite.error_replacement_length", lang: lang, LinkRouterRewriteLogic.maxReplacementLength)
+        case .invalidRegex:
+            return L10n.t("linkrouter.rewrite.error_invalid_regex", lang: lang)
+        }
+    }
+
+    private func rewriteSkipNotice(for reason: LinkRewriteSkipReason) -> String? {
+        switch reason {
+        case .blockedOutputScheme:
+            return L10n.t("linkrouter.rewrite.blocked_scheme", lang: lang)
+        case .inputTooLong:
+            return L10n.t("linkrouter.rewrite.input_too_long", lang: lang)
+        case .outputTooLong:
+            return L10n.t("linkrouter.rewrite.output_too_long", lang: lang)
+        case .none, .disabled, .unsupportedInputScheme, .protectedAuthOrSignature:
+            return nil
+        }
     }
 
     private func fallbackNotice(for res: LinkRouteResult) -> String {

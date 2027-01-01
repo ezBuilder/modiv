@@ -108,6 +108,9 @@ public struct LinkRouteResult: Identifiable, Sendable, Equatable {
     public let action: LinkRouteAction
     public let fallbackReason: LinkRouteFallbackReason
     public let preservedForAuthOrSignature: Bool
+    public let rewrittenURL: String?
+    public let appliedRewriteRules: [String]
+    public let rewriteSkipReason: LinkRewriteSkipReason
     public let launchPlan: LinkLaunchPlan?
     public let timestamp: Date
 
@@ -122,6 +125,9 @@ public struct LinkRouteResult: Identifiable, Sendable, Equatable {
         action: LinkRouteAction = .openBrowser,
         fallbackReason: LinkRouteFallbackReason = .none,
         preservedForAuthOrSignature: Bool = false,
+        rewrittenURL: String? = nil,
+        appliedRewriteRules: [String] = [],
+        rewriteSkipReason: LinkRewriteSkipReason = .none,
         launchPlan: LinkLaunchPlan? = nil,
         timestamp: Date = Date()
     ) {
@@ -135,6 +141,9 @@ public struct LinkRouteResult: Identifiable, Sendable, Equatable {
         self.action = action
         self.fallbackReason = fallbackReason
         self.preservedForAuthOrSignature = preservedForAuthOrSignature
+        self.rewrittenURL = rewrittenURL
+        self.appliedRewriteRules = appliedRewriteRules
+        self.rewriteSkipReason = rewriteSkipReason
         self.launchPlan = launchPlan
         self.timestamp = timestamp
     }
@@ -156,6 +165,8 @@ public final class LinkRouterBroker: @unchecked Sendable {
 
     private let lock = NSLock()
     private var rules: [LinkRouteRule] = LinkRouteRule.builtInDefaults
+    private var rewriteEnabled: Bool = false
+    private var rewriteRules: [LinkRewriteRule] = []
     private var defaultBrowserBundleID: String = "com.apple.Safari"
     private var history: [LinkRouteResult] = []
     private var pickerQueue = LinkPickerQueue()
@@ -164,6 +175,11 @@ public final class LinkRouterBroker: @unchecked Sendable {
     public var onBackupCorruptRules: (@Sendable (String) -> Bool)?
     private var rulesPersistenceGuard = ResilientPersistenceGuard()
     public var onRulesChanged: (@Sendable ([LinkRouteRule]) -> Void)?
+    public var onPersistRewriteEnabled: (@Sendable (Bool) -> Void)?
+    public var onPersistRewriteRules: (@Sendable (String) -> Void)?
+    public var onBackupCorruptRewriteRules: (@Sendable (String) -> Bool)?
+    private var rewriteRulesPersistenceGuard = ResilientPersistenceGuard()
+    public var onRewriteRulesChanged: (@Sendable ([LinkRewriteRule]) -> Void)?
     public var onPresentPicker: (@Sendable (LinkPickerRequest, Int) -> Void)?
 
     /// Test & runtime injection hooks (never touch real browsers or user folders in tests).
@@ -206,6 +222,99 @@ public final class LinkRouterBroker: @unchecked Sendable {
         let item = copy.remove(at: sourceIndex)
         copy.insert(item, at: destinationIndex)
         setRules(copy)
+    }
+
+    public func isRewriteEnabled() -> Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        return rewriteEnabled
+    }
+
+    public func setRewriteEnabled(_ enabled: Bool) {
+        lock.lock()
+        rewriteEnabled = enabled
+        let persistCB = onPersistRewriteEnabled
+        lock.unlock()
+        persistCB?(enabled)
+    }
+
+    public func currentRewriteRules() -> [LinkRewriteRule] {
+        lock.lock()
+        defer { lock.unlock() }
+        return rewriteRules
+    }
+
+    @discardableResult
+    public func setRewriteRules(_ newRules: [LinkRewriteRule]) -> LinkRewriteValidationError? {
+        if let err = LinkRouterRewriteLogic.validateRules(newRules) {
+            return err
+        }
+        lock.lock()
+        rewriteRules = newRules
+        let persistCB = onPersistRewriteRules
+        let changedCB = onRewriteRulesChanged
+        let backup = onBackupCorruptRewriteRules
+        let allowed = rewriteRulesPersistenceGuard.canProceedWithSave { raw in
+            guard let backup else { return false }
+            return backup(raw)
+        }
+        lock.unlock()
+        if allowed, let data = try? JSONEncoder().encode(newRules), let json = String(data: data, encoding: .utf8) {
+            persistCB?(json)
+        }
+        changedCB?(newRules)
+        return nil
+    }
+
+    @discardableResult
+    public func addRewriteRule(_ rule: LinkRewriteRule) -> LinkRewriteValidationError? {
+        if let err = LinkRouterRewriteLogic.validateRule(rule) {
+            return err
+        }
+        var updated = currentRewriteRules()
+        updated.insert(rule, at: 0)
+        return setRewriteRules(updated)
+    }
+
+    public func moveRewriteRule(from sourceIndex: Int, to destinationIndex: Int) {
+        var copy = currentRewriteRules()
+        guard sourceIndex >= 0, sourceIndex < copy.count,
+              destinationIndex >= 0, destinationIndex < copy.count,
+              sourceIndex != destinationIndex else { return }
+        let item = copy.remove(at: sourceIndex)
+        copy.insert(item, at: destinationIndex)
+        _ = setRewriteRules(copy)
+    }
+
+    @discardableResult
+    public func importRewriteRulesJSON(_ json: String) -> ResilientListResult<LinkRewriteRule> {
+        let result = ResilientListDecoder.decodeList(
+            LinkRewriteRule.self,
+            from: json,
+            isValid: LinkRouterRewriteLogic.isValidRule
+        )
+        lock.lock()
+        rewriteRulesPersistenceGuard.recordDecode(raw: json, isCorrupted: result.isCorrupted, droppedCount: result.droppedCount)
+        guard !result.isCorrupted else {
+            if let backup = onBackupCorruptRewriteRules {
+                _ = rewriteRulesPersistenceGuard.writePendingBackupIfNeeded(backup)
+            }
+            lock.unlock()
+            return result
+        }
+        rewriteRules = result.items
+        if result.hasLoss, let backup = onBackupCorruptRewriteRules {
+            _ = rewriteRulesPersistenceGuard.writePendingBackupIfNeeded(backup)
+        }
+        let changedCB = onRewriteRulesChanged
+        lock.unlock()
+        changedCB?(result.items)
+        return result
+    }
+
+    public func exportRewriteRulesJSON() -> String {
+        guard let data = try? JSONEncoder().encode(currentRewriteRules()), let s = String(data: data, encoding: .utf8) else { return "[]" }
+        return s
     }
 
     @discardableResult
@@ -349,14 +458,25 @@ public final class LinkRouterBroker: @unchecked Sendable {
         rules customRules: [LinkRouteRule]? = nil,
         defaultBundleID: String? = nil,
         installedBrowsers: [InstalledBrowser]? = nil,
-        modifiers: Set<LinkRouteModifier> = []
+        modifiers: Set<LinkRouteModifier> = [],
+        rewriteRules customRewriteRules: [LinkRewriteRule]? = nil,
+        rewriteEnabled customRewriteEnabled: Bool? = nil
     ) -> LinkRouteResult {
+        let effectiveRewriteEnabled = customRewriteEnabled ?? isRewriteEnabled()
+        let effectiveRewriteRules = customRewriteRules ?? currentRewriteRules()
+        let rewriteRes = LinkRouterRewriteLogic.applyRules(
+            to: urlString,
+            rules: effectiveRewriteRules,
+            enabled: effectiveRewriteEnabled
+        )
+        let routedURLString = rewriteRes.rewrittenURL
+
         let activeRules = (customRules ?? currentRules()).filter(\.enabled)
-        let parsedURL = URL(string: urlString)
+        let parsedURL = URL(string: routedURLString)
 
         var matchedRule: LinkRouteRule?
         for r in activeRules {
-            if LinkRouterEngine.ruleMatches(r, url: parsedURL, rawURLString: urlString, modifiers: modifiers) {
+            if LinkRouterEngine.ruleMatches(r, url: parsedURL, rawURLString: routedURLString, modifiers: modifiers) {
                 matchedRule = r
                 break
             }
@@ -366,11 +486,11 @@ public final class LinkRouterBroker: @unchecked Sendable {
         let cleanRes: (cleaned: String, stripped: [String], preservedForAuthOrSignature: Bool)
         if shouldStrip {
             cleanRes = LinkRouterEngine.cleanTrackingParameters(
-                urlString: urlString,
+                urlString: routedURLString,
                 trackingParamNames: Self.trackingParamNames
             )
         } else {
-            cleanRes = (urlString, [], false)
+            cleanRes = (routedURLString, [], false)
         }
 
         let action = matchedRule?.action ?? .openBrowser
@@ -448,7 +568,10 @@ public final class LinkRouterBroker: @unchecked Sendable {
             profileDirectory: resolvedProfile,
             action: action,
             fallbackReason: fallbackReason,
-            preservedForAuthOrSignature: cleanRes.preservedForAuthOrSignature,
+            preservedForAuthOrSignature: cleanRes.preservedForAuthOrSignature || rewriteRes.skipReason == .protectedAuthOrSignature,
+            rewrittenURL: rewriteRes.didRewrite ? rewriteRes.rewrittenURL : nil,
+            appliedRewriteRules: rewriteRes.appliedRuleNames,
+            rewriteSkipReason: rewriteRes.skipReason,
             launchPlan: launchPlan
         )
         recordHistory(res)
