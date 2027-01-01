@@ -95,7 +95,19 @@ public enum L10nClipboardTables {
         "clipboard.stack_empty": "Paste stack is empty",
         "clipboard.stack_cleared": "Paste stack cleared",
         "clipboard.stack_blocked_sensitive": "Sensitive item cannot be added to stack",
-        "clipboard.stack_added_count": "Added %d items to stack"
+        "clipboard.stack_added_count": "Added %d items to stack",
+        "clipboard.privacy_settings": "Privacy Settings",
+        "clipboard.exclude_transient_auto": "Exclude Transient / Auto",
+        "clipboard.exclude_transient_auto_desc": "Skip temporary and auto-generated items (org.nspasteboard markers)",
+        "clipboard.excluded_apps": "Excluded Apps",
+        "clipboard.excluded_apps_hint": "Bundle ID or app name",
+        "clipboard.excluded_apps_empty": "No custom excluded apps",
+        "clipboard.add_running_app": "Running Apps",
+        "clipboard.default_vaults_note": "Password managers and ConcealedType are always blocked.",
+        "clipboard.excluded_app_added": "Added to excluded apps",
+        "clipboard.excluded_app_removed": "Removed from excluded apps",
+        "clipboard.transient_excluded_on": "Transient/Auto exclusion enabled",
+        "clipboard.transient_excluded_off": "Transient/Auto exclusion disabled"
     ]
 
     public static let ko: [String: String] = [
@@ -176,7 +188,19 @@ public enum L10nClipboardTables {
         "clipboard.stack_empty": "순차 큐가 비어 있습니다",
         "clipboard.stack_cleared": "순차 큐를 비웠습니다",
         "clipboard.stack_blocked_sensitive": "민감 항목은 순차 큐에 담을 수 없습니다",
-        "clipboard.stack_added_count": "%d건을 순차 큐에 담았습니다"
+        "clipboard.stack_added_count": "%d건을 순차 큐에 담았습니다",
+        "clipboard.privacy_settings": "프라이버시 설정",
+        "clipboard.exclude_transient_auto": "일시·자동 클립보드 제외",
+        "clipboard.exclude_transient_auto_desc": "임시 및 자동 생성 항목 수집 제외 (org.nspasteboard 마커)",
+        "clipboard.excluded_apps": "제외 앱",
+        "clipboard.excluded_apps_hint": "번들 ID 또는 앱 이름",
+        "clipboard.excluded_apps_empty": "등록된 제외 앱이 없습니다",
+        "clipboard.add_running_app": "실행 중 앱",
+        "clipboard.default_vaults_note": "비밀번호 관리자와 ConcealedType은 항상 차단됩니다.",
+        "clipboard.excluded_app_added": "제외 앱에 추가됨",
+        "clipboard.excluded_app_removed": "제외 앱에서 제거됨",
+        "clipboard.transient_excluded_on": "일시·자동 제외 켜짐",
+        "clipboard.transient_excluded_off": "일시·자동 제외 꺼짐"
     ]
 
     public static let ja: [String: String] = [
@@ -257,7 +281,19 @@ public enum L10nClipboardTables {
         "clipboard.stack_empty": "貼付スタックは空です",
         "clipboard.stack_cleared": "貼付スタックをクリアしました",
         "clipboard.stack_blocked_sensitive": "機密項目はスタックに追加できません",
-        "clipboard.stack_added_count": "%d件をスタックに追加しました"
+        "clipboard.stack_added_count": "%d件をスタックに追加しました",
+        "clipboard.privacy_settings": "プライバシー設定",
+        "clipboard.exclude_transient_auto": "一時・自動項目を除外",
+        "clipboard.exclude_transient_auto_desc": "一時的および自動生成の項目をスキップ (org.nspasteboard)",
+        "clipboard.excluded_apps": "除外アプリ",
+        "clipboard.excluded_apps_hint": "バンドルIDまたはアプリ名",
+        "clipboard.excluded_apps_empty": "カスタム除外アプリはありません",
+        "clipboard.add_running_app": "実行中のアプリ",
+        "clipboard.default_vaults_note": "パスワード管理アプリと ConcealedType は常にブロックされます。",
+        "clipboard.excluded_app_added": "除外アプリに追加しました",
+        "clipboard.excluded_app_removed": "除外アプリから削除しました",
+        "clipboard.transient_excluded_on": "一時・自動項目の除外を有効化",
+        "clipboard.transient_excluded_off": "一時・自動項目の除外を無効化"
     ]
 
     public static let zhHans: [String: String] = [
@@ -338,7 +374,19 @@ public enum L10nClipboardTables {
         "clipboard.stack_empty": "粘贴队列为空",
         "clipboard.stack_cleared": "已清空粘贴队列",
         "clipboard.stack_blocked_sensitive": "敏感项目无法加入粘贴队列",
-        "clipboard.stack_added_count": "已将 %d 项加入队列"
+        "clipboard.stack_added_count": "已将 %d 项加入队列",
+        "clipboard.privacy_settings": "隐私设置",
+        "clipboard.exclude_transient_auto": "排除临时/自动生成项",
+        "clipboard.exclude_transient_auto_desc": "跳过临时及自动生成的剪贴板项 (org.nspasteboard 标记)",
+        "clipboard.excluded_apps": "排除的应用",
+        "clipboard.excluded_apps_hint": "Bundle ID 或应用名称",
+        "clipboard.excluded_apps_empty": "暂无自定义排除应用",
+        "clipboard.add_running_app": "运行中的应用",
+        "clipboard.default_vaults_note": "密码管理器和 ConcealedType 始终被拦截。",
+        "clipboard.excluded_app_added": "已添加到排除应用",
+        "clipboard.excluded_app_removed": "已从排除应用移除",
+        "clipboard.transient_excluded_on": "已启用临时/自动项排除",
+        "clipboard.transient_excluded_off": "已停用临时/自动项排除"
     ]
 
     public static let zhHant: [String: String] = [
@@ -419,7 +467,19 @@ public enum L10nClipboardTables {
         "clipboard.stack_empty": "貼上佇列為空",
         "clipboard.stack_cleared": "已清空貼上佇列",
         "clipboard.stack_blocked_sensitive": "敏感項目無法加入貼上佇列",
-        "clipboard.stack_added_count": "已將 %d 項加入佇列"
+        "clipboard.stack_added_count": "已將 %d 項加入佇列",
+        "clipboard.privacy_settings": "隱私設定",
+        "clipboard.exclude_transient_auto": "排除暫存/自動產生項目",
+        "clipboard.exclude_transient_auto_desc": "略過暫存與自動產生的剪貼簿項目 (org.nspasteboard 標記)",
+        "clipboard.excluded_apps": "排除的應用程式",
+        "clipboard.excluded_apps_hint": "Bundle ID 或應用程式名稱",
+        "clipboard.excluded_apps_empty": "尚未新增自訂排除應用程式",
+        "clipboard.add_running_app": "執行中的應用程式",
+        "clipboard.default_vaults_note": "密碼管理工具與 ConcealedType 一律會被攔截。",
+        "clipboard.excluded_app_added": "已新增至排除應用程式",
+        "clipboard.excluded_app_removed": "已從排除應用程式移除",
+        "clipboard.transient_excluded_on": "已啟用暫存/自動項目排除",
+        "clipboard.transient_excluded_off": "已停用暫存/自動項目排除"
     ]
 
     public static let es: [String: String] = [
@@ -500,7 +560,19 @@ public enum L10nClipboardTables {
         "clipboard.stack_empty": "La cola de pegado está vacía",
         "clipboard.stack_cleared": "Cola de pegado vaciada",
         "clipboard.stack_blocked_sensitive": "No se puede añadir un elemento sensible a la cola",
-        "clipboard.stack_added_count": "%d elementos añadidos a la cola"
+        "clipboard.stack_added_count": "%d elementos añadidos a la cola",
+        "clipboard.privacy_settings": "Ajustes de privacidad",
+        "clipboard.exclude_transient_auto": "Excluir temporales / automáticos",
+        "clipboard.exclude_transient_auto_desc": "Omitir elementos temporales y autogenerados (org.nspasteboard)",
+        "clipboard.excluded_apps": "Apps excluidas",
+        "clipboard.excluded_apps_hint": "Bundle ID o nombre de la app",
+        "clipboard.excluded_apps_empty": "Sin apps excluidas personalizadas",
+        "clipboard.add_running_app": "Apps en ejecución",
+        "clipboard.default_vaults_note": "Los gestores de contraseñas y ConcealedType siempre se bloquean.",
+        "clipboard.excluded_app_added": "Añadida a apps excluidas",
+        "clipboard.excluded_app_removed": "Eliminada de apps excluidas",
+        "clipboard.transient_excluded_on": "Exclusión temporal/automática activada",
+        "clipboard.transient_excluded_off": "Exclusión temporal/automática desactivada"
     ]
 
     public static let de: [String: String] = [
@@ -581,7 +653,19 @@ public enum L10nClipboardTables {
         "clipboard.stack_empty": "Einfügestapel ist leer",
         "clipboard.stack_cleared": "Einfügestapel geleert",
         "clipboard.stack_blocked_sensitive": "Sensibler Eintrag darf nicht in den Stapel",
-        "clipboard.stack_added_count": "%d Einträge zum Stapel hinzugefügt"
+        "clipboard.stack_added_count": "%d Einträge zum Stapel hinzugefügt",
+        "clipboard.privacy_settings": "Datenschutzeinstellungen",
+        "clipboard.exclude_transient_auto": "Temporäre / Auto-Einträge ausschließen",
+        "clipboard.exclude_transient_auto_desc": "Temporäre und automatisch erzeugte Inhalte überspringen (org.nspasteboard)",
+        "clipboard.excluded_apps": "Ausgeschlossene Apps",
+        "clipboard.excluded_apps_hint": "Bundle-ID oder App-Name",
+        "clipboard.excluded_apps_empty": "Keine eigenen ausgeschlossenen Apps",
+        "clipboard.add_running_app": "Laufende Apps",
+        "clipboard.default_vaults_note": "Passwortmanager und ConcealedType werden immer blockiert.",
+        "clipboard.excluded_app_added": "Zu ausgeschlossenen Apps hinzugefügt",
+        "clipboard.excluded_app_removed": "Aus ausgeschlossenen Apps entfernt",
+        "clipboard.transient_excluded_on": "Ausschluss temporärer/auto Einträge aktiv",
+        "clipboard.transient_excluded_off": "Ausschluss temporärer/auto Einträge deaktiviert"
     ]
 
     public static let fr: [String: String] = [
@@ -662,7 +746,19 @@ public enum L10nClipboardTables {
         "clipboard.stack_empty": "La file de collage est vide",
         "clipboard.stack_cleared": "File de collage vidée",
         "clipboard.stack_blocked_sensitive": "Élément sensible exclu de la file",
-        "clipboard.stack_added_count": "%d éléments ajoutés à la file"
+        "clipboard.stack_added_count": "%d éléments ajoutés à la file",
+        "clipboard.privacy_settings": "Paramètres de confidentialité",
+        "clipboard.exclude_transient_auto": "Exclure temporaires / auto",
+        "clipboard.exclude_transient_auto_desc": "Ignorer les éléments temporaires et auto-générés (org.nspasteboard)",
+        "clipboard.excluded_apps": "Apps exclues",
+        "clipboard.excluded_apps_hint": "Bundle ID ou nom de l'app",
+        "clipboard.excluded_apps_empty": "Aucune app exclue personnalisée",
+        "clipboard.add_running_app": "Apps en cours",
+        "clipboard.default_vaults_note": "Les gestionnaires de mots de passe et ConcealedType sont toujours bloqués.",
+        "clipboard.excluded_app_added": "Ajoutée aux apps exclues",
+        "clipboard.excluded_app_removed": "Retirée des apps exclues",
+        "clipboard.transient_excluded_on": "Exclusion temporaire/auto activée",
+        "clipboard.transient_excluded_off": "Exclusion temporaire/auto désactivée"
     ]
 
     public static let ptBR: [String: String] = [
@@ -743,7 +839,19 @@ public enum L10nClipboardTables {
         "clipboard.stack_empty": "A fila de colagem está vazia",
         "clipboard.stack_cleared": "Fila de colagem limpa",
         "clipboard.stack_blocked_sensitive": "Item sensível não pode ir para a fila",
-        "clipboard.stack_added_count": "%d itens adicionados à fila"
+        "clipboard.stack_added_count": "%d itens adicionados à fila",
+        "clipboard.privacy_settings": "Configurações de privacidade",
+        "clipboard.exclude_transient_auto": "Excluir temporários / automáticos",
+        "clipboard.exclude_transient_auto_desc": "Ignorar itens temporários e gerados automaticamente (org.nspasteboard)",
+        "clipboard.excluded_apps": "Apps excluídos",
+        "clipboard.excluded_apps_hint": "Bundle ID ou nome do app",
+        "clipboard.excluded_apps_empty": "Nenhum app excluído personalizado",
+        "clipboard.add_running_app": "Apps em execução",
+        "clipboard.default_vaults_note": "Gerenciadores de senhas e ConcealedType são sempre bloqueados.",
+        "clipboard.excluded_app_added": "Adicionado aos apps excluídos",
+        "clipboard.excluded_app_removed": "Removido dos apps excluídos",
+        "clipboard.transient_excluded_on": "Exclusão temporária/automática ativada",
+        "clipboard.transient_excluded_off": "Exclusão temporária/automática desativada"
     ]
 
     public static let it: [String: String] = [
@@ -824,6 +932,18 @@ public enum L10nClipboardTables {
         "clipboard.stack_empty": "La coda di incolla è vuota",
         "clipboard.stack_cleared": "Coda di incolla svuotata",
         "clipboard.stack_blocked_sensitive": "Elemento sensibile escluso dalla coda",
-        "clipboard.stack_added_count": "%d elementi aggiunti alla coda"
+        "clipboard.stack_added_count": "%d elementi aggiunti alla coda",
+        "clipboard.privacy_settings": "Impostazioni privacy",
+        "clipboard.exclude_transient_auto": "Escludi temporanei / automatici",
+        "clipboard.exclude_transient_auto_desc": "Ignora elementi temporanei e generati automaticamente (org.nspasteboard)",
+        "clipboard.excluded_apps": "App escluse",
+        "clipboard.excluded_apps_hint": "Bundle ID o nome app",
+        "clipboard.excluded_apps_empty": "Nessuna app esclusa personalizzata",
+        "clipboard.add_running_app": "App in esecuzione",
+        "clipboard.default_vaults_note": "I gestori di password e ConcealedType sono sempre bloccati.",
+        "clipboard.excluded_app_added": "Aggiunta alle app escluse",
+        "clipboard.excluded_app_removed": "Rimossa dalle app escluse",
+        "clipboard.transient_excluded_on": "Esclusione temporanei/automatici attiva",
+        "clipboard.transient_excluded_off": "Esclusione temporanei/automatici disattivata"
     ]
 }
