@@ -199,7 +199,7 @@ struct PresenterStudioView: View {
 
     private var dimmingSection: some View {
         let editedStyle = settings.dimStyle(for: editingDimMode)
-        FlagshipSectionCard(
+        return FlagshipSectionCard(
             title: L10n.t("presenter.dim.section_title", lang: lang),
             icon: "circle.lefthalf.filled",
             tint: FlagshipPalette.indigo
