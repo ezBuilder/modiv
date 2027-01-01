@@ -354,6 +354,9 @@ public final class PowerBroker: @unchecked Sendable {
     private var powerRing: [Double] = []
     private var tempRing: [Double] = []
 
+    // High-energy app activity sampler (visibility-gated by PowerStudioView)
+    private let highEnergySampler = HighEnergyAppSampler()
+
     /// 사용자가 잠자기 방지를 켜거나 끌 때 호출되는 영속 저장 콜백(앱 종료 teardown 시에는 호출하지 않음).
     public var onPersistKeepAwake: (@Sendable (_ enabled: Bool, _ untilEpoch: Int, _ allowDisplaySleep: Bool) -> Void)?
 
@@ -1113,10 +1116,29 @@ public final class PowerBroker: @unchecked Sendable {
         stopWorkspaceObservers()
         stopDriveAliveTimer()
         disableKeepAwake()
+        highEnergySampler.resetBaseline()
         lock.lock()
         powerRing.removeAll(keepingCapacity: false)
         tempRing.removeAll(keepingCapacity: false)
         lock.unlock()
+    }
+
+    // MARK: - High-Energy Apps & Graceful Quit (Round 52)
+
+    /// 현재 실행 중인 사용자 앱의 상대적 활동 점수(추정치)를 샘플링한다.
+    public func sampleHighEnergyApps(limit: Int = HighEnergyAppEvaluator.defaultLimit) -> [HighEnergyAppSample] {
+        highEnergySampler.sample(limit: limit)
+    }
+
+    /// 뷰가 비활성화될 때 이전 CPU 델타 기준점을 초기화한다.
+    public func pauseHighEnergySampling() {
+        highEnergySampler.resetBaseline()
+    }
+
+    /// 사용자가 명시적으로 확인한 앱에만 정상 종료(NSRunningApplication.terminate)를 요청한다.
+    /// 강제 종료는 사용하지 않는다.
+    public func requestGracefulQuit(pid: Int32, expectedBundleID: String? = nil) -> GracefulQuitResult {
+        HighEnergyAppSampler.requestGracefulQuit(pid: pid, expectedBundleID: expectedBundleID)
     }
 
     public func estimatedCacheBytes() -> UInt64 {

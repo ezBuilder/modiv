@@ -33,6 +33,7 @@ final class PowerViewModel: ObservableObject {
     @Published var mountedExternalVolumes: [String] = []
     @Published var driveAliveEnabled: Bool = false
     @Published var selectedDriveVolumes: Set<String> = []
+    @Published var highEnergyApps: [HighEnergyAppSample] = []
 
     // Inline trigger builder form state
     @Published var newRuleKind: KeepAwakeTriggerKind = .appRunning
@@ -46,6 +47,7 @@ final class PowerViewModel: ObservableObject {
     private var calibrationCoordinator: BatteryCalibrationCoordinator?
     private let previewMode: Bool
     private var isActivated = false
+    private var isHighEnergySamplingActive = false
     private var cachedMenuBarSummary: String = "100%"
 
     private static let pluginID = FlagshipCatalog.powerID
@@ -133,6 +135,8 @@ final class PowerViewModel: ObservableObject {
     func suspend() {
         guard !previewMode else { return }
         isActivated = false
+        isHighEnergySamplingActive = false
+        broker.pauseHighEnergySampling()
         scheduler.unregister(owner: Self.pluginID)
         let telemetry = Self.makeTelemetry(from: snapshot)
         calibrationCoordinator?.suspend(telemetry: telemetry)
@@ -141,6 +145,8 @@ final class PowerViewModel: ObservableObject {
     func teardown() {
         guard !previewMode else { return }
         isActivated = false
+        isHighEnergySamplingActive = false
+        broker.pauseHighEnergySampling()
         scheduler.unregister(owner: Self.pluginID)
         let telemetry = Self.makeTelemetry(from: snapshot)
         calibrationCoordinator?.teardown(telemetry: telemetry)
@@ -152,6 +158,7 @@ final class PowerViewModel: ObservableObject {
         guard !previewMode else { return }
         if !isActivated { activate(host: host) }
         else { boundHost = host }
+        isHighEnergySamplingActive = true
         scheduler.setActiveForegroundOwner(Self.pluginID)
         mountedExternalVolumes = broker.listMountedExternalVolumes()
         refreshSnapshotAsync()
@@ -159,6 +166,8 @@ final class PowerViewModel: ObservableObject {
 
     func onStudioDisappear() {
         guard !previewMode else { return }
+        isHighEnergySamplingActive = false
+        broker.pauseHighEnergySampling()
         if scheduler.currentForegroundOwner() == Self.pluginID {
             scheduler.setActiveForegroundOwner(nil)
         }
@@ -177,17 +186,44 @@ final class PowerViewModel: ObservableObject {
     func refreshSnapshotAsync() {
         guard !previewMode else { return }
         let pBroker = broker
+        let shouldSampleHighEnergy = isHighEnergySamplingActive && selectedTab == .flowGuard
         Task { @MainActor [weak self] in
-            let (snap, extVols) = await Task.detached(priority: .utility) {
+            let (snap, extVols, energyApps) = await Task.detached(priority: .utility) {
                 _ = pBroker.reconcileTriggersNow()
-                return (pBroker.snapshot(), pBroker.listMountedExternalVolumes())
+                let apps = shouldSampleHighEnergy ? pBroker.sampleHighEnergyApps() : nil
+                return (pBroker.snapshot(), pBroker.listMountedExternalVolumes(), apps)
             }.value
             guard let self else { return }
             self.snapshot = snap
             self.mountedExternalVolumes = extVols
+            if let energyApps, self.isHighEnergySamplingActive, self.selectedTab == .flowGuard {
+                self.highEnergyApps = energyApps
+            }
             self.cachedMenuBarSummary = Self.formatSummary(snap)
             self.advanceCalibrationIfActive(with: snap)
         }
+    }
+
+    func handleTabChange(to tab: PowerStudioTab) {
+        guard !previewMode else { return }
+        if tab == .flowGuard && isHighEnergySamplingActive {
+            refreshSnapshotAsync()
+        } else {
+            broker.pauseHighEnergySampling()
+        }
+    }
+
+    func requestGracefulQuit(for app: HighEnergyAppSample) -> GracefulQuitResult {
+        guard !previewMode else { return .blockedProtected }
+        let result = broker.requestGracefulQuit(pid: app.pid, expectedBundleID: app.bundleIdentifier)
+        if result == .requested || result == .alreadyTerminated {
+            highEnergyApps.removeAll { $0.pid == app.pid }
+            Task { @MainActor [weak self] in
+                try? await Task.sleep(nanoseconds: 500_000_000)
+                self?.refreshSnapshotAsync()
+            }
+        }
+        return result
     }
 
     func calibrationEligibility() -> BatteryCalibrationStartEligibility {
@@ -602,6 +638,7 @@ struct PowerStudioView: View {
         }
         .onAppear { viewModel.onStudioAppear(host: host) }
         .onDisappear { viewModel.onStudioDisappear() }
+        .onChange(of: viewModel.selectedTab) { _, next in viewModel.handleTabChange(to: next) }
     }
 
     // MARK: - Tab 1: Power Flow & Battery Charge Guard
@@ -836,6 +873,8 @@ struct PowerStudioView: View {
                         .frame(height: 76)
                 }
             }
+
+            PowerHighEnergySection(viewModel: viewModel, appState: appState)
         }
     }
 
