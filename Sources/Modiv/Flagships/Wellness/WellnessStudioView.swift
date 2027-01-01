@@ -141,6 +141,8 @@ struct WellnessStudioView: View {
     @State private var cameras: [CameraDeviceInfo] = WellnessStudioBroker.shared.availableCameraDevices()
     @State private var deferReason: WellnessDeferReason = WellnessStudioBroker.shared.currentDeferReason()
     @State private var selectedCameraID: String = ""
+    @State private var availableShortcuts: [String] = []
+    @State private var loadingShortcuts: Bool = false
     @State private var mirrorActive: Bool = false
 
     private var lang: ResolvedLanguage { appState.lang }
@@ -269,6 +271,69 @@ struct WellnessStudioView: View {
                                 : L10n.t("wellness.break.autodefer_subtitle", lang: lang),
                             isOn: Binding(get: { settings.autoDeferDuringMeetingsOrVideo }, set: { v in update { $0.autoDeferDuringMeetingsOrVideo = v } })
                         )
+                        FlagshipToggleRow(
+                            icon: "cursorarrow.motionlines",
+                            title: L10n.t("wellness.break.cursor_countdown_title", lang: lang),
+                            subtitle: L10n.t("wellness.break.cursor_countdown_subtitle", lang: lang),
+                            isOn: Binding(get: { settings.cursorCountdownEnabled }, set: { v in update { $0.cursorCountdownEnabled = v } })
+                        )
+
+                        // Shortcuts automation (safe Process + arguments, default none)
+                        VStack(alignment: .leading, spacing: 8) {
+                            HStack(spacing: 8) {
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text(L10n.t("wellness.shortcuts.title", lang: lang))
+                                        .font(M.Fonts.label)
+                                        .fontWeight(.semibold)
+                                        .foregroundStyle(M.ink)
+                                    Text(L10n.t("wellness.shortcuts.subtitle", lang: lang))
+                                        .font(M.Fonts.caption)
+                                        .foregroundStyle(M.sub)
+                                }
+                                Spacer()
+                                Action("arrow.clockwise", L10n.t("wellness.shortcuts.refresh", lang: lang), kind: .soft) {
+                                    refreshShortcuts()
+                                }
+                                .disabled(loadingShortcuts)
+                            }
+
+                            HStack(spacing: 12) {
+                                Text(L10n.t("wellness.shortcuts.on_start", lang: lang))
+                                    .font(M.Fonts.caption)
+                                    .foregroundStyle(M.sub)
+                                    .frame(width: 96, alignment: .leading)
+                                Picker("", selection: Binding(
+                                    get: { settings.breakStartShortcutName },
+                                    set: { v in update { $0.breakStartShortcutName = v } }
+                                )) {
+                                    Text(L10n.t("wellness.shortcuts.none", lang: lang)).tag("")
+                                    ForEach(shortcutOptions(including: settings.breakStartShortcutName), id: \.self) { name in
+                                        Text(name).tag(name)
+                                    }
+                                }
+                                .labelsHidden()
+                            }
+
+                            HStack(spacing: 12) {
+                                Text(L10n.t("wellness.shortcuts.on_end", lang: lang))
+                                    .font(M.Fonts.caption)
+                                    .foregroundStyle(M.sub)
+                                    .frame(width: 96, alignment: .leading)
+                                Picker("", selection: Binding(
+                                    get: { settings.breakEndShortcutName },
+                                    set: { v in update { $0.breakEndShortcutName = v } }
+                                )) {
+                                    Text(L10n.t("wellness.shortcuts.none", lang: lang)).tag("")
+                                    ForEach(shortcutOptions(including: settings.breakEndShortcutName), id: \.self) { name in
+                                        Text(name).tag(name)
+                                    }
+                                }
+                                .labelsHidden()
+                            }
+                        }
+                        .padding(10)
+                        .background(M.over.opacity(0.45), in: M.shape(12))
+
                         HStack(spacing: 8) {
                             Action("sparkles", L10n.t("wellness.break.open_now", lang: lang), kind: .primary, expand: true) {
                                 WellnessStudioBroker.shared.triggerEyeBreakOverlayNow()
@@ -424,6 +489,24 @@ struct WellnessStudioView: View {
         WellnessStudioBroker.shared.updateSettings(mutate)
         settings = WellnessStudioBroker.shared.currentSettings()
         deferReason = WellnessStudioBroker.shared.currentDeferReason()
+    }
+
+    private func refreshShortcuts() {
+        loadingShortcuts = true
+        WellnessStudioBroker.shared.availableShortcuts { list in
+            DispatchQueue.main.async {
+                availableShortcuts = list
+                loadingShortcuts = false
+            }
+        }
+    }
+
+    private func shortcutOptions(including current: String) -> [String] {
+        var items = availableShortcuts
+        if !current.isEmpty && !items.contains(current) {
+            items.insert(current, at: 0)
+        }
+        return items
     }
 
     private func formatMMSS(_ seconds: Int) -> String {

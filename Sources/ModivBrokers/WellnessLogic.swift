@@ -285,6 +285,180 @@ public struct WellnessTickOutcome: Sendable, Equatable {
     }
 }
 
+// MARK: - Cursor Countdown Policy (Pure Logic)
+
+public enum WellnessCursorCountdownPolicy {
+    public static let defaultPanelSize = CGSize(width: 76, height: 28)
+    public static let defaultCursorOffset = CGPoint(x: 16, y: -28)
+    public static let edgePadding: CGFloat = 8
+
+    public static func shouldShow(
+        enabled: Bool,
+        phase: EyeBreakPhase,
+        remainingPreviewSeconds: Int
+    ) -> Bool {
+        enabled && phase == .breakPreview && remainingPreviewSeconds > 0
+    }
+
+    public static func panelOrigin(
+        mouseLocation: CGPoint,
+        panelSize: CGSize = defaultPanelSize,
+        offset: CGPoint = defaultCursorOffset,
+        visibleFrame: CGRect,
+        padding: CGFloat = edgePadding
+    ) -> CGPoint {
+        let minX = visibleFrame.minX + padding
+        let maxX = max(minX, visibleFrame.maxX - panelSize.width - padding)
+        let minY = visibleFrame.minY + padding
+        let maxY = max(minY, visibleFrame.maxY - panelSize.height - padding)
+
+        var x = mouseLocation.x + offset.x
+        if x + panelSize.width + padding > visibleFrame.maxX {
+            x = mouseLocation.x - panelSize.width - abs(offset.x)
+        }
+
+        var y = mouseLocation.y + offset.y
+        if y - padding < visibleFrame.minY {
+            y = mouseLocation.y + abs(offset.y)
+        }
+
+        return CGPoint(
+            x: max(minX, min(maxX, x)),
+            y: max(minY, min(maxY, y))
+        )
+    }
+}
+
+// MARK: - Shortcuts Execution Policy (Safe Process + Arguments, Zero Shell Interpolation)
+
+public enum WellnessShortcutEvent: String, Sendable, Equatable {
+    case breakStart
+    case breakEnd
+}
+
+public struct WellnessShortcutLaunchPlan: Sendable, Equatable {
+    public let executablePath: String
+    public let arguments: [String]
+    public let shortcutName: String
+
+    public init(executablePath: String, arguments: [String], shortcutName: String) {
+        self.executablePath = executablePath
+        self.arguments = arguments
+        self.shortcutName = shortcutName
+    }
+}
+
+public enum WellnessShortcutPolicy {
+    public static let executablePath = "/usr/bin/shortcuts"
+    public static let maxNameLength = 128
+
+    /// Trims whitespace and rejects empty, overlong, control-character, or flag-like names.
+    /// Spaces and Unicode are allowed because the name is passed as a single Process argument.
+    public static func sanitizeName(_ raw: String) -> String? {
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty, trimmed.count <= maxNameLength else { return nil }
+        guard !trimmed.hasPrefix("-") else { return nil }
+        if trimmed.unicodeScalars.contains(where: { CharacterSet.controlCharacters.contains($0) }) {
+            return nil
+        }
+        return trimmed
+    }
+
+    public static func buildLaunchPlan(shortcutName: String) -> WellnessShortcutLaunchPlan? {
+        guard let safeName = sanitizeName(shortcutName) else { return nil }
+        return WellnessShortcutLaunchPlan(
+            executablePath: executablePath,
+            arguments: ["run", safeName],
+            shortcutName: safeName
+        )
+    }
+
+    public static func resolveShortcutName(
+        for event: WellnessShortcutEvent,
+        breakStartName: String,
+        breakEndName: String
+    ) -> String? {
+        switch event {
+        case .breakStart: return sanitizeName(breakStartName)
+        case .breakEnd: return sanitizeName(breakEndName)
+        }
+    }
+
+    public static func parseShortcutListOutput(_ output: String) -> [String] {
+        var seen = Set<String>()
+        var result: [String] = []
+        for line in output.components(separatedBy: .newlines) {
+            guard let name = sanitizeName(line) else { continue }
+            if seen.insert(name).inserted {
+                result.append(name)
+            }
+        }
+        return result
+    }
+}
+
+public enum WellnessShortcutTransition {
+    public static func events(
+        wasInBreak: Bool,
+        isInBreak: Bool,
+        didCompleteBreak: Bool
+    ) -> [WellnessShortcutEvent] {
+        if !wasInBreak && isInBreak {
+            return [.breakStart]
+        }
+        if wasInBreak && (!isInBreak || didCompleteBreak) {
+            return [.breakEnd]
+        }
+        if !wasInBreak && didCompleteBreak {
+            return [.breakEnd]
+        }
+        return []
+    }
+}
+
+public enum WellnessShortcutRunner {
+    public typealias Executor = @Sendable (WellnessShortcutLaunchPlan) -> Void
+
+    public static func defaultExecute(plan: WellnessShortcutLaunchPlan) {
+        guard FileManager.default.isExecutableFile(atPath: plan.executablePath) else { return }
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: plan.executablePath)
+        process.arguments = plan.arguments
+        process.standardInput = FileHandle.nullDevice
+        process.standardOutput = FileHandle.nullDevice
+        process.standardError = FileHandle.nullDevice
+        do {
+            try process.run()
+        } catch {
+            // Non-fatal: shortcut execution must never disrupt break timers or UI.
+        }
+    }
+
+    public static func listInstalledShortcuts() -> [String] {
+        let path = WellnessShortcutPolicy.executablePath
+        guard FileManager.default.isExecutableFile(atPath: path) else { return [] }
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: path)
+        process.arguments = ["list"]
+        let pipe = Pipe()
+        process.standardInput = FileHandle.nullDevice
+        process.standardOutput = pipe
+        process.standardError = FileHandle.nullDevice
+        do {
+            try process.run()
+            let data = pipe.fileHandleForReading.readDataToEndOfFile()
+            process.waitUntilExit()
+            guard process.terminationStatus == 0,
+                  let output = String(data: data, encoding: .utf8) else {
+                return []
+            }
+            return WellnessShortcutPolicy.parseShortcutListOutput(output)
+        } catch {
+            return []
+        }
+    }
+}
+
 public enum WellnessSystemDeferralProbe {
     public typealias Provider = @Sendable () -> (cameraInUse: Bool, displaySleepPrevented: Bool)
 }

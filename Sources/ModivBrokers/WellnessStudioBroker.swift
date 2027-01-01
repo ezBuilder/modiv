@@ -392,6 +392,9 @@ public struct WellnessSettings: Codable, Sendable, Equatable {
     public var ringLightEnabled: Bool
     public var eyeBreak: EyeBreakStateMachine
     public var autoDeferDuringMeetingsOrVideo: Bool
+    public var cursorCountdownEnabled: Bool
+    public var breakStartShortcutName: String
+    public var breakEndShortcutName: String
     public var keySoundEnabled: Bool
     public var keySoundProfile: MechanicalSwitchProfile
     public var keySoundVolume: Double
@@ -402,6 +405,9 @@ public struct WellnessSettings: Codable, Sendable, Equatable {
         case ringLightEnabled
         case eyeBreak
         case autoDeferDuringMeetingsOrVideo
+        case cursorCountdownEnabled
+        case breakStartShortcutName
+        case breakEndShortcutName
         case keySoundEnabled
         case keySoundProfile
         case keySoundVolume
@@ -413,6 +419,9 @@ public struct WellnessSettings: Codable, Sendable, Equatable {
         ringLightEnabled: Bool = false,
         eyeBreak: EyeBreakStateMachine = EyeBreakStateMachine(previewDurationSeconds: 10),
         autoDeferDuringMeetingsOrVideo: Bool = true,
+        cursorCountdownEnabled: Bool = false,
+        breakStartShortcutName: String = "",
+        breakEndShortcutName: String = "",
         keySoundEnabled: Bool = false,
         keySoundProfile: MechanicalSwitchProfile = .topre,
         keySoundVolume: Double = 0.55,
@@ -422,6 +431,9 @@ public struct WellnessSettings: Codable, Sendable, Equatable {
         self.ringLightEnabled = ringLightEnabled
         self.eyeBreak = eyeBreak
         self.autoDeferDuringMeetingsOrVideo = autoDeferDuringMeetingsOrVideo
+        self.cursorCountdownEnabled = cursorCountdownEnabled
+        self.breakStartShortcutName = breakStartShortcutName
+        self.breakEndShortcutName = breakEndShortcutName
         self.keySoundEnabled = keySoundEnabled
         self.keySoundProfile = keySoundProfile
         self.keySoundVolume = keySoundVolume
@@ -434,6 +446,9 @@ public struct WellnessSettings: Codable, Sendable, Equatable {
         self.ringLightEnabled = try c.decodeIfPresent(Bool.self, forKey: .ringLightEnabled) ?? false
         self.eyeBreak = try c.decodeIfPresent(EyeBreakStateMachine.self, forKey: .eyeBreak) ?? EyeBreakStateMachine(previewDurationSeconds: 10)
         self.autoDeferDuringMeetingsOrVideo = try c.decodeIfPresent(Bool.self, forKey: .autoDeferDuringMeetingsOrVideo) ?? true
+        self.cursorCountdownEnabled = try c.decodeIfPresent(Bool.self, forKey: .cursorCountdownEnabled) ?? false
+        self.breakStartShortcutName = try c.decodeIfPresent(String.self, forKey: .breakStartShortcutName) ?? ""
+        self.breakEndShortcutName = try c.decodeIfPresent(String.self, forKey: .breakEndShortcutName) ?? ""
         self.keySoundEnabled = try c.decodeIfPresent(Bool.self, forKey: .keySoundEnabled) ?? false
         self.keySoundProfile = try c.decodeIfPresent(MechanicalSwitchProfile.self, forKey: .keySoundProfile) ?? .topre
         self.keySoundVolume = try c.decodeIfPresent(Double.self, forKey: .keySoundVolume) ?? 0.55
@@ -561,6 +576,56 @@ private final class EyeBreakPreviewContentView: NSView {
 }
 
 @MainActor
+private final class EyeBreakCursorCountdownPanel: NSPanel {
+    override var canBecomeKey: Bool { false }
+    override var canBecomeMain: Bool { false }
+}
+
+@MainActor
+private final class EyeBreakCursorCountdownView: NSView {
+    private let countdownLabel = NSTextField(labelWithString: "")
+    private let formatSeconds: @Sendable (Int) -> String
+
+    init(
+        frame: NSRect,
+        remainingSeconds: Int,
+        formatSeconds: @escaping @Sendable (Int) -> String
+    ) {
+        self.formatSeconds = formatSeconds
+        super.init(frame: frame)
+        wantsLayer = true
+        layer?.cornerRadius = frame.height / 2
+        layer?.masksToBounds = true
+
+        let effect = NSVisualEffectView(frame: bounds)
+        effect.autoresizingMask = [.width, .height]
+        effect.material = .hudWindow
+        effect.blendingMode = .behindWindow
+        effect.state = .active
+        effect.appearance = NSAppearance(named: .darkAqua)
+        addSubview(effect)
+
+        countdownLabel.font = NSFont.monospacedDigitSystemFont(ofSize: 13, weight: .bold)
+        countdownLabel.textColor = NSColor(srgbRed: 0.38, green: 0.65, blue: 0.98, alpha: 1.0)
+        countdownLabel.alignment = .center
+        countdownLabel.stringValue = formatSeconds(max(1, remainingSeconds))
+        countdownLabel.translatesAutoresizingMaskIntoConstraints = false
+
+        addSubview(countdownLabel)
+        NSLayoutConstraint.activate([
+            countdownLabel.centerXAnchor.constraint(equalTo: centerXAnchor),
+            countdownLabel.centerYAnchor.constraint(equalTo: centerYAnchor)
+        ])
+    }
+
+    required init?(coder: NSCoder) { nil }
+
+    func updateCountdown(_ seconds: Int) {
+        countdownLabel.stringValue = formatSeconds(max(0, seconds))
+    }
+}
+
+@MainActor
 private final class EyeBreakOverlayPanel: NSPanel {
     var onEscape: (() -> Void)?
     override var canBecomeKey: Bool { true }
@@ -668,7 +733,9 @@ public final class WellnessStudioBroker: @unchecked Sendable {
     private let lock = NSLock()
     private let cameraQueue = DispatchQueue(label: "app.ezbuilder.modiv.wellness.camera", qos: .userInitiated)
     private let audioQueue = DispatchQueue(label: "app.ezbuilder.modiv.wellness.audio", qos: .userInteractive)
+    private let shortcutQueue = DispatchQueue(label: "app.ezbuilder.modiv.wellness.shortcuts", qos: .utility)
     private let deferralProbe: WellnessSystemDeferralProbe.Provider
+    private let shortcutExecutor: WellnessShortcutRunner.Executor
 
     private var settings = WellnessSettings()
     private var monotonicClock = WellnessMonotonicClock()
@@ -697,14 +764,21 @@ public final class WellnessStudioBroker: @unchecked Sendable {
     private var eyeBreakContentViews: [EyeBreakOverlayContentView] = []
     private var previewPanels: [EyeBreakPreviewPanel] = []
     private var previewContentViews: [EyeBreakPreviewContentView] = []
+    private var cursorCountdownPanel: EyeBreakCursorCountdownPanel?
+    private var cursorCountdownView: EyeBreakCursorCountdownView?
+    private var cursorFollowTimer: Timer?
 
     public var onPersistSettings: (@Sendable (String) -> Void)?
     public var onEyeBreakStateChanged: (@Sendable (EyeBreakStateMachine, EyeBreakPhase) -> Void)?
     public var onDeferReasonChanged: (@Sendable (WellnessDeferReason) -> Void)?
     public var localizeString: (@Sendable (String) -> String)?
 
-    public init(deferralProbe: @escaping WellnessSystemDeferralProbe.Provider = WellnessStudioBroker.defaultSystemDeferralProbe) {
+    public init(
+        deferralProbe: @escaping WellnessSystemDeferralProbe.Provider = WellnessStudioBroker.defaultSystemDeferralProbe,
+        shortcutExecutor: @escaping WellnessShortcutRunner.Executor = WellnessShortcutRunner.defaultExecute
+    ) {
         self.deferralProbe = deferralProbe
+        self.shortcutExecutor = shortcutExecutor
     }
 
     deinit {
@@ -741,22 +815,37 @@ public final class WellnessStudioBroker: @unchecked Sendable {
     public func updateSettings(_ mutate: (inout WellnessSettings) -> Void) {
         lock.lock()
         let wasEnabled = settings.eyeBreak.enabled
+        let wasInBreak = settings.eyeBreak.remainingBreakSeconds > 0
+        let wasCursorEnabled = settings.cursorCountdownEnabled
         mutate(&settings)
         let shouldDismissOverlays = wasEnabled && !settings.eyeBreak.enabled
         if shouldDismissOverlays {
             settings.eyeBreak.cancelActiveBreak()
             overlayGeneration &+= 1
         }
+        let isInBreak = settings.eyeBreak.remainingBreakSeconds > 0
+        let shouldCloseCursor = wasCursorEnabled && !settings.cursorCountdownEnabled
         let copy = settings
         let cb = onPersistSettings
         let keySoundActive = isActive && copy.keySoundEnabled
         lock.unlock()
+
+        let events = WellnessShortcutTransition.events(
+            wasInBreak: wasInBreak,
+            isInBreak: isInBreak,
+            didCompleteBreak: false
+        )
+        dispatchShortcutEvents(events, settings: copy)
 
         persistSettings(copy, callback: cb)
         reconcileKeySoundTap(enabled: keySoundActive)
 
         if shouldDismissOverlays {
             dismissEyeBreakOverlay()
+        } else if shouldCloseCursor {
+            DispatchQueue.main.async { [weak self] in
+                self?.closeCursorCountdownOnMain()
+            }
         }
     }
 
@@ -898,7 +987,9 @@ public final class WellnessStudioBroker: @unchecked Sendable {
 
     public func triggerEyeBreakOverlayNow() {
         lock.lock()
+        let wasInBreak = settings.eyeBreak.remainingBreakSeconds > 0
         settings.eyeBreak.startBreakNow()
+        let isInBreak = settings.eyeBreak.remainingBreakSeconds > 0
         let copy = settings
         let rem = settings.eyeBreak.remainingBreakSeconds
         overlayGeneration &+= 1
@@ -906,6 +997,13 @@ public final class WellnessStudioBroker: @unchecked Sendable {
         let persistCB = onPersistSettings
         let stateCB = onEyeBreakStateChanged
         lock.unlock()
+
+        let events = WellnessShortcutTransition.events(
+            wasInBreak: wasInBreak,
+            isInBreak: isInBreak,
+            didCompleteBreak: false
+        )
+        dispatchShortcutEvents(events, settings: copy)
 
         persistSettings(copy, callback: persistCB)
         stateCB?(copy.eyeBreak, .breakDue)
@@ -928,6 +1026,31 @@ public final class WellnessStudioBroker: @unchecked Sendable {
         lock.lock()
         defer { lock.unlock() }
         return overlayGeneration == gen && isActive
+    }
+
+    // MARK: - Shortcuts Dispatch & Discovery
+
+    public func availableShortcuts(completion: @escaping @Sendable ([String]) -> Void) {
+        shortcutQueue.async {
+            completion(WellnessShortcutRunner.listInstalledShortcuts())
+        }
+    }
+
+    private func dispatchShortcutEvents(_ events: [WellnessShortcutEvent], settings snapshot: WellnessSettings) {
+        guard !events.isEmpty else { return }
+        for event in events {
+            guard let rawName = WellnessShortcutPolicy.resolveShortcutName(
+                for: event,
+                breakStartName: snapshot.breakStartShortcutName,
+                breakEndName: snapshot.breakEndShortcutName
+            ), let plan = WellnessShortcutPolicy.buildLaunchPlan(shortcutName: rawName) else {
+                continue
+            }
+            let executor = shortcutExecutor
+            shortcutQueue.async {
+                executor(plan)
+            }
+        }
     }
 
     // MARK: - Key Sound Preview
@@ -1015,6 +1138,7 @@ public final class WellnessStudioBroker: @unchecked Sendable {
                 "eye_break_enabled": st.eyeBreak.enabled,
                 "remaining_work_seconds": st.eyeBreak.remainingWorkSeconds,
                 "completed_breaks_today": st.eyeBreak.completedBreaksToday,
+                "cursor_countdown_enabled": st.cursorCountdownEnabled,
                 "defer_reason": deferReason.rawValue,
                 "key_sound": st.keySoundEnabled,
                 "cameras": availableCameraNames().count
@@ -1045,6 +1169,7 @@ public final class WellnessStudioBroker: @unchecked Sendable {
             lock.unlock()
             return
         }
+        let wasInBreak = settings.eyeBreak.remainingBreakSeconds > 0
         let clockSample = monotonicClock.sample(uptime: uptime, wallDate: now)
         let outcome = settings.eyeBreak.advance(
             deltaSeconds: clockSample.workDeltaSeconds,
@@ -1053,6 +1178,7 @@ public final class WellnessStudioBroker: @unchecked Sendable {
             sleepGapSeconds: clockSample.sleepGapSeconds,
             now: now
         )
+        let isInBreak = settings.eyeBreak.remainingBreakSeconds > 0
         let settingsSnapshot = settings
         let ebSnapshot = settings.eyeBreak
         let deferChanged = lastDeferReason != deferReason
@@ -1062,6 +1188,13 @@ public final class WellnessStudioBroker: @unchecked Sendable {
         let persistCB = onPersistSettings
         let currentGen = overlayGeneration
         lock.unlock()
+
+        let shortcutEvents = WellnessShortcutTransition.events(
+            wasInBreak: wasInBreak,
+            isInBreak: isInBreak,
+            didCompleteBreak: outcome.didCompleteBreak
+        )
+        dispatchShortcutEvents(shortcutEvents, settings: settingsSnapshot)
 
         if outcome.shouldPersist {
             persistSettings(settingsSnapshot, callback: persistCB)
@@ -1074,6 +1207,11 @@ public final class WellnessStudioBroker: @unchecked Sendable {
         switch outcome.phase {
         case .breakPreview:
             let rem = ebSnapshot.remainingPreviewSeconds
+            let showCursor = WellnessCursorCountdownPolicy.shouldShow(
+                enabled: settingsSnapshot.cursorCountdownEnabled,
+                phase: outcome.phase,
+                remainingPreviewSeconds: rem
+            )
             DispatchQueue.main.async { [weak self] in
                 guard let self, self.isOverlayGenerationCurrent(currentGen) else { return }
                 if self.previewPanels.isEmpty {
@@ -1082,6 +1220,11 @@ public final class WellnessStudioBroker: @unchecked Sendable {
                     for view in self.previewContentViews {
                         view.updateCountdown(rem)
                     }
+                }
+                if showCursor {
+                    self.showOrUpdateCursorCountdownOnMain(remainingSeconds: rem, expectedGeneration: currentGen)
+                } else {
+                    self.closeCursorCountdownOnMain()
                 }
             }
         case .breakDue:
@@ -1101,7 +1244,7 @@ public final class WellnessStudioBroker: @unchecked Sendable {
         case .working, .pausedIdle, .deferred:
             DispatchQueue.main.async { [weak self] in
                 guard let self else { return }
-                if !self.eyeBreakPanels.isEmpty || !self.previewPanels.isEmpty {
+                if !self.eyeBreakPanels.isEmpty || !self.previewPanels.isEmpty || self.cursorCountdownPanel != nil {
                     self.closeAllOverlaysOnMain()
                 }
             }
@@ -1298,7 +1441,79 @@ public final class WellnessStudioBroker: @unchecked Sendable {
     }
 
     @MainActor
+    private func showOrUpdateCursorCountdownOnMain(remainingSeconds: Int, expectedGeneration: UInt64) {
+        guard isOverlayGenerationCurrent(expectedGeneration) else { return }
+        if let existingView = cursorCountdownView, let panel = cursorCountdownPanel {
+            existingView.updateCountdown(remainingSeconds)
+            positionCursorCountdownPanel(panel)
+            return
+        }
+
+        let size = WellnessCursorCountdownPolicy.defaultPanelSize
+        let panel = EyeBreakCursorCountdownPanel(
+            contentRect: NSRect(origin: .zero, size: size),
+            styleMask: [.borderless, .nonactivatingPanel],
+            backing: .buffered,
+            defer: false
+        )
+        panel.level = .floating
+        panel.isOpaque = false
+        panel.backgroundColor = .clear
+        panel.hasShadow = true
+        panel.ignoresMouseEvents = true
+        panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .ignoresCycle]
+
+        let view = EyeBreakCursorCountdownView(
+            frame: NSRect(origin: .zero, size: size),
+            remainingSeconds: remainingSeconds,
+            formatSeconds: { [weak self] s in
+                self?.formattedSeconds(s) ?? "\(s)s"
+            }
+        )
+        panel.contentView = view
+        cursorCountdownPanel = panel
+        cursorCountdownView = view
+        positionCursorCountdownPanel(panel)
+        panel.orderFrontRegardless()
+
+        cursorFollowTimer?.invalidate()
+        cursorFollowTimer = Timer.scheduledTimer(withTimeInterval: 1.0 / 30.0, repeats: true) { [weak self] _ in
+            Task { @MainActor in
+                guard let self, let activePanel = self.cursorCountdownPanel else { return }
+                self.positionCursorCountdownPanel(activePanel)
+            }
+        }
+    }
+
+    @MainActor
+    private func positionCursorCountdownPanel(_ panel: NSPanel) {
+        let mouse = NSEvent.mouseLocation
+        let screen = NSScreen.screens.first(where: { $0.frame.contains(mouse) }) ?? NSScreen.main ?? NSScreen.screens.first
+        guard let visibleFrame = screen?.visibleFrame else { return }
+        let origin = WellnessCursorCountdownPolicy.panelOrigin(
+            mouseLocation: mouse,
+            panelSize: panel.frame.size,
+            visibleFrame: visibleFrame
+        )
+        panel.setFrameOrigin(origin)
+    }
+
+    @MainActor
+    private func closeCursorCountdownOnMain() {
+        cursorFollowTimer?.invalidate()
+        cursorFollowTimer = nil
+        if let panel = cursorCountdownPanel {
+            panel.orderOut(nil)
+            panel.contentView = nil
+            panel.close()
+        }
+        cursorCountdownPanel = nil
+        cursorCountdownView = nil
+    }
+
+    @MainActor
     private func closePreviewOverlaysOnMain() {
+        closeCursorCountdownOnMain()
         for panel in previewPanels {
             panel.orderOut(nil)
             panel.contentView = nil

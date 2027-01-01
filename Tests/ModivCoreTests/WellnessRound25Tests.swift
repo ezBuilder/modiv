@@ -298,6 +298,9 @@ final class WellnessRound25Tests: XCTestCase {
         XCTAssertEqual(decoded.eyeBreak.completedBreaksToday, 2)
         XCTAssertEqual(decoded.eyeBreak.previewDurationSeconds, 10)
         XCTAssertTrue(decoded.autoDeferDuringMeetingsOrVideo)
+        XCTAssertFalse(decoded.cursorCountdownEnabled)
+        XCTAssertEqual(decoded.breakStartShortcutName, "")
+        XCTAssertEqual(decoded.breakEndShortcutName, "")
         XCTAssertTrue(decoded.keySoundEnabled)
         XCTAssertEqual(decoded.keySoundProfile, .holyPanda)
         XCTAssertEqual(decoded.keySoundVolume, 0.8, accuracy: 0.001)
@@ -334,5 +337,131 @@ final class WellnessRound25Tests: XCTestCase {
             let content = try String(contentsOf: file, encoding: .utf8)
             XCTAssertFalse(content.contains("isKo"), "Found forbidden isKo bifurcation in \(file.lastPathComponent)")
         }
+    }
+
+    // MARK: - 10. Cursor Countdown Policy & Clamping (Round 65)
+
+    func testCursorCountdownPolicyAndClamping() {
+        let defaults = WellnessSettings()
+        XCTAssertFalse(defaults.cursorCountdownEnabled)
+
+        XCTAssertFalse(WellnessCursorCountdownPolicy.shouldShow(enabled: false, phase: .breakPreview, remainingPreviewSeconds: 10))
+        XCTAssertFalse(WellnessCursorCountdownPolicy.shouldShow(enabled: true, phase: .working, remainingPreviewSeconds: 10))
+        XCTAssertFalse(WellnessCursorCountdownPolicy.shouldShow(enabled: true, phase: .breakDue, remainingPreviewSeconds: 10))
+        XCTAssertFalse(WellnessCursorCountdownPolicy.shouldShow(enabled: true, phase: .resting, remainingPreviewSeconds: 10))
+        XCTAssertFalse(WellnessCursorCountdownPolicy.shouldShow(enabled: true, phase: .deferred, remainingPreviewSeconds: 10))
+        XCTAssertFalse(WellnessCursorCountdownPolicy.shouldShow(enabled: true, phase: .breakPreview, remainingPreviewSeconds: 0))
+        XCTAssertTrue(WellnessCursorCountdownPolicy.shouldShow(enabled: true, phase: .breakPreview, remainingPreviewSeconds: 5))
+
+        let screen = CGRect(x: 0, y: 0, width: 1440, height: 900)
+        let size = CGSize(width: 76, height: 28)
+
+        // Center of screen: placed slightly right and below cursor.
+        let centerOrigin = WellnessCursorCountdownPolicy.panelOrigin(
+            mouseLocation: CGPoint(x: 500, y: 500),
+            panelSize: size,
+            visibleFrame: screen
+        )
+        XCTAssertEqual(centerOrigin.x, 516, accuracy: 0.01)
+        XCTAssertEqual(centerOrigin.y, 472, accuracy: 0.01)
+
+        // Near right/bottom edges: flips and stays strictly inside visibleFrame.
+        let cornerOrigin = WellnessCursorCountdownPolicy.panelOrigin(
+            mouseLocation: CGPoint(x: 1435, y: 4),
+            panelSize: size,
+            visibleFrame: screen
+        )
+        XCTAssertGreaterThanOrEqual(cornerOrigin.x, screen.minX + 8)
+        XCTAssertLessThanOrEqual(cornerOrigin.x + size.width, screen.maxX - 8)
+        XCTAssertGreaterThanOrEqual(cornerOrigin.y, screen.minY + 8)
+        XCTAssertLessThanOrEqual(cornerOrigin.y + size.height, screen.maxY - 8)
+    }
+
+    // MARK: - 11. Shortcuts Launch Plan Sanitization & Arguments (Round 65)
+
+    func testShortcutLaunchPlanSanitizationAndArguments() {
+        let defaults = WellnessSettings()
+        XCTAssertEqual(defaults.breakStartShortcutName, "")
+        XCTAssertEqual(defaults.breakEndShortcutName, "")
+
+        // Valid names including spaces, Unicode, and shell metacharacters stay in a single argument.
+        let dangerousLooking = "Focus; rm -rf / && $(whoami)"
+        let plan = WellnessShortcutPolicy.buildLaunchPlan(shortcutName: "  \(dangerousLooking)  ")
+        XCTAssertEqual(plan?.executablePath, "/usr/bin/shortcuts")
+        XCTAssertEqual(plan?.arguments, ["run", dangerousLooking])
+        XCTAssertEqual(plan?.shortcutName, dangerousLooking)
+
+        let koreanPlan = WellnessShortcutPolicy.buildLaunchPlan(shortcutName: "휴식 집중 모드")
+        XCTAssertEqual(koreanPlan?.arguments, ["run", "휴식 집중 모드"])
+
+        // Invalid names are rejected.
+        XCTAssertNil(WellnessShortcutPolicy.buildLaunchPlan(shortcutName: ""))
+        XCTAssertNil(WellnessShortcutPolicy.buildLaunchPlan(shortcutName: "   \n\t  "))
+        XCTAssertNil(WellnessShortcutPolicy.buildLaunchPlan(shortcutName: "--list"))
+        XCTAssertNil(WellnessShortcutPolicy.buildLaunchPlan(shortcutName: "-h"))
+        XCTAssertNil(WellnessShortcutPolicy.buildLaunchPlan(shortcutName: "bad\nname"))
+        XCTAssertNil(WellnessShortcutPolicy.buildLaunchPlan(shortcutName: String(repeating: "a", count: 129)))
+
+        // Shortcut list parser trims, skips blanks/flags, and deduplicates preserving order.
+        let parsed = WellnessShortcutPolicy.parseShortcutListOutput("Focus On\n\n  Break End  \nFocus On\n--bad\nRelax")
+        XCTAssertEqual(parsed, ["Focus On", "Break End", "Relax"])
+    }
+
+    // MARK: - 12. Break Start/End Shortcut State Transitions & Broker Dispatch (Round 65)
+
+    func testShortcutTransitionEventsAndBrokerDispatch() {
+        // Pure transition matrix.
+        XCTAssertEqual(WellnessShortcutTransition.events(wasInBreak: false, isInBreak: true, didCompleteBreak: false), [.breakStart])
+        XCTAssertEqual(WellnessShortcutTransition.events(wasInBreak: true, isInBreak: true, didCompleteBreak: false), [])
+        XCTAssertEqual(WellnessShortcutTransition.events(wasInBreak: true, isInBreak: false, didCompleteBreak: true), [.breakEnd])
+        XCTAssertEqual(WellnessShortcutTransition.events(wasInBreak: true, isInBreak: false, didCompleteBreak: false), [.breakEnd])
+        XCTAssertEqual(WellnessShortcutTransition.events(wasInBreak: false, isInBreak: false, didCompleteBreak: false), [])
+
+        let expStart = expectation(description: "breakStart shortcut dispatched")
+        let expEnd = expectation(description: "breakEnd shortcut dispatched")
+        let recorderLock = NSLock()
+        var recordedPlans: [WellnessShortcutLaunchPlan] = []
+
+        let broker = WellnessStudioBroker(
+            deferralProbe: { (false, false) },
+            shortcutExecutor: { plan in
+                recorderLock.lock()
+                recordedPlans.append(plan)
+                let count = recordedPlans.count
+                recorderLock.unlock()
+                if count == 1 { expStart.fulfill() }
+                if count == 2 { expEnd.fulfill() }
+            }
+        )
+        broker.updateSettings {
+            $0.breakStartShortcutName = "Start Break Mode"
+            $0.breakEndShortcutName = "End Break Mode"
+        }
+
+        // Starting break triggers breakStart exactly once.
+        broker.triggerEyeBreakOverlayNow()
+        // Calling again while already in break must NOT double-fire.
+        broker.triggerEyeBreakOverlayNow()
+        wait(for: [expStart], timeout: 2.0)
+
+        // Skipping during active break triggers breakEnd.
+        broker.updateSettings {
+            $0.eyeBreak.skipBreak()
+        }
+        wait(for: [expEnd], timeout: 2.0)
+
+        // Disabling while NOT in break must not dispatch extra commands.
+        broker.updateSettings {
+            $0.eyeBreak.enabled = false
+        }
+        Thread.sleep(forTimeInterval: 0.1)
+
+        recorderLock.lock()
+        let snapshot = recordedPlans
+        recorderLock.unlock()
+        XCTAssertEqual(snapshot.count, 2)
+        XCTAssertEqual(snapshot[0].arguments, ["run", "Start Break Mode"])
+        XCTAssertEqual(snapshot[1].arguments, ["run", "End Break Mode"])
+        broker.teardown()
     }
 }
