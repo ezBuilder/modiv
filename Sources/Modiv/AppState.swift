@@ -77,7 +77,9 @@ public enum ToolbarTier: Equatable {
     @Published public var announcements: [ModivAnnouncement] = ModivCommunityClient.defaultOfflineAnnouncements()
     @Published public var readAnnouncementIDs: Set<String> = []
     @Published public var dismissedBannerIDs: Set<String> = []
-    @Published public var updateState: ModivUpdateCheckState = .idle
+    @Published public var updateState: ModivUpdateCheckState = .idle {
+        didSet { onUpdateStateChanged?(updateState) }
+    }
     @Published public var showAnnouncementsSheet: Bool = false
     @Published public var showSupportSheet: Bool = false
     @Published public var githubStarCount: Int?
@@ -95,6 +97,14 @@ public enum ToolbarTier: Equatable {
     private var toastTask: Task<Void, Never>?
 
     public var onAppearanceChanged: ((AppearanceMode) -> Void)?
+    public var onUpdateStateChanged: ((ModivUpdateCheckState) -> Void)?
+
+    public var availableUpdateRelease: ModivAppReleaseInfo? {
+        if case .updateAvailable(let rel) = updateState {
+            return rel
+        }
+        return nil
+    }
     private weak var boundHost: PluginHost?
     private var isRestoringHostSettings = false
     private var themeChangeObserver: NSObjectProtocol?
@@ -274,24 +284,47 @@ public enum ToolbarTier: Equatable {
                     let expectedTeamID = currentSig?.teamID
 
                     do {
-                        let receipt = try await Task.detached(priority: .userInitiated) {
-                            try ModivAppSelfUpdater.applyDownloadedArchive(
+                        let staged = try await Task.detached(priority: .userInitiated) {
+                            try ModivAppSelfUpdater.stageAndVerifyArchive(
                                 res.localURL,
-                                replacing: currentBundleURL,
+                                for: currentBundleURL,
                                 expectedBundleID: expectedBundleID,
                                 expectedTeamID: expectedTeamID,
                                 sha256Verified: res.sha256Verified
                             )
                         }.value
 
-                        self.boundHost?.flushPendingStateWrites()
-                        self.persistHostKV("last_updated_from_version", receipt.previousVersion ?? ModivCommunityConfig.currentAppVersion)
-                        CoreDaemonController.shared.stopDaemonForAppUpgrade()
-                        self.showToast(
-                            L10n.tf("store.app_update.installed_relaunch", lang: self.lang, receipt.installedVersion)
+                        let waitPIDs = [getpid()] + CoreDaemonController.shared.ownedDaemonPIDs()
+                        var relaunchEnv: [String: String] = [:]
+                        if let vaultRoot = ProcessInfo.processInfo.environment["MODIV_VAULT_ROOT"], !vaultRoot.isEmpty {
+                            relaunchEnv["MODIV_VAULT_ROOT"] = vaultRoot
+                        }
+                        let injectFailure = ProcessInfo.processInfo.environment["MODIV_UPDATE_INJECT_FAILURE"]
+
+                        let plan = try ModivAppSelfUpdater.prepareInstallHelper(
+                            staged: staged,
+                            waitPIDs: waitPIDs,
+                            relaunch: true,
+                            waitTimeoutSeconds: 15,
+                            relaunchEnv: relaunchEnv,
+                            injectFailureStage: injectFailure
                         )
-                        try? await Task.sleep(for: .milliseconds(450))
-                        PermissionOnboardingView.relaunchModivApp()
+
+                        if let statusOutPath = ProcessInfo.processInfo.environment["MODIV_UPDATE_STATUS_OUT"],
+                           !statusOutPath.isEmpty {
+                            try? plan.statusFileURL.path.write(toFile: statusOutPath, atomically: true, encoding: .utf8)
+                        }
+
+                        self.boundHost?.flushPendingStateWrites()
+                        self.persistHostKV("last_updated_from_version", staged.previousVersion ?? ModivCommunityConfig.currentAppVersion)
+                        self.showToast(
+                            L10n.tf("store.app_update.installed_relaunch", lang: self.lang, staged.signatureInfo.version)
+                        )
+
+                        try ModivAppSelfUpdater.launchInstallHelper(plan)
+                        CoreDaemonController.shared.stopDaemonForAppUpgrade()
+                        try? await Task.sleep(for: .milliseconds(250))
+                        NSApp.terminate(nil)
                         return
                     } catch let err as ModivSelfUpdateError {
                         if case .targetNotWritable = err {

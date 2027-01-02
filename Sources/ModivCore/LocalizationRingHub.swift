@@ -124,7 +124,14 @@ public enum L10nRingHubTables {
         "menubar.hub.palette": "명령 팔레트",
         "menubar.hub.open_hub": "전체 허브",
         "menubar.hub.status.ready": "준비됨",
-        "menubar.hub.status.active": "켜짐"
+        "menubar.hub.status.active": "켜짐",
+        "menubar.hub.status.off": "꺼짐",
+        "menubar.hub.appearance.dark": "다크",
+        "menubar.hub.appearance.light": "라이트",
+        "menubar.hub.search.placeholder": "모듈·동작 검색...",
+        "menubar.hub.search.empty": "일치하는 항목 없음",
+        "menubar.hub.badge.pinned": "고정",
+        "menubar.hub.badge.recent": "최근"
     ]
 
     private static let enTable: [String: String] = [
@@ -231,7 +238,14 @@ public enum L10nRingHubTables {
         "menubar.hub.palette": "Palette",
         "menubar.hub.open_hub": "Open Hub",
         "menubar.hub.status.ready": "Ready",
-        "menubar.hub.status.active": "On"
+        "menubar.hub.status.active": "On",
+        "menubar.hub.status.off": "Off",
+        "menubar.hub.appearance.dark": "Dark",
+        "menubar.hub.appearance.light": "Light",
+        "menubar.hub.search.placeholder": "Search modules & actions...",
+        "menubar.hub.search.empty": "No matching items",
+        "menubar.hub.badge.pinned": "Pinned",
+        "menubar.hub.badge.recent": "Recent"
     ]
 
     private static let jaTable: [String: String] = [
@@ -301,7 +315,14 @@ public enum L10nRingHubTables {
         "menubar.hub.palette": "パレット",
         "menubar.hub.open_hub": "ハブを開く",
         "menubar.hub.status.ready": "待機中",
-        "menubar.hub.status.active": "オン"
+        "menubar.hub.status.active": "オン",
+        "menubar.hub.status.off": "オフ",
+        "menubar.hub.appearance.dark": "ダーク",
+        "menubar.hub.appearance.light": "ライト",
+        "menubar.hub.search.placeholder": "モジュール・操作を検索...",
+        "menubar.hub.search.empty": "一致する項目なし",
+        "menubar.hub.badge.pinned": "固定",
+        "menubar.hub.badge.recent": "最近"
     ]
 
     private static let zhHansTable: [String: String] = [
@@ -371,7 +392,14 @@ public enum L10nRingHubTables {
         "menubar.hub.palette": "命令",
         "menubar.hub.open_hub": "打开主控台",
         "menubar.hub.status.ready": "就绪",
-        "menubar.hub.status.active": "已开启"
+        "menubar.hub.status.active": "已开启",
+        "menubar.hub.status.off": "已关闭",
+        "menubar.hub.appearance.dark": "深色",
+        "menubar.hub.appearance.light": "浅色",
+        "menubar.hub.search.placeholder": "搜索模块与操作...",
+        "menubar.hub.search.empty": "无匹配项目",
+        "menubar.hub.badge.pinned": "置顶",
+        "menubar.hub.badge.recent": "最近"
     ]
 
     private static let zhHantTable: [String: String] = [
@@ -441,7 +469,14 @@ public enum L10nRingHubTables {
         "menubar.hub.palette": "命令",
         "menubar.hub.open_hub": "開啟主控台",
         "menubar.hub.status.ready": "就緒",
-        "menubar.hub.status.active": "已開啟"
+        "menubar.hub.status.active": "已開啟",
+        "menubar.hub.status.off": "已關閉",
+        "menubar.hub.appearance.dark": "深色",
+        "menubar.hub.appearance.light": "淺色",
+        "menubar.hub.search.placeholder": "搜尋模組與操作...",
+        "menubar.hub.search.empty": "無符合項目",
+        "menubar.hub.badge.pinned": "釘選",
+        "menubar.hub.badge.recent": "最近"
     ]
 
     private static let esTable: [String: String] = [
@@ -511,7 +546,14 @@ public enum L10nRingHubTables {
         "menubar.hub.palette": "Paleta",
         "menubar.hub.open_hub": "Abrir Hub",
         "menubar.hub.status.ready": "Listo",
-        "menubar.hub.status.active": "Activo"
+        "menubar.hub.status.active": "Activo",
+        "menubar.hub.status.off": "Inactivo",
+        "menubar.hub.appearance.dark": "Oscuro",
+        "menubar.hub.appearance.light": "Claro",
+        "menubar.hub.search.placeholder": "Buscar módulos y acciones...",
+        "menubar.hub.search.empty": "Sin resultados",
+        "menubar.hub.badge.pinned": "Fijado",
+        "menubar.hub.badge.recent": "Reciente"
     ]
 
     private static let deTable: [String: String] = [
@@ -581,7 +623,14 @@ public enum L10nRingHubTables {
         "menubar.hub.palette": "Palette",
         "menubar.hub.open_hub": "Hub öffnen",
         "menubar.hub.status.ready": "Bereit",
-        "menubar.hub.status.active": "Ein"
+        "menubar.hub.status.active": "Ein",
+        "menubar.hub.status.off": "Aus",
+        "menubar.hub.appearance.dark": "Dunkel",
+        "menubar.hub.appearance.light": "Hell",
+        "menubar.hub.search.placeholder": "Module & Aktionen suchen...",
+        "menubar.hub.search.empty": "Keine Treffer",
+        "menubar.hub.badge.pinned": "Angepinnt",
+        "menubar.hub.badge.recent": "Zuletzt"
     ]
 
     private static let frTable: [String: String] = [
@@ -651,7 +700,14 @@ public enum L10nRingHubTables {
         "menubar.hub.palette": "Palette",
         "menubar.hub.open_hub": "Ouvrir Hub",
         "menubar.hub.status.ready": "Prêt",
-        "menubar.hub.status.active": "Actif"
+        "menubar.hub.status.active": "Actif",
+        "menubar.hub.status.off": "Inactif",
+        "menubar.hub.appearance.dark": "Sombre",
+        "menubar.hub.appearance.light": "Clair",
+        "menubar.hub.search.placeholder": "Rechercher modules et actions...",
+        "menubar.hub.search.empty": "Aucun résultat",
+        "menubar.hub.badge.pinned": "Épinglé",
+        "menubar.hub.badge.recent": "Récent"
     ]
 
     private static let ptBRTable: [String: String] = [
@@ -721,7 +777,14 @@ public enum L10nRingHubTables {
         "menubar.hub.palette": "Paleta",
         "menubar.hub.open_hub": "Abrir Hub",
         "menubar.hub.status.ready": "Pronto",
-        "menubar.hub.status.active": "Ativo"
+        "menubar.hub.status.active": "Ativo",
+        "menubar.hub.status.off": "Inativo",
+        "menubar.hub.appearance.dark": "Escuro",
+        "menubar.hub.appearance.light": "Claro",
+        "menubar.hub.search.placeholder": "Buscar módulos e ações...",
+        "menubar.hub.search.empty": "Nenhum item encontrado",
+        "menubar.hub.badge.pinned": "Fixado",
+        "menubar.hub.badge.recent": "Recente"
     ]
 
     private static let itTable: [String: String] = [
@@ -791,6 +854,13 @@ public enum L10nRingHubTables {
         "menubar.hub.palette": "Palette",
         "menubar.hub.open_hub": "Apri Hub",
         "menubar.hub.status.ready": "Pronto",
-        "menubar.hub.status.active": "Attivo"
+        "menubar.hub.status.active": "Attivo",
+        "menubar.hub.status.off": "Spento",
+        "menubar.hub.appearance.dark": "Scuro",
+        "menubar.hub.appearance.light": "Chiaro",
+        "menubar.hub.search.placeholder": "Cerca moduli e azioni...",
+        "menubar.hub.search.empty": "Nessun risultato",
+        "menubar.hub.badge.pinned": "Fissato",
+        "menubar.hub.badge.recent": "Recente"
     ]
 }

@@ -55,6 +55,9 @@ public final class VaultStorage: @unchecked Sendable {
         let base: URL
         if let rootURL {
             base = rootURL
+        } else if let envRoot = ProcessInfo.processInfo.environment["MODIV_VAULT_ROOT"]?.trimmingCharacters(in: .whitespacesAndNewlines),
+                  !envRoot.isEmpty {
+            base = URL(fileURLWithPath: envRoot, isDirectory: true)
         } else {
             let appSupport = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
                 ?? URL(fileURLWithPath: NSHomeDirectory()).appendingPathComponent("Library/Application Support", isDirectory: true)

@@ -26,6 +26,28 @@ public enum ModivCommunityConfig {
         URL(string: "https://api.github.com/repos/\(githubOwner)/\(githubRepo)/releases/latest")!
     }
 
+    /// Optional local/test update feed override (`MODIV_UPDATE_FEED_URL`). Never set in production.
+    public static var customUpdateFeedURL: URL? {
+        guard let raw = ProcessInfo.processInfo.environment["MODIV_UPDATE_FEED_URL"]?.trimmingCharacters(in: .whitespacesAndNewlines),
+              !raw.isEmpty,
+              let url = URL(string: raw) else {
+            return nil
+        }
+        return url
+    }
+
+    /// Returns true only when `MODIV_UPDATE_FEED_URL` explicitly targets a local `file://` or loopback `127.0.0.1`/`localhost` feed.
+    public static var isLocalTestFeedEnabled: Bool {
+        guard let url = customUpdateFeedURL else { return false }
+        let scheme = url.scheme?.lowercased()
+        if scheme == "file" { return true }
+        if scheme == "http" {
+            let host = url.host?.lowercased()
+            return host == "127.0.0.1" || host == "localhost"
+        }
+        return false
+    }
+
     /// 26종 플래그십 모듈별 대체 유료 앱 연간 추정 절감액(USD).
     public static let moduleAnnualSavingsUSD: [String: Int] = [
         FlagshipCatalog.clipboardID: 30,
@@ -589,8 +611,17 @@ public final class ModivCommunityClient: @unchecked Sendable {
         }
     }
 
-    public func checkLatestAppRelease(from url: URL = ModivCommunityConfig.latestReleaseAPIURL) async -> Result<ModivAppReleaseInfo?, Error> {
-        var req = URLRequest(url: url)
+    public func checkLatestAppRelease(from url: URL? = nil) async -> Result<ModivAppReleaseInfo?, Error> {
+        let resolvedURL = url ?? ModivCommunityConfig.customUpdateFeedURL ?? ModivCommunityConfig.latestReleaseAPIURL
+        if resolvedURL.isFileURL {
+            do {
+                let data = try Data(contentsOf: resolvedURL)
+                return .success(Self.parseGitHubReleaseJSON(data))
+            } catch {
+                return .failure(error)
+            }
+        }
+        var req = URLRequest(url: resolvedURL)
         req.setValue("application/vnd.github+json", forHTTPHeaderField: "Accept")
         req.setValue("Modiv/\(ModivCommunityConfig.currentAppVersion)", forHTTPHeaderField: "User-Agent")
         do {
@@ -606,6 +637,18 @@ public final class ModivCommunityClient: @unchecked Sendable {
         } catch {
             return .failure(error)
         }
+    }
+
+    private static func isAllowedDownloadURL(_ url: URL, allowLocalTestSource: Bool) -> Bool {
+        let scheme = url.scheme?.lowercased()
+        if scheme == "https" { return true }
+        guard allowLocalTestSource else { return false }
+        if scheme == "file" { return true }
+        if scheme == "http" {
+            let host = url.host?.lowercased()
+            return host == "127.0.0.1" || host == "localhost"
+        }
+        return false
     }
 
     // shasum -a 256 출력에서 선택한 파일의 레코드 하나만 허용한다.
@@ -624,11 +667,14 @@ public final class ModivCommunityClient: @unchecked Sendable {
     }
 
     /// 릴리스 에셋(.dmg/.zip)을 임시 경로로 내려받고, HTTPS 강제·경로 탈출 차단·SHA-256 무결성(fail-closed)을 검증한다.
-    public func downloadReleaseAsset(_ release: ModivAppReleaseInfo) async throws -> (localURL: URL, sha256Verified: Bool) {
+    public func downloadReleaseAsset(
+        _ release: ModivAppReleaseInfo,
+        allowLocalTestSource: Bool = ModivCommunityConfig.isLocalTestFeedEnabled
+    ) async throws -> (localURL: URL, sha256Verified: Bool) {
         guard let downloadURL = release.downloadURL else {
             throw NSError(domain: "ModivUpdater", code: 404, userInfo: [NSLocalizedDescriptionKey: "Downloadable DMG/ZIP asset not attached to release."])
         }
-        guard downloadURL.scheme?.lowercased() == "https" else {
+        guard Self.isAllowedDownloadURL(downloadURL, allowLocalTestSource: allowLocalTestSource) else {
             throw NSError(domain: "ModivUpdater", code: 403, userInfo: [NSLocalizedDescriptionKey: "Blocked non-HTTPS update download URL."])
         }
         guard let filename = release.assetName, filename == URL(fileURLWithPath: filename).lastPathComponent,
@@ -638,33 +684,59 @@ public final class ModivCommunityClient: @unchecked Sendable {
         guard let shaURL = release.sha256URL else {
             throw NSError(domain: "ModivUpdater", code: 422, userInfo: [NSLocalizedDescriptionKey: "No SHA-256 checksum provided for \(filename)."])
         }
-        guard shaURL.scheme?.lowercased() == "https" else {
+        guard Self.isAllowedDownloadURL(shaURL, allowLocalTestSource: allowLocalTestSource) else {
             throw NSError(domain: "ModivUpdater", code: 403, userInfo: [NSLocalizedDescriptionKey: "Blocked non-HTTPS SHA-256 checksum URL."])
         }
-        let (shaData, shaResp) = try await session.data(from: shaURL)
-        guard let shaHTTP = shaResp as? HTTPURLResponse, shaHTTP.url?.scheme?.lowercased() == "https",
-              (200...299).contains(shaHTTP.statusCode),
-              let shaText = String(data: shaData, encoding: .utf8),
+
+        let shaData: Data
+        if shaURL.isFileURL {
+            shaData = try Data(contentsOf: shaURL)
+        } else {
+            let (fetchedData, shaResp) = try await session.data(from: shaURL)
+            guard let shaHTTP = shaResp as? HTTPURLResponse,
+                  let finalSHAURL = shaHTTP.url,
+                  Self.isAllowedDownloadURL(finalSHAURL, allowLocalTestSource: allowLocalTestSource),
+                  (200...299).contains(shaHTTP.statusCode) else {
+                throw NSError(domain: "ModivUpdater", code: 422, userInfo: [NSLocalizedDescriptionKey: "Could not verify the SHA-256 checksum for \(filename)."])
+            }
+            shaData = fetchedData
+        }
+        guard let shaText = String(data: shaData, encoding: .utf8),
               let expected = Self.releaseSHA256(in: shaText, for: filename) else {
             throw NSError(domain: "ModivUpdater", code: 422, userInfo: [NSLocalizedDescriptionKey: "Could not verify the SHA-256 checksum for \(filename)."])
+        }
+
+        let fm = FileManager.default
+        let destDir = fm.temporaryDirectory.appendingPathComponent("ModivUpdate-\(UUID().uuidString)", isDirectory: true)
+        try fm.createDirectory(at: destDir, withIntermediateDirectories: false)
+        let destURL = destDir.appendingPathComponent(filename)
+
+        if downloadURL.isFileURL {
+            let payload = try Data(contentsOf: downloadURL)
+            guard MarketplaceClient.sha256Hex(of: payload) == expected else {
+                try? fm.removeItem(at: destDir)
+                throw NSError(domain: "ModivUpdater", code: 422, userInfo: [NSLocalizedDescriptionKey: "SHA-256 integrity mismatch for update package."])
+            }
+            try fm.copyItem(at: downloadURL, to: destURL)
+            return (destURL, true)
         }
 
         var req = URLRequest(url: downloadURL)
         req.setValue("Modiv/\(ModivCommunityConfig.currentAppVersion)", forHTTPHeaderField: "User-Agent")
         let (tmpURL, resp) = try await session.download(for: req)
-        let fm = FileManager.default
         defer { try? fm.removeItem(at: tmpURL) }
-        guard let http = resp as? HTTPURLResponse, http.url?.scheme?.lowercased() == "https",
+        guard let http = resp as? HTTPURLResponse,
+              let finalURL = http.url,
+              Self.isAllowedDownloadURL(finalURL, allowLocalTestSource: allowLocalTestSource),
               (200...299).contains(http.statusCode) else {
+            try? fm.removeItem(at: destDir)
             throw NSError(domain: "ModivUpdater", code: 502, userInfo: [NSLocalizedDescriptionKey: "Failed downloading update package."])
         }
         guard MarketplaceClient.sha256Hex(of: try Data(contentsOf: tmpURL)) == expected else {
+            try? fm.removeItem(at: destDir)
             throw NSError(domain: "ModivUpdater", code: 422, userInfo: [NSLocalizedDescriptionKey: "SHA-256 integrity mismatch for update package."])
         }
 
-        let destDir = fm.temporaryDirectory.appendingPathComponent("ModivUpdate-\(UUID().uuidString)", isDirectory: true)
-        try fm.createDirectory(at: destDir, withIntermediateDirectories: false)
-        let destURL = destDir.appendingPathComponent(filename)
         try fm.moveItem(at: tmpURL, to: destURL)
         return (destURL, true)
     }

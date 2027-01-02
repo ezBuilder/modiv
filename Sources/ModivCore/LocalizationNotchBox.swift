@@ -50,7 +50,18 @@ public enum L10nNotchBoxTables {
         "notch.box.shortcut.hud": "Show Quick HUD",
         "notch.box.shortcut.fallback_note": "Grant Accessibility for global shortcuts; menu bar and app controls remain active.",
         "notch.box.media.source_apple_events": "Apple Events",
-        "notch.box.media.source_fallback": "System Fallback"
+        "notch.box.media.source_fallback": "System Fallback",
+        "notch.box.tab.quick": "Quick",
+        "notch.box.quick.surfaces": "Surfaces",
+        "notch.box.quick.favorites": "Favorites",
+        "notch.box.quick.ring": "Ring",
+        "notch.box.quick.deck": "Deck",
+        "notch.box.quick.pane": "Pane",
+        "notch.box.activity.download": "Download",
+        "notch.box.activity.conversion": "Converting",
+        "notch.box.activity.update": "Update",
+        "notch.box.activity.completed": "Done",
+        "notch.box.virtual_notch": "Virtual Notch"
     ]
 
     static let ko: [String: String] = [
@@ -85,7 +96,18 @@ public enum L10nNotchBoxTables {
         "notch.box.shortcut.hud": "컴팩트 HUD 확인",
         "notch.box.shortcut.fallback_note": "전역 단축키는 손쉬운 사용 권한이 필요하며, 메뉴바와 앱 버튼은 항상 동작합니다.",
         "notch.box.media.source_apple_events": "Apple Events",
-        "notch.box.media.source_fallback": "시스템 폴백"
+        "notch.box.media.source_fallback": "시스템 폴백",
+        "notch.box.tab.quick": "단축 실행",
+        "notch.box.quick.surfaces": "서피스 진입",
+        "notch.box.quick.favorites": "즐겨찾기",
+        "notch.box.quick.ring": "Ring",
+        "notch.box.quick.deck": "Deck",
+        "notch.box.quick.pane": "Pane",
+        "notch.box.activity.download": "다운로드",
+        "notch.box.activity.conversion": "변환 중",
+        "notch.box.activity.update": "업데이트",
+        "notch.box.activity.completed": "완료",
+        "notch.box.virtual_notch": "가상 노치"
     ]
 
     static let ja: [String: String] = [
@@ -120,7 +142,18 @@ public enum L10nNotchBoxTables {
         "notch.box.shortcut.hud": "コンパクト HUD を表示",
         "notch.box.shortcut.fallback_note": "グローバルショートカットにはアクセシビリティ権限が必要です。メニューバー操作は常に利用できます。",
         "notch.box.media.source_apple_events": "Apple Events",
-        "notch.box.media.source_fallback": "システムフォールバック"
+        "notch.box.media.source_fallback": "システムフォールバック",
+        "notch.box.tab.quick": "クイック",
+        "notch.box.quick.surfaces": "サーフェス",
+        "notch.box.quick.favorites": "お気に入り",
+        "notch.box.quick.ring": "Ring",
+        "notch.box.quick.deck": "Deck",
+        "notch.box.quick.pane": "Pane",
+        "notch.box.activity.download": "ダウンロード",
+        "notch.box.activity.conversion": "変換中",
+        "notch.box.activity.update": "アップデート",
+        "notch.box.activity.completed": "完了",
+        "notch.box.virtual_notch": "仮想ノッチ"
     ]
 
     static let zhHans: [String: String] = [
@@ -155,7 +188,18 @@ public enum L10nNotchBoxTables {
         "notch.box.shortcut.hud": "查看紧凑 HUD",
         "notch.box.shortcut.fallback_note": "全局快捷键需要辅助功能权限；菜单栏和应用内按钮始终可用。",
         "notch.box.media.source_apple_events": "Apple Events",
-        "notch.box.media.source_fallback": "系统回退"
+        "notch.box.media.source_fallback": "系统回退",
+        "notch.box.tab.quick": "快捷启动",
+        "notch.box.quick.surfaces": "工作区",
+        "notch.box.quick.favorites": "收藏夹",
+        "notch.box.quick.ring": "Ring",
+        "notch.box.quick.deck": "Deck",
+        "notch.box.quick.pane": "Pane",
+        "notch.box.activity.download": "下载",
+        "notch.box.activity.conversion": "转换中",
+        "notch.box.activity.update": "更新",
+        "notch.box.activity.completed": "完成",
+        "notch.box.virtual_notch": "虚拟刘海"
     ]
 
     static let zhHant: [String: String] = [
@@ -190,7 +234,18 @@ public enum L10nNotchBoxTables {
         "notch.box.shortcut.hud": "查看精簡 HUD",
         "notch.box.shortcut.fallback_note": "全域快捷鍵需要輔助使用權限；選單列與應用內按鈕始終可用。",
         "notch.box.media.source_apple_events": "Apple Events",
-        "notch.box.media.source_fallback": "系統回退"
+        "notch.box.media.source_fallback": "系統回退",
+        "notch.box.tab.quick": "快捷啟動",
+        "notch.box.quick.surfaces": "工作區",
+        "notch.box.quick.favorites": "最愛",
+        "notch.box.quick.ring": "Ring",
+        "notch.box.quick.deck": "Deck",
+        "notch.box.quick.pane": "Pane",
+        "notch.box.activity.download": "下載",
+        "notch.box.activity.conversion": "轉換中",
+        "notch.box.activity.update": "更新",
+        "notch.box.activity.completed": "完成",
+        "notch.box.virtual_notch": "虛擬瀏海"
     ]
 
     static let es: [String: String] = [
@@ -225,7 +280,18 @@ public enum L10nNotchBoxTables {
         "notch.box.shortcut.hud": "Mostrar HUD compacto",
         "notch.box.shortcut.fallback_note": "Otorga Accesibilidad para atajos globales; la barra de menu y la app siguen activas.",
         "notch.box.media.source_apple_events": "Apple Events",
-        "notch.box.media.source_fallback": "Respaldo del sistema"
+        "notch.box.media.source_fallback": "Respaldo del sistema",
+        "notch.box.tab.quick": "Rapido",
+        "notch.box.quick.surfaces": "Superficies",
+        "notch.box.quick.favorites": "Favoritos",
+        "notch.box.quick.ring": "Ring",
+        "notch.box.quick.deck": "Deck",
+        "notch.box.quick.pane": "Pane",
+        "notch.box.activity.download": "Descarga",
+        "notch.box.activity.conversion": "Convirtiendo",
+        "notch.box.activity.update": "Actualizacion",
+        "notch.box.activity.completed": "Listo",
+        "notch.box.virtual_notch": "Muesca virtual"
     ]
 
     static let de: [String: String] = [
@@ -260,7 +326,18 @@ public enum L10nNotchBoxTables {
         "notch.box.shortcut.hud": "Kompaktes HUD anzeigen",
         "notch.box.shortcut.fallback_note": "Fur globale Kurzbefehle Bedienungshilfen erlauben; Menuleiste und App bleiben aktiv.",
         "notch.box.media.source_apple_events": "Apple Events",
-        "notch.box.media.source_fallback": "System-Fallback"
+        "notch.box.media.source_fallback": "System-Fallback",
+        "notch.box.tab.quick": "Schnell",
+        "notch.box.quick.surfaces": "Bereiche",
+        "notch.box.quick.favorites": "Favoriten",
+        "notch.box.quick.ring": "Ring",
+        "notch.box.quick.deck": "Deck",
+        "notch.box.quick.pane": "Pane",
+        "notch.box.activity.download": "Download",
+        "notch.box.activity.conversion": "Konvertierung",
+        "notch.box.activity.update": "Update",
+        "notch.box.activity.completed": "Fertig",
+        "notch.box.virtual_notch": "Virtuelle Notch"
     ]
 
     static let fr: [String: String] = [
@@ -295,7 +372,18 @@ public enum L10nNotchBoxTables {
         "notch.box.shortcut.hud": "Afficher le HUD compact",
         "notch.box.shortcut.fallback_note": "Autorisez l'Accessibilite pour les raccourcis globaux ; la barre de menus reste active.",
         "notch.box.media.source_apple_events": "Apple Events",
-        "notch.box.media.source_fallback": "Secours systeme"
+        "notch.box.media.source_fallback": "Secours systeme",
+        "notch.box.tab.quick": "Rapide",
+        "notch.box.quick.surfaces": "Espaces",
+        "notch.box.quick.favorites": "Favoris",
+        "notch.box.quick.ring": "Ring",
+        "notch.box.quick.deck": "Deck",
+        "notch.box.quick.pane": "Pane",
+        "notch.box.activity.download": "Telechargement",
+        "notch.box.activity.conversion": "Conversion",
+        "notch.box.activity.update": "Mise a jour",
+        "notch.box.activity.completed": "Termine",
+        "notch.box.virtual_notch": "Encoche virtuelle"
     ]
 
     static let ptBR: [String: String] = [
@@ -330,7 +418,18 @@ public enum L10nNotchBoxTables {
         "notch.box.shortcut.hud": "Mostrar HUD compacto",
         "notch.box.shortcut.fallback_note": "Permita Acessibilidade para atalhos globais; barra de menus e app continuam ativos.",
         "notch.box.media.source_apple_events": "Apple Events",
-        "notch.box.media.source_fallback": "Fallback do sistema"
+        "notch.box.media.source_fallback": "Fallback do sistema",
+        "notch.box.tab.quick": "Rapido",
+        "notch.box.quick.surfaces": "Superficies",
+        "notch.box.quick.favorites": "Favoritos",
+        "notch.box.quick.ring": "Ring",
+        "notch.box.quick.deck": "Deck",
+        "notch.box.quick.pane": "Pane",
+        "notch.box.activity.download": "Download",
+        "notch.box.activity.conversion": "Convertendo",
+        "notch.box.activity.update": "Atualizacao",
+        "notch.box.activity.completed": "Concluido",
+        "notch.box.virtual_notch": "Notch virtual"
     ]
 
     static let it: [String: String] = [
@@ -365,6 +464,17 @@ public enum L10nNotchBoxTables {
         "notch.box.shortcut.hud": "Mostra HUD compatto",
         "notch.box.shortcut.fallback_note": "Concedi Accessibilita per le scorciatoie globali; barra menu e app restano attive.",
         "notch.box.media.source_apple_events": "Apple Events",
-        "notch.box.media.source_fallback": "Fallback di sistema"
+        "notch.box.media.source_fallback": "Fallback di sistema",
+        "notch.box.tab.quick": "Rapido",
+        "notch.box.quick.surfaces": "Superfici",
+        "notch.box.quick.favorites": "Preferiti",
+        "notch.box.quick.ring": "Ring",
+        "notch.box.quick.deck": "Deck",
+        "notch.box.quick.pane": "Pane",
+        "notch.box.activity.download": "Download",
+        "notch.box.activity.conversion": "Conversione",
+        "notch.box.activity.update": "Aggiornamento",
+        "notch.box.activity.completed": "Fatto",
+        "notch.box.virtual_notch": "Notch virtuale"
     ]
 }
