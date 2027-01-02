@@ -218,4 +218,70 @@ final class MenuBarHubLogicTests: XCTestCase {
         // Empty bundleID cannot be promoted
         XCTAssertFalse(state.promoteToMenuBar(bundleID: "   "))
     }
+
+    // MARK: - 7. Popover Search, Keyboard Selection & Module Prioritization
+
+    func testPopoverSearchMatchesKoreanChoseongEnglishAndKeywords() {
+        let capture = MenuBarPopoverSearchEntry(
+            id: "action.capture",
+            title: "영역 캡처",
+            keywords: "capture screenshot 영역 캡처"
+        )
+        let display = MenuBarPopoverSearchEntry(
+            id: "module.display",
+            title: "디스플레이 DDC",
+            keywords: "display monitor 밝기"
+        )
+
+        XCTAssertTrue(MenuBarPopoverLogic.matches(capture, query: ""))
+        XCTAssertTrue(MenuBarPopoverLogic.matches(capture, query: "   "))
+        XCTAssertTrue(MenuBarPopoverLogic.matches(capture, query: "캡처"))
+        XCTAssertTrue(MenuBarPopoverLogic.matches(capture, query: "ㅋㅊ"))
+        XCTAssertTrue(MenuBarPopoverLogic.matches(capture, query: "screen"))
+        XCTAssertFalse(MenuBarPopoverLogic.matches(capture, query: "밝기"))
+
+        XCTAssertTrue(MenuBarPopoverLogic.matches(display, query: "ddc"))
+        XCTAssertTrue(MenuBarPopoverLogic.matches(display, query: "ㄷㅅ"))
+        XCTAssertTrue(MenuBarPopoverLogic.matches(display, query: "밝기"))
+    }
+
+    func testPopoverKeyboardSelectionWrapsAndHandlesEmptyList() {
+        XCTAssertNil(MenuBarPopoverLogic.moveSelection(current: nil, delta: 1, count: 0))
+        XCTAssertNil(MenuBarPopoverLogic.moveSelection(current: 0, delta: -1, count: 0))
+
+        // Starting from nil: down picks first (0), up picks last (count - 1)
+        XCTAssertEqual(MenuBarPopoverLogic.moveSelection(current: nil, delta: 1, count: 4), 0)
+        XCTAssertEqual(MenuBarPopoverLogic.moveSelection(current: nil, delta: -1, count: 4), 3)
+
+        // Wrap forward and backward
+        XCTAssertEqual(MenuBarPopoverLogic.moveSelection(current: 3, delta: 1, count: 4), 0)
+        XCTAssertEqual(MenuBarPopoverLogic.moveSelection(current: 0, delta: -1, count: 4), 3)
+        XCTAssertEqual(MenuBarPopoverLogic.moveSelection(current: 1, delta: 1, count: 4), 2)
+    }
+
+    func testPopoverPrioritizeModuleIDsOrdersPinnedRecentFavoriteAndDeduplicates() {
+        let prioritized = MenuBarPopoverLogic.prioritizeModuleIDs(
+            allIDs: ["clipboard", "capture", "display", "cleaner", "mxmouse"],
+            pinnedIDs: ["mxmouse", "unknown_id", "display"],
+            recentID: "cleaner",
+            favoriteIDs: ["capture", "mxmouse"]
+        )
+
+        XCTAssertEqual(prioritized.map(\.id), ["mxmouse", "display", "cleaner", "capture", "clipboard"])
+        XCTAssertEqual(prioritized[0].badge, .pinned)
+        XCTAssertEqual(prioritized[1].badge, .pinned)
+        XCTAssertEqual(prioritized[2].badge, .recent)
+        XCTAssertEqual(prioritized[3].badge, .none)
+        XCTAssertEqual(prioritized[4].badge, .none)
+
+        // Recent that is already pinned keeps .pinned and is not duplicated
+        let pinnedRecent = MenuBarPopoverLogic.prioritizeModuleIDs(
+            allIDs: ["mxmouse", "clipboard"],
+            pinnedIDs: ["mxmouse"],
+            recentID: "mxmouse",
+            favoriteIDs: []
+        )
+        XCTAssertEqual(pinnedRecent.map(\.id), ["mxmouse", "clipboard"])
+        XCTAssertEqual(pinnedRecent[0].badge, .pinned)
+    }
 }
