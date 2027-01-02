@@ -108,7 +108,8 @@ struct NotchQuickLaunchView: View {
                     title: t("notch.box.quick.ring"),
                     subtitle: "⌃⌥R",
                     icon: "circle.dotted.circle",
-                    tint: M.accent
+                    tint: M.accent,
+                    hitTargetID: "quick.ring"
                 ) {
                     onLaunchSurface(.actionRing(urls: nil))
                 }
@@ -117,7 +118,8 @@ struct NotchQuickLaunchView: View {
                     title: t("notch.box.quick.deck"),
                     subtitle: "⌃⌥L",
                     icon: "rectangle.stack.fill",
-                    tint: FlagshipPalette.indigo
+                    tint: FlagshipPalette.indigo,
+                    hitTargetID: "quick.deck"
                 ) {
                     onLaunchSurface(.hubDeck(frontSuit: nil, spread: false))
                 }
@@ -126,7 +128,8 @@ struct NotchQuickLaunchView: View {
                     title: t("notch.box.quick.pane"),
                     subtitle: "⌃⌥P",
                     icon: "square.grid.2x2.fill",
-                    tint: FlagshipPalette.cyan
+                    tint: FlagshipPalette.cyan,
+                    hitTargetID: "quick.pane"
                 ) {
                     onLaunchSurface(.hubPane(focusedSuit: nil))
                 }
@@ -190,6 +193,7 @@ struct NotchQuickLaunchView: View {
         subtitle: String,
         icon: String,
         tint: Color,
+        hitTargetID: String,
         action: @escaping () -> Void
     ) -> some View {
         Button(action: action) {
@@ -217,6 +221,7 @@ struct NotchQuickLaunchView: View {
             .background(Color.white.opacity(0.08), in: M.shape(12))
         }
         .buttonStyle(.plain)
+        .reportNotchHitTarget(hitTargetID)
     }
 
     private func favoriteChip(_ item: NotchFavoriteActionDescriptor) -> some View {
@@ -255,5 +260,6 @@ struct NotchQuickLaunchView: View {
             )
         }
         .buttonStyle(.plain)
+        .reportNotchHitTarget("quick.fav.\(item.id)")
     }
 }

@@ -4,6 +4,36 @@ import ModivCore
 import SwiftUI
 import UniformTypeIdentifiers
 
+// MARK: - Stage Coordinate & Dynamic Height Preference Keys
+
+struct NotchHitTargetPreferenceKey: PreferenceKey {
+    nonisolated(unsafe) static var defaultValue: [String: CGRect] = [:]
+    static func reduce(value: inout [String: CGRect], nextValue: () -> [String: CGRect]) {
+        value.merge(nextValue(), uniquingKeysWith: { _, new in new })
+    }
+}
+
+struct NotchExpandedHeightPreferenceKey: PreferenceKey {
+    nonisolated(unsafe) static var defaultValue: CGFloat = 0
+    static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) {
+        let next = nextValue()
+        if next > 0 { value = next }
+    }
+}
+
+extension View {
+    func reportNotchHitTarget(_ id: String) -> some View {
+        background(
+            GeometryReader { geo in
+                Color.clear.preference(
+                    key: NotchHitTargetPreferenceKey.self,
+                    value: [id: geo.frame(in: .named("notchStage"))]
+                )
+            }
+        )
+    }
+}
+
 // MARK: - NotchUnifiedStageView (Single-Canvas Spring-Animated Notch Surface)
 
 /// Single persistent SwiftUI stage hosted inside `NotchSurfacePanel`.
@@ -16,6 +46,7 @@ struct NotchUnifiedStageView: View {
     @ObservedObject var controller: NotchOverlayController
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var isDropTargeted = false
+    @State private var measuredExpandedHeights: [NotchOverlayMode: CGFloat] = [:]
 
     private var metrics: NotchSurfaceMetrics {
         controller.surfaceMetrics ?? NotchBoxGeometry.computeSurfaceMetrics(
@@ -103,16 +134,23 @@ struct NotchUnifiedStageView: View {
     }
 
     private func expandedContentSize(for mode: NotchOverlayMode) -> CGSize {
+        let measured = measuredExpandedHeights[mode] ?? 0
         switch mode {
         case .shelf:
-            let itemCount = controller.items.count
-            let h: CGFloat = itemCount > 0 ? 302 : 254
+            let clipExtra: CGFloat = controller.recentClipboard.isEmpty ? 0 : 28
+            let activityExtra: CGFloat = controller.liveActivities.isEmpty ? 0 : 54
+            let fallback: CGFloat = (controller.items.isEmpty ? 206 : 196) + clipExtra + activityExtra
+            let h = measured > 120 ? min(460, max(160, measured)) : fallback
             return CGSize(width: 492, height: h)
         case .media:
-            return CGSize(width: 440, height: 224)
+            let fallback: CGFloat = controller.media.duration > 0 ? 208 : 178
+            let h = measured > 120 ? min(320, max(150, measured)) : fallback
+            return CGSize(width: 440, height: h)
         case .quick:
-            let activityExtra: CGFloat = controller.liveActivities.isEmpty ? 0 : 72
-            return CGSize(width: 484, height: 296 + activityExtra)
+            let activityExtra: CGFloat = controller.liveActivities.isEmpty ? 0 : 66
+            let fallback: CGFloat = 212 + activityExtra
+            let h = measured > 120 ? min(460, max(160, measured)) : fallback
+            return CGSize(width: 484, height: h)
         case .iceBar:
             return CGSize(width: 528, height: 424)
         }
@@ -145,6 +183,7 @@ struct NotchUnifiedStageView: View {
                             flareRadius: activeFlareRadius
                         )
                     )
+                    .reportNotchHitTarget("notch.surface")
                     .onDrop(of: [.fileURL, .url, .plainText, .image], isTargeted: $isDropTargeted) { providers in
                         let accepted = controller.handleDroppedProviders(providers)
                         if accepted && controller.boxPhase != .expanded {
@@ -154,6 +193,7 @@ struct NotchUnifiedStageView: View {
                     }
                     .animation(phaseAnimation, value: controller.boxPhase)
                     .animation(phaseAnimation, value: controller.activeMode)
+                    .animation(phaseAnimation, value: activeBodySize.height)
                     .offset(x: metrics.notchRect.midX - metrics.canvasFrame.midX)
             }
         }
@@ -162,6 +202,17 @@ struct NotchUnifiedStageView: View {
             maxHeight: .infinity,
             alignment: .top
         )
+        .coordinateSpace(name: "notchStage")
+        .onPreferenceChange(NotchHitTargetPreferenceKey.self) { targets in
+            controller.diagnosticHitTargets = targets
+        }
+        .onPreferenceChange(NotchExpandedHeightPreferenceKey.self) { height in
+            guard height > 100, controller.boxPhase == .expanded, controller.activeMode != .iceBar else { return }
+            let rounded = height.rounded(.up)
+            if abs((measuredExpandedHeights[controller.activeMode] ?? 0) - rounded) > 1.0 {
+                measuredExpandedHeights[controller.activeMode] = rounded
+            }
+        }
         .ignoresSafeArea()
     }
 
@@ -192,51 +243,63 @@ struct NotchUnifiedStageView: View {
                     .padding(.horizontal, activeFlareRadius + 14)
             }
 
-            switch controller.boxPhase {
-            case .idlePill:
-                idleSurfaceContent
-                    .padding(.horizontal, activeFlareRadius)
-            case .hoverPeek, .dragReceive:
-                NotchPeekPillView(
-                    phase: controller.boxPhase,
-                    anchorStyle: controller.anchorStyle,
-                    itemCount: controller.items.count,
-                    media: controller.media,
-                    artworkImage: controller.artworkImage,
-                    liveActivities: controller.liveActivities,
-                    quickPeek: controller.quickPeek,
-                    lang: controller.currentLang,
-                    onTapOpen: {
-                        controller.showExpanded(lang: controller.currentLang, mode: controller.activeMode)
-                    },
-                    onDropProviders: { providers in
-                        let ok = controller.handleDroppedProviders(providers)
-                        if ok {
-                            controller.showExpanded(lang: controller.currentLang, mode: .shelf)
-                        }
-                        return ok
-                    }
-                )
-                .padding(.horizontal, activeFlareRadius)
-            case .compactHUD:
-                if let hud = controller.hudNotification {
-                    NotchCompactHUDView(
-                        notification: hud,
-                        anchorStyle: .notchAttached,
-                        lang: controller.currentLang
-                    )
-                    .padding(.horizontal, activeFlareRadius)
-                } else {
+            Group {
+                switch controller.boxPhase {
+                case .idlePill:
                     idleSurfaceContent
                         .padding(.horizontal, activeFlareRadius)
+                        .transition(.identity)
+                case .hoverPeek, .dragReceive:
+                    NotchPeekPillView(
+                        phase: controller.boxPhase,
+                        anchorStyle: controller.anchorStyle,
+                        itemCount: controller.items.count,
+                        media: controller.media,
+                        artworkImage: controller.artworkImage,
+                        liveActivities: controller.liveActivities,
+                        quickPeek: controller.quickPeek,
+                        lang: controller.currentLang,
+                        embeddedInUnifiedSurface: true,
+                        onTapOpen: {
+                            controller.showExpanded(lang: controller.currentLang, mode: controller.activeMode)
+                        },
+                        onDropProviders: { providers in
+                            let ok = controller.handleDroppedProviders(providers)
+                            if ok {
+                                controller.showExpanded(lang: controller.currentLang, mode: .shelf)
+                            }
+                            return ok
+                        }
+                    )
+                    .padding(.horizontal, activeFlareRadius)
+                    .transition(.identity)
+                case .compactHUD:
+                    if let hud = controller.hudNotification {
+                        NotchCompactHUDView(
+                            notification: hud,
+                            anchorStyle: .notchAttached,
+                            lang: controller.currentLang
+                        )
+                        .padding(.horizontal, activeFlareRadius)
+                        .transition(.identity)
+                    } else {
+                        idleSurfaceContent
+                            .padding(.horizontal, activeFlareRadius)
+                            .transition(.identity)
+                    }
+                case .expanded:
+                    NotchFloatingPanelView(
+                        controller: controller,
+                        lang: controller.currentLang,
+                        embeddedInUnifiedSurface: true
+                    )
+                    .padding(.horizontal, activeFlareRadius)
+                    .transition(.identity)
                 }
-            case .expanded:
-                NotchFloatingPanelView(
-                    controller: controller,
-                    lang: controller.currentLang,
-                    embeddedInUnifiedSurface: true
-                )
-                .padding(.horizontal, activeFlareRadius)
+            }
+            .animation(nil, value: controller.boxPhase)
+            .transaction { tx in
+                tx.animation = nil
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)

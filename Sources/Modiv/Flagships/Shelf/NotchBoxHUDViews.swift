@@ -133,6 +133,7 @@ struct NotchPeekPillView: View {
     let lang: ResolvedLanguage
     let onTapOpen: () -> Void
     let onDropProviders: (([NSItemProvider]) -> Bool)?
+    let embeddedInUnifiedSurface: Bool
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var isDropTargeted = false
@@ -146,6 +147,7 @@ struct NotchPeekPillView: View {
         liveActivities: [NotchLiveActivity] = [],
         quickPeek: NotchBoxQuickPeekSnapshot,
         lang: ResolvedLanguage,
+        embeddedInUnifiedSurface: Bool = false,
         onTapOpen: @escaping () -> Void,
         onDropProviders: (([NSItemProvider]) -> Bool)? = nil
     ) {
@@ -157,6 +159,7 @@ struct NotchPeekPillView: View {
         self.liveActivities = liveActivities
         self.quickPeek = quickPeek
         self.lang = lang
+        self.embeddedInUnifiedSurface = embeddedInUnifiedSurface
         self.onTapOpen = onTapOpen
         self.onDropProviders = onDropProviders
     }
@@ -179,6 +182,7 @@ struct NotchPeekPillView: View {
             .padding(.horizontal, phase == .idlePill ? 12 : 14)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .background(pillBackground)
+            .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .onDrop(of: [.fileURL, .url, .plainText, .image], isTargeted: $isDropTargeted) { providers in
@@ -186,12 +190,14 @@ struct NotchPeekPillView: View {
         }
         .preferredColorScheme(.dark)
         .animation(
-            reduceMotion
-                ? .easeInOut(duration: NotchBoxTimingConfig.default.reduceMotionFadeDuration)
-                : .spring(
-                    response: NotchBoxTimingConfig.default.springResponse,
-                    dampingFraction: NotchBoxTimingConfig.default.springDamping
-                ),
+            embeddedInUnifiedSurface
+                ? nil
+                : (reduceMotion
+                    ? .easeInOut(duration: NotchBoxTimingConfig.default.reduceMotionFadeDuration)
+                    : .spring(
+                        response: NotchBoxTimingConfig.default.springResponse,
+                        dampingFraction: NotchBoxTimingConfig.default.springDamping
+                    )),
             value: phase
         )
     }
@@ -330,24 +336,28 @@ struct NotchPeekPillView: View {
 
     @ViewBuilder
     private var pillBackground: some View {
-        let fillColor = (phase == .dragReceive || isDropTargeted)
-            ? M.tint(0x0E1A1F).opacity(0.98)
-            : M.tint(0x0B101B).opacity(0.96)
-        if anchorStyle == .notchAttached || phase == .idlePill {
-            // Flush top-center hardware notch or external monitor virtual notch silhouette
-            UnevenRoundedRectangle(
-                topLeadingRadius: phase == .idlePill ? 0 : 6,
-                bottomLeadingRadius: phase == .idlePill ? 14 : 18,
-                bottomTrailingRadius: phase == .idlePill ? 14 : 18,
-                topTrailingRadius: phase == .idlePill ? 0 : 6,
-                style: .continuous
-            )
-            .fill(fillColor)
-            .shadow(color: Color.black.opacity(phase == .idlePill ? 0.24 : 0.34), radius: phase == .idlePill ? 8 : 12, y: 4)
+        if embeddedInUnifiedSurface {
+            Color.clear
         } else {
-            Capsule()
+            let fillColor = (phase == .dragReceive || isDropTargeted)
+                ? M.tint(0x0E1A1F).opacity(0.98)
+                : M.tint(0x0B101B).opacity(0.96)
+            if anchorStyle == .notchAttached || phase == .idlePill {
+                // Flush top-center hardware notch or external monitor virtual notch silhouette
+                UnevenRoundedRectangle(
+                    topLeadingRadius: phase == .idlePill ? 0 : 6,
+                    bottomLeadingRadius: phase == .idlePill ? 14 : 18,
+                    bottomTrailingRadius: phase == .idlePill ? 14 : 18,
+                    topTrailingRadius: phase == .idlePill ? 0 : 6,
+                    style: .continuous
+                )
                 .fill(fillColor)
-                .shadow(color: Color.black.opacity(0.32), radius: 12, y: 5)
+                .shadow(color: Color.black.opacity(phase == .idlePill ? 0.24 : 0.34), radius: phase == .idlePill ? 8 : 12, y: 4)
+            } else {
+                Capsule()
+                    .fill(fillColor)
+                    .shadow(color: Color.black.opacity(0.32), radius: 12, y: 5)
+            }
         }
     }
 }
@@ -440,63 +450,70 @@ struct NotchQuickToolsStrip: View {
     private func t(_ key: String) -> String { L10n.t(key, lang: lang) }
 
     var body: some View {
-        HStack(spacing: 6) {
-            // Quick Peek on-demand metrics (compact icon + value, zero truncation across all 10 languages)
-            HStack(spacing: 4) {
-                metricBadge("cpu", "\(quickPeek.cpuPercent)%", tooltip: t("notch.box.quick_peek_cpu"))
-                metricBadge("memorychip", "\(quickPeek.memoryPercent)%", tooltip: t("notch.box.quick_peek_mem"))
-                if let bat = quickPeek.batteryPercent {
-                    metricBadge(
-                        quickPeek.isCharging ? "bolt.fill" : "battery.75percent",
-                        "\(bat)%",
-                        tooltip: t("notch.box.quick_peek_bat")
-                    )
-                }
-            }
-            .fixedSize(horizontal: true, vertical: false)
-
-            // Keep Awake one-click toggle
-            Button(action: onToggleKeepAwake) {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 6) {
+                // Quick Peek on-demand metrics (compact icon + value, zero truncation across all 10 languages)
                 HStack(spacing: 4) {
-                    Glyph(quickPeek.keepAwakeActive ? "bolt.shield.fill" : "bolt.shield", 10)
-                    Text(t("notch.box.hud.keep_awake"))
-                        .font(M.Fonts.caption)
-                        .lineLimit(1)
-                }
-                .foregroundStyle(quickPeek.keepAwakeActive ? FlagshipPalette.amber : Color.white.opacity(0.72))
-                .padding(.horizontal, 8)
-                .frame(height: 22)
-                .background(
-                    quickPeek.keepAwakeActive ? FlagshipPalette.amber.opacity(0.18) : Color.white.opacity(0.08),
-                    in: Capsule()
-                )
-                .fixedSize(horizontal: true, vertical: false)
-            }
-            .buttonStyle(.plain)
-
-            Spacer(minLength: 4)
-
-            // Recent clipboard quick copy items (up to 2 compact chips)
-            ForEach(recentClipboard.prefix(2)) { clip in
-                Button {
-                    onCopyClipboardItem(clip)
-                } label: {
-                    HStack(spacing: 4) {
-                        Glyph(clip.iconSymbol, 9.5)
-                            .foregroundStyle(FlagshipPalette.secondary)
-                        Text(clip.preview)
-                            .font(M.Fonts.caption)
-                            .foregroundStyle(.white.opacity(0.86))
-                            .lineLimit(1)
-                            .truncationMode(.tail)
-                            .frame(maxWidth: 66, alignment: .leading)
+                    metricBadge("cpu", "\(quickPeek.cpuPercent)%", tooltip: t("notch.box.quick_peek_cpu"))
+                    metricBadge("memorychip", "\(quickPeek.memoryPercent)%", tooltip: t("notch.box.quick_peek_mem"))
+                    if let bat = quickPeek.batteryPercent {
+                        metricBadge(
+                            quickPeek.isCharging ? "bolt.fill" : "battery.75percent",
+                            "\(bat)%",
+                            tooltip: t("notch.box.quick_peek_bat")
+                        )
                     }
-                    .padding(.horizontal, 7)
+                }
+                .fixedSize(horizontal: true, vertical: false)
+
+                Spacer(minLength: 4)
+
+                // Keep Awake one-click toggle
+                Button(action: onToggleKeepAwake) {
+                    HStack(spacing: 4) {
+                        Glyph(quickPeek.keepAwakeActive ? "bolt.shield.fill" : "bolt.shield", 10)
+                        Text(t("notch.box.hud.keep_awake"))
+                            .font(M.Fonts.caption)
+                            .lineLimit(1)
+                    }
+                    .foregroundStyle(quickPeek.keepAwakeActive ? FlagshipPalette.amber : Color.white.opacity(0.72))
+                    .padding(.horizontal, 8)
                     .frame(height: 22)
-                    .background(Color.white.opacity(0.08), in: Capsule())
+                    .background(
+                        quickPeek.keepAwakeActive ? FlagshipPalette.amber.opacity(0.18) : Color.white.opacity(0.08),
+                        in: Capsule()
+                    )
+                    .fixedSize(horizontal: true, vertical: false)
                 }
                 .buttonStyle(.plain)
-                .help(clip.title)
+            }
+
+            // Recent clipboard quick copy items on dedicated row with zero truncation
+            if !recentClipboard.isEmpty {
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 6) {
+                        ForEach(recentClipboard.prefix(3)) { clip in
+                            Button {
+                                onCopyClipboardItem(clip)
+                            } label: {
+                                HStack(spacing: 4) {
+                                    Glyph(clip.iconSymbol, 9.5)
+                                        .foregroundStyle(FlagshipPalette.secondary)
+                                    Text(clip.preview)
+                                        .font(M.Fonts.caption)
+                                        .foregroundStyle(.white.opacity(0.86))
+                                        .lineLimit(1)
+                                        .fixedSize(horizontal: true, vertical: false)
+                                }
+                                .padding(.horizontal, 8)
+                                .frame(height: 22)
+                                .background(Color.white.opacity(0.08), in: Capsule())
+                            }
+                            .buttonStyle(.plain)
+                            .help(clip.title)
+                        }
+                    }
+                }
             }
         }
     }

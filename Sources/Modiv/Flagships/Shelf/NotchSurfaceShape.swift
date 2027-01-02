@@ -74,6 +74,7 @@ final class NotchSurfacePanel: NSPanel {
             defer: false
         )
         self.title = "Modiv.notchSurface"
+        self.isFloatingPanel = true
         self.level = NSWindow.Level(rawValue: NSWindow.Level.statusBar.rawValue + 1)
         self.backgroundColor = .clear
         self.isOpaque = false
@@ -81,7 +82,6 @@ final class NotchSurfacePanel: NSPanel {
         self.appearance = NSAppearance(named: .darkAqua)
         self.isReleasedWhenClosed = false
         self.hidesOnDeactivate = false
-        self.isFloatingPanel = true
         self.isMovable = false
         self.collectionBehavior = [
             .canJoinAllSpaces,
@@ -101,5 +101,84 @@ final class NotchSurfacePanel: NSPanel {
 
     override func cancelOperation(_ sender: Any?) {
         onEscape?()
+    }
+}
+
+/// NSHostingView subclass for the non-activating Notch Surface Panel.
+///
+/// 1. Returns `true` from `acceptsFirstMouse(for:)` so clicking the hover pill or any expanded
+///    tab/button fires on the very first click even when another app (e.g. Finder) is frontmost.
+/// 2. Implements AppKit `NSDraggingDestination` for `.fileURL` so real Finder file drags land
+///    reliably on the non-activating panel without requiring the app to become active first.
+@MainActor
+final class NotchFirstMouseHostingView<Content: View>: NSHostingView<Content> {
+    var onFileURLsDropped: (([URL]) -> Bool)?
+    var onDragHoverChanged: ((Bool) -> Void)?
+
+    required init(rootView: Content) {
+        super.init(rootView: rootView)
+        registerForDraggedTypes([.fileURL, .URL, .string])
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) {
+        fatalError("init(coder:) has not been implemented")
+    }
+
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool {
+        true
+    }
+
+    override var mouseDownCanMoveWindow: Bool {
+        false
+    }
+
+    private func extractFileURLs(from sender: NSDraggingInfo) -> [URL] {
+        let pb = sender.draggingPasteboard
+        if let urls = pb.readObjects(
+            forClasses: [NSURL.self],
+            options: [.urlReadingFileURLsOnly: true]
+        ) as? [URL], !urls.isEmpty {
+            return urls.filter(\.isFileURL)
+        }
+        if let items = pb.pasteboardItems {
+            let parsed = items.compactMap { item -> URL? in
+                guard let str = item.string(forType: .fileURL) else { return nil }
+                return URL(string: str)
+            }.filter(\.isFileURL)
+            if !parsed.isEmpty { return parsed }
+        }
+        return []
+    }
+
+    override func draggingEntered(_ sender: NSDraggingInfo) -> NSDragOperation {
+        let urls = extractFileURLs(from: sender)
+        if !urls.isEmpty {
+            onDragHoverChanged?(true)
+            return .copy
+        }
+        return super.draggingEntered(sender)
+    }
+
+    override func draggingUpdated(_ sender: NSDraggingInfo) -> NSDragOperation {
+        let urls = extractFileURLs(from: sender)
+        if !urls.isEmpty {
+            return .copy
+        }
+        return super.draggingUpdated(sender)
+    }
+
+    override func draggingExited(_ sender: NSDraggingInfo?) {
+        onDragHoverChanged?(false)
+        super.draggingExited(sender)
+    }
+
+    override func performDragOperation(_ sender: NSDraggingInfo) -> Bool {
+        onDragHoverChanged?(false)
+        let urls = extractFileURLs(from: sender)
+        if !urls.isEmpty, let onFileURLsDropped {
+            return onFileURLsDropped(urls)
+        }
+        return super.performDragOperation(sender)
     }
 }

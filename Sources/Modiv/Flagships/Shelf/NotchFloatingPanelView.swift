@@ -76,6 +76,8 @@ final class NotchOverlayController: ObservableObject {
     private var lastArtworkCacheKey: String = ""
     private var artworkFetchTask: Task<Void, Never>?
     var currentLang: ResolvedLanguage = AppLanguage.system.resolved()
+    var diagnosticHitTargets: [String: CGRect] = [:]
+    var lastMediaCommandTriggered: String? = nil
 
     /// Exposes the live top-flush NotchSurfacePanel window ID for diagnostic screen/window capture.
     var surfacePanelWindowNumber: CGWindowID? {
@@ -595,7 +597,24 @@ final class NotchOverlayController: ObservableObject {
         panel.onEscape = { [weak self] in
             self?.handleEscapePress()
         }
-        let hosting = NSHostingView(rootView: NotchUnifiedStageView(controller: self))
+        let hosting = NotchFirstMouseHostingView(rootView: NotchUnifiedStageView(controller: self))
+        hosting.onFileURLsDropped = { [weak self] urls in
+            guard let self, !urls.isEmpty else { return false }
+            _ = NotchShelfBroker.shared.addFileURLs(urls)
+            self.syncFromBrokers()
+            if self.boxPhase != .expanded {
+                self.showExpanded(lang: self.currentLang, mode: .shelf)
+            } else if self.activeMode != .shelf {
+                self.switchMode(.shelf)
+            }
+            return true
+        }
+        hosting.onDragHoverChanged = { [weak self] entering in
+            guard let self else { return }
+            if entering && self.boxPhase != .expanded {
+                self.showCompactPeek(phase: .dragReceive, lang: self.currentLang)
+            }
+        }
         hosting.translatesAutoresizingMaskIntoConstraints = true
         hosting.autoresizingMask = [.width, .height]
         hosting.sizingOptions = []
@@ -638,7 +657,7 @@ final class NotchOverlayController: ObservableObject {
         hudNotification = nil
         isOpen = false
         surfacePanel?.allowBecomeKey = false
-        surfacePanel?.ignoresMouseEvents = true
+        surfacePanel?.ignoresMouseEvents = false
         surfacePanel?.orderFrontRegardless()
     }
 
@@ -928,7 +947,7 @@ final class NotchOverlayController: ObservableObject {
         let keepIdle = isLiveNotchActive && NotchShelfBroker.shared.currentSettings().notchAlwaysShowIdlePill
         if keepIdle, let panel = surfacePanel {
             panel.allowBecomeKey = false
-            panel.ignoresMouseEvents = true
+            panel.ignoresMouseEvents = false
             panel.orderFrontRegardless()
         } else {
             surfacePanel?.orderOut(nil)
@@ -1197,15 +1216,26 @@ struct NotchFloatingPanelView: View {
     }
 
     var body: some View {
+        let shouldFitContentHeight = embeddedInUnifiedSurface && !isHubAdaptiveMode
         let content = VStack(spacing: 10) {
             topBar
             activeModeBody
-                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+                .transition(.identity)
+                .animation(nil, value: controller.activeMode)
+                .frame(maxWidth: .infinity, maxHeight: shouldFitContentHeight ? nil : .infinity, alignment: .top)
         }
         .padding(.horizontal, 16)
         .padding(.top, embeddedInUnifiedSurface ? 10 : 14)
         .padding(.bottom, 14)
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .frame(maxWidth: .infinity, maxHeight: shouldFitContentHeight ? nil : .infinity, alignment: .top)
+        .background(
+            GeometryReader { geo in
+                Color.clear.preference(
+                    key: NotchExpandedHeightPreferenceKey.self,
+                    value: shouldFitContentHeight ? geo.size.height : 0
+                )
+            }
+        )
         .onDrop(of: [.fileURL, .url, .plainText, .image], isTargeted: $isDropTargeted) { providers in
             controller.handleDroppedProviders(providers)
         }
@@ -1306,6 +1336,7 @@ struct NotchFloatingPanelView: View {
             .background(selected ? M.primaryFill : unselectedBG, in: Capsule())
         }
         .buttonStyle(.plain)
+        .reportNotchHitTarget("tab.\(mode.rawValue)")
     }
 
     private var shelfBody: some View {
@@ -1353,11 +1384,14 @@ struct NotchFloatingPanelView: View {
                         .font(M.Fonts.caption)
                         .foregroundStyle(Color.white.opacity(0.58))
                 }
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .frame(maxWidth: .infinity)
+                .frame(height: embeddedInUnifiedSurface ? 108 : nil)
+                .frame(maxHeight: embeddedInUnifiedSurface ? nil : .infinity)
                 .background(
                     (isDropTargeted ? M.ok.opacity(0.20) : Color.white.opacity(0.06)),
                     in: M.shape(14)
                 )
+                .reportNotchHitTarget("shelf.dropzone")
             } else {
                 ScrollView(.horizontal, showsIndicators: false) {
                     HStack(spacing: 8) {
@@ -1367,7 +1401,9 @@ struct NotchFloatingPanelView: View {
                     }
                     .padding(.vertical, 2)
                 }
-                .frame(maxHeight: .infinity)
+                .frame(height: embeddedInUnifiedSurface ? 102 : nil)
+                .frame(maxHeight: embeddedInUnifiedSurface ? nil : .infinity)
+                .reportNotchHitTarget("shelf.dropzone")
             }
 
             HStack(spacing: 6) {
@@ -1568,15 +1604,18 @@ struct NotchFloatingPanelView: View {
             }
 
             HStack(spacing: 14) {
-                mediaControlButton("backward.fill", label: t("shelf.media.prev")) {
+                mediaControlButton("backward.fill", label: t("shelf.media.prev"), hitTargetID: "media.prev") {
+                    controller.lastMediaCommandTriggered = "previousTrack"
                     _ = NotchShelfBroker.shared.sendMediaCommand(.previousTrack)
                     controller.syncFromBrokers()
                 }
-                mediaControlButton(controller.media.isPlaying ? "pause.fill" : "play.fill", label: t(controller.media.isPlaying ? "shelf.media.pause" : "shelf.media.play"), primary: true) {
+                mediaControlButton(controller.media.isPlaying ? "pause.fill" : "play.fill", label: t(controller.media.isPlaying ? "shelf.media.pause" : "shelf.media.play"), primary: true, hitTargetID: "media.playPause") {
+                    controller.lastMediaCommandTriggered = "togglePlayPause"
                     _ = NotchShelfBroker.shared.sendMediaCommand(.togglePlayPause)
                     controller.syncFromBrokers()
                 }
-                mediaControlButton("forward.fill", label: t("shelf.media.next")) {
+                mediaControlButton("forward.fill", label: t("shelf.media.next"), hitTargetID: "media.next") {
+                    controller.lastMediaCommandTriggered = "nextTrack"
                     _ = NotchShelfBroker.shared.sendMediaCommand(.nextTrack)
                     controller.syncFromBrokers()
                 }
@@ -1589,7 +1628,7 @@ struct NotchFloatingPanelView: View {
         return String(format: "%d:%02d", total / 60, total % 60)
     }
 
-    private func mediaControlButton(_ symbol: String, label: String, primary: Bool = false, action: @escaping () -> Void) -> some View {
+    private func mediaControlButton(_ symbol: String, label: String, primary: Bool = false, hitTargetID: String? = nil, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             Glyph(symbol, primary ? 16 : 13.5)
                 .foregroundStyle(.white)
@@ -1598,6 +1637,14 @@ struct NotchFloatingPanelView: View {
         }
         .buttonStyle(.plain)
         .accessibilityLabel(label)
+        .background(
+            GeometryReader { geo in
+                Color.clear.preference(
+                    key: NotchHitTargetPreferenceKey.self,
+                    value: hitTargetID.map { [$0: geo.frame(in: .named("notchStage"))] } ?? [:]
+                )
+            }
+        )
     }
 
     private var iceBarBody: some View {
