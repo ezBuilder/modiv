@@ -761,6 +761,7 @@ public enum L10n {
         if let hit = L10nStoreTables.table(for: lang)[key] { return hit }
         if let hit = L10nErrorTables.table(for: lang)[key] { return hit }
         if let hit = L10nFeedbackTables.table(for: lang)[key] { return hit }
+        if let hit = L10nRingHubTables.table(for: lang)[key] { return hit }
         if let hit = baseTable(for: lang)[key] { return hit }
         return enTable[key] ?? koTable[key] ?? key
     }

@@ -13,6 +13,10 @@ public enum OverlaySlot: String, CaseIterable, Sendable {
     case meetingAlert
     /// #11 0.8초 커서 추종 한/영 배지 (클릭 관통)
     case caretIndicator
+    /// 포인터 추종 방사형 액션 링 (파일 드래그+⌥ / ⌃⌥R)
+    case actionRing
+    /// 독립 플로팅 Pane / Deck 공간 허브 (⌃⌥P / ⌃⌥D / 상태바 진입)
+    case menuBarHub
 }
 
 /// 5슬롯 고정 Z-레벨 NSPanel 중앙 관리자.
@@ -46,6 +50,10 @@ public final class OverlayPanelManager {
             return .screenSaver
         case .caretIndicator:
             return .popUpMenu
+        case .actionRing:
+            return NSWindow.Level(rawValue: NSWindow.Level.statusBar.rawValue + 2)
+        case .menuBarHub:
+            return NSWindow.Level(rawValue: NSWindow.Level.statusBar.rawValue + 1)
         }
     }
 
@@ -65,7 +73,7 @@ public final class OverlayPanelManager {
         let panel = ensurePanel(for: slot, frame: frame)
         panel.level = Self.windowLevel(for: slot)
         panel.ignoresMouseEvents = ignoresMouseEvents ?? Self.defaultIgnoresMouseEvents(for: slot)
-        panel.allowKey = activates || slot == .meetingAlert || slot == .windowOverlay
+        panel.allowKey = activates || slot == .meetingAlert || slot == .windowOverlay || slot == .actionRing || slot == .menuBarHub
         panel.appearance = appearance
         panel.onEscape = onEscape ?? { [weak self] in
             self?.hide(slot: slot)

@@ -1,0 +1,101 @@
+import CoreGraphics
+import XCTest
+@testable import ModivBrokers
+
+final class QuickSurfaceLogicTests: XCTestCase {
+    func testGlobalShortcutMatcherMappings() {
+        XCTAssertEqual(
+            QuickGlobalShortcutMatcher.match(
+                keyCode: QuickGlobalShortcutMatcher.keyCodeR,
+                control: true, option: true, command: false, shift: false
+            ),
+            .openRing
+        )
+        XCTAssertEqual(
+            QuickGlobalShortcutMatcher.match(
+                keyCode: QuickGlobalShortcutMatcher.keyCodeP,
+                control: true, option: true, command: false, shift: false
+            ),
+            .openPane
+        )
+        XCTAssertEqual(
+            QuickGlobalShortcutMatcher.match(
+                keyCode: QuickGlobalShortcutMatcher.keyCodeD,
+                control: true, option: true, command: false, shift: false
+            ),
+            .openDeck
+        )
+        XCTAssertEqual(
+            QuickGlobalShortcutMatcher.match(
+                keyCode: QuickGlobalShortcutMatcher.keyCodeK,
+                control: true, option: true, command: false, shift: false
+            ),
+            .openPalette
+        )
+        // Must not trigger when Command or Shift is held
+        XCTAssertNil(
+            QuickGlobalShortcutMatcher.match(
+                keyCode: QuickGlobalShortcutMatcher.keyCodeR,
+                control: true, option: true, command: true, shift: false
+            )
+        )
+        XCTAssertNil(
+            QuickGlobalShortcutMatcher.match(
+                keyCode: QuickGlobalShortcutMatcher.keyCodeR,
+                control: false, option: true, command: false, shift: false
+            )
+        )
+    }
+
+    func testDeckGestureEvaluatorFlickSwipeSpreadAndDismiss() {
+        // Horizontal drag left -> nextCard
+        XCTAssertEqual(
+            MenuBarHubDeckGestureEvaluator.evaluate(
+                translation: CGSize(width: -70, height: 6),
+                predictedEndTranslation: CGSize(width: -120, height: 8)
+            ),
+            .nextCard
+        )
+        // Fast flick right (short distance, high predicted end) -> previousCard
+        XCTAssertEqual(
+            MenuBarHubDeckGestureEvaluator.evaluate(
+                translation: CGSize(width: 28, height: 4),
+                predictedEndTranslation: CGSize(width: 110, height: 4)
+            ),
+            .previousCard
+        )
+        // Downward pull -> spread
+        XCTAssertEqual(
+            MenuBarHubDeckGestureEvaluator.evaluate(
+                translation: CGSize(width: 5, height: 64),
+                predictedEndTranslation: CGSize(width: 5, height: 110)
+            ),
+            .spread
+        )
+        // Upward throw -> collapseOrDismiss
+        XCTAssertEqual(
+            MenuBarHubDeckGestureEvaluator.evaluate(
+                translation: CGSize(width: -4, height: -62),
+                predictedEndTranslation: CGSize(width: -4, height: -120)
+            ),
+            .collapseOrDismiss
+        )
+        // Small jitter -> cancel
+        XCTAssertEqual(
+            MenuBarHubDeckGestureEvaluator.evaluate(
+                translation: CGSize(width: 12, height: 8),
+                predictedEndTranslation: CGSize(width: 18, height: 10)
+            ),
+            .cancel
+        )
+    }
+
+    func testMenuBarHubStateDockCollapseToggle() {
+        var state = MenuBarHubState(style: .pane)
+        XCTAssertFalse(state.isDockCollapsed)
+        state.toggleDockCollapsed()
+        XCTAssertTrue(state.isDockCollapsed)
+        state.toggleDockCollapsed()
+        XCTAssertFalse(state.isDockCollapsed)
+    }
+}

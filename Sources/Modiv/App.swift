@@ -167,6 +167,35 @@ import SwiftUI
 
         statusItem = ModivStatusItem(target: self, action: #selector(handleStatusClick(_:)))
 
+        QuickSurfaceRouter.shared.configure(
+            host: host,
+            appState: appState,
+            onOpenMainHub: { [weak self] pluginID in
+                guard let self else { return }
+                if let pluginID {
+                    self.appState.activePluginID = pluginID
+                    self.openHub(tab: .modules)
+                } else {
+                    self.openHub(tab: .home)
+                }
+            },
+            onTogglePalette: { [weak self] _ in
+                self?.togglePalette()
+            },
+            onToggleStatusBarPopover: { [weak self] in
+                guard let self, let button = self.statusItem?.item.button else { return }
+                self.popoverController.toggle(
+                    at: button,
+                    host: self.host,
+                    appState: self.appState,
+                    onCopyPlain: { text in ClipboardProBroker.shared.copyPlainString(text) },
+                    onOpenHub: { [weak self] in self?.openHub(tab: .modules) },
+                    onOpenPalette: { [weak self] in self?.togglePalette() },
+                    onOpenSettings: { [weak self] in self?.openHub(tab: .settings) }
+                )
+            }
+        )
+
         let timer = Timer.scheduledTimer(withTimeInterval: 1.0, repeats: true) { [weak self] _ in
             Task { @MainActor [weak self] in
                 guard let self else { return }
@@ -225,6 +254,7 @@ import SwiftUI
         } else {
             WindowBroker.shared.unstashAll()
         }
+        QuickSurfaceRouter.shared.teardown()
         OverlayPanelManager.shared.hideAll()
         DemandDrivenScheduler.shared.suspendAll()
         if let keyMonitor { NSEvent.removeMonitor(keyMonitor) }
@@ -249,6 +279,10 @@ import SwiftUI
         guard let button = statusItem?.item.button else { return }
         if NSApp.currentEvent?.type == .rightMouseUp {
             let menu = NSMenu()
+            menu.addItem(withTitle: L10n.t("menubar.hub.ring", lang: appState.lang), action: #selector(menuOpenRing), keyEquivalent: "")
+            menu.addItem(withTitle: L10n.t("menubar.hub.pane", lang: appState.lang), action: #selector(menuOpenPane), keyEquivalent: "")
+            menu.addItem(withTitle: L10n.t("menubar.hub.deck", lang: appState.lang), action: #selector(menuOpenDeck), keyEquivalent: "")
+            menu.addItem(NSMenuItem.separator())
             menu.addItem(withTitle: appState.t("shell.menubar.open_hub"), action: #selector(menuOpenHub), keyEquivalent: "")
             menu.addItem(withTitle: appState.t("shell.menubar.open_palette"), action: #selector(menuOpenPalette), keyEquivalent: "k")
             menu.addItem(NSMenuItem.separator())
@@ -270,6 +304,9 @@ import SwiftUI
         )
     }
 
+    @objc private func menuOpenRing() { QuickSurfaceRouter.shared.open(.actionRing(urls: nil)) }
+    @objc private func menuOpenPane() { QuickSurfaceRouter.shared.open(.hubPane(focusedSuit: nil)) }
+    @objc private func menuOpenDeck() { QuickSurfaceRouter.shared.open(.hubDeck(frontSuit: nil, spread: false)) }
     @objc private func menuOpenHub() { openHub(tab: .modules) }
     @objc private func menuOpenPalette() { togglePalette() }
     @objc private func menuQuit() { NSApp.terminate(nil) }
@@ -355,6 +392,7 @@ import SwiftUI
         DemandDrivenScheduler.shared.setActiveForegroundOwner(nil)
         AppArtwork.shared.purge()
         Wallpaper.discard()
+        QuickSurfaceRouter.shared.teardown()
         OverlayPanelManager.shared.hideAll()
         host?.reclaimIdleMemory()
         if releaseWindow {

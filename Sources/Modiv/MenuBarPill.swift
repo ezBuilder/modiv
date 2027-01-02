@@ -3,7 +3,8 @@ import ModivBrokers
 import ModivCore
 import SwiftUI
 
-/// 어댑티브 단일 NSStatusItem (CoreText 실측 폭으로 인접 메뉴바 아이콘 겹침 0px 보장).
+/// Adaptive single NSStatusItem with CoreText-measured width (0px overlap with adjacent menu bar items)
+/// and monochrome template ModivMark geometry shared with the window titlebar.
 @MainActor final class ModivStatusItem {
     let item: NSStatusItem
     private var badgeText: String = ""
@@ -50,7 +51,6 @@ import SwiftUI
             button.imagePosition = .imageLeading
             button.attributedTitle = attr
             let textWidth = ceil(attr.size().width)
-            // 아이콘(18pt) + 좌우 패딩(18pt) + CoreText 실측 폭 = 절대 타 앱 아이콘과 겹치지 않음
             item.length = max(44, textWidth + 36)
             button.needsLayout = true
             button.needsDisplay = true
@@ -107,10 +107,28 @@ import SwiftUI
     ) {
         guard let screen = button.window?.screen ?? NSScreen.main ?? NSScreen.screens.first else { return }
         let area = screen.visibleFrame
-        let width: CGFloat = 376
-        let height: CGFloat = min(590, max(440, area.height - 32))
+        let width: CGFloat = 396
+        let maxHeight: CGFloat = min(640, max(440, area.height - 32))
         let midX = button.window?.convertToScreen(button.convert(button.bounds, to: nil)).midX ?? area.midX
         let x = max(area.minX + 10, min(area.maxX - width - 10, (midX - width / 2).rounded()))
+
+        let root = MenuBarPopoverView(
+            host: host,
+            appState: appState,
+            onCopyPlain: onCopyPlain,
+            onOpenHub: { [weak self] in self?.close(); onOpenHub() },
+            onOpenPalette: { [weak self] in self?.close(); onOpenPalette() },
+            onOpenSettings: { [weak self] in self?.close(); onOpenSettings() },
+            onClose: { [weak self] in self?.close() }
+        )
+        .frame(width: width)
+
+        let hosting = NSHostingView(rootView: root)
+        hosting.sizingOptions = []
+        hosting.safeAreaRegions = []
+        hosting.layoutSubtreeIfNeeded()
+        let fittedHeight = ceil(hosting.fittingSize.height)
+        let height: CGFloat = min(maxHeight, max(360, fittedHeight > 0 ? fittedHeight : 480))
         let rect = CGRect(x: x, y: area.maxY - height - 6, width: width, height: height)
 
         let p: Panel
@@ -141,20 +159,7 @@ import SwiftUI
         }
         p.appearance = appState.nsAppearance
 
-        let root = MenuBarPopoverView(
-            host: host,
-            appState: appState,
-            onCopyPlain: onCopyPlain,
-            onOpenHub: { [weak self] in self?.close(); onOpenHub() },
-            onOpenPalette: { [weak self] in self?.close(); onOpenPalette() },
-            onOpenSettings: { [weak self] in self?.close(); onOpenSettings() },
-            onClose: { [weak self] in self?.close() }
-        )
-        .frame(width: width, height: height)
-
-        let hosting = NSHostingView(rootView: root)
-        hosting.sizingOptions = []
-        hosting.safeAreaRegions = []
+        hosting.frame = CGRect(origin: .zero, size: CGSize(width: width, height: height))
         p.contentView = hosting
         p.makeKeyAndOrderFront(nil)
     }
@@ -170,9 +175,399 @@ import SwiftUI
         p.delegate = nil
         p.orderOut(nil)
         p.contentView = nil
-        p.close()
     }
 }
+
+// MARK: - Shared Status Bar Popover Design Components (Live + Headless Verify)
+
+struct MenuBarPopoverToggleStates: Equatable {
+    var purePasteOn: Bool
+    var keepAwakeOn: Bool
+    var darkModeOn: Bool
+}
+
+struct MenuBarPopoverQuickModuleItem: Identifiable, Equatable {
+    let id: String
+    let name: String
+    let iconSymbol: String
+}
+
+/// Shared borderless Status Bar Command Center layout used by both the live popover
+/// and headless `--cloche-verify` 1px visual verification.
+struct MenuBarHubPopoverShell<ModuleSurface: View>: View {
+    let lang: ResolvedLanguage
+    let vitals: MenuBarHubVitalsSnapshot
+    let toggles: MenuBarPopoverToggleStates
+    let modules: [MenuBarPopoverQuickModuleItem]
+    let selectedModuleID: String?
+    let onSelectModule: (String) -> Void
+    let onOpenDestination: (QuickSurfaceDestination) -> Void
+    let onRunInstantAction: (QuickInstantAction) -> Void
+    let onOpenHub: () -> Void
+    let onOpenSettings: () -> Void
+    let onQuit: () -> Void
+    @ViewBuilder let moduleSurface: () -> ModuleSurface
+
+    private var popoverContentStack: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            spatialLauncherSection
+            liveVitalsSection
+            windowlessQuickActionsSection
+            moduleSurfaceSection
+        }
+        .padding(.horizontal, 14)
+        .padding(.top, 10)
+        .padding(.bottom, 10)
+    }
+
+    var body: some View {
+        VStack(spacing: 0) {
+            headerSection
+            ViewThatFits(in: .vertical) {
+                popoverContentStack
+                ScrollView(.vertical, showsIndicators: false) {
+                    popoverContentStack
+                }
+            }
+            footerSection
+        }
+        .crystal(.floating, 18)
+    }
+
+    // MARK: - Header
+
+    private var headerSection: some View {
+        HStack(spacing: 8) {
+            ModivMark(size: 17)
+            VStack(alignment: .leading, spacing: 1) {
+                Text("Modiv")
+                    .font(M.Fonts.title)
+                    .foregroundStyle(M.ink)
+                Text(L10n.t("menubar.hub.spatial", lang: lang))
+                    .font(M.Fonts.caption)
+                    .foregroundStyle(M.muted)
+                    .lineLimit(1)
+            }
+
+            Spacer(minLength: 4)
+
+            headerIconButton("magnifyingglass", label: L10n.t("menubar.hub.palette", lang: lang)) {
+                onOpenDestination(.commandPalette(initialQuery: ""))
+            }
+            headerIconButton("macwindow", label: L10n.t("menubar.hub.open_hub", lang: lang)) {
+                onOpenHub()
+            }
+            headerIconButton("gearshape", label: L10n.t("shell.menubar.settings", lang: lang)) {
+                onOpenSettings()
+            }
+        }
+        .padding(.horizontal, 14)
+        .padding(.top, 13)
+        .padding(.bottom, 9)
+    }
+
+    private func headerIconButton(_ symbol: String, label: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Glyph(symbol, 12)
+                .foregroundStyle(M.sub)
+                .frame(width: 28, height: 28)
+                .background(M.over, in: Circle())
+        }
+        .buttonStyle(.plain)
+        .help(label)
+        .accessibilityLabel(label)
+    }
+
+    // MARK: - Spatial Launcher (Ring / Pane / Deck)
+
+    private var spatialLauncherSection: some View {
+        VStack(alignment: .leading, spacing: 7) {
+            sectionTitle(L10n.t("menubar.hub.spatial", lang: lang))
+            HStack(spacing: 8) {
+                spatialCard(
+                    title: L10n.t("menubar.hub.ring", lang: lang),
+                    shortcut: "⌃⌥R",
+                    symbol: "circle.hexagongrid",
+                    tint: M.accent
+                ) {
+                    onOpenDestination(.actionRing(urls: nil))
+                }
+                spatialCard(
+                    title: L10n.t("menubar.hub.pane", lang: lang),
+                    shortcut: "⌃⌥P",
+                    symbol: "square.grid.2x2",
+                    tint: M.ok
+                ) {
+                    onOpenDestination(.hubPane(focusedSuit: nil))
+                }
+                spatialCard(
+                    title: L10n.t("menubar.hub.deck", lang: lang),
+                    shortcut: "⌃⌥D",
+                    symbol: "rectangle.stack",
+                    tint: M.warn
+                ) {
+                    onOpenDestination(.hubDeck(frontSuit: nil, spread: false))
+                }
+            }
+        }
+    }
+
+    private func spatialCard(
+        title: String,
+        shortcut: String,
+        symbol: String,
+        tint: Color,
+        action: @escaping () -> Void
+    ) -> some View {
+        Button(action: action) {
+            VStack(alignment: .leading, spacing: 7) {
+                HStack {
+                    Glyph(symbol, 13)
+                        .foregroundStyle(tint)
+                        .frame(width: 26, height: 26)
+                        .background(tint.opacity(0.14), in: M.shape(8))
+                    Spacer(minLength: 2)
+                    Text(shortcut)
+                        .font(M.Fonts.metric)
+                        .foregroundStyle(M.muted)
+                }
+                Text(title)
+                    .font(M.Fonts.small)
+                    .foregroundStyle(M.ink)
+                    .lineLimit(1)
+            }
+            .padding(10)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(M.card, in: M.shape(13))
+        }
+        .buttonStyle(.plain)
+    }
+
+    // MARK: - Live Vitals Strip (On-Demand)
+
+    private var liveVitalsSection: some View {
+        VStack(alignment: .leading, spacing: 7) {
+            sectionTitle(L10n.t("menubar.hub.vitals", lang: lang))
+            HStack(spacing: 8) {
+                vitalMetricButton(
+                    suit: .cpu,
+                    label: L10n.t("menubar.hub.vitals.cpu", lang: lang),
+                    value: String(format: "%.0f%%", vitals.cpuPercent),
+                    symbol: "cpu"
+                )
+                vitalMetricButton(
+                    suit: .memory,
+                    label: L10n.t("menubar.hub.vitals.mem", lang: lang),
+                    value: String(format: "%.1f GB", vitals.memoryUsedGB),
+                    symbol: "memorychip"
+                )
+                vitalMetricButton(
+                    suit: .storage,
+                    label: L10n.t("menubar.hub.vitals.disk", lang: lang),
+                    value: String(format: "%.0f GB", vitals.diskFreeGB),
+                    symbol: "internaldrive"
+                )
+            }
+        }
+    }
+
+    private func vitalMetricButton(
+        suit: MenuBarHubSuit,
+        label: String,
+        value: String,
+        symbol: String
+    ) -> some View {
+        let tone = MenuBarHubSuitPresentation.tone(for: suit, vitals: vitals)
+        let tint = MenuBarHubSuitPresentation.accentColor(for: tone)
+        return Button {
+            onOpenDestination(.hubPane(focusedSuit: suit))
+        } label: {
+            HStack(spacing: 7) {
+                Glyph(symbol, 11)
+                    .foregroundStyle(tint)
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(label)
+                        .font(M.Fonts.caption)
+                        .foregroundStyle(M.muted)
+                    Text(value)
+                        .font(M.Fonts.metric)
+                        .foregroundStyle(M.ink)
+                        .lineLimit(1)
+                }
+                Spacer(minLength: 0)
+            }
+            .padding(.horizontal, 9)
+            .padding(.vertical, 8)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(M.cell, in: M.shape(11))
+        }
+        .buttonStyle(.plain)
+    }
+
+    // MARK: - Windowless Quick Actions Grid
+
+    private var windowlessQuickActionsSection: some View {
+        let columns = [
+            GridItem(.flexible(), spacing: 7),
+            GridItem(.flexible(), spacing: 7),
+            GridItem(.flexible(), spacing: 7)
+        ]
+
+        return VStack(alignment: .leading, spacing: 7) {
+            sectionTitle(L10n.t("menubar.hub.quick", lang: lang))
+            LazyVGrid(columns: columns, spacing: 7) {
+                quickActionTile(
+                    title: L10n.t("menubar.hub.quick.capture", lang: lang),
+                    symbol: "viewfinder",
+                    isActive: false
+                ) { onRunInstantAction(.captureArea) }
+
+                quickActionTile(
+                    title: L10n.t("menubar.hub.quick.ocr", lang: lang),
+                    symbol: "text.viewfinder",
+                    isActive: false
+                ) { onRunInstantAction(.quickOCR) }
+
+                quickActionTile(
+                    title: L10n.t("menubar.hub.quick.pure_paste", lang: lang),
+                    symbol: "doc.plaintext",
+                    isActive: toggles.purePasteOn
+                ) { onRunInstantAction(.togglePurePaste) }
+
+                quickActionTile(
+                    title: L10n.t("menubar.hub.quick.keep_awake", lang: lang),
+                    symbol: "cup.and.saucer.fill",
+                    isActive: toggles.keepAwakeOn
+                ) { onRunInstantAction(.toggleKeepAwake) }
+
+                quickActionTile(
+                    title: L10n.t("menubar.hub.quick.dark_mode", lang: lang),
+                    symbol: "circle.lefthalf.filled",
+                    isActive: toggles.darkModeOn
+                ) { onRunInstantAction(.toggleDarkMode) }
+
+                quickActionTile(
+                    title: L10n.t("menubar.hub.palette", lang: lang),
+                    symbol: "command",
+                    isActive: false
+                ) { onRunInstantAction(.openPalette) }
+            }
+        }
+    }
+
+    private func quickActionTile(
+        title: String,
+        symbol: String,
+        isActive: Bool,
+        action: @escaping () -> Void
+    ) -> some View {
+        Button(action: action) {
+            VStack(alignment: .leading, spacing: 6) {
+                HStack(spacing: 0) {
+                    Glyph(symbol, 13)
+                        .foregroundStyle(isActive ? M.accent : M.ink)
+                    Spacer(minLength: 0)
+                    if isActive {
+                        Circle()
+                            .fill(M.accent)
+                            .frame(width: 6, height: 6)
+                    }
+                }
+                Text(title)
+                    .font(M.Fonts.caption)
+                    .foregroundStyle(M.ink)
+                    .lineLimit(1)
+            }
+            .padding(.horizontal, 9)
+            .padding(.vertical, 9)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(isActive ? M.accent.opacity(0.11) : M.cell, in: M.shape(11))
+        }
+        .buttonStyle(.plain)
+    }
+
+    // MARK: - Module Quick Surface
+
+    private var moduleSurfaceSection: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack {
+                sectionTitle(L10n.t("menubar.hub.modules", lang: lang))
+                Spacer()
+                Button(action: onOpenHub) {
+                    Text(L10n.t("menubar.hub.open_hub", lang: lang))
+                        .font(M.Fonts.caption)
+                        .foregroundStyle(M.accent)
+                }
+                .buttonStyle(.plain)
+            }
+
+            if !modules.isEmpty {
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 6) {
+                        ForEach(modules) { mod in
+                            let selected = mod.id == selectedModuleID
+                            Button {
+                                onSelectModule(mod.id)
+                            } label: {
+                                HStack(spacing: 5) {
+                                    Glyph(mod.iconSymbol, 11)
+                                    Text(mod.name)
+                                        .font(M.Fonts.caption)
+                                        .lineLimit(1)
+                                }
+                                .foregroundStyle(selected ? M.selectedInk : M.sub)
+                                .padding(.horizontal, 9)
+                                .frame(height: 26)
+                                .background(selected ? M.selectedRow : M.over, in: Capsule())
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    }
+                }
+            }
+
+            moduleSurface()
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(10)
+                .background(M.card, in: M.shape(13))
+        }
+    }
+
+    // MARK: - Footer
+
+    private var footerSection: some View {
+        HStack(spacing: 8) {
+            Circle()
+                .fill(M.ok)
+                .frame(width: 6, height: 6)
+            Text(L10n.t("menubar.hub.status.ready", lang: lang) + " · ⌃⌥R / ⌃⌥P / ⌃⌥D")
+                .font(M.Fonts.caption)
+                .foregroundStyle(M.muted)
+                .lineLimit(1)
+            Spacer()
+            Button(action: onQuit) {
+                Text(L10n.t("shell.menubar.quit", lang: lang))
+                    .font(M.Fonts.caption)
+                    .foregroundStyle(M.sub)
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 4)
+                    .background(M.over, in: Capsule())
+            }
+            .buttonStyle(.plain)
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 9)
+    }
+
+    private func sectionTitle(_ text: String) -> some View {
+        Text(text)
+            .font(M.Fonts.caption)
+            .foregroundStyle(M.muted)
+            .textCase(.uppercase)
+    }
+}
+
+// MARK: - Live MenuBar Popover View
 
 struct MenuBarPopoverView: View {
     @ObservedObject var host: PluginHost
@@ -183,250 +578,115 @@ struct MenuBarPopoverView: View {
     var onOpenSettings: () -> Void = {}
     var onClose: () -> Void = {}
 
-    @State private var selectedItemID: String?
+    @State private var selectedPluginID: String?
+    @State private var vitals: MenuBarHubVitalsSnapshot = MenuBarHubVitalsSnapshot.captureOnDemand(
+        rightSafeWidth: 260,
+        includeNetworkThroughput: false
+    )
+    @State private var toggles = MenuBarPopoverToggleStates(
+        purePasteOn: NativeBrokerHub.shared.clipboard.purePasteDefault,
+        keepAwakeOn: PowerBroker.shared.isKeepAwakeActive(),
+        darkModeOn: NativeBrokerHub.shared.system.isDarkModeEnabled()
+    )
 
-    private var installedList: [InstalledPluginRecord] {
-        Array(host.installedPlugins.values).sorted(by: { $0.id < $1.id })
+    private var quickModules: [MenuBarPopoverQuickModuleItem] {
+        let installed = host.installedPlugins.values
+            .filter { $0.state == .active }
+            .sorted { $0.manifest.name < $1.manifest.name }
+        return installed.map { rec in
+            let meta = L10n.localizedModuleMeta(id: rec.id, lang: appState.lang, fallback: rec.manifest)
+            return MenuBarPopoverQuickModuleItem(
+                id: rec.id,
+                name: meta.name,
+                iconSymbol: rec.manifest.iconSymbol
+            )
+        }
     }
 
-    private var activeRecord: InstalledPluginRecord? {
-        host.installedPlugins[appState.activePluginID] ?? installedList.first
-    }
-
-    private var activeCount: Int {
-        host.installedPlugins.values.filter { $0.state == .active }.count
+    private var effectivePluginID: String? {
+        if let id = selectedPluginID, quickModules.contains(where: { $0.id == id }) {
+            return id
+        }
+        let active = appState.activePluginID
+        if !active.isEmpty, quickModules.contains(where: { $0.id == active }) {
+            return active
+        }
+        return quickModules.first?.id
     }
 
     var body: some View {
-        VStack(spacing: 10) {
-            headerBar
-            if installedList.count > 1 {
-                moduleSwitcherStrip
-            }
-            if activeRecord?.id == OfficialCatalog.clipboardID {
-                quickControlsStrip
-            }
-            livePluginSurface
-            footerStatusBar
-        }
-        .padding(14)
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
-        .crystal(.floating, 24)
-        .clipShape(M.shape(24))
-        .foregroundStyle(M.ink)
-        .environment(\.colorScheme, appState.resolvedColorScheme)
-        .environment(\.appLanguage, appState.lang)
-        .environment(\.savingMemory, appState.savingMemory)
-        .onExitCommand { onClose() }
-    }
-
-    private var headerBar: some View {
-        HStack(spacing: 7) {
-            ModivMark(size: 20)
-            Text("Modiv")
-                .font(.system(size: 15, weight: .semibold))
-                .tracking(-0.3)
-            StatusPill(
-                label: activeCount > 0 ? "\(appState.t("common.active")) \(activeCount)" : "0",
-                icon: activeCount > 0 ? "lock.shield.fill" : "shield",
-                tone: activeCount > 0 ? .ok : .neutral
-            )
-            Spacer()
-            if let rec = activeRecord {
-                let pinned = host.isPinnedToMenuBar(rec.id)
-                Tool(
-                    pinned ? "pin.fill" : "pin",
-                    pinned
-                        ? appState.t("shell.menubar.unpin")
-                        : appState.t("shell.menubar.pin"),
-                    selected: pinned,
-                    side: 28
-                ) {
-                    host.toggleMenuBarPin(pluginID: rec.id)
+        MenuBarHubPopoverShell(
+            lang: appState.lang,
+            vitals: vitals,
+            toggles: toggles,
+            modules: quickModules,
+            selectedModuleID: effectivePluginID,
+            onSelectModule: { id in
+                selectedPluginID = id
+            },
+            onOpenDestination: { destination in
+                onClose()
+                switch destination {
+                case .commandPalette:
+                    onOpenPalette()
+                default:
+                    QuickSurfaceRouter.shared.open(destination)
                 }
-            }
-            Tool("magnifyingglass", appState.t("shell.menubar.open_palette"), side: 28) { onOpenPalette() }
-            Tool("macwindow", appState.t("shell.menubar.open_hub"), side: 28) { onOpenHub() }
-            Tool("gearshape", appState.t("tab.settings"), side: 28) { onOpenSettings() }
-        }
-    }
-
-    private var moduleSwitcherStrip: some View {
-        let quickTwo = Array(installedList.prefix(2))
-        let grouped: [(category: String, items: [InstalledPluginRecord])] = {
-            var map: [String: [InstalledPluginRecord]] = [:]
-            for rec in installedList {
-                let meta = L10n.localizedModuleMeta(id: rec.id, lang: appState.lang, fallback: rec.manifest)
-                map[meta.category, default: []].append(rec)
-            }
-            return map.keys.sorted().map { ($0, map[$0] ?? []) }
-        }()
-        return HStack(spacing: 6) {
-            ForEach(quickTwo) { rec in
-                let selected = activeRecord?.id == rec.id
-                let meta = L10n.localizedModuleMeta(id: rec.id, lang: appState.lang, fallback: rec.manifest)
-                Button {
-                    appState.activePluginID = rec.id
-                } label: {
-                    HStack(spacing: 5) {
-                        Glyph(rec.manifest.iconSymbol, 11)
-                        Text(meta.name)
-                            .font(M.Fonts.small)
-                            .lineLimit(1)
-                    }
-                    .padding(.horizontal, 9)
-                    .frame(height: 26)
-                    .foregroundStyle(selected ? M.accent : M.sub)
-                    .background(selected ? M.accent.opacity(0.15) : M.cell, in: Capsule())
+            },
+            onRunInstantAction: { action in
+                switch action {
+                case .captureArea, .quickOCR, .openRing, .openPane, .openDeck:
+                    onClose()
+                    QuickSurfaceRouter.shared.runInstantAction(action)
+                case .openPalette:
+                    onClose()
+                    onOpenPalette()
+                case .togglePurePaste:
+                    host.togglePurePaste()
+                    refreshToggles()
+                case .toggleKeepAwake:
+                    QuickSurfaceRouter.shared.runInstantAction(.toggleKeepAwake)
+                    refreshToggles()
+                case .toggleHideDesktop:
+                    QuickSurfaceRouter.shared.runInstantAction(.toggleHideDesktop)
+                case .toggleDarkMode:
+                    QuickSurfaceRouter.shared.runInstantAction(.toggleDarkMode)
+                    let dark = NativeBrokerHub.shared.system.isDarkModeEnabled()
+                    appState.appearanceMode = dark ? .dark : .light
+                    refreshToggles()
                 }
-                .buttonStyle(.plain)
-            }
-
-            Spacer(minLength: 2)
-
-            if installedList.count > 2 {
-                Menu {
-                    ForEach(grouped, id: \.category) { group in
-                        Section(group.category) {
-                            ForEach(group.items) { rec in
-                                let meta = L10n.localizedModuleMeta(id: rec.id, lang: appState.lang, fallback: rec.manifest)
-                                Button {
-                                    appState.activePluginID = rec.id
-                                } label: {
-                                    Label(meta.name, systemImage: rec.manifest.iconSymbol)
-                                }
-                            }
-                        }
-                    }
-                } label: {
-                    HStack(spacing: 4) {
-                        Text(L10n.tf("shell.menubar.all_count_fmt", lang: appState.lang, installedList.count))
-                            .font(M.Fonts.small)
-                            .fontWeight(.semibold)
-                        Glyph("chevron.down", 9)
-                    }
-                    .foregroundStyle(M.ink)
-                    .padding(.horizontal, 9)
-                    .frame(height: 26)
-                    .background(M.cell, in: Capsule())
-                }
-                .menuStyle(.borderlessButton)
-                .menuIndicator(.hidden)
-                .fixedSize()
-            }
-        }
-    }
-
-    private var quickControlsStrip: some View {
-        HStack(spacing: 8) {
-            Button {
-                host.togglePurePaste()
-            } label: {
-                HStack(spacing: 6) {
-                    Glyph("doc.plaintext", 12)
-                        .foregroundStyle(host.purePasteEnabled ? M.ok : M.sub)
-                    Text(host.purePasteEnabled ? appState.t("popover.pure_paste_on") : appState.t("popover.pure_paste_off"))
-                        .font(M.Fonts.label)
-                        .foregroundStyle(host.purePasteEnabled ? M.ok : M.sub)
-                }
-                .padding(.horizontal, 10)
-                .frame(height: 28)
-                .background(host.purePasteEnabled ? M.ok.opacity(0.12) : M.cell, in: Capsule())
-            }
-            .buttonStyle(.plain)
-
-            Spacer()
-
-            StatusPill(label: appState.t("common.safe"), icon: "checkmark.shield", tone: .accent)
-        }
-    }
-
-    @ViewBuilder private var livePluginSurface: some View {
-        if let rec = activeRecord {
-            if rec.state == .restricted {
-                VStack(spacing: 12) {
-                    Glyph("pause.circle", 28).foregroundStyle(M.sub)
-                    Text(appState.t("common.paused"))
-                        .font(M.Fonts.title)
-                    Primary(title: appState.t("common.resume"), icon: "play.fill") {
-                        host.toggleRestrictedMode(pluginID: rec.id)
-                    }
-                }
-                .padding(20)
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .background(M.cell, in: M.shape(16))
-            } else if rec.manifest.runtimeKind == .nativeFlagship {
+            },
+            onOpenHub: onOpenHub,
+            onOpenSettings: onOpenSettings,
+            onQuit: { NSApp.terminate(nil) }
+        ) {
+            if let pluginID = effectivePluginID {
                 FlagshipStudioRouter.shared.popoverView(
-                    for: rec.id,
+                    for: pluginID,
                     host: host,
                     appState: appState
                 )
-                .id(rec.id)
-                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
-            } else if let tree = host.activeTrees[rec.id] {
-                NativeReconcilerView(
-                    tree: tree,
-                    selectedItemID: $selectedItemID,
-                    compact: true
-                ) { actionID, payload in
-                    if actionID == "copy_item", let text = payload["text"]?.stringValue {
-                        onCopyPlain(text)
-                    }
-                    _ = try? host.dispatchAction(
-                        pluginID: rec.id,
-                        actionID: actionID,
-                        payload: payload,
-                        surface: .commandBar
-                    )
-                }
-                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
             } else {
-                VStack(spacing: 12) {
-                    Glyph("pause.circle", 28).foregroundStyle(M.sub)
-                    Text(appState.t("common.paused"))
-                        .font(M.Fonts.title)
-                }
-                .padding(20)
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .background(M.cell, in: M.shape(16))
+                Text(L10n.t("menubar.hub.status.ready", lang: appState.lang))
+                    .font(M.Fonts.small)
+                    .foregroundStyle(M.muted)
+                    .frame(maxWidth: .infinity, alignment: .center)
+                    .padding(.vertical, 16)
             }
-        } else {
-            VStack(spacing: 12) {
-                Glyph("doc.on.clipboard", 28).foregroundStyle(M.accent)
-                Text(appState.t("hub.empty_title"))
-                    .font(M.Fonts.title)
-                Primary(title: appState.t("common.install"), icon: "arrow.down.circle") {
-                    _ = try? host.installFromMarketplace(pluginID: OfficialCatalog.clipboardID)
-                }
-            }
-            .padding(20)
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .background(M.cell, in: M.shape(16))
         }
+        .onAppear {
+            // 0-Polling: capture once when the popover opens
+            vitals = MenuBarHubVitalsSnapshot.captureOnDemand(rightSafeWidth: 260, includeNetworkThroughput: false)
+            refreshToggles()
+        }
+        .environment(\.appLanguage, appState.lang)
     }
 
-    private var footerStatusBar: some View {
-        HStack(spacing: 8) {
-            let memBytes = Int64(activeRecord?.lastMemoryBytes ?? 0)
-            HStack(spacing: 5) {
-                Glyph("memorychip", 11).foregroundStyle(M.sub)
-                Text(M.formatBytes(memBytes))
-                    .font(M.Fonts.metric)
-                    .foregroundStyle(M.sub)
-            }
-            Text("·").foregroundStyle(M.quiet)
-            Text(appState.t("common.fast"))
-                .font(M.Fonts.caption)
-                .foregroundStyle(M.sub)
-            Spacer()
-            StatusPill(
-                label: host.vaultAudit.userPreferencesPluginPlistCount == 0
-                    ? appState.t("common.clean")
-                    : "plist \(host.vaultAudit.userPreferencesPluginPlistCount)",
-                tone: host.vaultAudit.userPreferencesPluginPlistCount == 0 ? .ok : .warn
-            )
-            KeyCap(label: "⌘K")
-        }
-        .padding(.top, 2)
+    private func refreshToggles() {
+        toggles = MenuBarPopoverToggleStates(
+            purePasteOn: host.purePasteEnabled,
+            keepAwakeOn: PowerBroker.shared.isKeepAwakeActive(),
+            darkModeOn: NativeBrokerHub.shared.system.isDarkModeEnabled()
+        )
     }
 }

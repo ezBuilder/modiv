@@ -1283,6 +1283,66 @@ public final class PluginHost: ObservableObject {
         let purePasteKey = purePasteEnabled ? "shell.cmd.pure_paste_disable" : "shell.cmd.pure_paste_enable"
         var items: [CommandPaletteItem] = [
             CommandPaletteItem(
+                id: "host.open_action_ring",
+                title: L10n.t("ring.title", lang: lang),
+                subtitle: L10n.t("menubar.hub.ring", lang: lang) + " (⌃⌥R)",
+                iconSymbol: "circle.hexagongrid",
+                actionID: "open_action_ring",
+                searchKeywords: [
+                    L10n.t("ring.title", lang: .ko),
+                    L10n.t("ring.title", lang: .en),
+                    "ring", "action ring", "radial", "링"
+                ]
+            ),
+            CommandPaletteItem(
+                id: "host.open_hub_pane",
+                title: L10n.t("menubar.hub.pane", lang: lang),
+                subtitle: L10n.t("menubar.hub.spatial", lang: lang) + " (⌃⌥P)",
+                iconSymbol: "square.grid.2x2",
+                actionID: "open_hub_pane",
+                searchKeywords: [
+                    L10n.t("menubar.hub.pane", lang: .ko),
+                    L10n.t("menubar.hub.pane", lang: .en),
+                    "pane", "vitals", "hud", "페인"
+                ]
+            ),
+            CommandPaletteItem(
+                id: "host.open_hub_deck",
+                title: L10n.t("menubar.hub.deck", lang: lang),
+                subtitle: L10n.t("menubar.hub.spatial", lang: lang) + " (⌃⌥D)",
+                iconSymbol: "rectangle.stack",
+                actionID: "open_hub_deck",
+                searchKeywords: [
+                    L10n.t("menubar.hub.deck", lang: .ko),
+                    L10n.t("menubar.hub.deck", lang: .en),
+                    "deck", "cards", "swipe", "덱"
+                ]
+            ),
+            CommandPaletteItem(
+                id: "host.instant_capture_area",
+                title: L10n.t("ring.tool.capture_area", lang: lang),
+                subtitle: L10n.t("menubar.hub.quick", lang: lang),
+                iconSymbol: "viewfinder",
+                actionID: "instant_capture_area",
+                searchKeywords: [
+                    L10n.t("ring.tool.capture_area", lang: .ko),
+                    L10n.t("ring.tool.capture_area", lang: .en),
+                    "capture", "screenshot", "캡처"
+                ]
+            ),
+            CommandPaletteItem(
+                id: "host.instant_quick_ocr",
+                title: L10n.t("ring.tool.quick_ocr", lang: lang),
+                subtitle: L10n.t("menubar.hub.quick", lang: lang),
+                iconSymbol: "text.viewfinder",
+                actionID: "instant_quick_ocr",
+                searchKeywords: [
+                    L10n.t("ring.tool.quick_ocr", lang: .ko),
+                    L10n.t("ring.tool.quick_ocr", lang: .en),
+                    "ocr", "text", "텍스트"
+                ]
+            ),
+            CommandPaletteItem(
                 id: "host.toggle_pure_paste",
                 title: L10n.t(purePasteKey, lang: lang),
                 subtitle: L10n.t("shell.cmd.pure_paste_sub", lang: lang),

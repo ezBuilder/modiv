@@ -35,6 +35,8 @@ struct MenuBarHubVitalsSnapshot: Equatable {
     var accessibilityTrusted: Bool = false
     var inputMonitoringTrusted: Bool = false
     var rightSafeWidth: CGFloat = 0
+    var memoryCulprits: [StatsAppAttribution] = []
+    var cpuCulprits: [StatsAppAttribution] = []
 
     var diskFreeRatio: Double {
         guard diskTotalGB > 0 else { return 1 }
@@ -52,7 +54,8 @@ struct MenuBarHubVitalsSnapshot: Equatable {
 
     static func captureOnDemand(
         rightSafeWidth: CGFloat,
-        includeNetworkThroughput: Bool = false
+        includeNetworkThroughput: Bool = false,
+        includeCulprits: Bool = true
     ) -> MenuBarHubVitalsSnapshot {
         let light = MachTelemetryBroker.shared.lightSnapshot()
         let hwPrivacy = HardwarePrivacyMonitor.shared.snapshot()
@@ -75,13 +78,28 @@ struct MenuBarHubVitalsSnapshot: Equatable {
             rightSafeWidth: rightSafeWidth
         )
 
-        if includeNetworkThroughput {
+        if includeNetworkThroughput || includeCulprits {
             let full = MachTelemetryBroker.shared.snapshot()
-            snap.networkInterface = full.network.primaryInterface
-            snap.networkIP = full.network.primaryIP
-            snap.downloadMBps = full.network.downloadMBps
-            snap.uploadMBps = full.network.uploadMBps
-            snap.isNetworkOnline = !full.network.primaryIP.isEmpty && full.network.primaryIP != "127.0.0.1"
+            if includeNetworkThroughput {
+                snap.networkInterface = full.network.primaryInterface
+                snap.networkIP = full.network.primaryIP
+                snap.downloadMBps = full.network.downloadMBps
+                snap.uploadMBps = full.network.uploadMBps
+                snap.isNetworkOnline = !full.network.primaryIP.isEmpty && full.network.primaryIP != "127.0.0.1"
+            }
+            if includeCulprits && !full.topProcesses.isEmpty {
+                let samples = full.topProcesses.map { proc in
+                    StatsProcessResourceSample(
+                        pid: proc.pid,
+                        name: proc.name,
+                        memoryBytes: UInt64(max(0, proc.memoryMB) * 1_048_576.0),
+                        cpuPercent: proc.cpuPercent
+                    )
+                }
+                let agg = StatsResponsibilityAggregator.aggregate(samples: samples, topCount: 3)
+                snap.memoryCulprits = agg.topMemoryApps
+                snap.cpuCulprits = agg.topCPUApps
+            }
         }
         return snap
     }
@@ -99,6 +117,17 @@ enum MenuBarHubSuitPresentation {
         case .storage: return isKo ? "저장공간" : "Storage"
         case .network: return isKo ? "네트워크" : "Network"
         case .privacy: return isKo ? "프라이버시" : "Privacy"
+        }
+    }
+
+    static func question(for suit: MenuBarHubSuit, lang: ResolvedLanguage) -> String {
+        switch suit {
+        case .icons: return L10n.t("hub.card.question.icons", lang: lang)
+        case .memory: return L10n.t("hub.card.question.memory", lang: lang)
+        case .cpu: return L10n.t("hub.card.question.cpu", lang: lang)
+        case .storage: return L10n.t("hub.card.question.storage", lang: lang)
+        case .network: return L10n.t("hub.card.question.network", lang: lang)
+        case .privacy: return L10n.t("hub.card.question.privacy", lang: lang)
         }
     }
 
@@ -269,7 +298,21 @@ struct MenuBarHubIconTrayView: View {
                         }
                     }
                     .padding(.vertical, 2)
+                    .padding(.trailing, filteredIcons.count > 3 ? 16 : 0)
                 }
+                .mask(
+                    HStack(spacing: 0) {
+                        Color.black
+                        if filteredIcons.count > 3 {
+                            LinearGradient(
+                                colors: [.black, .clear],
+                                startPoint: .leading,
+                                endPoint: .trailing
+                            )
+                            .frame(width: 24)
+                        }
+                    }
+                )
                 .frame(height: compact ? 46 : 52)
             }
         }
@@ -403,8 +446,10 @@ struct MenuBarHubPaneView: View {
     let onOpenIconMenu: (MenuBarHubIconItem) -> Void
     let onPromoteIcon: (MenuBarHubIconItem) -> Void
     let onRefreshVitals: (_ includeNetwork: Bool) -> Void
+    var onDismiss: (() -> Void)? = nil
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var hoveredSuit: MenuBarHubSuit?
 
     private var isKo: Bool { lang == .ko }
     private var shouldReduceMotion: Bool {
@@ -460,6 +505,8 @@ struct MenuBarHubPaneView: View {
         let tint = MenuBarHubSuitPresentation.accentColor(for: tone)
         let metric = MenuBarHubSuitPresentation.primaryMetric(for: suit, vitals: vitals, iconCount: icons.count)
         let verdict = MenuBarHubSuitPresentation.verdictLabel(for: suit, vitals: vitals, lang: lang)
+        let question = MenuBarHubSuitPresentation.question(for: suit, lang: lang)
+        let isHovered = hoveredSuit == suit
 
         return Button {
             audio.play(suit.shortcutNumber + 2)
@@ -485,25 +532,89 @@ struct MenuBarHubPaneView: View {
                         .background(M.over, in: Capsule())
                 }
 
-                Spacer(minLength: 0)
-
-                Text(metric)
-                    .font(tall ? M.Fonts.mono(15) : M.Fonts.metric)
-                    .foregroundStyle(M.ink)
-                    .lineLimit(1)
-
                 if tall && suit == .memory {
-                    progressBar(ratio: vitals.memoryUsedRatio, tint: tint)
-                }
+                    Text(question)
+                        .font(M.Fonts.caption)
+                        .foregroundStyle(M.muted)
+                        .lineLimit(1)
 
-                StatusPill(label: verdict, tone: tone)
+                    Text(metric)
+                        .font(M.Fonts.mono(15))
+                        .foregroundStyle(M.ink)
+                        .lineLimit(1)
+
+                    progressBar(ratio: vitals.memoryUsedRatio, tint: tint)
+
+                    compactMemoryCulpritsView
+
+                    Spacer(minLength: 0)
+
+                    StatusPill(label: verdict, tone: tone)
+                } else {
+                    if tall {
+                        Text(question)
+                            .font(M.Fonts.caption)
+                            .foregroundStyle(M.muted)
+                            .lineLimit(2)
+                    }
+
+                    Spacer(minLength: 0)
+
+                    Text(metric)
+                        .font(tall ? M.Fonts.mono(15) : M.Fonts.metric)
+                        .foregroundStyle(M.ink)
+                        .lineLimit(1)
+
+                    StatusPill(label: verdict, tone: tone)
+                }
             }
             .padding(10)
             .frame(maxWidth: .infinity, minHeight: tall ? 188 : 90, maxHeight: tall ? 192 : 92, alignment: .topLeading)
-            .background(M.card, in: M.shape(14))
+            .background(isHovered ? M.raised : M.card, in: M.shape(14))
+            .scaleEffect(isHovered && !shouldReduceMotion ? 1.02 : 1.0)
+            .animation(shouldReduceMotion ? nil : .snappy(duration: 0.14), value: isHovered)
         }
         .buttonStyle(.plain)
+        .onHover { hovering in
+            hoveredSuit = hovering ? suit : (hoveredSuit == suit ? nil : hoveredSuit)
+        }
         .accessibilityLabel("\(MenuBarHubSuitPresentation.title(for: suit, lang: lang)) \(metric) \(verdict)")
+    }
+
+    @ViewBuilder
+    private var compactMemoryCulpritsView: some View {
+        let topApps = Array(vitals.memoryCulprits.prefix(3))
+        if !topApps.isEmpty {
+            VStack(spacing: 3) {
+                ForEach(topApps) { app in
+                    let mb = Double(app.memoryBytes) / 1_048_576.0
+                    let formatted = mb >= 1024
+                        ? String(format: "%.1f GB", mb / 1024.0)
+                        : String(format: "%.0f MB", mb)
+                    HStack(spacing: 4) {
+                        Text(app.name)
+                            .font(M.Fonts.caption)
+                            .foregroundStyle(M.sub)
+                            .lineLimit(1)
+                            .truncationMode(.tail)
+                        Spacer(minLength: 4)
+                        Text(formatted)
+                            .font(M.Fonts.metric)
+                            .foregroundStyle(M.muted)
+                            .lineLimit(1)
+                    }
+                    .padding(.horizontal, 6)
+                    .padding(.vertical, 2)
+                    .background(M.cell, in: M.shape(6))
+                }
+            }
+        } else {
+            HStack(spacing: 10) {
+                metricPair(isKo ? "압력" : "Pressure", String(format: "%.0f%%", vitals.memoryPressurePercent))
+                metricPair(isKo ? "압축" : "Compressed", String(format: "%.1f GB", vitals.memCompressedGB))
+            }
+            .padding(.top, 2)
+        }
     }
 
     private func focusedDetailTile(for suit: MenuBarHubSuit) -> some View {
@@ -511,8 +622,9 @@ struct MenuBarHubPaneView: View {
         let tint = MenuBarHubSuitPresentation.accentColor(for: tone)
         let metric = MenuBarHubSuitPresentation.primaryMetric(for: suit, vitals: vitals, iconCount: icons.count)
         let verdict = MenuBarHubSuitPresentation.verdictLabel(for: suit, vitals: vitals, lang: lang)
+        let question = MenuBarHubSuitPresentation.question(for: suit, lang: lang)
 
-        return VStack(alignment: .leading, spacing: 10) {
+        return VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 8) {
                 Glyph(suit.symbolName, 14)
                     .foregroundStyle(tint)
@@ -523,12 +635,17 @@ struct MenuBarHubPaneView: View {
                     Text(MenuBarHubSuitPresentation.title(for: suit, lang: lang))
                         .font(M.Fonts.title)
                         .foregroundStyle(M.ink)
-                    Text(metric)
-                        .font(M.Fonts.metric)
-                        .foregroundStyle(M.sub)
+                    Text(question)
+                        .font(M.Fonts.caption)
+                        .foregroundStyle(M.muted)
+                        .lineLimit(1)
                 }
 
                 Spacer()
+
+                Text(metric)
+                    .font(M.Fonts.metric)
+                    .foregroundStyle(M.sub)
 
                 StatusPill(label: verdict, tone: tone)
 
@@ -552,13 +669,14 @@ struct MenuBarHubPaneView: View {
             HStack(spacing: 6) {
                 focusedActionButtons(for: suit)
                 Spacer()
-                Text(isKo ? "Esc 또는 Space로 복귀" : "Esc or Space to return")
+                Text(L10n.t("hub.pane.hint", lang: lang))
                     .font(M.Fonts.caption)
                     .foregroundStyle(M.muted)
+                    .lineLimit(1)
             }
         }
         .padding(12)
-        .frame(maxWidth: .infinity, minHeight: 158, maxHeight: 168, alignment: .topLeading)
+        .frame(maxWidth: .infinity, minHeight: 196, maxHeight: 224, alignment: .topLeading)
         .background(M.card, in: M.shape(14))
     }
 
@@ -573,6 +691,7 @@ struct MenuBarHubPaneView: View {
                     metricPair(isKo ? "압축됨" : "Compressed", String(format: "%.1f GB", vitals.memCompressedGB))
                     metricPair(isKo ? "총 용량" : "Total", String(format: "%.0f GB", vitals.memoryTotalGB))
                 }
+                culpritRows(apps: Array(vitals.memoryCulprits.prefix(2)), mode: .memory)
             }
 
         case .cpu:
@@ -584,6 +703,7 @@ struct MenuBarHubPaneView: View {
                         metricPair(isKo ? "칩" : "Chip", vitals.chipName)
                     }
                 }
+                culpritRows(apps: Array(vitals.cpuCulprits.prefix(2)), mode: .cpu)
             }
 
         case .storage:
@@ -677,29 +797,107 @@ struct MenuBarHubPaneView: View {
     private func bottomDockChips(excluding focused: MenuBarHubSuit) -> some View {
         let others = [MenuBarHubSuit.memory, .cpu, .storage, .network, .privacy].filter { $0 != focused }
         return HStack(spacing: 6) {
-            ForEach(others) { suit in
-                let tone = MenuBarHubSuitPresentation.tone(for: suit, vitals: vitals)
-                let tint = MenuBarHubSuitPresentation.accentColor(for: tone)
-                Button {
-                    audio.play(suit.shortcutNumber + 2)
-                    state.selectSuit(suit)
-                    if suit == .network {
-                        onRefreshVitals(true)
+            Button {
+                audio.play(2)
+                state.toggleDockCollapsed()
+            } label: {
+                Glyph(state.isDockCollapsed ? "chevron.right" : "chevron.left", 10)
+                    .foregroundStyle(M.sub)
+                    .frame(width: 26, height: 30)
+                    .background(M.cell, in: M.shape(10))
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel(isKo ? "도크 접기/펼치기" : "Toggle dock")
+
+            if !state.isDockCollapsed {
+                ForEach(others) { suit in
+                    let tone = MenuBarHubSuitPresentation.tone(for: suit, vitals: vitals)
+                    let tint = MenuBarHubSuitPresentation.accentColor(for: tone)
+                    Button {
+                        audio.play(suit.shortcutNumber + 2)
+                        state.selectSuit(suit)
+                        if suit == .network {
+                            onRefreshVitals(true)
+                        }
+                    } label: {
+                        HStack(spacing: 4) {
+                            Glyph(suit.symbolName, 10.5)
+                                .foregroundStyle(tint)
+                            Text(MenuBarHubSuitPresentation.title(for: suit, lang: lang))
+                                .font(M.Fonts.caption)
+                                .foregroundStyle(M.ink)
+                                .lineLimit(1)
+                        }
+                        .frame(maxWidth: .infinity)
+                        .frame(height: 30)
+                        .background(M.cell, in: M.shape(10))
                     }
-                } label: {
-                    HStack(spacing: 4) {
-                        Glyph(suit.symbolName, 10.5)
-                            .foregroundStyle(tint)
-                        Text(MenuBarHubSuitPresentation.title(for: suit, lang: lang))
+                    .buttonStyle(.plain)
+                }
+            } else {
+                Spacer(minLength: 0)
+            }
+        }
+    }
+
+    private enum CulpritMetricMode {
+        case memory
+        case cpu
+    }
+
+    @ViewBuilder
+    private func culpritRows(apps: [StatsAppAttribution], mode: CulpritMetricMode) -> some View {
+        if !apps.isEmpty {
+            VStack(spacing: 4) {
+                ForEach(apps) { app in
+                    let metricText: String = {
+                        switch mode {
+                        case .memory:
+                            return String(format: "%.0f MB", Double(app.memoryBytes) / 1_048_576.0)
+                        case .cpu:
+                            return String(format: "%.0f%%", app.cpuPercent)
+                        }
+                    }()
+                    HStack(spacing: 6) {
+                        Text(app.name)
                             .font(M.Fonts.caption)
                             .foregroundStyle(M.ink)
                             .lineLimit(1)
+                        Spacer(minLength: 4)
+                        Text(metricText)
+                            .font(M.Fonts.metric)
+                            .foregroundStyle(M.sub)
+                        Button {
+                            _ = StatsAppQuickAction.showApp(app)
+                        } label: {
+                            Text(L10n.t("hub.card.action.show", lang: lang))
+                                .font(M.Fonts.caption)
+                                .foregroundStyle(M.accent)
+                                .padding(.horizontal, 6)
+                                .padding(.vertical, 2)
+                                .background(M.accent.opacity(0.12), in: Capsule())
+                        }
+                        .buttonStyle(.plain)
+
+                        if StatsAppQuickAction.canQuit(app) {
+                            Button {
+                                _ = StatsAppQuickAction.quitApp(app)
+                                onRefreshVitals(false)
+                            } label: {
+                                Text(L10n.t("hub.card.action.quit", lang: lang))
+                                    .font(M.Fonts.caption)
+                                    .foregroundStyle(M.danger)
+                                    .padding(.horizontal, 6)
+                                    .padding(.vertical, 2)
+                                    .background(M.danger.opacity(0.12), in: Capsule())
+                            }
+                            .buttonStyle(.plain)
+                        }
                     }
-                    .frame(maxWidth: .infinity)
-                    .frame(height: 30)
-                    .background(M.cell, in: M.shape(10))
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 4)
+                    .background(M.cell, in: M.shape(8))
                 }
-                .buttonStyle(.plain)
             }
         }
     }

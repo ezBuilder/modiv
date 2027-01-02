@@ -244,6 +244,21 @@ struct CommandPaletteView: View {
 
     private func execute(_ item: CommandPaletteItem) {
         switch item.actionID {
+        case "open_action_ring":
+            onClose()
+            QuickSurfaceRouter.shared.runInstantAction(.openRing)
+        case "open_hub_pane":
+            onClose()
+            QuickSurfaceRouter.shared.runInstantAction(.openPane)
+        case "open_hub_deck":
+            onClose()
+            QuickSurfaceRouter.shared.runInstantAction(.openDeck)
+        case "instant_capture_area":
+            onClose()
+            QuickSurfaceRouter.shared.runInstantAction(.captureArea)
+        case "instant_quick_ocr":
+            onClose()
+            QuickSurfaceRouter.shared.runInstantAction(.quickOCR)
         case "toggle_pure_paste":
             host.togglePurePaste()
             feedbackMessage = host.purePasteEnabled

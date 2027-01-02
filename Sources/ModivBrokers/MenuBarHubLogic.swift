@@ -8,6 +8,9 @@
 // English initials icon search, and full Light/Dark borderless presentation support.
 
 import Foundation
+#if canImport(CoreGraphics)
+import CoreGraphics
+#endif
 
 // MARK: - Style & Suit Models
 
@@ -285,6 +288,55 @@ public enum MenuBarHubSearch {
     }
 }
 
+// MARK: - Deck Flick / Swipe Gesture Evaluation
+
+public enum MenuBarHubDeckSwipeOutcome: Equatable, Sendable {
+    case nextCard
+    case previousCard
+    case spread
+    case collapseOrDismiss
+    case cancel
+}
+
+public enum MenuBarHubDeckGestureEvaluator {
+    /// Evaluates drag translation and predicted throw end-point for Deck cards.
+    /// Supports horizontal swipe/flick to cycle cards, downward pull to spread,
+    /// and upward throw to collapse spread or dismiss the floating hub.
+    public static func evaluate(
+        translationWidth: Double,
+        translationHeight: Double,
+        predictedWidth: Double,
+        predictedHeight: Double
+    ) -> MenuBarHubDeckSwipeOutcome {
+        let effectiveX = abs(predictedWidth) > abs(translationWidth) * 1.15 ? predictedWidth : translationWidth
+        let effectiveY = abs(predictedHeight) > abs(translationHeight) * 1.15 ? predictedHeight : translationHeight
+
+        if abs(effectiveX) >= abs(effectiveY) {
+            if effectiveX <= -54 { return .nextCard }
+            if effectiveX >= 54 { return .previousCard }
+            return .cancel
+        } else {
+            if effectiveY >= 64 { return .spread }
+            if effectiveY <= -68 { return .collapseOrDismiss }
+            return .cancel
+        }
+    }
+
+    #if canImport(CoreGraphics)
+    public static func evaluate(
+        translation: CGSize,
+        predictedEndTranslation: CGSize
+    ) -> MenuBarHubDeckSwipeOutcome {
+        evaluate(
+            translationWidth: Double(translation.width),
+            translationHeight: Double(translation.height),
+            predictedWidth: Double(predictedEndTranslation.width),
+            predictedHeight: Double(predictedEndTranslation.height)
+        )
+    }
+    #endif
+}
+
 // MARK: - Hub State Machine
 
 public struct MenuBarHubState: Equatable, Sendable, Codable {
@@ -292,6 +344,7 @@ public struct MenuBarHubState: Equatable, Sendable, Codable {
     public var focusedSuit: MenuBarHubSuit?
     public var cardOrder: [MenuBarHubSuit]
     public var isSpread: Bool
+    public var isDockCollapsed: Bool
     public var query: String
     public var selectedIconIndex: Int
     public var orderedBundleIDs: [String]
@@ -302,6 +355,7 @@ public struct MenuBarHubState: Equatable, Sendable, Codable {
         focusedSuit: MenuBarHubSuit? = nil,
         cardOrder: [MenuBarHubSuit] = MenuBarHubSuit.allCases,
         isSpread: Bool = false,
+        isDockCollapsed: Bool = false,
         query: String = "",
         selectedIconIndex: Int = 0,
         orderedBundleIDs: [String] = [],
@@ -311,10 +365,15 @@ public struct MenuBarHubState: Equatable, Sendable, Codable {
         self.focusedSuit = (focusedSuit == .icons) ? nil : focusedSuit
         self.cardOrder = Self.normalizedCardOrder(cardOrder)
         self.isSpread = isSpread
+        self.isDockCollapsed = isDockCollapsed
         self.query = query
         self.selectedIconIndex = max(0, selectedIconIndex)
         self.orderedBundleIDs = orderedBundleIDs
         self.promotedBundleIDs = promotedBundleIDs
+    }
+
+    public mutating func toggleDockCollapsed() {
+        isDockCollapsed.toggle()
     }
 
     /// The frontmost card in Deck mode.

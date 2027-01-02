@@ -1,0 +1,250 @@
+import AppKit
+import ModivBrokers
+import ModivCore
+import SwiftUI
+
+/// Observable view model for live Action Ring updates without recreating NSHostingView.
+@MainActor
+final class ActionRingViewModel: ObservableObject {
+    @Published var context: ActionRingContext
+    @Published var selectedIndex: Int?
+    @Published var lang: ResolvedLanguage
+    @Published var statusBanner: String?
+
+    init(
+        context: ActionRingContext = ActionRingLogic.resolveContext(urls: []),
+        selectedIndex: Int? = nil,
+        lang: ResolvedLanguage = .ko,
+        statusBanner: String? = nil
+    ) {
+        self.context = context
+        self.selectedIndex = selectedIndex
+        self.lang = lang
+        self.statusBanner = statusBanner
+    }
+}
+
+/// Borderless Liquid Glass radial Action Ring view displayed around the pointer.
+/// Supports both live interactive mode (`ActionRingViewModel`) and deterministic headless preview rendering.
+struct ActionRingOverlayView: View {
+    @ObservedObject var viewModel: ActionRingViewModel
+    var onSelectTool: (ActionRingTool) -> Void
+    var onHoverIndex: (Int?) -> Void
+    var onDismiss: () -> Void
+
+    init(
+        viewModel: ActionRingViewModel,
+        onSelectTool: @escaping (ActionRingTool) -> Void,
+        onHoverIndex: @escaping (Int?) -> Void,
+        onDismiss: @escaping () -> Void
+    ) {
+        self.viewModel = viewModel
+        self.onSelectTool = onSelectTool
+        self.onHoverIndex = onHoverIndex
+        self.onDismiss = onDismiss
+    }
+
+    /// Convenience initializer for deterministic headless rendering / previews.
+    init(
+        context: ActionRingContext,
+        selectedIndex: Int?,
+        lang: ResolvedLanguage,
+        statusBanner: String? = nil,
+        onSelectTool: @escaping (ActionRingTool) -> Void = { _ in },
+        onHoverIndex: @escaping (Int?) -> Void = { _ in },
+        onDismiss: @escaping () -> Void = {}
+    ) {
+        self.viewModel = ActionRingViewModel(
+            context: context,
+            selectedIndex: selectedIndex,
+            lang: lang,
+            statusBanner: statusBanner
+        )
+        self.onSelectTool = onSelectTool
+        self.onHoverIndex = onHoverIndex
+        self.onDismiss = onDismiss
+    }
+
+    @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    private var context: ActionRingContext { viewModel.context }
+    private var selectedIndex: Int? { viewModel.selectedIndex }
+    private var lang: ResolvedLanguage { viewModel.lang }
+    private var statusBanner: String? { viewModel.statusBanner }
+
+    private var diameter: CGFloat { ActionRingGeometry.panelDiameter }
+    private var center: CGPoint { CGPoint(x: diameter / 2, y: diameter / 2) }
+    private var activeTool: ActionRingTool? {
+        guard let idx = selectedIndex, idx >= 0, idx < context.tools.count else { return nil }
+        return context.tools[idx]
+    }
+
+    var body: some View {
+        ZStack {
+            // Outer radial glass halo
+            Circle()
+                .fill(.ultraThinMaterial)
+                .frame(width: diameter - 16, height: diameter - 16)
+                .overlay(
+                    Circle()
+                        .fill(
+                            RadialGradient(
+                                colors: [
+                                    Color.accentColor.opacity(colorScheme == .dark ? 0.14 : 0.08),
+                                    Color.clear
+                                ],
+                                center: .center,
+                                startRadius: 28,
+                                endRadius: (diameter - 16) / 2
+                            )
+                        )
+                )
+                .shadow(color: .black.opacity(colorScheme == .dark ? 0.42 : 0.16), radius: 22, y: 10)
+
+            // Active directional wedge highlight
+            if let idx = selectedIndex, !context.tools.isEmpty {
+                ActionRingWedgeShape(
+                    index: idx,
+                    count: context.tools.count,
+                    innerRadius: 48,
+                    outerRadius: (diameter - 20) / 2
+                )
+                .fill(Color.accentColor.opacity(colorScheme == .dark ? 0.24 : 0.16))
+                .animation(reduceMotion ? nil : .snappy(duration: 0.14), value: idx)
+            }
+
+            // Orbiting tool nodes
+            ForEach(Array(context.tools.enumerated()), id: \.element.id) { index, tool in
+                let offset = ActionRingGeometry.itemOffset(
+                    index: index,
+                    count: context.tools.count,
+                    radius: ActionRingGeometry.outerOrbitRadius
+                )
+                let isSelected = selectedIndex == index
+
+                Button {
+                    onSelectTool(tool)
+                } label: {
+                    VStack(spacing: 4) {
+                        ZStack {
+                            Circle()
+                                .fill(
+                                    isSelected
+                                        ? Color.accentColor
+                                        : (colorScheme == .dark ? Color.white.opacity(0.11) : Color.black.opacity(0.07))
+                                )
+                                .frame(width: isSelected ? 42 : 36, height: isSelected ? 42 : 36)
+
+                            Image(systemName: tool.symbolName)
+                                .font(.system(size: isSelected ? 16 : 14, weight: .semibold))
+                                .foregroundStyle(isSelected ? Color.white : Color.primary)
+                        }
+
+                        Text(L10n.t(tool.l10nKey, lang: lang))
+                            .font(.system(size: 10, weight: isSelected ? .semibold : .medium))
+                            .foregroundStyle(isSelected ? Color.primary : Color.secondary)
+                            .lineLimit(1)
+                            .frame(maxWidth: 74)
+                    }
+                    .scaleEffect(isSelected && !reduceMotion ? 1.07 : 1.0)
+                    .animation(reduceMotion ? nil : .snappy(duration: 0.14), value: isSelected)
+                }
+                .buttonStyle(.plain)
+                .offset(x: offset.x, y: offset.y)
+            }
+
+            // Center hub badge
+            centerHub
+        }
+        .frame(width: diameter, height: diameter)
+        .contentShape(Circle())
+        .onContinuousHover { phase in
+            switch phase {
+            case .active(let location):
+                let vec = CGVector(dx: location.x - center.x, dy: location.y - center.y)
+                let idx = ActionRingGeometry.selectedIndex(offset: vec, itemCount: context.tools.count)
+                onHoverIndex(idx)
+            case .ended:
+                onHoverIndex(nil)
+            }
+        }
+    }
+
+    private var centerHub: some View {
+        Button(action: onDismiss) {
+            VStack(spacing: 3) {
+                if let tool = activeTool {
+                    Image(systemName: tool.symbolName)
+                        .font(.system(size: 15, weight: .semibold))
+                        .foregroundStyle(Color.accentColor)
+                    Text(L10n.t(tool.l10nKey, lang: lang))
+                        .font(.system(size: 10, weight: .semibold))
+                        .foregroundStyle(.primary)
+                        .lineLimit(1)
+                        .frame(maxWidth: 72)
+                } else {
+                    ModivMark(size: 16)
+                    Text(centerHeadline)
+                        .font(.system(size: 10, weight: .semibold))
+                        .foregroundStyle(.primary)
+                        .lineLimit(1)
+                        .frame(maxWidth: 74)
+                    if let statusBanner, !statusBanner.isEmpty {
+                        Text(statusBanner)
+                            .font(.system(size: 8.5, weight: .medium))
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                            .frame(maxWidth: 72)
+                    } else if !context.urls.isEmpty {
+                        Text(context.urls.count == 1
+                             ? context.urls[0].lastPathComponent
+                             : L10n.tf("ring.center.files_count", lang: lang, context.urls.count))
+                            .font(.system(size: 8.5, weight: .medium))
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                            .truncationMode(.middle)
+                            .frame(maxWidth: 72)
+                    }
+                }
+            }
+            .frame(width: 86, height: 86)
+            .background(
+                Circle()
+                    .fill(colorScheme == .dark ? Color.black.opacity(0.46) : Color.white.opacity(0.82))
+            )
+        }
+        .buttonStyle(.plain)
+    }
+
+    private var centerHeadline: String {
+        if context.urls.isEmpty {
+            return L10n.t("ring.center.quick_actions", lang: lang)
+        }
+        return L10n.t("ring.title", lang: lang)
+    }
+}
+
+/// Radial slice shape aligned with `ActionRingGeometry` (index 0 centered at 12 o'clock, clockwise).
+private struct ActionRingWedgeShape: Shape {
+    let index: Int
+    let count: Int
+    let innerRadius: CGFloat
+    let outerRadius: CGFloat
+
+    func path(in rect: CGRect) -> Path {
+        guard count > 0 else { return Path() }
+        let center = CGPoint(x: rect.midX, y: rect.midY)
+        let step = 360.0 / Double(count)
+        // SwiftUI Angle 0° is 3 o'clock; 12 o'clock is -90°
+        let midDeg = -90.0 + Double(index) * step
+        let startAngle = Angle(degrees: midDeg - step / 2 + 2)
+        let endAngle = Angle(degrees: midDeg + step / 2 - 2)
+
+        var path = Path()
+        path.addArc(center: center, radius: outerRadius, startAngle: startAngle, endAngle: endAngle, clockwise: false)
+        path.addArc(center: center, radius: innerRadius, startAngle: endAngle, endAngle: startAngle, clockwise: true)
+        path.closeSubpath()
+        return path
+    }
+}

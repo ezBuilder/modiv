@@ -46,18 +46,32 @@ enum DiagnosticsMenuBarVerify {
         light: Bool
     ) throws {
         let appearance = NSAppearance(named: light ? .aqua : .darkAqua)
+        let resolvedHeight: CGFloat
+        if size.height <= 0 {
+            let probe = view
+                .frame(width: size.width)
+                .environment(\.colorScheme, light ? .light : .dark)
+                .environment(\.appLanguage, .ko)
+            let probeHost = NSHostingView(rootView: probe)
+            probeHost.appearance = appearance
+            probeHost.layoutSubtreeIfNeeded()
+            resolvedHeight = max(120, ceil(probeHost.fittingSize.height))
+        } else {
+            resolvedHeight = size.height
+        }
+        let finalSize = CGSize(width: size.width, height: resolvedHeight)
         let wrapped = view
-            .frame(width: size.width, height: size.height)
+            .frame(width: finalSize.width, height: finalSize.height)
             .background(M.canvas)
             .environment(\.colorScheme, light ? .light : .dark)
             .environment(\.appLanguage, .ko)
 
         let hosting = NSHostingView(rootView: wrapped)
-        hosting.frame = CGRect(origin: .zero, size: size)
+        hosting.frame = CGRect(origin: .zero, size: finalSize)
         hosting.appearance = appearance
 
         let window = NSWindow(
-            contentRect: CGRect(origin: CGPoint(x: -10_000, y: -10_000), size: size),
+            contentRect: CGRect(origin: CGPoint(x: -10_000, y: -10_000), size: finalSize),
             styleMask: [.borderless],
             backing: .buffered,
             defer: false
@@ -82,6 +96,80 @@ enum DiagnosticsMenuBarVerify {
         }
         try data.write(to: url, options: .atomic)
         window.close()
+    }
+
+    private static func renderMenuBarIconPNG(
+        to url: URL,
+        light: Bool,
+        scale: Int
+    ) throws {
+        let ptW: CGFloat = 120
+        let ptH: CGFloat = 34
+        let pxW = Int(ptW) * scale
+        let pxH = Int(ptH) * scale
+
+        guard let rep = NSBitmapImageRep(
+            bitmapDataPlanes: nil,
+            pixelsWide: pxW,
+            pixelsHigh: pxH,
+            bitsPerSample: 8,
+            samplesPerPixel: 4,
+            hasAlpha: true,
+            isPlanar: false,
+            colorSpaceName: .deviceRGB,
+            bytesPerRow: 0,
+            bitsPerPixel: 0
+        ) else {
+            throw NSError(domain: "ModivClocheVerify", code: 3, userInfo: [NSLocalizedDescriptionKey: "Failed to allocate icon bitmap"])
+        }
+        rep.size = NSSize(width: ptW, height: ptH)
+
+        NSGraphicsContext.saveGraphicsState()
+        if let ctx = NSGraphicsContext(bitmapImageRep: rep) {
+            NSGraphicsContext.current = ctx
+            let appearance = NSAppearance(named: light ? .aqua : .darkAqua)
+            appearance?.performAsCurrentDrawingAppearance {
+                // Realistic macOS menu bar chrome strip
+                let bg = light
+                    ? NSColor(red: 0.93, green: 0.94, blue: 0.96, alpha: 1.0)
+                    : NSColor(red: 0.11, green: 0.12, blue: 0.14, alpha: 1.0)
+                bg.setFill()
+                NSRect(x: 0, y: 0, width: ptW, height: ptH).fill()
+
+                // Monochrome template ModivMark icon tinted with system labelColor (same as NSStatusBarButton)
+                let iconSize: CGFloat = 18
+                let templateImg = ModivMarkRenderer.menuBarTemplateImage(size: iconSize, accessibilityDescription: "Modiv")
+                let tinted = NSImage(size: NSSize(width: iconSize, height: iconSize), flipped: false) { rect in
+                    templateImg.draw(in: rect)
+                    (light ? NSColor.black : NSColor.white).set()
+                    rect.fill(using: .sourceAtop)
+                    return true
+                }
+                let iconRect = NSRect(
+                    x: 16,
+                    y: floor((ptH - iconSize) / 2),
+                    width: iconSize,
+                    height: iconSize
+                )
+                tinted.draw(in: iconRect)
+
+                // Adjacent label preview ("Modiv") for visual balance & spacing inspection
+                let font = NSFont.monospacedDigitSystemFont(ofSize: 12, weight: .medium)
+                let attrs: [NSAttributedString.Key: Any] = [
+                    .font: font,
+                    .foregroundColor: light ? NSColor.black : NSColor.white
+                ]
+                let label = NSAttributedString(string: "Modiv", attributes: attrs)
+                let labelSize = label.size()
+                label.draw(at: NSPoint(x: iconRect.maxX + 8, y: floor((ptH - labelSize.height) / 2)))
+            }
+        }
+        NSGraphicsContext.restoreGraphicsState()
+
+        guard let data = rep.representation(using: .png, properties: [:]) else {
+            throw NSError(domain: "ModivClocheVerify", code: 4, userInfo: [NSLocalizedDescriptionKey: "Failed to encode icon PNG"])
+        }
+        try data.write(to: url, options: .atomic)
     }
 
     static func run(outputDir: String) throws {
@@ -184,6 +272,19 @@ enum DiagnosticsMenuBarVerify {
         statsVM.snapshot = MachTelemetryBroker.shared.snapshot()
         statsVM.recomputeVitalsDiagnosis()
 
+        let sampleRingContext = ActionRingLogic.resolveContext(
+            urls: [
+                URL(fileURLWithPath: "/tmp/modiv-sample-hero.png"),
+                URL(fileURLWithPath: "/tmp/modiv-sample-card.jpg")
+            ]
+        )
+        let sampleQuickModules: [MenuBarPopoverQuickModuleItem] = [
+            MenuBarPopoverQuickModuleItem(id: "clipboard", name: "클립보드", iconSymbol: "doc.on.clipboard"),
+            MenuBarPopoverQuickModuleItem(id: "capture", name: "캡처", iconSymbol: "viewfinder"),
+            MenuBarPopoverQuickModuleItem(id: "mediaconv", name: "미디어 변환", iconSymbol: "photo.on.rectangle"),
+            MenuBarPopoverQuickModuleItem(id: "pdf", name: "PDF 스튜디오", iconSymbol: "doc.richtext")
+        ]
+
         for light in [false, true] {
             let suffix = light ? "light" : "dark"
 
@@ -201,7 +302,7 @@ enum DiagnosticsMenuBarVerify {
             try renderViewPNG(
                 paneView,
                 to: outURL.appendingPathComponent("hub-pane-\(suffix).png"),
-                size: CGSize(width: 400, height: 460),
+                size: CGSize(width: 440, height: 500),
                 light: light
             )
 
@@ -219,8 +320,63 @@ enum DiagnosticsMenuBarVerify {
             try renderViewPNG(
                 deckView,
                 to: outURL.appendingPathComponent("hub-deck-\(suffix).png"),
-                size: CGSize(width: 420, height: 480),
+                size: CGSize(width: 440, height: 500),
                 light: light
+            )
+
+            let ringView = ActionRingOverlayView(
+                context: sampleRingContext,
+                selectedIndex: 0,
+                lang: .ko
+            )
+            .padding(16)
+            try renderViewPNG(
+                ringView,
+                to: outURL.appendingPathComponent("action-ring-\(suffix).png"),
+                size: CGSize(width: 340, height: 340),
+                light: light
+            )
+
+            let statusPopoverView = MenuBarHubPopoverShell(
+                lang: .ko,
+                vitals: vitals,
+                toggles: MenuBarPopoverToggleStates(purePasteOn: true, keepAwakeOn: false, darkModeOn: !light),
+                modules: sampleQuickModules,
+                selectedModuleID: "clipboard",
+                onSelectModule: { _ in },
+                onOpenDestination: { _ in },
+                onRunInstantAction: { _ in },
+                onOpenHub: {},
+                onOpenSettings: {},
+                onQuit: {}
+            ) {
+                VStack(alignment: .leading, spacing: 6) {
+                    Text("최근 클립보드 항목 3건")
+                        .font(M.Fonts.small)
+                        .foregroundStyle(M.ink)
+                    Text("https://github.com/ezBuilder/modiv")
+                        .font(M.Fonts.caption)
+                        .foregroundStyle(M.sub)
+                        .lineLimit(1)
+                }
+            }
+            .padding(12)
+            try renderViewPNG(
+                statusPopoverView,
+                to: outURL.appendingPathComponent("statusbar-popover-\(suffix).png"),
+                size: CGSize(width: 420, height: 0),
+                light: light
+            )
+
+            try renderMenuBarIconPNG(
+                to: outURL.appendingPathComponent("menubar-icon-\(suffix)-1x.png"),
+                light: light,
+                scale: 1
+            )
+            try renderMenuBarIconPNG(
+                to: outURL.appendingPathComponent("menubar-icon-\(suffix)-2x.png"),
+                light: light,
+                scale: 2
             )
 
             let vitalsView = ScrollView {
@@ -248,6 +404,14 @@ enum DiagnosticsMenuBarVerify {
                 "hub-pane-light.png",
                 "hub-deck-dark.png",
                 "hub-deck-light.png",
+                "action-ring-dark.png",
+                "action-ring-light.png",
+                "statusbar-popover-dark.png",
+                "statusbar-popover-light.png",
+                "menubar-icon-dark-1x.png",
+                "menubar-icon-dark-2x.png",
+                "menubar-icon-light-1x.png",
+                "menubar-icon-light-2x.png",
                 "vitals-cards-dark.png",
                 "vitals-cards-light.png"
             ]
