@@ -1,6 +1,7 @@
 import AppKit
 import ModivBrokers
 import ModivCore
+import os
 import SwiftUI
 import UniformTypeIdentifiers
 
@@ -20,7 +21,15 @@ enum NotchOverlayMode: String, CaseIterable, Identifiable {
 final class NotchOverlayController: ObservableObject {
     static let shared = NotchOverlayController()
 
-    @Published var isOpen: Bool = false
+    @Published var isOpen: Bool = false {
+        didSet {
+            let value = isOpen
+            overlayOpenState.withLock { $0 = value }
+        }
+    }
+    @Published var boxPhase: NotchBoxPhase = .idlePill
+    @Published var anchorStyle: NotchBoxAnchorStyle = .notchAttached
+    @Published var isPinned: Bool = false
     @Published var activeMode: NotchOverlayMode = .shelf
     @Published var shelves: [ShelfGroup] = NotchShelfBroker.shared.shelvesSnapshot()
     @Published var activeShelfID: UUID = NotchShelfBroker.shared.activeShelfID()
@@ -34,9 +43,18 @@ final class NotchOverlayController: ObservableObject {
     @Published var hubState: MenuBarHubState = MenuBarHubState()
     @Published var hubVitals: MenuBarHubVitalsSnapshot = MenuBarHubVitalsSnapshot()
     @Published var hubIcons: [MenuBarHubIconItem] = []
+    @Published var quickPeek: NotchBoxQuickPeekSnapshot = NotchBoxQuickPeekSnapshot()
+    @Published var recentClipboard: [NotchQuickClipboardItem] = []
+    @Published var shortcutsAccessibilityActive: Bool = false
 
     let hubAudio = MenuBarHubAudio.shared
+    weak var externalRouteDelegate: (any NotchBoxExternalRouteDelegate)?
 
+    private var stateMachine = NotchBoxStateMachine()
+    private let shortcutRouter = NotchBoxShortcutRouter()
+    nonisolated private let overlayOpenState = OSAllocatedUnfairLock(initialState: false)
+    private var activeScreenIDs: Set<String> = []
+    private var stateTimerTask: Task<Void, Never>?
     private var hudDismissTask: Task<Void, Never>?
     private var screenObserver: NSObjectProtocol?
     private var keyMonitor: Any?
@@ -50,14 +68,155 @@ final class NotchOverlayController: ObservableObject {
             queue: .main
         ) { [weak self] _ in
             Task { @MainActor in
-                self?.repositionIfOpen()
+                self?.handleScreenParametersChanged()
             }
         }
     }
 
+    /// Starts global shortcut routing (`⌃⌥N/S/M/I/H`, `Esc`) when Accessibility is granted;
+    /// falls back cleanly to menu-bar and in-app controls otherwise.
+    func activateShortcuts(lang: ResolvedLanguage) {
+        currentLang = lang
+        let settings = NotchShelfBroker.shared.currentSettings()
+        stateMachine.timing = settings.notchTimingConfig
+        _ = stateMachine.handle(.setPinned(settings.notchPinned))
+        isPinned = settings.notchPinned
+
+        let openState = overlayOpenState
+        shortcutsAccessibilityActive = shortcutRouter.startGlobalListening(
+            isOverlayOpen: {
+                openState.withLock { $0 }
+            },
+            onAction: { [weak self] action in
+                Task { @MainActor in
+                    self?.handleShortcutAction(action)
+                }
+            }
+        )
+    }
+
+    func deactivateShortcuts() {
+        shortcutRouter.stopGlobalListening()
+        shortcutsAccessibilityActive = false
+    }
+
+    /// Unified routing entry point shared with N383 Ring/Deck/Pane surfaces.
+    func route(_ route: NotchBoxSurfaceRoute, lang: ResolvedLanguage? = nil) {
+        if let lang { currentLang = lang }
+        if externalRouteDelegate?.notchBoxWillRoute(route) == true {
+            return
+        }
+        switch route {
+        case .notchShelf:
+            showExpanded(lang: currentLang, mode: .shelf)
+        case .notchMedia:
+            showExpanded(lang: currentLang, mode: .media)
+        case .notchIceBar(let preferDeck):
+            if let preferDeck {
+                hubState.setStyle(preferDeck ? .deck : .pane)
+            }
+            showExpanded(lang: currentLang, mode: .iceBar)
+        case .compactHUD(let note):
+            showHUD(note, lang: currentLang)
+        case .externalRing:
+            hide()
+        case .dismissAll:
+            hide()
+        }
+    }
+
+    func handleShortcutAction(_ action: NotchBoxShortcutAction) {
+        switch action {
+        case .toggleNotch:
+            toggleExpanded(lang: currentLang)
+        case .openShelf:
+            toggleExpanded(lang: currentLang, mode: .shelf)
+        case .openMedia:
+            toggleExpanded(lang: currentLang, mode: .media)
+        case .toggleIceBar:
+            if isOpen && activeMode == .iceBar && hudNotification == nil {
+                let nextStyle: MenuBarHubStyle = (hubState.style == .pane) ? .deck : .pane
+                hubState.setStyle(nextStyle)
+            } else {
+                showExpanded(lang: currentLang, mode: .iceBar)
+            }
+        case .peekHUD:
+            let snap = NotchBoxQuickPeekSnapshot.captureOnDemand()
+            quickPeek = snap
+            let batPart = snap.batteryPercent.map { "BAT \($0)%" } ?? "AC"
+            let note = NotchHUDNotification(
+                kind: snap.keepAwakeActive ? .keepAwake : .brightness,
+                title: L10n.t("notch.box.hud.quick_status", lang: currentLang),
+                subtitle: "CPU \(snap.cpuPercent)%  MEM \(snap.memoryPercent)%  \(batPart)",
+                level: snap.batteryPercent.map { Double($0) / 100.0 }
+            )
+            showHUD(note, lang: currentLang)
+        case .escape:
+            handleEscapePress()
+        }
+    }
+
+    func handleEscapePress() {
+        if activeMode == .iceBar && boxPhase == .expanded {
+            performHubKeyAction(.escape)
+            return
+        }
+        let res = stateMachine.handle(.escapePressed(searchHasText: false, hasFocusOrDeckExpanded: false))
+        applyStateMachineResult(res)
+        if res.escapeStep == .collapseToIdle {
+            hide()
+        }
+    }
+
+    func togglePin() {
+        let next = !isPinned
+        isPinned = next
+        _ = stateMachine.handle(.setPinned(next))
+        NotchShelfBroker.shared.updateSettings { $0.notchPinned = next }
+    }
+
+    func toggleKeepAwakeFromNotch() {
+        let next = !PowerBroker.shared.isKeepAwakeActive()
+        _ = PowerBroker.shared.setKeepAwake(enabled: next)
+        quickPeek = NotchBoxQuickPeekSnapshot.captureOnDemand()
+        statusNote = L10n.t(next ? "notch.box.hud.keep_awake_on" : "notch.box.hud.keep_awake_off", lang: currentLang)
+    }
+
+    func copyQuickClipboardItem(_ item: NotchQuickClipboardItem) {
+        if let entry = ClipboardProBroker.shared.entry(byID: item.id) {
+            _ = ClipboardProBroker.shared.copyToPasteboard(entry)
+        } else {
+            _ = ClipboardProBroker.shared.copyPlainString(item.preview)
+        }
+        statusNote = L10n.t("notch.box.quick_clipboard_copied", lang: currentLang)
+    }
+
+    /// Reconciles disconnected displays immediately on `didChangeScreenParametersNotification`
+    /// so orphaned panels never remain off-screen.
+    func handleScreenParametersChanged() {
+        let liveScreens = NotchBoxGeometry.liveScreens()
+        let orphans = NotchBoxGeometry.reconcileOrphanedScreens(
+            activeScreenIDs: activeScreenIDs,
+            currentScreens: liveScreens
+        )
+        if !orphans.isEmpty {
+            activeScreenIDs.subtract(orphans)
+            if !isOpen {
+                OverlayPanelManager.shared.hide(slot: .notchHub)
+            }
+        }
+        repositionIfOpen()
+    }
+
     func repositionIfOpen() {
-        guard isOpen, hudNotification == nil else { return }
-        showExpanded(lang: currentLang, mode: activeMode)
+        guard isOpen else { return }
+        if let note = hudNotification, boxPhase == .compactHUD {
+            showHUD(note, lang: currentLang)
+        } else if boxPhase == .hoverPeek || boxPhase == .dragReceive {
+            showCompactPeek(phase: boxPhase, lang: currentLang)
+        } else {
+            showExpanded(lang: currentLang, mode: activeMode)
+        }
     }
 
     func syncFromBrokers() {
@@ -67,7 +226,131 @@ final class NotchOverlayController: ObservableObject {
         media = NotchShelfBroker.shared.fetchNowPlaying()
         lanSession = NotchShelfBroker.shared.currentLANSession()
         menuBarAnalysis = MenuBarManagerBroker.shared.analyzeMenuBar()
+        quickPeek = NotchBoxQuickPeekSnapshot.captureOnDemand()
+        recentClipboard = captureRecentClipboardItems(limit: 3)
         syncHubSnapshot(includeNetwork: false)
+    }
+
+    private func captureRecentClipboardItems(limit: Int) -> [NotchQuickClipboardItem] {
+        let res = ClipboardProBroker.shared.search(query: "", limit: limit)
+        return res.entries.prefix(limit).map { entry in
+            let previewSource = entry.text.isEmpty ? entry.previewTitle : entry.text
+            let clean = previewSource
+                .replacingOccurrences(of: "\n", with: " ")
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+            return NotchQuickClipboardItem(
+                id: entry.id,
+                title: entry.previewTitle,
+                preview: clean.isEmpty ? entry.previewTitle : String(clean.prefix(28)),
+                iconSymbol: entry.kind.iconSymbol
+            )
+        }
+    }
+
+    private func applyStateMachineResult(_ result: NotchBoxTransitionResult) {
+        boxPhase = result.phase
+        isPinned = result.isPinned
+        switch result.timerDirective {
+        case .none:
+            break
+        case .cancelAll:
+            stateTimerTask?.cancel()
+            stateTimerTask = nil
+        case .scheduleHoverDwell(let delay):
+            scheduleStateTimer(delay: delay) { [weak self] in
+                guard let self else { return }
+                let next = self.stateMachine.handle(.hoverDwellElapsed(timestamp: CFAbsoluteTimeGetCurrent()))
+                self.applyStateMachineResult(next)
+                if next.phase == .hoverPeek {
+                    self.showCompactPeek(phase: .hoverPeek, lang: self.currentLang)
+                }
+            }
+        case .scheduleDragDwell(let delay):
+            scheduleStateTimer(delay: delay) { [weak self] in
+                guard let self else { return }
+                let next = self.stateMachine.handle(.dragDwellElapsed(timestamp: CFAbsoluteTimeGetCurrent()))
+                self.applyStateMachineResult(next)
+                if next.phase == .dragReceive {
+                    self.showCompactPeek(phase: .dragReceive, lang: self.currentLang)
+                }
+            }
+        case .scheduleExitHysteresis(let delay):
+            scheduleStateTimer(delay: delay) { [weak self] in
+                guard let self else { return }
+                let next = self.stateMachine.handle(.exitHysteresisElapsed(timestamp: CFAbsoluteTimeGetCurrent()))
+                self.applyStateMachineResult(next)
+                if next.phase == .idlePill {
+                    self.hide()
+                }
+            }
+        case .scheduleHUDAutoDismiss:
+            break
+        }
+    }
+
+    private func scheduleStateTimer(delay: TimeInterval, action: @escaping @MainActor () -> Void) {
+        stateTimerTask?.cancel()
+        stateTimerTask = Task { @MainActor in
+            try? await Task.sleep(nanoseconds: UInt64(max(0.005, delay) * 1_000_000_000))
+            guard !Task.isCancelled else { return }
+            action()
+        }
+    }
+
+    /// Shows the compact HoverPeek or DragReceive pill anchored to the notch or Floating Island.
+    func showCompactPeek(phase: NotchBoxPhase, lang: ResolvedLanguage) {
+        currentLang = lang
+        boxPhase = phase
+        hudNotification = nil
+        hudDismissTask?.cancel()
+        quickPeek = NotchBoxQuickPeekSnapshot.captureOnDemand()
+        media = NotchShelfBroker.shared.fetchNowPlaying()
+        items = NotchShelfBroker.shared.itemsSnapshot()
+        isOpen = true
+
+        let settings = NotchShelfBroker.shared.currentSettings()
+        let screens = NotchBoxGeometry.liveScreens()
+        let size = CGSize(width: phase == .dragReceive ? 316 : 292, height: 38)
+        let placement = NotchBoxGeometry.computePlacement(
+            screens: screens,
+            pointerLocation: NSEvent.mouseLocation,
+            phase: phase,
+            panelSize: size,
+            scope: settings.notchDisplayScope,
+            fallbackStyle: settings.notchFallbackStyle,
+            edgeDockPreferences: settings.edgeDockPreferences,
+            allowInFullscreen: !settings.notchAutoHideOnFullscreen,
+            preferredScreenID: settings.edgeDockPreferredScreenID,
+            activeScreenIDs: activeScreenIDs
+        )
+        if placement.shouldHideForFullscreen {
+            hide()
+            return
+        }
+        anchorStyle = placement.anchorStyle
+        if let sid = placement.screenID { activeScreenIDs.insert(sid) }
+
+        OverlayPanelManager.shared.show(
+            slot: .notchHub,
+            frame: placement.frame,
+            appearance: NSAppearance(named: .darkAqua),
+            activates: false,
+            ignoresMouseEvents: false,
+            onEscape: { [weak self] in self?.hide() }
+        ) {
+            NotchPeekPillView(
+                phase: phase,
+                anchorStyle: placement.anchorStyle,
+                itemCount: self.items.count,
+                media: self.media,
+                quickPeek: self.quickPeek,
+                lang: lang,
+                onTapOpen: { [weak self] in
+                    guard let self else { return }
+                    self.showExpanded(lang: self.currentLang, mode: self.activeMode)
+                }
+            )
+        }
     }
 
     func syncHubSnapshot(includeNetwork: Bool) {
@@ -102,13 +385,15 @@ final class NotchOverlayController: ObservableObject {
         switch mode {
         case .iceBar:
             return CGSize(width: 472, height: 396)
-        case .shelf, .media:
+        case .shelf:
+            return CGSize(width: 476, height: 276)
+        case .media:
             return CGSize(width: 468, height: 248)
         }
     }
 
     func toggleExpanded(lang: ResolvedLanguage, mode: NotchOverlayMode? = nil) {
-        if isOpen && (mode == nil || mode == activeMode) {
+        if isOpen && boxPhase == .expanded && (mode == nil || mode == activeMode) {
             hide()
             return
         }
@@ -120,24 +405,46 @@ final class NotchOverlayController: ObservableObject {
         activeMode = mode
         hudNotification = nil
         hudDismissTask?.cancel()
+        stateTimerTask?.cancel()
+        let transition = stateMachine.handle(.openExpanded(tab: mode.asBoxTab))
+        boxPhase = transition.phase
         syncFromBrokers()
         isOpen = true
 
         let geo = MenuBarManagerBroker.shared.measureNotchGeometry()
         let panelSize = panelSize(for: mode)
-        let availableScreens = NSScreen.screens.map { ShelfEdgeDockLayout.screenBounds(for: $0) }
-        let fallbackScreenID = (NSScreen.main ?? NSScreen.screens.first).map { ShelfEdgeDockLayout.screenID(for: $0) }
-        let prefs = NotchShelfBroker.shared.currentSettings().edgeDockPreferences
-        let placement = ShelfEdgeDockLayout.computeFrame(
-            screens: availableScreens.isEmpty
-                ? [ShelfScreenBounds(id: "fallback", frame: CGRect(x: 0, y: 0, width: geo.screenWidth, height: geo.screenHeight), hasNotch: geo.hasNotch)]
-                : availableScreens,
+        let settings = NotchShelfBroker.shared.currentSettings()
+        let liveScreens = NotchBoxGeometry.liveScreens()
+        let fallbackScreens = liveScreens.isEmpty
+            ? [NotchBoxScreenInfo(
+                id: "fallback",
+                frame: CGRect(x: 0, y: 0, width: geo.screenWidth, height: geo.screenHeight),
+                safeAreaTop: geo.hasNotch ? geo.menuBarHeight : 0,
+                notchWidth: geo.notchWidth,
+                menuBarHeight: geo.menuBarHeight,
+                isBuiltIn: geo.hasNotch
+            )]
+            : liveScreens
+        let placement = NotchBoxGeometry.computePlacement(
+            screens: fallbackScreens,
+            pointerLocation: NSEvent.mouseLocation,
+            phase: .expanded,
             panelSize: panelSize,
-            preferences: prefs,
-            fallbackScreenID: fallbackScreenID
+            scope: settings.notchDisplayScope,
+            fallbackStyle: settings.notchFallbackStyle,
+            edgeDockPreferences: settings.edgeDockPreferences,
+            allowInFullscreen: !settings.notchAutoHideOnFullscreen,
+            preferredScreenID: settings.edgeDockPreferredScreenID,
+            activeScreenIDs: activeScreenIDs
         )
-        isEdgeDocked = placement.isEdgeDocked
-        if placement.didFallbackScreen && placement.isEdgeDocked {
+        if placement.shouldHideForFullscreen {
+            hide()
+            return
+        }
+        anchorStyle = placement.anchorStyle
+        isEdgeDocked = (placement.anchorStyle == .edgeDock)
+        if let sid = placement.screenID { activeScreenIDs.insert(sid) }
+        if placement.didFallbackScreen && isEdgeDocked {
             statusNote = L10n.t("shelf.edge_dock.screen_fallback_note", lang: lang)
         }
         let frame = placement.frame
@@ -157,11 +464,7 @@ final class NotchOverlayController: ObservableObject {
             ignoresMouseEvents: false,
             onEscape: { [weak self] in
                 guard let self else { return }
-                if self.activeMode == .iceBar {
-                    self.performHubKeyAction(.escape)
-                } else {
-                    self.hide()
-                }
+                self.handleEscapePress()
             }
         ) {
             NotchFloatingPanelView(controller: self, lang: lang)
@@ -170,34 +473,59 @@ final class NotchOverlayController: ObservableObject {
 
     func showHUD(_ notification: NotchHUDNotification, lang: ResolvedLanguage) {
         currentLang = lang
+        let transition = stateMachine.handle(.hudTriggered(notification, timestamp: CFAbsoluteTimeGetCurrent()))
+        guard transition.phase == .compactHUD else { return }
+        boxPhase = .compactHUD
         hudNotification = notification
         isOpen = true
         hudDismissTask?.cancel()
 
         let geo = MenuBarManagerBroker.shared.measureNotchGeometry()
-        let panelW: CGFloat = max(310, geo.notchWidth + 132)
+        let panelW: CGFloat = max(316, geo.notchWidth + 132)
         let panelH: CGFloat = max(50, geo.menuBarHeight + 18)
-        let screen = NSScreen.main ?? NSScreen.screens.first
-        let screenFrame = screen?.frame ?? CGRect(x: 0, y: 0, width: geo.screenWidth, height: geo.screenHeight)
-        let originX = screenFrame.midX - panelW / 2.0
-        let originY = screenFrame.maxY - panelH - (geo.hasNotch ? 0 : 8)
-        let frame = CGRect(x: originX.rounded(), y: originY.rounded(), width: panelW, height: panelH)
+        let settings = NotchShelfBroker.shared.currentSettings()
+        let screens = NotchBoxGeometry.liveScreens()
+        let placement = NotchBoxGeometry.computePlacement(
+            screens: screens.isEmpty
+                ? [NotchBoxScreenInfo(
+                    id: "fallback",
+                    frame: CGRect(x: 0, y: 0, width: geo.screenWidth, height: geo.screenHeight),
+                    safeAreaTop: geo.hasNotch ? geo.menuBarHeight : 0,
+                    notchWidth: geo.notchWidth,
+                    menuBarHeight: geo.menuBarHeight,
+                    isBuiltIn: geo.hasNotch
+                )]
+                : screens,
+            pointerLocation: NSEvent.mouseLocation,
+            phase: .compactHUD,
+            panelSize: CGSize(width: panelW, height: panelH),
+            scope: settings.notchDisplayScope,
+            fallbackStyle: settings.notchFallbackStyle,
+            edgeDockPreferences: settings.edgeDockPreferences,
+            allowInFullscreen: true,
+            preferredScreenID: settings.edgeDockPreferredScreenID,
+            activeScreenIDs: activeScreenIDs
+        )
+        anchorStyle = placement.anchorStyle
+        if let sid = placement.screenID { activeScreenIDs.insert(sid) }
 
         OverlayPanelManager.shared.show(
             slot: .notchHub,
-            frame: frame,
+            frame: placement.frame,
             appearance: NSAppearance(named: .darkAqua),
             activates: false,
-            ignoresMouseEvents: true,
+            ignoresMouseEvents: transition.ignoresMouseEvents,
             onEscape: { [weak self] in self?.hide() }
         ) {
-            NotchCompactHUDView(notification: notification, lang: lang)
+            NotchCompactHUDView(notification: notification, anchorStyle: placement.anchorStyle, lang: lang)
         }
 
+        let dismissDelay = stateMachine.timing.hudAutoDismissDelay
         hudDismissTask = Task { @MainActor [weak self] in
-            try? await Task.sleep(for: .seconds(1.8))
+            try? await Task.sleep(nanoseconds: UInt64(dismissDelay * 1_000_000_000))
             guard !Task.isCancelled else { return }
             if self?.hudNotification?.timestamp == notification.timestamp {
+                _ = self?.stateMachine.handle(.hudAutoDismissElapsed(timestamp: CFAbsoluteTimeGetCurrent()))
                 self?.hide()
             }
         }
@@ -210,10 +538,16 @@ final class NotchOverlayController: ObservableObject {
         removeKeyMonitor()
         hubAudio.rest()
         activeProxyMenu = nil
+        stateTimerTask?.cancel()
+        stateTimerTask = nil
         hudDismissTask?.cancel()
+        hudDismissTask = nil
         hudNotification = nil
+        _ = stateMachine.handle(.dismissRequested)
+        boxPhase = .idlePill
         isOpen = false
         OverlayPanelManager.shared.hide(slot: .notchHub)
+        externalRouteDelegate?.notchBoxDidDismiss()
     }
 
     // MARK: - Hub Keyboard, AX Proxy Menu & Promotion
@@ -513,6 +847,20 @@ struct NotchFloatingPanelView: View {
             }
 
             Button {
+                controller.togglePin()
+            } label: {
+                Glyph(controller.isPinned ? "pin.fill" : "pin", 10)
+                    .foregroundStyle(controller.isPinned ? M.accent : (isHubAdaptiveMode ? M.sub : Color.white.opacity(0.68)))
+                    .frame(width: 24, height: 24)
+                    .background(
+                        controller.isPinned ? M.accent.opacity(0.18) : (isHubAdaptiveMode ? M.over : Color.white.opacity(0.08)),
+                        in: Circle()
+                    )
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel(t(controller.isPinned ? "notch.box.unpin" : "notch.box.pin"))
+
+            Button {
                 controller.hide()
             } label: {
                 Glyph("xmark", 10.5)
@@ -645,6 +993,14 @@ struct NotchFloatingPanelView: View {
                     }
                 }
             }
+
+            NotchQuickToolsStrip(
+                quickPeek: controller.quickPeek,
+                recentClipboard: controller.recentClipboard,
+                lang: lang,
+                onToggleKeepAwake: { controller.toggleKeepAwakeFromNotch() },
+                onCopyClipboardItem: { controller.copyQuickClipboardItem($0) }
+            )
         }
     }
 
@@ -907,76 +1263,3 @@ struct NotchFloatingPanelView: View {
     }
 }
 
-// MARK: - Ultra-Slim Notch HUD View (Volume / Brightness / AirPods / Drop)
-
-struct NotchCompactHUDView: View {
-    let notification: NotchHUDNotification
-    let lang: ResolvedLanguage
-
-    private var iconSymbol: String {
-        switch notification.kind {
-        case .volume: return "speaker.wave.2.fill"
-        case .brightness: return "sun.max.fill"
-        case .airpods: return "airpodspro"
-        case .lanShare: return "wifi"
-        case .shelfDrop: return "tray.and.arrow.down.fill"
-        }
-    }
-
-    private var tint: Color {
-        switch notification.kind {
-        case .volume: return M.accent
-        case .brightness: return FlagshipPalette.amber
-        case .airpods: return M.ok
-        case .lanShare: return FlagshipPalette.cyan
-        case .shelfDrop: return FlagshipPalette.indigo
-        }
-    }
-
-    var body: some View {
-        HStack(spacing: 10) {
-            Glyph(iconSymbol, 14)
-                .foregroundStyle(tint)
-                .frame(width: 26, height: 26)
-                .background(tint.opacity(0.18), in: Circle())
-
-            VStack(alignment: .leading, spacing: 1) {
-                Text(notification.title)
-                    .font(M.Fonts.small)
-                    .foregroundStyle(.white)
-                    .lineLimit(1)
-                if !notification.subtitle.isEmpty {
-                    Text(notification.subtitle)
-                        .font(M.Fonts.caption)
-                        .foregroundStyle(Color.white.opacity(0.65))
-                        .lineLimit(1)
-                }
-            }
-
-            Spacer(minLength: 6)
-
-            if let level = notification.level {
-                let pct = Int((max(0, min(1, level)) * 100).rounded())
-                HStack(spacing: 6) {
-                    GeometryReader { geo in
-                        ZStack(alignment: .leading) {
-                            Capsule().fill(Color.white.opacity(0.16))
-                            Capsule()
-                                .fill(tint)
-                                .frame(width: max(4, geo.size.width * max(0, min(1, level))))
-                        }
-                    }
-                    .frame(width: 66, height: 5)
-                    Text("\(pct)%")
-                        .font(M.Fonts.mono(10.5))
-                        .foregroundStyle(.white)
-                }
-            }
-        }
-        .padding(.horizontal, 14)
-        .padding(.vertical, 8)
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background(M.tint(0x0B101B).opacity(0.95), in: Capsule())
-        .preferredColorScheme(.dark)
-    }
-}

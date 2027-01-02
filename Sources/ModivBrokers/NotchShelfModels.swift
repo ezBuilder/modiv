@@ -162,10 +162,13 @@ public struct LANShareSession: Codable, Sendable, Equatable {
     }
 }
 
-public enum NotchHUDKind: String, Codable, Sendable {
+public enum NotchHUDKind: String, Codable, Sendable, CaseIterable {
     case volume
     case brightness
+    case ddcBrightness
     case airpods
+    case keepAwake
+    case focusTimer
     case lanShare
     case shelfDrop
 }
@@ -240,6 +243,11 @@ public struct ShelfSettings: Codable, Sendable, Equatable {
     public var edgeDockEdge: ShelfScreenEdge
     public var edgeDockPreferredScreenID: String?
     public var edgeDockVerticalFraction: Double
+    public var notchDisplayScope: NotchDisplayScope
+    public var notchFallbackStyle: NotchFallbackStyle
+    public var notchAutoHideOnFullscreen: Bool
+    public var notchHoverDelayMs: Int
+    public var notchPinned: Bool
 
     public var edgeDockPreferences: ShelfEdgeDockPreferences {
         ShelfEdgeDockPreferences(
@@ -247,6 +255,12 @@ public struct ShelfSettings: Codable, Sendable, Equatable {
             edge: edgeDockEdge,
             preferredScreenID: edgeDockPreferredScreenID,
             verticalFraction: edgeDockVerticalFraction
+        )
+    }
+
+    public var notchTimingConfig: NotchBoxTimingConfig {
+        NotchBoxTimingConfig(
+            hoverEnterDelay: Double(max(60, min(300, notchHoverDelayMs))) / 1000.0
         )
     }
 
@@ -265,6 +279,11 @@ public struct ShelfSettings: Codable, Sendable, Equatable {
         case edgeDockEdge
         case edgeDockPreferredScreenID
         case edgeDockVerticalFraction
+        case notchDisplayScope
+        case notchFallbackStyle
+        case notchAutoHideOnFullscreen
+        case notchHoverDelayMs
+        case notchPinned
     }
 
     public init(
@@ -281,7 +300,12 @@ public struct ShelfSettings: Codable, Sendable, Equatable {
         edgeDockEnabled: Bool = false,
         edgeDockEdge: ShelfScreenEdge = .right,
         edgeDockPreferredScreenID: String? = nil,
-        edgeDockVerticalFraction: Double = ShelfEdgeDockPreferences.defaultVerticalFraction
+        edgeDockVerticalFraction: Double = ShelfEdgeDockPreferences.defaultVerticalFraction,
+        notchDisplayScope: NotchDisplayScope = .pointerScreen,
+        notchFallbackStyle: NotchFallbackStyle = .floatingIsland,
+        notchAutoHideOnFullscreen: Bool = true,
+        notchHoverDelayMs: Int = 200,
+        notchPinned: Bool = false
     ) {
         self.shakeToOpen = shakeToOpen
         self.notchHoverEnabled = notchHoverEnabled
@@ -298,6 +322,11 @@ public struct ShelfSettings: Codable, Sendable, Equatable {
         let trimmedScreenID = edgeDockPreferredScreenID?.trimmingCharacters(in: .whitespacesAndNewlines)
         self.edgeDockPreferredScreenID = (trimmedScreenID?.isEmpty == false) ? trimmedScreenID : nil
         self.edgeDockVerticalFraction = ShelfEdgeDockLayout.clampVerticalFraction(edgeDockVerticalFraction)
+        self.notchDisplayScope = notchDisplayScope
+        self.notchFallbackStyle = notchFallbackStyle
+        self.notchAutoHideOnFullscreen = notchAutoHideOnFullscreen
+        self.notchHoverDelayMs = max(60, min(300, notchHoverDelayMs))
+        self.notchPinned = notchPinned
     }
 
     public init(from decoder: Decoder) throws {
@@ -320,6 +349,12 @@ public struct ShelfSettings: Codable, Sendable, Equatable {
         let rawFraction = try c.decodeIfPresent(Double.self, forKey: .edgeDockVerticalFraction)
             ?? ShelfEdgeDockPreferences.defaultVerticalFraction
         self.edgeDockVerticalFraction = ShelfEdgeDockLayout.clampVerticalFraction(rawFraction)
+        self.notchDisplayScope = try c.decodeIfPresent(NotchDisplayScope.self, forKey: .notchDisplayScope) ?? .pointerScreen
+        self.notchFallbackStyle = try c.decodeIfPresent(NotchFallbackStyle.self, forKey: .notchFallbackStyle) ?? .floatingIsland
+        self.notchAutoHideOnFullscreen = try c.decodeIfPresent(Bool.self, forKey: .notchAutoHideOnFullscreen) ?? true
+        let rawDelay = try c.decodeIfPresent(Int.self, forKey: .notchHoverDelayMs) ?? 200
+        self.notchHoverDelayMs = max(60, min(300, rawDelay))
+        self.notchPinned = try c.decodeIfPresent(Bool.self, forKey: .notchPinned) ?? false
     }
 }
 

@@ -1320,112 +1320,15 @@ public final class NotchShelfBroker: @unchecked Sendable {
         })
     }
 
-    // MARK: - Notch Media Controls (PrivateAPIGuards + ScriptingBridge/AppleScript Fallback)
+    // MARK: - Notch Media Controls (Hybrid Apple Events First + Safe Fallback)
 
-    public func fetchNowPlaying() -> NotchMediaSnapshot {
-        if let info = PrivateAPIGuards.shared.fetchNowPlaying(timeoutSeconds: 0.16),
-           info.source == "mediaremote" && !info.title.isEmpty {
-            return NotchMediaSnapshot(
-                title: info.title,
-                artist: info.artist,
-                album: info.album,
-                isPlaying: info.isPlaying,
-                bundleID: info.bundleID,
-                duration: info.duration,
-                elapsed: info.elapsed,
-                source: info.source
-            )
-        }
-        if let scripted = queryRunningPlayerAppleEvents() {
-            return scripted
-        }
-        if let fallback = PrivateAPIGuards.shared.fetchNowPlaying(timeoutSeconds: 0.08) {
-            return NotchMediaSnapshot(
-                title: fallback.title,
-                artist: fallback.artist,
-                album: fallback.album,
-                isPlaying: fallback.isPlaying,
-                bundleID: fallback.bundleID,
-                duration: fallback.duration,
-                elapsed: fallback.elapsed,
-                source: fallback.source
-            )
-        }
-        return NotchMediaSnapshot()
+    public func fetchNowPlaying(force: Bool = false) -> NotchMediaSnapshot {
+        NotchMediaBridge.shared.fetchNowPlaying(force: force)
     }
 
     @discardableResult
     public func sendMediaCommand(_ command: PrivateAPIGuards.MediaRemoteCommand) -> Bool {
-        if PrivateAPIGuards.shared.sendMediaCommand(command) {
-            return true
-        }
-        return sendAppleEventMediaCommand(command)
-    }
-
-    private func queryRunningPlayerAppleEvents() -> NotchMediaSnapshot? {
-        let players: [(bundleID: String, appName: String)] = [
-            ("com.apple.Music", "Music"),
-            ("com.spotify.client", "Spotify")
-        ]
-        for player in players {
-            guard NSRunningApplication.runningApplications(withBundleIdentifier: player.bundleID).first != nil else {
-                continue
-            }
-            let src = """
-            tell application "\(player.appName)"
-                if player state is playing or player state is paused then
-                    set tName to name of current track
-                    set tArtist to artist of current track
-                    set tAlbum to album of current track
-                    set tPlaying to (player state is playing)
-                    return tName & "||" & tArtist & "||" & tAlbum & "||" & (tPlaying as string)
-                end if
-            end tell
-            """
-            if let script = NSAppleScript(source: src) {
-                var err: NSDictionary?
-                let result = script.executeAndReturnError(&err)
-                if err == nil, let raw = result.stringValue, !raw.isEmpty {
-                    let parts = raw.components(separatedBy: "||")
-                    if parts.count >= 4 {
-                        return NotchMediaSnapshot(
-                            title: parts[0],
-                            artist: parts[1],
-                            album: parts[2],
-                            isPlaying: parts[3].lowercased() == "true",
-                            bundleID: player.bundleID,
-                            source: "scripting_bridge"
-                        )
-                    }
-                }
-            }
-        }
-        return nil
-    }
-
-    private func sendAppleEventMediaCommand(_ command: PrivateAPIGuards.MediaRemoteCommand) -> Bool {
-        let verb: String
-        switch command {
-        case .play: verb = "play"
-        case .pause: verb = "pause"
-        case .togglePlayPause: verb = "playpause"
-        case .stop: verb = "stop"
-        case .nextTrack: verb = "next track"
-        case .previousTrack: verb = "previous track"
-        }
-        let players: [(bundleID: String, appName: String)] = [
-            ("com.apple.Music", "Music"),
-            ("com.spotify.client", "Spotify")
-        ]
-        for player in players where NSRunningApplication.runningApplications(withBundleIdentifier: player.bundleID).first != nil {
-            let src = "tell application \"\(player.appName)\" to \(verb)"
-            if let script = NSAppleScript(source: src) {
-                var err: NSDictionary?
-                script.executeAndReturnError(&err)
-                if err == nil { return true }
-            }
-        }
-        return false
+        NotchMediaBridge.shared.sendCommand(command)
     }
 
     // MARK: - Memory & Teardown

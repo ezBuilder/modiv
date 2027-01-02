@@ -82,6 +82,9 @@ import SwiftUI
         case "--menubar-verify":
             let outDir = args.count >= 3 ? args[2] : ".ai/tmp/menubar-verify"
             try DiagnosticsMenuBarVerify.run(outputDir: outDir)
+        case "--notch-verify":
+            let outDir = args.count >= 3 ? args[2] : ".ai/tmp/notch-verify"
+            try DiagnosticsNotchVerify.run(outputDir: outDir)
         case "--cli":
             try runCLI(Array(args.dropFirst(2)))
         default:

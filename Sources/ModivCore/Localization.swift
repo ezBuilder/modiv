@@ -683,6 +683,7 @@ public enum L10n {
             .merging(L10nCleanerTables.table(for: lang)) { _, cleanerValue in cleanerValue }
             .merging(L10nShelfTables.table(for: lang)) { _, shelfValue in shelfValue }
             .merging(L10nShelfEdgeDockTables.table(for: lang)) { _, edgeDockValue in edgeDockValue }
+            .merging(L10nNotchBoxTables.table(for: lang)) { _, notchBoxValue in notchBoxValue }
             .merging(L10nStatsTables.table(for: lang)) { _, statsValue in statsValue }
             .merging(L10nAudioTables.table(for: lang)) { _, audioValue in audioValue }
             .merging(L10nPowerTables.table(for: lang)) { _, powerValue in powerValue }
@@ -744,6 +745,7 @@ public enum L10n {
         if let hit = L10nCleanerTables.table(for: lang)[key] { return hit }
         if let hit = L10nShelfTables.table(for: lang)[key] { return hit }
         if let hit = L10nShelfEdgeDockTables.table(for: lang)[key] { return hit }
+        if let hit = L10nNotchBoxTables.table(for: lang)[key] { return hit }
         if let hit = L10nStatsTables.table(for: lang)[key] { return hit }
         if let hit = L10nSoulverTables.table(for: lang)[key] { return hit }
         if let hit = L10nPDFStudioTables.table(for: lang)[key] { return hit }

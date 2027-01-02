@@ -113,6 +113,9 @@ public struct ShelfFlagshipModule: FlagshipStudioModule {
             NotchShelfBroker.shared.startShakeMonitoring()
         }
         NotchShelfBroker.shared.startWatchFolderIfEnabled()
+        Task { @MainActor in
+            NotchOverlayController.shared.activateShortcuts(lang: lang)
+        }
     }
 
     public func suspend() {
@@ -120,6 +123,7 @@ public struct ShelfFlagshipModule: FlagshipStudioModule {
         NotchShelfBroker.shared.stopWatchFolder()
         NotchShelfBroker.shared.stopLANShare()
         MenuBarManagerBroker.shared.suspend()
+        NotchOverlayController.shared.deactivateShortcuts()
         NotchOverlayController.shared.hide()
         DemandDrivenScheduler.shared.unregister(owner: Self.pluginID)
     }
@@ -127,6 +131,7 @@ public struct ShelfFlagshipModule: FlagshipStudioModule {
     public func teardown() {
         NotchShelfBroker.shared.teardown()
         MenuBarManagerBroker.shared.teardown()
+        NotchOverlayController.shared.deactivateShortcuts()
         NotchOverlayController.shared.hide()
     }
 }
