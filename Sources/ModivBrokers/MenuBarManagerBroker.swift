@@ -100,6 +100,12 @@ public struct MenuBarOverflowConfig: Codable, Sendable, Equatable {
     public var autoCollapseSeconds: Int
     public var sectionOverrides: [String: MenuBarItemSection]
     public var hoverToExpandEnabled: Bool
+    /// macOS 27+ native ControlCenter switch mode (opt-in, default `false`).
+    public var nativeSwitchEnabled: Bool
+    /// Bundle IDs explicitly kept visible in the menu bar when native switch mode is active.
+    public var keptBundleIDs: [String]
+    /// Base64-encoded security-scoped bookmark for `group.com.apple.controlcenter/Library/Preferences`.
+    public var nativeSwitchFolderBookmarkBase64: String?
 
     private enum CodingKeys: String, CodingKey {
         case separatorEnabled
@@ -108,6 +114,9 @@ public struct MenuBarOverflowConfig: Codable, Sendable, Equatable {
         case autoCollapseSeconds
         case sectionOverrides
         case hoverToExpandEnabled
+        case nativeSwitchEnabled
+        case keptBundleIDs
+        case nativeSwitchFolderBookmarkBase64
     }
 
     public init(
@@ -116,7 +125,10 @@ public struct MenuBarOverflowConfig: Codable, Sendable, Equatable {
         showSecondaryIceBar: Bool = true,
         autoCollapseSeconds: Int = 10,
         sectionOverrides: [String: MenuBarItemSection] = [:],
-        hoverToExpandEnabled: Bool = false
+        hoverToExpandEnabled: Bool = false,
+        nativeSwitchEnabled: Bool = MenuBarSwitchPolicy.defaultEnabled,
+        keptBundleIDs: [String] = [],
+        nativeSwitchFolderBookmarkBase64: String? = nil
     ) {
         self.separatorEnabled = separatorEnabled
         self.isCollapsed = isCollapsed
@@ -124,6 +136,9 @@ public struct MenuBarOverflowConfig: Codable, Sendable, Equatable {
         self.autoCollapseSeconds = max(0, autoCollapseSeconds)
         self.sectionOverrides = sectionOverrides
         self.hoverToExpandEnabled = hoverToExpandEnabled
+        self.nativeSwitchEnabled = nativeSwitchEnabled
+        self.keptBundleIDs = Array(Set(keptBundleIDs)).sorted()
+        self.nativeSwitchFolderBookmarkBase64 = nativeSwitchFolderBookmarkBase64
     }
 
     public init(from decoder: Decoder) throws {
@@ -134,6 +149,10 @@ public struct MenuBarOverflowConfig: Codable, Sendable, Equatable {
         let decodedSeconds = try container.decodeIfPresent(Int.self, forKey: .autoCollapseSeconds) ?? 10
         self.autoCollapseSeconds = max(0, decodedSeconds)
         self.hoverToExpandEnabled = try container.decodeIfPresent(Bool.self, forKey: .hoverToExpandEnabled) ?? false
+        self.nativeSwitchEnabled = try container.decodeIfPresent(Bool.self, forKey: .nativeSwitchEnabled) ?? MenuBarSwitchPolicy.defaultEnabled
+        let rawKept = try container.decodeIfPresent([String].self, forKey: .keptBundleIDs) ?? []
+        self.keptBundleIDs = Array(Set(rawKept)).sorted()
+        self.nativeSwitchFolderBookmarkBase64 = try container.decodeIfPresent(String.self, forKey: .nativeSwitchFolderBookmarkBase64)
 
         if let rawOverrides = try container.decodeIfPresent([String: String].self, forKey: .sectionOverrides) {
             var parsed: [String: MenuBarItemSection] = [:]
@@ -146,6 +165,37 @@ public struct MenuBarOverflowConfig: Codable, Sendable, Equatable {
         } else {
             self.sectionOverrides = [:]
         }
+    }
+}
+
+public struct MenuBarNativeSwitchStatus: Sendable, Equatable {
+    public let isSupportedOS: Bool
+    public let isEnabled: Bool
+    public let hasFolderAccess: Bool
+    public let isEffectiveActive: Bool
+    public let hiddenCount: Int
+    public let ledgerOwners: [String]
+    public let isRecoveryReady: Bool
+    public let isAllAppsAccessibilityTrusted: Bool
+
+    public init(
+        isSupportedOS: Bool,
+        isEnabled: Bool,
+        hasFolderAccess: Bool,
+        isEffectiveActive: Bool,
+        hiddenCount: Int,
+        ledgerOwners: [String],
+        isRecoveryReady: Bool,
+        isAllAppsAccessibilityTrusted: Bool
+    ) {
+        self.isSupportedOS = isSupportedOS
+        self.isEnabled = isEnabled
+        self.hasFolderAccess = hasFolderAccess
+        self.isEffectiveActive = isEffectiveActive
+        self.hiddenCount = hiddenCount
+        self.ledgerOwners = ledgerOwners
+        self.isRecoveryReady = isRecoveryReady
+        self.isAllAppsAccessibilityTrusted = isAllAppsAccessibilityTrusted
     }
 }
 
@@ -208,14 +258,65 @@ public final class MenuBarManagerBroker: @unchecked Sendable {
     private var hoverDwellWorkItem: DispatchWorkItem?
     private var hoverGlobalMonitor: Any?
 
+    // Dual-Mode native switch subsystem (macOS 27+ opt-in; barrier fallback when inactive)
+    private let switchBackend: any MenuBarSwitchBackend
+    private let switchLedgerStore: any MenuBarLedgerStore
+    private let switchController: MenuBarSwitchController
+    private let resyncDelaySeconds: TimeInterval
+    private let isSupportedOSProvider: @Sendable () -> Bool
+    private let customOpenInPlaceDriver: (any MenuBarOpenInPlaceDriver)?
+    private let enableSystemObservers: Bool
+    private var openInPlaceCoordinator: MenuBarOpenInPlaceCoordinator?
+    private var isSwitchWriteOwner: Bool = true
+    private var bundleDeletionWatcher: BundleDeletionWatcher?
+    private var resyncWorkItem: DispatchWorkItem?
+    private var resyncScheduledCount: Int = 0
+    private var runningAppsObservation: NSKeyValueObservation?
+    private var wakeObserver: NSObjectProtocol?
+    private var screenUnlockObserver: NSObjectProtocol?
+
     public var onConfigChanged: (@Sendable (MenuBarOverflowConfig) -> Void)?
     public var onPersistConfig: (@Sendable (String) -> Void)?
     public var onToggleIceBarRequested: (@Sendable (Bool) -> Void)?
     public var onCollapseRefused: (@Sendable (MenuBarDividerOrder) -> Void)?
+    public var onResyncScheduled: (@Sendable (String, TimeInterval) -> Void)?
 
-    public init() {}
+    public static var defaultLedgerFileURL: URL {
+        let appSupport = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
+            ?? URL(fileURLWithPath: NSHomeDirectory()).appendingPathComponent("Library/Application Support", isDirectory: true)
+        return appSupport
+            .appendingPathComponent("app.ezbuilder.modiv", isDirectory: true)
+            .appendingPathComponent("menubar_switch_ledger.json", isDirectory: false)
+    }
+
+    public init(
+        switchBackend: (any MenuBarSwitchBackend)? = nil,
+        ledgerStore: (any MenuBarLedgerStore)? = nil,
+        selfBundleID: String = Bundle.main.bundleIdentifier ?? "",
+        resyncDelaySeconds: TimeInterval = 3.0,
+        isSupportedOSProvider: @escaping @Sendable () -> Bool = { MenuBarSwitchPolicy.isSupportedOSVersion },
+        openInPlaceDriver: (any MenuBarOpenInPlaceDriver)? = nil,
+        enableSystemObservers: Bool = true
+    ) {
+        let resolvedBackend = switchBackend ?? ControlCenterPreferencesBackend()
+        let resolvedLedger = ledgerStore ?? FileMenuBarLedgerStore(fileURL: Self.defaultLedgerFileURL)
+        self.switchBackend = resolvedBackend
+        self.switchLedgerStore = resolvedLedger
+        self.switchController = MenuBarSwitchController(
+            backend: resolvedBackend,
+            ledgerStore: resolvedLedger,
+            selfBundleID: selfBundleID
+        )
+        self.resyncDelaySeconds = max(0, resyncDelaySeconds)
+        self.isSupportedOSProvider = isSupportedOSProvider
+        self.customOpenInPlaceDriver = openInPlaceDriver
+        self.enableSystemObservers = enableSystemObservers
+    }
 
     deinit {
+        cancelPendingNativeSwitchResync()
+        stopNativeSwitchObservers()
+        stopBundleDeletionWatcher()
         // `self` cannot be captured weakly here, so clean up directly.
         if Thread.isMainThread { removeStatusItemsOnMain() }
     }
@@ -273,6 +374,8 @@ public final class MenuBarManagerBroker: @unchecked Sendable {
         lifecycleGeneration &+= 1
         let gen = lifecycleGeneration
         lock.unlock()
+        cancelPendingNativeSwitchResync()
+        stopNativeSwitchObservers()
         scheduleRemovalOnMain(generation: gen)
     }
 
@@ -282,6 +385,9 @@ public final class MenuBarManagerBroker: @unchecked Sendable {
         lifecycleGeneration &+= 1
         let gen = lifecycleGeneration
         lock.unlock()
+        cancelPendingNativeSwitchResync()
+        stopNativeSwitchObservers()
+        stopBundleDeletionWatcher()
         scheduleRemovalOnMain(generation: gen)
     }
 
@@ -958,8 +1064,492 @@ public final class MenuBarManagerBroker: @unchecked Sendable {
 
     public func estimatedMemoryBytes() -> UInt64 {
         lock.lock()
-        let active = config.separatorEnabled && !isSuspended
+        let active = (config.separatorEnabled || config.nativeSwitchEnabled) && !isSuspended
         lock.unlock()
         return active ? 49_152 : 16_384
+    }
+
+    // MARK: - Dual-Mode Native Switch Integration (macOS 27+ Opt-In)
+
+    public var isCurrentSwitchWriteOwner: Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        return isSwitchWriteOwner
+    }
+
+    public var scheduledResyncCount: Int {
+        lock.lock()
+        defer { lock.unlock() }
+        return resyncScheduledCount
+    }
+
+    public var hasPendingResync: Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        return resyncWorkItem != nil
+    }
+
+    /// Returns a snapshot of the native macOS 27+ switch mode and recovery ledger state.
+    public func nativeSwitchStatus() -> MenuBarNativeSwitchStatus {
+        let cfg = currentConfig()
+        let supported = isSupportedOSProvider()
+        let hasFolder: Bool
+        if let ccBackend = switchBackend as? ControlCenterPreferencesBackend {
+            hasFolder = ccBackend.hasActiveSecurityScope || (cfg.nativeSwitchFolderBookmarkBase64?.isEmpty == false)
+        } else {
+            hasFolder = switchBackend.isAvailable()
+        }
+        let owners = switchController.managedOwners.sorted()
+        let effectiveActive = supported && cfg.nativeSwitchEnabled && switchBackend.isAvailable()
+        let recoveryReady = owners.isEmpty || hasFolder
+        return MenuBarNativeSwitchStatus(
+            isSupportedOS: supported,
+            isEnabled: cfg.nativeSwitchEnabled,
+            hasFolderAccess: hasFolder,
+            isEffectiveActive: effectiveActive,
+            hiddenCount: owners.count,
+            ledgerOwners: owners,
+            isRecoveryReady: recoveryReady,
+            isAllAppsAccessibilityTrusted: MenuBarAXTrustChecker.isAllApplicationsTrusted()
+        )
+    }
+
+    /// Updates the set of bundle IDs kept visible in the menu bar when native switch mode is active.
+    public func setKeptBundleID(_ bundleID: String, kept: Bool) {
+        let trimmed = bundleID.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return }
+        updateConfig { cfg in
+            var set = Set(cfg.keptBundleIDs)
+            if kept {
+                set.insert(trimmed)
+            } else {
+                set.remove(trimmed)
+            }
+            cfg.keptBundleIDs = set.sorted()
+        }
+        _ = applyNativeSwitchPolicyIfEnabled()
+    }
+
+    /// Enables or disables native macOS 27+ switch mode.
+    /// Turning it off immediately restores all Modiv-managed switches from the write-ahead ledger.
+    @discardableResult
+    public func setNativeSwitchEnabled(_ enabled: Bool) -> SwitchSyncResult {
+        updateConfig { cfg in
+            cfg.nativeSwitchEnabled = enabled
+        }
+        if enabled {
+            return applyNativeSwitchPolicyIfEnabled()
+        }
+        let restore = restoreAllNativeSwitchesSync()
+        return SwitchSyncResult(
+            succeeded: restore.succeeded,
+            hiddenOwners: [],
+            restoredOwners: restore.restoredOwners,
+            mendedOwners: [],
+            ledgerOwners: restore.remainingLedgerOwners,
+            errorDescription: restore.errorDescription
+        )
+    }
+
+    /// Validates and persists a security-scoped bookmark for the ControlCenter Preferences folder.
+    @discardableResult
+    public func storeNativeSwitchFolderURL(_ folderURL: URL) -> Bool {
+        guard ControlCenterPreferencesBackend.isMatchingPreferencesFolder(folderURL) else {
+            return false
+        }
+        guard let bookmarkData = try? folderURL.bookmarkData(
+            options: .withSecurityScope,
+            includingResourceValuesForKeys: nil,
+            relativeTo: nil
+        ) else {
+            return false
+        }
+        return activateNativeSwitchBookmark(bookmarkData)
+    }
+
+    /// Resolves and activates a security-scoped bookmark on the ControlCenter backend,
+    /// refreshing and persisting it in config if macOS reports the bookmark as stale.
+    @discardableResult
+    public func activateNativeSwitchBookmark(_ bookmarkData: Data) -> Bool {
+        guard let ccBackend = switchBackend as? ControlCenterPreferencesBackend else {
+            updateConfig { cfg in
+                cfg.nativeSwitchFolderBookmarkBase64 = bookmarkData.base64EncodedString()
+            }
+            return switchBackend.isAvailable()
+        }
+        do {
+            let refreshed = try ccBackend.activateBookmark(bookmarkData)
+            let dataToStore = refreshed ?? bookmarkData
+            let encoded = dataToStore.base64EncodedString()
+            if currentConfig().nativeSwitchFolderBookmarkBase64 != encoded {
+                updateConfig { cfg in
+                    cfg.nativeSwitchFolderBookmarkBase64 = encoded
+                }
+            }
+            return true
+        } catch {
+            return false
+        }
+    }
+
+    /// Presents `NSOpenPanel` pre-navigated to `group.com.apple.controlcenter/Library/Preferences`
+    /// so the user can explicitly authorize folder access before enabling native switch mode.
+    @MainActor
+    @discardableResult
+    public func requestNativeSwitchFolderAccess() -> Bool {
+        let panel = NSOpenPanel()
+        panel.canChooseDirectories = true
+        panel.canChooseFiles = false
+        panel.allowsMultipleSelection = false
+        panel.canCreateDirectories = false
+        panel.directoryURL = ControlCenterPreferencesBackend.defaultPreferencesFolderURL
+        guard panel.runModal() == .OK, let selectedURL = panel.url else {
+            return false
+        }
+        return storeNativeSwitchFolderURL(selectedURL)
+    }
+
+    /// Synchronously restores all switches managed by Modiv's write-ahead ledger.
+    /// User-hidden switches and `com.apple.` entries are never modified.
+    @discardableResult
+    public func restoreAllNativeSwitchesSync() -> RestoreResult {
+        cancelPendingNativeSwitchResync()
+        stopNativeSwitchObservers()
+        stopBundleDeletionWatcher()
+        _ = activateStoredBookmarkIfNeeded()
+        return switchController.restoreAll()
+    }
+
+    /// Applies the configured native switch policy (`keptBundleIDs` + `mend`) if and only if
+    /// this process is the Single Writer owner, native mode is enabled, OS is macOS 27+, and backend is available.
+    /// Never touches system plists when disabled or unauthorized (falls back to barrier mode).
+    @discardableResult
+    public func applyNativeSwitchPolicyIfEnabled() -> SwitchSyncResult {
+        let state: (isOwner: Bool, cfg: MenuBarOverflowConfig) = {
+            lock.lock()
+            defer { lock.unlock() }
+            return (isSwitchWriteOwner, config)
+        }()
+
+        guard state.isOwner else {
+            return SwitchSyncResult(
+                succeeded: true,
+                hiddenOwners: [],
+                restoredOwners: [],
+                ledgerOwners: switchController.managedOwners
+            )
+        }
+
+        guard state.cfg.nativeSwitchEnabled, isSupportedOSProvider() else {
+            stopNativeSwitchObservers()
+            stopBundleDeletionWatcher()
+            return SwitchSyncResult(
+                succeeded: true,
+                hiddenOwners: [],
+                restoredOwners: [],
+                ledgerOwners: switchController.managedOwners
+            )
+        }
+
+        _ = activateStoredBookmarkIfNeeded()
+        guard switchBackend.isAvailable() else {
+            return SwitchSyncResult(
+                succeeded: false,
+                hiddenOwners: [],
+                restoredOwners: [],
+                ledgerOwners: switchController.managedOwners,
+                errorDescription: String(describing: MenuBarSwitchBackendError.unauthorized)
+            )
+        }
+
+        let result = switchController.reconcileOnLaunch(
+            desiredEnabled: true,
+            bundleIDsToHide: nil,
+            keeping: Set(state.cfg.keptBundleIDs),
+            mendManagedOwners: true
+        )
+        if result.succeeded {
+            startBundleDeletionWatcherIfNeeded()
+            startNativeSwitchObserversIfNeeded()
+        }
+        return result
+    }
+
+    /// Reconciles native macOS 27+ switches on launch or daemon handoff under the Single Writer invariant.
+    /// - Parameter isDaemonOwner: Pass `true` when this process is the Single Writer owner
+    ///   (CoreDaemon, or standalone UI when `isCoreDelegatedToDaemon == false`).
+    ///   Pass `false` when a separate CoreDaemon owns writes so this UI process never writes or watches.
+    @discardableResult
+    public func reconcileNativeSwitchesOnLaunch(isDaemonOwner: Bool) -> SwitchSyncResult {
+        lock.lock()
+        isSwitchWriteOwner = isDaemonOwner
+        let cfg = config
+        lock.unlock()
+
+        guard isDaemonOwner else {
+            cancelPendingNativeSwitchResync()
+            stopNativeSwitchObservers()
+            stopBundleDeletionWatcher()
+            return SwitchSyncResult(
+                succeeded: true,
+                hiddenOwners: [],
+                restoredOwners: [],
+                ledgerOwners: switchController.managedOwners
+            )
+        }
+
+        _ = activateStoredBookmarkIfNeeded()
+
+        if !cfg.nativeSwitchEnabled || !isSupportedOSProvider() {
+            stopNativeSwitchObservers()
+            stopBundleDeletionWatcher()
+            if !switchController.managedOwners.isEmpty && switchBackend.isAvailable() {
+                return switchController.reconcileOnLaunch(desiredEnabled: false)
+            }
+            return SwitchSyncResult(
+                succeeded: true,
+                hiddenOwners: [],
+                restoredOwners: [],
+                ledgerOwners: switchController.managedOwners
+            )
+        }
+
+        return applyNativeSwitchPolicyIfEnabled()
+    }
+
+    /// Opens a hidden app's menu via AX proxy `NSMenu`, or falls back to non-blocking `openInPlace`
+    /// (native mode) / barrier expansion + app activation (barrier mode).
+    /// Never blocks a serial queue, never calls `DispatchQueue.main.sync`, and never kills `MenuBarAgent`.
+    @MainActor
+    @discardableResult
+    public func openHiddenAppMenuOrFallback(
+        bundleID: String,
+        pid: pid_t,
+        anchorView: NSView? = nil,
+        anchorPoint: CGPoint? = nil
+    ) -> Task<Void, Never> {
+        let target = MenuBarAXExtraTarget(bundleID: bundleID, pid: pid, index: 0)
+        let coordinator = resolvedOpenInPlaceCoordinator()
+        let nativeActive = nativeSwitchStatus().isEffectiveActive
+
+        return Task { @MainActor [weak self] in
+            if MenuBarAXTrustChecker.isAllApplicationsTrusted() {
+                let snapshot = await Task.detached(priority: .userInitiated) {
+                    MenuBarAXMenuService.fetchMenuSnapshot(for: target)
+                }.value
+
+                if let snapshot, let proxy = MenuBarAXProxyMenu.build(from: snapshot) {
+                    let point = anchorPoint ?? NSEvent.mouseLocation
+                    withExtendedLifetime(proxy) {
+                        _ = proxy.menu.popUp(positioning: nil, at: point, in: anchorView)
+                    }
+                    return
+                }
+            }
+
+            if nativeActive {
+                _ = await coordinator.openInPlace(target)
+            } else {
+                self?.expandOverflow()
+                if let app = NSRunningApplication(processIdentifier: pid) {
+                    _ = app.activate()
+                }
+            }
+        }
+    }
+
+    /// Schedules a debounced delayed resync (`nudge`/`mend`, default 3.0s) after wake, unlock, or app launch.
+    public func scheduleNativeSwitchResync(reason: String, delay: TimeInterval? = nil) {
+        let snapshot: (isOwner: Bool, enabled: Bool, callback: (@Sendable (String, TimeInterval) -> Void)?) = {
+            lock.lock()
+            defer { lock.unlock() }
+            return (isSwitchWriteOwner, config.nativeSwitchEnabled, onResyncScheduled)
+        }()
+
+        guard snapshot.isOwner, snapshot.enabled, isSupportedOSProvider() else {
+            return
+        }
+
+        let effectiveDelay = max(0, delay ?? resyncDelaySeconds)
+        let work = DispatchWorkItem { [weak self] in
+            guard let self else { return }
+            self.lock.lock()
+            self.resyncWorkItem = nil
+            self.lock.unlock()
+            _ = self.applyNativeSwitchPolicyIfEnabled()
+        }
+
+        lock.lock()
+        resyncWorkItem?.cancel()
+        resyncWorkItem = work
+        resyncScheduledCount += 1
+        lock.unlock()
+
+        snapshot.callback?(reason, effectiveDelay)
+        DispatchQueue.global(qos: .utility).asyncAfter(
+            deadline: .now() + effectiveDelay,
+            execute: work
+        )
+    }
+
+    /// Emergency CLI recovery entry point (`Modiv --restore-menubar`): restores all hidden switches
+    /// recorded in the saved file ledger using the stored bookmark (if any) without launching the UI.
+    @discardableResult
+    public static func restoreAllFromSavedLedgerSync(
+        configJSON: String? = nil,
+        ledgerURL: URL = MenuBarManagerBroker.defaultLedgerFileURL,
+        backend: (any MenuBarSwitchBackend)? = nil
+    ) -> RestoreResult {
+        let ledgerStore = FileMenuBarLedgerStore(fileURL: ledgerURL)
+        let resolvedBackend: any MenuBarSwitchBackend
+        let ownedCCBackend: ControlCenterPreferencesBackend?
+
+        if let backend {
+            resolvedBackend = backend
+            ownedCCBackend = nil
+        } else {
+            let cc = ControlCenterPreferencesBackend()
+            if let configJSON,
+               let data = configJSON.data(using: .utf8),
+               let cfg = try? JSONDecoder().decode(MenuBarOverflowConfig.self, from: data),
+               let base64 = cfg.nativeSwitchFolderBookmarkBase64,
+               let bookmarkData = Data(base64Encoded: base64) {
+                _ = try? cc.activateBookmark(bookmarkData)
+            }
+            resolvedBackend = cc
+            ownedCCBackend = cc
+        }
+
+        defer {
+            ownedCCBackend?.releaseSecurityScopedAccess()
+        }
+
+        let controller = MenuBarSwitchController(
+            backend: resolvedBackend,
+            ledgerStore: ledgerStore
+        )
+        return controller.restoreAll()
+    }
+
+    // MARK: - Private Native Switch Helpers
+
+    private func activateStoredBookmarkIfNeeded() -> Bool {
+        guard let ccBackend = switchBackend as? ControlCenterPreferencesBackend else {
+            return switchBackend.isAvailable()
+        }
+        if ccBackend.hasActiveSecurityScope {
+            return true
+        }
+        guard let base64 = currentConfig().nativeSwitchFolderBookmarkBase64,
+              let bookmarkData = Data(base64Encoded: base64) else {
+            return false
+        }
+        return activateNativeSwitchBookmark(bookmarkData)
+    }
+
+    private func resolvedOpenInPlaceCoordinator() -> MenuBarOpenInPlaceCoordinator {
+        lock.lock()
+        defer { lock.unlock() }
+        if let existing = openInPlaceCoordinator {
+            return existing
+        }
+        let driver: any MenuBarOpenInPlaceDriver
+        if let custom = customOpenInPlaceDriver {
+            driver = custom
+        } else {
+            let controller = switchController
+            driver = LiveMenuBarOpenInPlaceDriver { bundleID, visible in
+                controller.lend(bundleID: bundleID, visible: visible)
+            }
+        }
+        let coordinator = MenuBarOpenInPlaceCoordinator(driver: driver)
+        openInPlaceCoordinator = coordinator
+        return coordinator
+    }
+
+    private func startBundleDeletionWatcherIfNeeded() {
+        guard enableSystemObservers else { return }
+        lock.lock()
+        if bundleDeletionWatcher != nil {
+            lock.unlock()
+            return
+        }
+        let watcher = switchController.makeBundleDeletionWatcher()
+        bundleDeletionWatcher = watcher
+        lock.unlock()
+    }
+
+    private func stopBundleDeletionWatcher() {
+        lock.lock()
+        let watcher = bundleDeletionWatcher
+        bundleDeletionWatcher = nil
+        lock.unlock()
+        watcher?.stop()
+    }
+
+    private func cancelPendingNativeSwitchResync() {
+        lock.lock()
+        let pending = resyncWorkItem
+        resyncWorkItem = nil
+        lock.unlock()
+        pending?.cancel()
+    }
+
+    private func startNativeSwitchObserversIfNeeded() {
+        guard enableSystemObservers else { return }
+        lock.lock()
+        let alreadyRegistered = runningAppsObservation != nil || wakeObserver != nil || screenUnlockObserver != nil
+        lock.unlock()
+        guard !alreadyRegistered else { return }
+
+        let appsObs = NSWorkspace.shared.observe(\.runningApplications, options: [.new]) { [weak self] _, _ in
+            self?.scheduleNativeSwitchResync(reason: "runningApplications")
+        }
+        let wakeObs = NSWorkspace.shared.notificationCenter.addObserver(
+            forName: NSWorkspace.didWakeNotification,
+            object: nil,
+            queue: nil
+        ) { [weak self] _ in
+            self?.scheduleNativeSwitchResync(reason: "didWake")
+        }
+        let unlockObs = DistributedNotificationCenter.default().addObserver(
+            forName: Notification.Name("com.apple.screenIsUnlocked"),
+            object: nil,
+            queue: nil
+        ) { [weak self] _ in
+            self?.scheduleNativeSwitchResync(reason: "screenIsUnlocked")
+        }
+
+        lock.lock()
+        if runningAppsObservation == nil {
+            runningAppsObservation = appsObs
+            wakeObserver = wakeObs
+            screenUnlockObserver = unlockObs
+            lock.unlock()
+        } else {
+            lock.unlock()
+            appsObs.invalidate()
+            NSWorkspace.shared.notificationCenter.removeObserver(wakeObs)
+            DistributedNotificationCenter.default().removeObserver(unlockObs)
+        }
+    }
+
+    private func stopNativeSwitchObservers() {
+        lock.lock()
+        let appsObs = runningAppsObservation
+        let wakeObs = wakeObserver
+        let unlockObs = screenUnlockObserver
+        runningAppsObservation = nil
+        wakeObserver = nil
+        screenUnlockObserver = nil
+        lock.unlock()
+
+        appsObs?.invalidate()
+        if let wakeObs {
+            NSWorkspace.shared.notificationCenter.removeObserver(wakeObs)
+        }
+        if let unlockObs {
+            DistributedNotificationCenter.default().removeObserver(unlockObs)
+        }
     }
 }

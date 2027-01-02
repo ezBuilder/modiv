@@ -31,9 +31,16 @@ final class NotchOverlayController: ObservableObject {
     @Published var lanSession: LANShareSession = NotchShelfBroker.shared.currentLANSession()
     @Published var statusNote: String? = nil
     @Published var isEdgeDocked: Bool = false
+    @Published var hubState: MenuBarHubState = MenuBarHubState()
+    @Published var hubVitals: MenuBarHubVitalsSnapshot = MenuBarHubVitalsSnapshot()
+    @Published var hubIcons: [MenuBarHubIconItem] = []
+
+    let hubAudio = MenuBarHubAudio.shared
 
     private var hudDismissTask: Task<Void, Never>?
     private var screenObserver: NSObjectProtocol?
+    private var keyMonitor: Any?
+    private var activeProxyMenu: MenuBarAXProxyMenu?
     private var currentLang: ResolvedLanguage = AppLanguage.system.resolved()
 
     private init() {
@@ -60,6 +67,44 @@ final class NotchOverlayController: ObservableObject {
         media = NotchShelfBroker.shared.fetchNowPlaying()
         lanSession = NotchShelfBroker.shared.currentLANSession()
         menuBarAnalysis = MenuBarManagerBroker.shared.analyzeMenuBar()
+        syncHubSnapshot(includeNetwork: false)
+    }
+
+    func syncHubSnapshot(includeNetwork: Bool) {
+        let hiddenItems = menuBarAnalysis.items.filter { $0.isHiddenBehindNotch || $0.section != .visible }
+        let source = hiddenItems.isEmpty ? Array(menuBarAnalysis.items.prefix(12)) : hiddenItems
+        var perBundleCounts: [String: Int] = [:]
+        let mapped: [MenuBarHubIconItem] = source.map { entry in
+            let key = entry.bundleID.isEmpty ? "pid:\(entry.ownerPID)" : entry.bundleID
+            let idx = perBundleCounts[key, default: 0]
+            perBundleCounts[key] = idx + 1
+            return MenuBarHubIconItem(entry: entry, axIndex: idx)
+        }
+        hubIcons = mapped
+        hubState.syncOrderedBundleIDs(with: mapped)
+        if activeMode == .iceBar || includeNetwork {
+            hubVitals = MenuBarHubVitalsSnapshot.captureOnDemand(
+                rightSafeWidth: menuBarAnalysis.geometry.rightSafeWidth,
+                includeNetworkThroughput: includeNetwork
+            )
+        }
+    }
+
+    func switchMode(_ mode: NotchOverlayMode) {
+        activeMode = mode
+        syncFromBrokers()
+        if isOpen && hudNotification == nil {
+            showExpanded(lang: currentLang, mode: mode)
+        }
+    }
+
+    private func panelSize(for mode: NotchOverlayMode) -> CGSize {
+        switch mode {
+        case .iceBar:
+            return CGSize(width: 472, height: 396)
+        case .shelf, .media:
+            return CGSize(width: 468, height: 248)
+        }
     }
 
     func toggleExpanded(lang: ResolvedLanguage, mode: NotchOverlayMode? = nil) {
@@ -79,7 +124,7 @@ final class NotchOverlayController: ObservableObject {
         isOpen = true
 
         let geo = MenuBarManagerBroker.shared.measureNotchGeometry()
-        let panelSize = CGSize(width: 468, height: 248)
+        let panelSize = panelSize(for: mode)
         let availableScreens = NSScreen.screens.map { ShelfEdgeDockLayout.screenBounds(for: $0) }
         let fallbackScreenID = (NSScreen.main ?? NSScreen.screens.first).map { ShelfEdgeDockLayout.screenID(for: $0) }
         let prefs = NotchShelfBroker.shared.currentSettings().edgeDockPreferences
@@ -97,13 +142,27 @@ final class NotchOverlayController: ObservableObject {
         }
         let frame = placement.frame
 
+        if mode == .iceBar {
+            installKeyMonitor()
+        } else {
+            removeKeyMonitor()
+            hubAudio.rest()
+        }
+
         OverlayPanelManager.shared.show(
             slot: .notchHub,
             frame: frame,
-            appearance: NSAppearance(named: .darkAqua),
+            appearance: mode == .iceBar ? nil : NSAppearance(named: .darkAqua),
             activates: false,
             ignoresMouseEvents: false,
-            onEscape: { [weak self] in self?.hide() }
+            onEscape: { [weak self] in
+                guard let self else { return }
+                if self.activeMode == .iceBar {
+                    self.performHubKeyAction(.escape)
+                } else {
+                    self.hide()
+                }
+            }
         ) {
             NotchFloatingPanelView(controller: self, lang: lang)
         }
@@ -148,10 +207,159 @@ final class NotchOverlayController: ObservableObject {
         if isOpen && hudNotification == nil && activeMode == .shelf {
             _ = NotchShelfBroker.shared.recordCurrentShelfSnapshot(reason: .closed)
         }
+        removeKeyMonitor()
+        hubAudio.rest()
+        activeProxyMenu = nil
         hudDismissTask?.cancel()
         hudNotification = nil
         isOpen = false
         OverlayPanelManager.shared.hide(slot: .notchHub)
+    }
+
+    // MARK: - Hub Keyboard, AX Proxy Menu & Promotion
+
+    private func installKeyMonitor() {
+        guard keyMonitor == nil else { return }
+        keyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
+            guard let self else { return event }
+            return self.handleKeyEvent(event)
+        }
+    }
+
+    private func removeKeyMonitor() {
+        if let monitor = keyMonitor {
+            NSEvent.removeMonitor(monitor)
+            keyMonitor = nil
+        }
+    }
+
+    private func handleKeyEvent(_ event: NSEvent) -> NSEvent? {
+        guard isOpen, activeMode == .iceBar, hudNotification == nil else {
+            return event
+        }
+        let mods = event.modifierFlags.intersection([.command, .control, .option])
+        guard mods.isEmpty else { return event }
+
+        let isEditingTextField = (NSApp.keyWindow?.firstResponder is NSTextView)
+        switch event.keyCode {
+        case 53: // Escape
+            performHubKeyAction(.escape)
+            return nil
+        case 48: // Tab / Shift+Tab
+            let reverse = event.modifierFlags.contains(.shift)
+            performHubKeyAction(.tab(reverse: reverse))
+            return nil
+        case 36, 76: // Return / Enter
+            performHubKeyAction(.submit)
+            return nil
+        case 49: // Space
+            if isEditingTextField { return event }
+            performHubKeyAction(.space)
+            return nil
+        case 51: // Backspace
+            if isEditingTextField { return event }
+            performHubKeyAction(.backspace)
+            return nil
+        case 123: // Left arrow
+            if isEditingTextField { return event }
+            performHubKeyAction(.arrow(.left))
+            return nil
+        case 124: // Right arrow
+            if isEditingTextField { return event }
+            performHubKeyAction(.arrow(.right))
+            return nil
+        case 125: // Down arrow
+            performHubKeyAction(.arrow(.down))
+            return nil
+        case 126: // Up arrow
+            performHubKeyAction(.arrow(.up))
+            return nil
+        default:
+            if isEditingTextField { return event }
+            guard let chars = event.charactersIgnoringModifiers, !chars.isEmpty else {
+                return event
+            }
+            if chars.count == 1, let digit = Int(chars), (1...6).contains(digit) {
+                performHubKeyAction(.number(digit))
+                return nil
+            }
+            if let typed = event.characters, !typed.isEmpty {
+                let result = performHubKeyAction(.typeCharacter(typed))
+                return result == .handled ? nil : event
+            }
+            return event
+        }
+    }
+
+    @discardableResult
+    func performHubKeyAction(_ action: MenuBarHubKeyAction) -> MenuBarHubCommandResult {
+        let visibleIcons = hubState.orderedAndFilteredIcons(from: hubIcons)
+        let result = hubState.handleKeyAction(action, visibleIconCount: visibleIcons.count)
+        switch result {
+        case .handled:
+            hubAudio.play(hubState.frontSuit.shortcutNumber + 1)
+            if (hubState.style == .pane && hubState.focusedSuit == .network)
+                || (hubState.style == .deck && hubState.frontSuit == .network) {
+                syncHubSnapshot(includeNetwork: true)
+            }
+        case .requestClose:
+            hide()
+        case .activateSelectedIcon:
+            let refreshed = hubState.orderedAndFilteredIcons(from: hubIcons)
+            if refreshed.indices.contains(hubState.selectedIconIndex) {
+                openHubIconMenu(refreshed[hubState.selectedIconIndex])
+            }
+        case .ignored:
+            break
+        }
+        return result
+    }
+
+    func openHubIconMenu(_ item: MenuBarHubIconItem) {
+        let location = NSEvent.mouseLocation
+        let target = MenuBarAXExtraTarget(
+            bundleID: item.bundleID,
+            pid: item.pid,
+            index: item.axIndex,
+            title: item.name
+        )
+
+        if item.pid > 0 && MenuBarAXTrustChecker.isAllApplicationsTrusted() {
+            Task.detached(priority: .userInitiated) { [weak self] in
+                let snapshot = MenuBarAXMenuService.fetchMenuSnapshot(for: target)
+                await MainActor.run {
+                    guard let self else { return }
+                    if let snapshot, let proxy = MenuBarAXProxyMenu.build(from: snapshot) {
+                        self.activeProxyMenu = proxy
+                        proxy.menu.popUp(positioning: nil, at: location, in: nil)
+                        self.activeProxyMenu = nil
+                    } else {
+                        self.fallbackOpenHiddenIcon(item)
+                    }
+                }
+            }
+        } else {
+            fallbackOpenHiddenIcon(item)
+        }
+    }
+
+    private func fallbackOpenHiddenIcon(_ item: MenuBarHubIconItem) {
+        MenuBarManagerBroker.shared.expandOverflow()
+        if item.pid > 0 {
+            _ = NSRunningApplication(processIdentifier: item.pid)?.activate()
+        }
+        syncFromBrokers()
+        statusNote = L10n.t("shelf.notch.ice_expanded_note", lang: currentLang)
+    }
+
+    func promoteHubIconToMenuBar(_ item: MenuBarHubIconItem) {
+        hubState.promoteToMenuBar(bundleID: item.id)
+        if !item.bundleID.isEmpty {
+            MenuBarManagerBroker.shared.setSection(.visible, for: item.bundleID)
+        }
+        MenuBarManagerBroker.shared.expandOverflow()
+        syncFromBrokers()
+        statusNote = currentLang == .ko ? "\(item.name) 메뉴바로 복귀" : "\(item.name) returned to menu bar"
     }
 
     func handleDroppedProviders(_ providers: [NSItemProvider]) -> Bool {
@@ -236,8 +444,16 @@ struct NotchFloatingPanelView: View {
 
     private func t(_ key: String) -> String { L10n.t(key, lang: lang) }
 
+    private var isHubAdaptiveMode: Bool {
+        controller.activeMode == .iceBar
+    }
+
+    private var isKo: Bool {
+        lang == .ko
+    }
+
     var body: some View {
-        VStack(spacing: 10) {
+        let content = VStack(spacing: 10) {
             topBar
             Group {
                 switch controller.activeMode {
@@ -255,21 +471,28 @@ struct NotchFloatingPanelView: View {
         .padding(.top, 14)
         .padding(.bottom, 14)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background(
-            UnevenRoundedRectangle(
-                topLeadingRadius: controller.isEdgeDocked ? 20 : 10,
-                bottomLeadingRadius: controller.isEdgeDocked ? 20 : 24,
-                bottomTrailingRadius: controller.isEdgeDocked ? 20 : 24,
-                topTrailingRadius: controller.isEdgeDocked ? 20 : 10,
-                style: .continuous
-            )
-            .fill(M.tint(0x0B101B).opacity(0.96))
-            .shadow(color: Color.black.opacity(0.42), radius: 22, y: 10)
-        )
         .onDrop(of: [.fileURL, .url, .plainText, .image], isTargeted: $isDropTargeted) { providers in
             controller.handleDroppedProviders(providers)
         }
-        .preferredColorScheme(.dark)
+
+        if isHubAdaptiveMode {
+            content
+                .crystal(.floating, controller.isEdgeDocked ? 20 : 22)
+        } else {
+            content
+                .background(
+                    UnevenRoundedRectangle(
+                        topLeadingRadius: controller.isEdgeDocked ? 20 : 10,
+                        bottomLeadingRadius: controller.isEdgeDocked ? 20 : 24,
+                        bottomTrailingRadius: controller.isEdgeDocked ? 20 : 24,
+                        topTrailingRadius: controller.isEdgeDocked ? 20 : 10,
+                        style: .continuous
+                    )
+                    .fill(M.tint(0x0B101B).opacity(0.96))
+                    .shadow(color: Color.black.opacity(0.42), radius: 22, y: 10)
+                )
+                .preferredColorScheme(.dark)
+        }
     }
 
     private var topBar: some View {
@@ -293,9 +516,9 @@ struct NotchFloatingPanelView: View {
                 controller.hide()
             } label: {
                 Glyph("xmark", 10.5)
-                    .foregroundStyle(Color.white.opacity(0.75))
+                    .foregroundStyle(isHubAdaptiveMode ? M.sub : Color.white.opacity(0.75))
                     .frame(width: 24, height: 24)
-                    .background(Color.white.opacity(0.10), in: Circle())
+                    .background(isHubAdaptiveMode ? M.over : Color.white.opacity(0.10), in: Circle())
             }
             .buttonStyle(.plain)
             .accessibilityLabel(t("common.close"))
@@ -304,10 +527,12 @@ struct NotchFloatingPanelView: View {
 
     private func notchModeChip(_ mode: NotchOverlayMode, icon: String, label: String) -> some View {
         let selected = controller.activeMode == mode
+        let unselectedFG: Color = isHubAdaptiveMode ? M.sub : Color.white.opacity(0.65)
+        let unselectedBG: Color = isHubAdaptiveMode ? M.over : Color.white.opacity(0.08)
+
         return Button {
             withAnimation(.spring(response: 0.24, dampingFraction: 0.84)) {
-                controller.activeMode = mode
-                controller.syncFromBrokers()
+                controller.switchMode(mode)
             }
         } label: {
             HStack(spacing: 5) {
@@ -316,10 +541,10 @@ struct NotchFloatingPanelView: View {
                     .font(M.Fonts.small.monospacedDigit())
                     .lineLimit(1)
             }
-            .foregroundStyle(selected ? .white : Color.white.opacity(0.65))
+            .foregroundStyle(selected ? .white : unselectedFG)
             .padding(.horizontal, 10)
             .frame(height: 25)
-            .background(selected ? M.primaryFill : Color.white.opacity(0.08), in: Capsule())
+            .background(selected ? M.primaryFill : unselectedBG, in: Capsule())
         }
         .buttonStyle(.plain)
     }
@@ -538,67 +763,71 @@ struct NotchFloatingPanelView: View {
     }
 
     private var iceBarBody: some View {
-        let hiddenItems = controller.menuBarAnalysis.items.filter { $0.isHiddenBehindNotch || $0.section != .visible }
-        let displayItems = hiddenItems.isEmpty ? Array(controller.menuBarAnalysis.items.prefix(8)) : hiddenItems
-
-        return VStack(alignment: .leading, spacing: 10) {
-            HStack {
-                Text(t("shelf.notch.ice_title"))
-                    .font(M.Fonts.label)
-                    .foregroundStyle(.white)
-                Spacer()
-                Text(L10n.tf("shelf.notch.right_safe", lang: lang, Int(controller.menuBarAnalysis.geometry.rightSafeWidth)))
-                    .font(M.Fonts.mono(10.5))
-                    .foregroundStyle(M.ok)
-            }
-
-            if displayItems.isEmpty {
-                Text(t("shelf.notch.ice_empty"))
-                    .font(M.Fonts.caption)
-                    .foregroundStyle(Color.white.opacity(0.62))
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-            } else {
-                ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(spacing: 8) {
-                        ForEach(displayItems) { entry in
-                            let labelText = entry.ownerName.isEmpty
-                                ? t(entry.isSystemHost ? "shelf.ice.owner_system" : "shelf.ice.owner_unknown")
-                                : entry.ownerName
-                            Button {
-                                MenuBarManagerBroker.shared.expandOverflow()
-                                controller.syncFromBrokers()
-                                controller.statusNote = t("shelf.notch.ice_expanded_note")
-                            } label: {
-                                HStack(spacing: 6) {
-                                    if entry.isOwnerKnown && !entry.isSystemHost && !entry.bundleID.isEmpty {
-                                        AppGlyph(bundle: entry.bundleID, size: 16)
-                                    } else {
-                                        Glyph(entry.isSystemHost ? "slider.horizontal.3" : "menubar.rectangle", 13)
-                                            .foregroundStyle(Color.white.opacity(0.75))
-                                            .frame(width: 16, height: 16)
-                                    }
-                                    Text(labelText)
-                                        .font(M.Fonts.caption)
-                                        .foregroundStyle(.white)
-                                        .lineLimit(1)
-                                }
-                                .padding(.horizontal, 10)
-                                .padding(.vertical, 7)
-                                .background(Color.white.opacity(0.10), in: M.shape(10))
-                            }
-                            .buttonStyle(.plain)
-                            .accessibilityLabel(L10n.tf("shelf.notch.ice_item_a11y", lang: lang, labelText))
-                            .help(t("shelf.notch.ice_expanded_note"))
-                        }
-                    }
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 6) {
+                // Pane (default) / Deck (optional) dual UI switcher
+                HStack(spacing: 3) {
+                    hubStyleChip(.pane, icon: "square.grid.2x2", label: isKo ? "패널" : "Pane")
+                    hubStyleChip(.deck, icon: "rectangle.stack", label: isKo ? "덱" : "Deck")
                 }
+                .padding(2)
+                .background(M.over, in: Capsule())
+
+                Spacer(minLength: 4)
+
+                Text(L10n.tf("shelf.notch.right_safe", lang: lang, Int(controller.menuBarAnalysis.geometry.rightSafeWidth)))
+                    .font(M.Fonts.metric)
+                    .foregroundStyle(M.ok)
+                    .lineLimit(1)
+
+                Button {
+                    controller.hubAudio.isEnabled.toggle()
+                    if controller.hubAudio.isEnabled {
+                        controller.hubAudio.play(5)
+                    }
+                } label: {
+                    Glyph(controller.hubAudio.isEnabled ? "speaker.wave.2.fill" : "speaker.slash", 11)
+                        .foregroundStyle(controller.hubAudio.isEnabled ? M.accent : M.muted)
+                        .frame(width: 24, height: 24)
+                        .background(M.over, in: Circle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(isKo ? "물방울 피드백 소리 전환" : "Toggle hub audio feedback")
+                .help(isKo ? "선택적 펜타토닉 사운드 피드백" : "Optional pentatonic audio feedback")
             }
 
-            HStack {
+            if controller.hubState.style == .pane {
+                MenuBarHubPaneView(
+                    state: $controller.hubState,
+                    icons: controller.hubIcons,
+                    vitals: controller.hubVitals,
+                    lang: lang,
+                    audio: controller.hubAudio,
+                    onOpenIconMenu: { controller.openHubIconMenu($0) },
+                    onPromoteIcon: { controller.promoteHubIconToMenuBar($0) },
+                    onRefreshVitals: { controller.syncHubSnapshot(includeNetwork: $0) }
+                )
+            } else {
+                MenuBarHubDeckView(
+                    state: $controller.hubState,
+                    icons: controller.hubIcons,
+                    vitals: controller.hubVitals,
+                    lang: lang,
+                    audio: controller.hubAudio,
+                    onOpenIconMenu: { controller.openHubIconMenu($0) },
+                    onPromoteIcon: { controller.promoteHubIconToMenuBar($0) },
+                    onRefreshVitals: { controller.syncHubSnapshot(includeNetwork: $0) }
+                )
+            }
+
+            HStack(spacing: 6) {
                 let collapsed = controller.menuBarAnalysis.config.isCollapsed
                 let orderReversed = controller.menuBarAnalysis.dividerOrder == .reversed
                     || controller.menuBarAnalysis.lastCollapseRefusedOrder == .reversed
-                notchActionButton(collapsed ? "chevron.right.circle" : "chevron.left.circle", collapsed ? t("shelf.notch.expand_hidden") : t("shelf.notch.collapse_overflow")) {
+                hubFooterButton(
+                    collapsed ? "chevron.right.circle" : "chevron.left.circle",
+                    collapsed ? t("shelf.notch.expand_hidden") : t("shelf.notch.collapse_overflow")
+                ) {
                     if collapsed {
                         MenuBarManagerBroker.shared.forceExpand()
                     } else {
@@ -611,17 +840,54 @@ struct NotchFloatingPanelView: View {
                     }
                 }
                 if orderReversed {
-                    notchActionButton("arrow.left.and.right", t("shelf.ice.force_expand")) {
+                    hubFooterButton("arrow.left.and.right", t("shelf.ice.force_expand")) {
                         MenuBarManagerBroker.shared.forceExpand()
                         controller.syncFromBrokers()
                     }
                 }
                 Spacer()
-                notchActionButton("arrow.clockwise", t("shelf.notch.rescan")) {
+                hubFooterButton("arrow.clockwise", t("shelf.notch.rescan")) {
                     controller.syncFromBrokers()
+                    controller.syncHubSnapshot(includeNetwork: true)
                 }
             }
         }
+    }
+
+    private func hubStyleChip(_ style: MenuBarHubStyle, icon: String, label: String) -> some View {
+        let selected = controller.hubState.style == style
+        return Button {
+            controller.hubAudio.play(style == .pane ? 2 : 7)
+            controller.hubState.setStyle(style)
+        } label: {
+            HStack(spacing: 4) {
+                Glyph(icon, 10)
+                Text(label)
+                    .font(M.Fonts.caption)
+                    .lineLimit(1)
+            }
+            .foregroundStyle(selected ? .white : M.sub)
+            .padding(.horizontal, 8)
+            .frame(height: 22)
+            .background(selected ? M.primaryFill : Color.clear, in: Capsule())
+        }
+        .buttonStyle(.plain)
+    }
+
+    private func hubFooterButton(_ icon: String, _ title: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            HStack(spacing: 4) {
+                Glyph(icon, 10.5)
+                Text(title)
+                    .font(M.Fonts.caption.monospacedDigit())
+                    .lineLimit(1)
+            }
+            .foregroundStyle(M.ink)
+            .padding(.horizontal, 9)
+            .frame(height: 24)
+            .background(M.over, in: Capsule())
+        }
+        .buttonStyle(.plain)
     }
 
     private func notchActionButton(_ icon: String, _ title: String, destructive: Bool = false, action: @escaping () -> Void) -> some View {

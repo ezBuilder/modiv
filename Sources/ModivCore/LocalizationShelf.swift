@@ -204,7 +204,15 @@ public enum L10nShelfTables {
         "shelf.multi.color.green": "Green",
         "shelf.multi.color.amber": "Amber",
         "shelf.multi.color.rose": "Rose",
-        "shelf.multi.color.slate": "Slate"
+        "shelf.multi.color.slate": "Slate",
+        "shelf.ice.native_title": "Native Menu Bar Hide Mode (macOS 27+)",
+        "shelf.ice.native_sub": "Use system Control Center switches to hide third-party icons cleanly",
+        "shelf.ice.native_os_req": "Requires macOS 27+ (using barrier mode on this OS)",
+        "shelf.ice.native_ledger_count": "Hidden icons: %1$d",
+        "shelf.ice.native_recovery_ready": "Auto-recovery ready",
+        "shelf.ice.native_restore_now": "Restore All Hidden Icons Now",
+        "shelf.ice.native_consent_body": "This changes system menu bar settings and automatically restores icons when turned off, quit, or uninstalled. Approve Control Center preferences folder access to continue.",
+        "shelf.ice.native_consent_confirm": "Authorize & Enable"
     ]
 
     static let ko: [String: String] = [
@@ -394,7 +402,15 @@ public enum L10nShelfTables {
         "shelf.multi.color.green": "초록",
         "shelf.multi.color.amber": "호박색",
         "shelf.multi.color.rose": "장미색",
-        "shelf.multi.color.slate": "슬레이트"
+        "shelf.multi.color.slate": "슬레이트",
+        "shelf.ice.native_title": "네이티브 메뉴바 숨김 모드 (macOS 27+)",
+        "shelf.ice.native_sub": "시스템 제어 센터 스위치로 서드파티 아이콘을 깔끔하게 숨깁니다",
+        "shelf.ice.native_os_req": "macOS 27+ 필요 (현재 OS에서는 배리어 모드로 동작)",
+        "shelf.ice.native_ledger_count": "숨긴 아이콘 %1$d개",
+        "shelf.ice.native_recovery_ready": "복구 준비됨",
+        "shelf.ice.native_restore_now": "모든 숨긴 아이콘 즉시 복구",
+        "shelf.ice.native_consent_body": "시스템 메뉴바 설정을 변경하며, 끄거나 앱 종료·삭제 시 원래대로 복구됩니다. 계속하려면 제어 센터 설정 폴더 접근 권한을 승인해 주세요.",
+        "shelf.ice.native_consent_confirm": "권한 승인 및 켜기"
     ]
 
     static let ja: [String: String] = [
@@ -584,7 +600,15 @@ public enum L10nShelfTables {
         "shelf.multi.color.green": "グリーン",
         "shelf.multi.color.amber": "アンバー",
         "shelf.multi.color.rose": "ローズ",
-        "shelf.multi.color.slate": "スレート"
+        "shelf.multi.color.slate": "スレート",
+        "shelf.ice.native_title": "ネイティブメニューバー非表示モード (macOS 27+)",
+        "shelf.ice.native_sub": "システムのコントロールセンター設定でサードパーティアイコンを隠します",
+        "shelf.ice.native_os_req": "macOS 27以降が必要（現在のOSではバリアモードを使用）",
+        "shelf.ice.native_ledger_count": "非表示アイコン: %1$d件",
+        "shelf.ice.native_recovery_ready": "自動復元準備完了",
+        "shelf.ice.native_restore_now": "非表示アイコンを今すぐすべて復元",
+        "shelf.ice.native_consent_body": "システムのメニューバー設定を変更します。オフにするかアプリ終了・削除時に自動で復元されます。続行するにはコントロールセンター設定フォルダへのアクセスを許可してください。",
+        "shelf.ice.native_consent_confirm": "許可して有効化"
     ]
 
     static let zhHans: [String: String] = [
@@ -774,7 +798,15 @@ public enum L10nShelfTables {
         "shelf.multi.color.green": "绿色",
         "shelf.multi.color.amber": "琥珀色",
         "shelf.multi.color.rose": "玫红",
-        "shelf.multi.color.slate": "板岩灰"
+        "shelf.multi.color.slate": "板岩灰",
+        "shelf.ice.native_title": "原生菜单栏隐藏模式 (macOS 27+)",
+        "shelf.ice.native_sub": "使用系统控制中心开关原生隐藏第三方图标",
+        "shelf.ice.native_os_req": "需要 macOS 27+（当前系统使用屏障模式）",
+        "shelf.ice.native_ledger_count": "已隐藏图标：%1$d 个",
+        "shelf.ice.native_recovery_ready": "自动恢复已就绪",
+        "shelf.ice.native_restore_now": "立即恢复所有隐藏图标",
+        "shelf.ice.native_consent_body": "此操作会修改系统菜单栏设置，关闭、退出或卸载应用时将自动恢复原状。请授权访问控制中心偏好设置文件夹以继续。",
+        "shelf.ice.native_consent_confirm": "授权并启用"
     ]
 
     static let zhHant: [String: String] = [
@@ -964,7 +996,15 @@ public enum L10nShelfTables {
         "shelf.multi.color.green": "綠色",
         "shelf.multi.color.amber": "琥珀色",
         "shelf.multi.color.rose": "玫紅",
-        "shelf.multi.color.slate": "板岩灰"
+        "shelf.multi.color.slate": "板岩灰",
+        "shelf.ice.native_title": "原生選單列隱藏模式 (macOS 27+)",
+        "shelf.ice.native_sub": "使用系統控制中心開關原生隱藏第三方圖示",
+        "shelf.ice.native_os_req": "需要 macOS 27+（目前系統使用屏障模式）",
+        "shelf.ice.native_ledger_count": "已隱藏圖示：%1$d 個",
+        "shelf.ice.native_recovery_ready": "自動復原已就緒",
+        "shelf.ice.native_restore_now": "立即復原所有隱藏圖示",
+        "shelf.ice.native_consent_body": "此操作會變更系統選單列設定，關閉、結束或移除應用程式時會自動復原。請授權存取控制中心偏好設定資料夾以繼續。",
+        "shelf.ice.native_consent_confirm": "授權並啟用"
     ]
 
     static let es: [String: String] = [
@@ -1154,7 +1194,15 @@ public enum L10nShelfTables {
         "shelf.multi.color.green": "Verde",
         "shelf.multi.color.amber": "Ámbar",
         "shelf.multi.color.rose": "Rosa",
-        "shelf.multi.color.slate": "Pizarra"
+        "shelf.multi.color.slate": "Pizarra",
+        "shelf.ice.native_title": "Modo nativo de barra de menús (macOS 27+)",
+        "shelf.ice.native_sub": "Usa interruptores del Centro de control para ocultar iconos de terceros",
+        "shelf.ice.native_os_req": "Requiere macOS 27+ (usando modo barrera en este sistema)",
+        "shelf.ice.native_ledger_count": "Iconos ocultos: %1$d",
+        "shelf.ice.native_recovery_ready": "Recuperación lista",
+        "shelf.ice.native_restore_now": "Restaurar todos los iconos ahora",
+        "shelf.ice.native_consent_body": "Esto cambia los ajustes de la barra de menús y restaura todo al desactivar, cerrar o desinstalar la app. Autoriza el acceso a la carpeta del Centro de control para continuar.",
+        "shelf.ice.native_consent_confirm": "Autorizar y activar"
     ]
 
     static let de: [String: String] = [
@@ -1344,7 +1392,15 @@ public enum L10nShelfTables {
         "shelf.multi.color.green": "Grün",
         "shelf.multi.color.amber": "Bernstein",
         "shelf.multi.color.rose": "Rosa",
-        "shelf.multi.color.slate": "Schiefer"
+        "shelf.multi.color.slate": "Schiefer",
+        "shelf.ice.native_title": "Nativer Menüleisten-Ausblendmodus (macOS 27+)",
+        "shelf.ice.native_sub": "Verwendet Kontrollzentrum-Schalter zum Ausblenden von Drittanbieter-Symbolen",
+        "shelf.ice.native_os_req": "Erfordert macOS 27+ (Barriere-Modus auf diesem OS aktiv)",
+        "shelf.ice.native_ledger_count": "Ausgeblendete Symbole: %1$d",
+        "shelf.ice.native_recovery_ready": "Wiederherstellung bereit",
+        "shelf.ice.native_restore_now": "Alle ausgeblendeten Symbole sofort wiederherstellen",
+        "shelf.ice.native_consent_body": "Ändert System-Menüleisteneinstellungen und stellt beim Deaktivieren, Beenden oder Löschen automatisch alles wieder her. Bitte Ordnerzugriff für das Kontrollzentrum erlauben.",
+        "shelf.ice.native_consent_confirm": "Erlauben & aktivieren"
     ]
 
     static let fr: [String: String] = [
@@ -1534,7 +1590,15 @@ public enum L10nShelfTables {
         "shelf.multi.color.green": "Vert",
         "shelf.multi.color.amber": "Ambre",
         "shelf.multi.color.rose": "Rose",
-        "shelf.multi.color.slate": "Ardoise"
+        "shelf.multi.color.slate": "Ardoise",
+        "shelf.ice.native_title": "Mode natif de masquage (macOS 27+)",
+        "shelf.ice.native_sub": "Masque les icônes tierces via les réglages du Centre de contrôle",
+        "shelf.ice.native_os_req": "Requiert macOS 27+ (mode barrière actif sur cet OS)",
+        "shelf.ice.native_ledger_count": "Icônes masquées : %1$d",
+        "shelf.ice.native_recovery_ready": "Restauration prête",
+        "shelf.ice.native_restore_now": "Tout restaurer immédiatement",
+        "shelf.ice.native_consent_body": "Modifie les réglages de la barre des menus et restaure tout à la désactivation, fermeture ou suppression de l'app. Autorisez l'accès au dossier du Centre de contrôle pour continuer.",
+        "shelf.ice.native_consent_confirm": "Autoriser et activer"
     ]
 
     static let ptBR: [String: String] = [
@@ -1724,7 +1788,15 @@ public enum L10nShelfTables {
         "shelf.multi.color.green": "Verde",
         "shelf.multi.color.amber": "Âmbar",
         "shelf.multi.color.rose": "Rosa",
-        "shelf.multi.color.slate": "Ardósia"
+        "shelf.multi.color.slate": "Ardósia",
+        "shelf.ice.native_title": "Modo nativo de ocultação (macOS 27+)",
+        "shelf.ice.native_sub": "Usa opções da Central de Controle para ocultar ícones de terceiros",
+        "shelf.ice.native_os_req": "Requer macOS 27+ (usando modo barreira neste OS)",
+        "shelf.ice.native_ledger_count": "Ícones ocultos: %1$d",
+        "shelf.ice.native_recovery_ready": "Recuperação pronta",
+        "shelf.ice.native_restore_now": "Restaurar todos os ícones agora",
+        "shelf.ice.native_consent_body": "Altera ajustes da barra de menus e restaura tudo ao desativar, encerrar ou remover o app. Autorize o acesso à pasta da Central de Controle para continuar.",
+        "shelf.ice.native_consent_confirm": "Autorizar e ativar"
     ]
 
     static let it: [String: String] = [
@@ -1914,6 +1986,14 @@ public enum L10nShelfTables {
         "shelf.multi.color.green": "Verde",
         "shelf.multi.color.amber": "Ambra",
         "shelf.multi.color.rose": "Rosa",
-        "shelf.multi.color.slate": "Ardesia"
+        "shelf.multi.color.slate": "Ardesia",
+        "shelf.ice.native_title": "Modalità nativa barra dei menu (macOS 27+)",
+        "shelf.ice.native_sub": "Usa gli interruttori del Centro di Controllo per nascondere icone di terze parti",
+        "shelf.ice.native_os_req": "Richiede macOS 27+ (modalità barriera attiva su questo OS)",
+        "shelf.ice.native_ledger_count": "Icone nascoste: %1$d",
+        "shelf.ice.native_recovery_ready": "Ripristino pronto",
+        "shelf.ice.native_restore_now": "Ripristina subito tutte le icone nascoste",
+        "shelf.ice.native_consent_body": "Modifica le impostazioni della barra dei menu e ripristina tutto quando disattivata, chiusa o disinstallata. Autorizza l'accesso alla cartella del Centro di Controllo per continuare.",
+        "shelf.ice.native_consent_confirm": "Autorizza e attiva"
     ]
 }

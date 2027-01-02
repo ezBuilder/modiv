@@ -8,11 +8,14 @@ struct ShelfMenuBarTabView: View {
     let lang: ResolvedLanguage
     let onRefresh: () -> Void
 
+    @State private var showNativeSwitchConsentSheet = false
+
     private func t(_ key: String) -> String { L10n.t(key, lang: lang) }
 
     var body: some View {
         let geo = analysis.geometry
         let cfg = analysis.config
+        let nativeStatus = MenuBarManagerBroker.shared.nativeSwitchStatus()
 
         return VStack(alignment: .leading, spacing: 14) {
             FlagshipSectionCard(
@@ -124,6 +127,57 @@ struct ShelfMenuBarTabView: View {
                 }
             }
 
+            // macOS 27+ Native Menu Bar Hide Mode (Opt-In with Consent + Instant Recovery)
+            FlagshipSectionCard(
+                title: t("shelf.ice.native_title"),
+                icon: "switch.2",
+                tint: FlagshipPalette.primary
+            ) {
+                StatusPill(
+                    label: L10n.tf("shelf.ice.native_ledger_count", lang: lang, nativeStatus.hiddenCount),
+                    tone: nativeStatus.hiddenCount > 0 ? .warn : .neutral
+                )
+            } content: {
+                VStack(alignment: .leading, spacing: 10) {
+                    FlagshipToggleRow(
+                        icon: "eye.slash.circle",
+                        tint: FlagshipPalette.primary,
+                        title: t("shelf.ice.native_title"),
+                        subtitle: nativeStatus.isSupportedOS
+                            ? t("shelf.ice.native_sub")
+                            : t("shelf.ice.native_os_req"),
+                        isOn: Binding(
+                            get: { nativeStatus.isEnabled },
+                            set: { enabled in
+                                if enabled {
+                                    showNativeSwitchConsentSheet = true
+                                } else {
+                                    MenuBarManagerBroker.shared.setNativeSwitchEnabled(false)
+                                    onRefresh()
+                                }
+                            }
+                        )
+                    )
+                    .disabled(!nativeStatus.isSupportedOS)
+                    .opacity(nativeStatus.isSupportedOS ? 1.0 : 0.6)
+
+                    HStack(spacing: 8) {
+                        StatusPill(
+                            label: t("shelf.ice.native_recovery_ready"),
+                            tone: nativeStatus.isRecoveryReady ? .ok : .warn
+                        )
+                        Spacer(minLength: 6)
+                        Action("arrow.uturn.backward.circle", t("shelf.ice.native_restore_now"), kind: .soft) {
+                            _ = MenuBarManagerBroker.shared.restoreAllNativeSwitchesSync()
+                            onRefresh()
+                        }
+                    }
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 8)
+                    .background(M.over, in: M.shape(10))
+                }
+            }
+
             // Layer 25 Menu Bar Items Section Editor
             FlagshipSectionCard(
                 title: t("shelf.ice.editor_title"),
@@ -207,6 +261,43 @@ struct ShelfMenuBarTabView: View {
                     }
                 }
             }
+        }
+        .sheet(isPresented: $showNativeSwitchConsentSheet) {
+            VStack(alignment: .leading, spacing: 14) {
+                HStack(spacing: 10) {
+                    Glyph("switch.2", 18)
+                        .foregroundStyle(FlagshipPalette.primary)
+                    Text(t("shelf.ice.native_title"))
+                        .font(M.Fonts.title)
+                        .foregroundStyle(M.ink)
+                }
+
+                Text(t("shelf.ice.native_consent_body"))
+                    .font(M.Fonts.body)
+                    .foregroundStyle(M.sub)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(12)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background(M.over, in: M.shape(10))
+
+                HStack(spacing: 10) {
+                    Spacer()
+                    Action("xmark", t("shelf.multi.cancel"), kind: .soft) {
+                        showNativeSwitchConsentSheet = false
+                    }
+                    Action("checkmark.shield", t("shelf.ice.native_consent_confirm"), kind: .primary) {
+                        showNativeSwitchConsentSheet = false
+                        let granted = MenuBarManagerBroker.shared.requestNativeSwitchFolderAccess()
+                        if granted {
+                            MenuBarManagerBroker.shared.setNativeSwitchEnabled(true)
+                        }
+                        onRefresh()
+                    }
+                }
+            }
+            .padding(20)
+            .frame(width: 440)
+            .background(M.ground)
         }
     }
 }

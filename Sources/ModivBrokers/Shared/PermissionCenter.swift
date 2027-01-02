@@ -239,6 +239,25 @@ public final class PermissionCenter: @unchecked Sendable {
         checkState(for: kind) == .granted
     }
 
+    /// macOS 27.3+ "모든 앱" 접근성(Accessibility) 권한 여부를 확인한다.
+    /// 하위 macOS에서는 `MenuBarAXTrustChecker`가 `AXIsProcessTrusted()`로 안전 폴백한다.
+    public var isAccessibilityAllApplicationsTrusted: Bool {
+        MenuBarAXTrustChecker.isAllApplicationsTrusted()
+    }
+
+    /// 테스트 가능한 심볼 리졸버 주입 버전의 전체 앱 접근성 권한 확인.
+    public func isAccessibilityAllApplicationsTrusted(
+        symbolResolver: (String) -> String?
+    ) -> Bool {
+        MenuBarAXTrustChecker.isAllApplicationsTrusted(symbolResolver: symbolResolver)
+    }
+
+    /// macOS 27.3+ "모든 앱" 접근성 권한을 요청한다(하위 OS 안전 폴백 포함).
+    @discardableResult
+    public func requestAccessibilityAllApplicationsTrust(openSettings: Bool = false) -> Bool {
+        MenuBarAXTrustChecker.requestAllApplicationsTrust(openSettings: openSettings)
+    }
+
     /// 권한 요청(명시적 사용자 클릭 시에만 호출).
     /// - 이미 거부(`.denied`)된 권한은 macOS가 팝업을 다시 띄우지 않으므로 즉시 해당 시스템 설정 패널을 연다.
     /// - 미결정(`.notDetermined`) 권한은 네이티브 허용 팝업을 띄우고, 팝업이 차단되거나 거부되면 시스템 설정으로 안내한다.
@@ -254,9 +273,7 @@ public final class PermissionCenter: @unchecked Sendable {
 
         switch kind {
         case .accessibility:
-            let key = kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String
-            let opts = [key: true] as CFDictionary
-            let ok = AXIsProcessTrustedWithOptions(opts)
+            let ok = MenuBarAXTrustChecker.requestAllApplicationsTrust(openSettings: false)
             if !ok { openSystemSettings(for: .accessibility) }
             return ok ? .granted : .denied
 
@@ -337,7 +354,7 @@ public final class PermissionCenter: @unchecked Sendable {
     private func checkState(for kind: TCCPermissionKind) -> TCCPermissionState {
         switch kind {
         case .accessibility:
-            return AXIsProcessTrusted() ? .granted : .denied
+            return MenuBarAXTrustChecker.isAllApplicationsTrusted() ? .granted : .denied
 
         case .screenRecording:
             return CGPreflightScreenCaptureAccess() ? .granted : .denied

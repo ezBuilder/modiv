@@ -2,6 +2,7 @@ import AppKit
 import Foundation
 import ModivBrokers
 import ModivCore
+import Network
 import SwiftUI
 
 enum StatsStudioTab: String, CaseIterable, Hashable {
@@ -90,6 +91,11 @@ final class StatsViewModel: ObservableObject {
     @Published var externalVolumesEjectingAll: Bool = false
     @Published var volumeEjectFailures: [String: ExternalVolumeEjectResult] = [:]
     @Published var externalVolumesSummaryBanner: ExternalVolumeBannerMessage?
+    @Published var vitalsDiagnoses: [StatsVitalsCardDiagnosis] = []
+    @Published var privacyAccessSummary: StatsPrivacyAccessSummary = StatsPrivacyAccessSummary()
+    @Published var networkPathStatus: NWPath.Status = .requiresConnection
+    @Published var networkCaptiveOutcome: StatsCaptiveProbeOutcome = .notChecked
+    @Published var networkReachabilityChecking: Bool = false
 
     let alertEngine: StatsAlertEngine
     let samplingController: StatsSamplingController
@@ -108,6 +114,11 @@ final class StatsViewModel: ObservableObject {
     private let networkQualityRunner: NetworkQualityRunner
     private var networkQualityStore = NetworkQualityHistoryStore()
     private let externalVolumeBroker: ExternalVolumeBroker
+    private var responsibilityAggregator = StatsResponsibilityAggregator()
+    private var pathMonitor: NWPathMonitor?
+    private let pathMonitorQueue = DispatchQueue(label: "com.modiv.stats.nwpath", qos: .utility)
+    private var networkPathInterfaceName: String?
+    private var captiveProbeTask: Task<Void, Never>?
 
     private static let pluginID = FlagshipCatalog.statsID
     private static let menuBarConfigKey = "stats_menubar_config_v2"
@@ -137,6 +148,7 @@ final class StatsViewModel: ObservableObject {
             privacy: self.privacy,
             config: .default
         )
+        self.recomputeVitalsDiagnosis()
     }
 
     // MARK: - Flagship Lifecycle
@@ -166,6 +178,9 @@ final class StatsViewModel: ObservableObject {
     func suspend() {
         isActivated = false
         isUIVisible = false
+        stopNetworkPathMonitor()
+        cancelCaptiveProbe()
+        responsibilityAggregator.resetEMA()
         cancelNetworkQualityTest(setCancelledMessage: false)
         hostAlertNotifier.suspend()
         alertNotifier = nil
@@ -179,6 +194,9 @@ final class StatsViewModel: ObservableObject {
     func teardown() {
         isActivated = false
         isUIVisible = false
+        stopNetworkPathMonitor()
+        cancelCaptiveProbe()
+        responsibilityAggregator.resetEMA()
         cancelNetworkQualityTest(setCancelledMessage: false)
         hostAlertNotifier.teardown()
         alertNotifier = nil
@@ -202,12 +220,18 @@ final class StatsViewModel: ObservableObject {
             boundHost = host
             reconcileSamplingState()
         }
+        startNetworkPathMonitor()
+        refreshExternalVolumes()
+        recomputeVitalsDiagnosis()
         scheduler.setActiveForegroundOwner(Self.pluginID)
         refreshFullSnapshotAsync()
     }
 
     func onStudioDisappear() {
         isUIVisible = false
+        stopNetworkPathMonitor()
+        cancelCaptiveProbe()
+        responsibilityAggregator.resetEMA()
         if scheduler.currentForegroundOwner() == Self.pluginID {
             scheduler.setActiveForegroundOwner(nil)
         }
@@ -306,6 +330,9 @@ final class StatsViewModel: ObservableObject {
             privacy: priv,
             config: self.menuBarConfig
         )
+        if isUIVisible {
+            recomputeVitalsDiagnosis()
+        }
         evaluateAlerts(sample: snap.toTelemetrySample(at: now), at: now)
     }
 
@@ -435,6 +462,9 @@ final class StatsViewModel: ObservableObject {
                     self.networkQualityStore.record(result)
                     self.networkQualityHistory = self.networkQualityStore.entries
                     self.persistNetworkQualityHistory()
+                    if self.isUIVisible {
+                        self.recomputeVitalsDiagnosis()
+                    }
                 case .failure(let error):
                     self.networkQualityError = error
                 }
@@ -455,12 +485,18 @@ final class StatsViewModel: ObservableObject {
         networkQualityStore.delete(id: id)
         networkQualityHistory = networkQualityStore.entries
         persistNetworkQualityHistory()
+        if isUIVisible {
+            recomputeVitalsDiagnosis()
+        }
     }
 
     func clearNetworkQualityHistory() {
         networkQualityStore.clear()
         networkQualityHistory = networkQualityStore.entries
         persistNetworkQualityHistory()
+        if isUIVisible {
+            recomputeVitalsDiagnosis()
+        }
     }
 
     private func persistNetworkQualityHistory() {
@@ -477,6 +513,9 @@ final class StatsViewModel: ObservableObject {
                 self.externalVolumes = volumes
                 let activePaths = Set(volumes.map(\.path))
                 self.volumeEjectFailures = self.volumeEjectFailures.filter { activePaths.contains($0.key) }
+                if self.isUIVisible {
+                    self.recomputeVitalsDiagnosis()
+                }
             }
         }
     }
@@ -533,6 +572,257 @@ final class StatsViewModel: ObservableObject {
 
     func dismissExternalVolumesBanner() {
         externalVolumesSummaryBanner = nil
+    }
+
+    // MARK: - Vitals Question-Action Diagnosis & Quick Actions
+
+    func vitalsDiagnosis(for kind: StatsVitalsCardKind) -> StatsVitalsCardDiagnosis? {
+        vitalsDiagnoses.first { $0.kind == kind }
+    }
+
+    @discardableResult
+    func showApp(pid: pid_t) -> Bool {
+        guard pid > 0, let running = NSRunningApplication(processIdentifier: pid) else {
+            return false
+        }
+        return running.activate(options: .activateIgnoringOtherApps)
+    }
+
+    @discardableResult
+    func showApp(_ app: StatsAppAttribution) -> Bool {
+        if let pid = app.pid, showApp(pid: pid) {
+            return true
+        }
+        return StatsAppQuickAction.showApp(app) == .succeeded
+    }
+
+    @discardableResult
+    func quitApp(pid: pid_t, bundleID: String? = nil) -> StatsAppQuickActionResult {
+        let running = pid > 0 ? NSRunningApplication(processIdentifier: pid) : nil
+        let resolvedBundleID = bundleID ?? running?.bundleIdentifier
+        let resolvedBundlePath = running?.bundleURL?.path
+        let attribution = StatsAppAttribution(
+            id: resolvedBundleID ?? "pid:\(pid)",
+            name: running?.localizedName ?? "PID \(pid)",
+            bundleIdentifier: resolvedBundleID,
+            bundlePath: resolvedBundlePath,
+            pid: pid,
+            canQuit: true
+        )
+        let validation = StatsAppQuickAction.validateQuit(attribution)
+        guard validation == .succeeded else {
+            return validation
+        }
+        guard let target = running else {
+            return .appNotFound
+        }
+        let ok = target.terminate()
+        if ok {
+            refreshFullSnapshotAsync()
+            return .succeeded
+        }
+        return .failed("Application declined graceful terminate")
+    }
+
+    @discardableResult
+    func quitApp(_ app: StatsAppAttribution) -> StatsAppQuickActionResult {
+        if let pid = app.pid {
+            return quitApp(pid: pid, bundleID: app.bundleIdentifier)
+        }
+        let result = StatsAppQuickAction.quitApp(app)
+        if result == .succeeded {
+            refreshFullSnapshotAsync()
+        }
+        return result
+    }
+
+    @discardableResult
+    func openSystemStorageSettings() -> Bool {
+        StatsAppQuickAction.openStorageSettings()
+    }
+
+    @discardableResult
+    func openActivityMonitor() -> Bool {
+        StatsAppQuickAction.openActivityMonitor()
+    }
+
+    /// On-demand reachability probe against Apple's captive endpoint (zero background polling).
+    func checkNetworkReachability() {
+        guard !networkReachabilityChecking else { return }
+        networkReachabilityChecking = true
+        networkCaptiveOutcome = .checking
+        if isUIVisible {
+            recomputeVitalsDiagnosis()
+        }
+
+        captiveProbeTask?.cancel()
+        captiveProbeTask = Task { @MainActor [weak self] in
+            let outcome = await StatsCaptiveReachabilityChecker.check()
+            guard !Task.isCancelled, let self else { return }
+            self.networkReachabilityChecking = false
+            self.networkCaptiveOutcome = outcome
+            if self.isUIVisible {
+                self.recomputeVitalsDiagnosis()
+            }
+        }
+    }
+
+    /// Recomputes 4-card Vitals diagnoses and read-only Privacy & Access summary.
+    /// Invoked only on initialization or while the UI is open (preserves 0-Polling when idle).
+    func recomputeVitalsDiagnosis() {
+        let snap = snapshot
+        let samples: [StatsProcessResourceSample] = snap.topProcesses.map { proc in
+            StatsProcessResourceSample(
+                pid: proc.pid,
+                name: proc.name,
+                memoryBytes: UInt64(max(0, proc.memoryMB) * 1_048_576.0),
+                cpuPercent: proc.cpuPercent
+            )
+        }
+
+        let aggregated = responsibilityAggregator.aggregateWithEMA(samples: samples, topCount: 3)
+
+        let storageInput = StatsStorageDiagnosisInput(
+            freeGB: snap.diskTotalGB > 0 ? snap.diskFreeGB : nil,
+            totalGB: snap.diskTotalGB > 0 ? snap.diskTotalGB : nil,
+            externalVolumeCount: externalVolumes.count
+        )
+        let storageCard = StatsVitalsDiagnoser.diagnoseStorage(storageInput)
+
+        let memoryInput = StatsMemoryDiagnosisInput(
+            pressureLevel: StatsVitalsDiagnoser.readMemoryPressureLevel(),
+            usedGB: snap.memoryTotalGB > 0 ? snap.memoryUsedGB : nil,
+            totalGB: snap.memoryTotalGB > 0 ? snap.memoryTotalGB : nil,
+            topApps: aggregated.topMemoryApps
+        )
+        let memoryCard = StatsVitalsDiagnoser.diagnoseMemory(memoryInput)
+
+        let cpuInput = StatsCPUDiagnosisInput(
+            usagePercent: snap.cpuPercent,
+            thermalState: Self.parseThermalState(snap.thermalState),
+            topApps: aggregated.topCPUApps
+        )
+        let cpuCard = StatsVitalsDiagnoser.diagnoseCPU(cpuInput)
+
+        let latestSpeed = networkQualityHistory.first
+        let ifaceName = networkPathInterfaceName
+            ?? (snap.network.primaryInterface.isEmpty ? nil : snap.network.primaryInterface)
+        let networkInput = StatsNetworkDiagnosisInput(
+            pathStatus: networkPathStatus,
+            captiveOutcome: networkCaptiveOutcome,
+            downloadMbps: latestSpeed?.downloadMbps,
+            uploadMbps: latestSpeed?.uploadMbps,
+            interfaceName: ifaceName
+        )
+        let networkCard = StatsVitalsDiagnoser.diagnoseNetwork(networkInput)
+
+        vitalsDiagnoses = [storageCard, memoryCard, cpuCard, networkCard]
+        privacyAccessSummary = Self.buildReadOnlyPrivacySummary(hardware: privacy)
+    }
+
+    private func startNetworkPathMonitor() {
+        guard pathMonitor == nil else { return }
+        let monitor = NWPathMonitor()
+        monitor.pathUpdateHandler = { [weak self] path in
+            let status = path.status
+            let iface = path.availableInterfaces.first?.name
+            Task { @MainActor [weak self] in
+                guard let self else { return }
+                let changed = (self.networkPathStatus != status) || (self.networkPathInterfaceName != iface)
+                self.networkPathStatus = status
+                self.networkPathInterfaceName = iface
+                if status != .satisfied {
+                    self.networkCaptiveOutcome = .notChecked
+                }
+                if changed && self.isUIVisible {
+                    self.recomputeVitalsDiagnosis()
+                }
+            }
+        }
+        pathMonitor = monitor
+        monitor.start(queue: pathMonitorQueue)
+    }
+
+    private func stopNetworkPathMonitor() {
+        pathMonitor?.pathUpdateHandler = nil
+        pathMonitor?.cancel()
+        pathMonitor = nil
+    }
+
+    private func cancelCaptiveProbe() {
+        captiveProbeTask?.cancel()
+        captiveProbeTask = nil
+        networkReachabilityChecking = false
+    }
+
+    private static func parseThermalState(_ raw: String) -> ProcessInfo.ThermalState {
+        switch raw.lowercased() {
+        case "fair": return .fair
+        case "serious": return .serious
+        case "critical": return .critical
+        default: return .nominal
+        }
+    }
+
+    private static func buildReadOnlyPrivacySummary(hardware: HardwarePrivacySnapshot) -> StatsPrivacyAccessSummary {
+        let currentStatus = StatsPrivacyAccessSummary.readCurrentProcessStatus()
+        var entries: [StatsPrivacyAppEntry] = []
+
+        // Current app read-only Accessibility / Input Monitoring status
+        var selfCapabilities: [StatsPrivacyCapability] = []
+        if currentStatus.accessibilityTrusted {
+            selfCapabilities.append(.accessibility)
+        }
+        if currentStatus.inputMonitoringTrusted {
+            selfCapabilities.append(.inputMonitoring)
+        }
+        if !selfCapabilities.isEmpty {
+            let currentApp = NSRunningApplication.current
+            entries.append(
+                StatsPrivacyAppEntry(
+                    name: currentApp.localizedName ?? "Modiv",
+                    bundleIdentifier: currentApp.bundleIdentifier,
+                    bundlePath: currentApp.bundleURL?.path,
+                    pid: currentApp.processIdentifier,
+                    capabilities: selfCapabilities,
+                    isRunning: true
+                )
+            )
+        }
+
+        // Active camera / microphone suspected apps from HardwarePrivacyMonitor
+        if hardware.isAnyActive {
+            var activeHWCapabilities: [StatsPrivacyCapability] = []
+            if hardware.cameraActive { activeHWCapabilities.append(.camera) }
+            if hardware.microphoneActive { activeHWCapabilities.append(.microphone) }
+
+            let runningApps = NSWorkspace.shared.runningApplications
+            for suspectedName in hardware.suspectedProcesses {
+                let trimmed = suspectedName.trimmingCharacters(in: .whitespacesAndNewlines)
+                guard !trimmed.isEmpty else { continue }
+                let matched = runningApps.first { app in
+                    guard let name = app.localizedName else { return false }
+                    return name.localizedCaseInsensitiveCompare(trimmed) == .orderedSame
+                }
+                entries.append(
+                    StatsPrivacyAppEntry(
+                        name: matched?.localizedName ?? trimmed,
+                        bundleIdentifier: matched?.bundleIdentifier,
+                        bundlePath: matched?.bundleURL?.path,
+                        pid: matched?.processIdentifier,
+                        capabilities: activeHWCapabilities,
+                        isRunning: matched != nil
+                    )
+                )
+            }
+        }
+
+        return StatsPrivacyAccessSummary.build(
+            hardware: hardware,
+            currentAccessibilityTrusted: currentStatus.accessibilityTrusted,
+            currentInputMonitoringTrusted: currentStatus.inputMonitoringTrusted,
+            runningApps: entries
+        )
     }
 
     // MARK: - Private Helpers
@@ -694,6 +984,9 @@ final class StatsViewModel: ObservableObject {
                     privacy: updated,
                     config: self.menuBarConfig
                 )
+                if self.isUIVisible {
+                    self.recomputeVitalsDiagnosis()
+                }
             }
         }
     }

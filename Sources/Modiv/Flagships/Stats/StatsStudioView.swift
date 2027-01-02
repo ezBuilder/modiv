@@ -194,6 +194,15 @@ struct StatsStudioView: View {
         )
 
         return VStack(alignment: .leading, spacing: 14) {
+            StatsVitalsCardsView(
+                viewModel: viewModel,
+                lang: appState.lang,
+                compact: false,
+                isNarrow: compact
+            ) { feedback in
+                appState.showToast(feedback)
+            }
+
             LazyVGrid(columns: kpiCols, spacing: 10) {
                 FlagshipKPITile(
                     icon: "cpu",
@@ -1164,6 +1173,14 @@ struct StatsPopoverCompactView: View {
                     Tool("arrow.clockwise", L10n.t("stats.action.refresh", lang: appState.lang), side: 24) {
                         viewModel.refreshFullSnapshotAsync()
                     }
+                }
+
+                StatsVitalsCardsView(
+                    viewModel: viewModel,
+                    lang: appState.lang,
+                    compact: true
+                ) { feedback in
+                    appState.showToast(feedback)
                 }
 
                 compactSparkCard(

@@ -7,6 +7,18 @@ import SwiftUI
 @main struct ModivEntry {
     @MainActor static func main() {
         let args = CommandLine.arguments
+        if args.count > 1 && args[1] == "--restore-menubar" {
+            let configJSON: String? = (try? PluginHost(autoRestore: false))
+                .flatMap { try? $0.vault.getKV(pluginID: FlagshipCatalog.shelfID, key: "menubar_config_json") }
+            let result = MenuBarManagerBroker.restoreAllFromSavedLedgerSync(configJSON: configJSON)
+            if result.succeeded {
+                print("Modiv: restored \(result.restoredOwners.count) hidden menu bar icon(s).")
+                exit(0)
+            } else {
+                fputs("Modiv: menu bar restore failed (\(result.remainingLedgerOwners.count) remaining).\n", stderr)
+                exit(1)
+            }
+        }
         if args.count > 1 && args[1] == "--core-daemon" {
             let app = NSApplication.shared
             let daemon = ModivCoreDaemonDelegate()
@@ -45,6 +57,8 @@ import SwiftUI
     private var keyMonitor: Any?
     private var tickTimer: Timer?
     private var memoryPressureSource: DispatchSourceMemoryPressure?
+    private var sigTermSource: DispatchSourceSignal?
+    private var sigIntSource: DispatchSourceSignal?
 
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { false }
 
@@ -116,6 +130,10 @@ import SwiftUI
             applyAppearance(appState.appearanceMode)
             host.refreshMenuBarBadge()
             CoreDaemonController.shared.reconcileOnUILaunch(host: host)
+            _ = MenuBarManagerBroker.shared.reconcileNativeSwitchesOnLaunch(
+                isDaemonOwner: !FlagshipStudioRouter.shared.isCoreDelegatedToDaemon
+            )
+            installTerminationSignalHandlers()
             let runningVersion = ModivCommunityConfig.currentAppVersion
             let prevVersion = try? host.vault.getKV(pluginID: "_host", key: "last_launched_app_version")
             try? host.vault.setKV(pluginID: "_host", key: "last_launched_app_version", value: runningVersion)
@@ -193,9 +211,14 @@ import SwiftUI
         tickTimer?.invalidate()
         memoryPressureSource?.cancel()
         memoryPressureSource = nil
+        sigTermSource?.cancel()
+        sigTermSource = nil
+        sigIntSource?.cancel()
+        sigIntSource = nil
         host?.flushPendingStateWrites()
         // 상주 코어 데몬이 실행 중일 때는 UI 프로세스만 종료하고 코어 백그라운드(마우스/창스냅/잠자기방지)는 0ms 무중단 유지!
         if !FlagshipStudioRouter.shared.isCoreDelegatedToDaemon {
+            _ = MenuBarManagerBroker.shared.restoreAllNativeSwitchesSync()
             FlagshipStudioRouter.shared.teardownAll()
             ClipboardProBroker.shared.stopMonitoring()
             systemBroker.releaseAll()
@@ -206,6 +229,20 @@ import SwiftUI
         DemandDrivenScheduler.shared.suspendAll()
         if let keyMonitor { NSEvent.removeMonitor(keyMonitor) }
         statusItem?.remove()
+    }
+
+    private func installTerminationSignalHandlers() {
+        signal(SIGTERM, SIG_IGN)
+        signal(SIGINT, SIG_IGN)
+        let termSrc = DispatchSource.makeSignalSource(signal: SIGTERM, queue: .main)
+        termSrc.setEventHandler { NSApp.terminate(nil) }
+        termSrc.resume()
+        sigTermSource = termSrc
+
+        let intSrc = DispatchSource.makeSignalSource(signal: SIGINT, queue: .main)
+        intSrc.setEventHandler { NSApp.terminate(nil) }
+        intSrc.resume()
+        sigIntSource = intSrc
     }
 
     @objc private func handleStatusClick(_ sender: Any?) {

@@ -223,6 +223,7 @@ final class CoreDaemonController: ObservableObject {
             refreshServiceStatuses()
             FlagshipStudioRouter.shared.isCoreDelegatedToDaemon = false
             FlagshipStudioRouter.shared.reactivateAllFromDelegation(host: host)
+            _ = MenuBarManagerBroker.shared.reconcileNativeSwitchesOnLaunch(isDaemonOwner: true)
             return (
                 true,
                 "상주 코어 엔진 분리가 해제되었습니다 (단일 앱 모드로 즉시 전환 완료).",
@@ -233,6 +234,7 @@ final class CoreDaemonController: ObservableObject {
 
     /// 앱 자체 버전 업그레이드 직전, 구버전 바이너리로 실행 중인 코어 데몬을 안전하게 중지한다.
     func stopDaemonForAppUpgrade() {
+        _ = MenuBarManagerBroker.shared.restoreAllNativeSwitchesSync()
         DistributedNotificationCenter.default().postNotificationName(
             CoreDaemonIPC.shutdownNotification,
             object: nil,
@@ -306,11 +308,13 @@ final class CoreDaemonController: ObservableObject {
                 FlagshipStudioRouter.shared.isCoreDelegatedToDaemon = true
                 FlagshipStudioRouter.shared.suspendAllForDaemonDelegation()
             }
+            _ = MenuBarManagerBroker.shared.reconcileNativeSwitchesOnLaunch(isDaemonOwner: false)
         } else {
             if FlagshipStudioRouter.shared.isCoreDelegatedToDaemon {
                 FlagshipStudioRouter.shared.isCoreDelegatedToDaemon = false
                 FlagshipStudioRouter.shared.reactivateAllFromDelegation(host: host)
             }
+            _ = MenuBarManagerBroker.shared.reconcileNativeSwitchesOnLaunch(isDaemonOwner: true)
         }
     }
 
@@ -373,6 +377,7 @@ final class ModivCoreDaemonDelegate: NSObject, NSApplicationDelegate {
                 ClipboardProBroker.shared.copyPlainString(text)
             }
             host.restoreOrBootstrap()
+            _ = MenuBarManagerBroker.shared.reconcileNativeSwitchesOnLaunch(isDaemonOwner: true)
             if !PowerBroker.shared.isKeepAwakeActive(),
                (try? host.vault.getKV(pluginID: "_host", key: "keep_awake_enabled")) == "true" {
                 let untilEpoch = (try? host.vault.getKV(pluginID: "_host", key: "keep_awake_until_epoch")).flatMap(Int.init) ?? 0
@@ -448,6 +453,7 @@ final class ModivCoreDaemonDelegate: NSObject, NSApplicationDelegate {
         if let syncObserver { DistributedNotificationCenter.default().removeObserver(syncObserver) }
         if let shutdownObserver { DistributedNotificationCenter.default().removeObserver(shutdownObserver) }
         host?.flushPendingStateWrites()
+        _ = MenuBarManagerBroker.shared.restoreAllNativeSwitchesSync()
         FlagshipStudioRouter.shared.teardownAll()
         ClipboardProBroker.shared.stopMonitoring()
         OverlayPanelManager.shared.hideAll()
