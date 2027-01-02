@@ -120,7 +120,7 @@ enum DiagnosticsMenuBarVerify {
             bytesPerRow: 0,
             bitsPerPixel: 0
         ) else {
-            throw NSError(domain: "ModivClocheVerify", code: 3, userInfo: [NSLocalizedDescriptionKey: "Failed to allocate icon bitmap"])
+            throw NSError(domain: "ModivMenuBarVerify", code: 3, userInfo: [NSLocalizedDescriptionKey: "Failed to allocate icon bitmap"])
         }
         rep.size = NSSize(width: ptW, height: ptH)
 
@@ -167,7 +167,7 @@ enum DiagnosticsMenuBarVerify {
         NSGraphicsContext.restoreGraphicsState()
 
         guard let data = rep.representation(using: .png, properties: [:]) else {
-            throw NSError(domain: "ModivClocheVerify", code: 4, userInfo: [NSLocalizedDescriptionKey: "Failed to encode icon PNG"])
+            throw NSError(domain: "ModivMenuBarVerify", code: 4, userInfo: [NSLocalizedDescriptionKey: "Failed to encode icon PNG"])
         }
         try data.write(to: url, options: .atomic)
     }

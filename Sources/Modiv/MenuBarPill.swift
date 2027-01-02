@@ -193,7 +193,7 @@ struct MenuBarPopoverQuickModuleItem: Identifiable, Equatable {
 }
 
 /// Shared borderless Status Bar Command Center layout used by both the live popover
-/// and headless `--cloche-verify` 1px visual verification.
+/// and headless `--menubar-verify` 1px visual verification.
 struct MenuBarHubPopoverShell<ModuleSurface: View>: View {
     let lang: ResolvedLanguage
     let vitals: MenuBarHubVitalsSnapshot
