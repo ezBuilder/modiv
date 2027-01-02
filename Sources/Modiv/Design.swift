@@ -710,6 +710,7 @@ struct ModivSwitch: View {
 /// 하단 중앙 플로팅 유리 토스트 — 선택적 인라인 액션("바로 열기" 등) 지원.
 struct FloatingToast: View {
     let message: String
+    let isError: Bool
     var actionLabel: String? = nil
     var onAction: (() -> Void)? = nil
     var onDismiss: () -> Void = {}
@@ -717,11 +718,12 @@ struct FloatingToast: View {
 
     var body: some View {
         HStack(spacing: 10) {
-            Glyph("checkmark.circle.fill", 14).foregroundStyle(M.ok)
+            Glyph(isError ? "exclamationmark.triangle.fill" : "checkmark.circle.fill", 14)
+                .foregroundStyle(isError ? M.danger : M.ok)
             Text(message)
                 .font(M.Fonts.label)
                 .foregroundStyle(M.ink)
-                .lineLimit(1)
+                .lineLimit(isError || message.contains("\n") ? 3 : 1)
             if let actionLabel, let onAction {
                 Button {
                     onAction()

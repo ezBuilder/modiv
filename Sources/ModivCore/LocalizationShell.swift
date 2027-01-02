@@ -18,6 +18,7 @@ public enum L10nShellTables {
     }
 
     public static let koTable: [String: String] = [
+        "shell.hub.backup_warning": "비공개 폴더를 선택하세요. ZIP은 암호화되지 않으며 클립보드 기록이 포함될 수 있는 모듈 데이터와 설정이 담깁니다. 키체인 자격 증명은 제외됩니다.",
         "shell.menubar.quit": "Modiv 종료",
         "shell.field.clear": "입력 지우기",
         "shell.module.empty": "기록된 항목이 없습니다",
@@ -45,7 +46,6 @@ public enum L10nShellTables {
         "shell.palette.fb_hide_desktop_off": "바탕화면 아이콘 복원됨",
         "shell.palette.fb_vault_refreshed": "볼트 무결성 감사 갱신 완료",
         "shell.palette.fb_installed_fmt": "%@ 설치 완료",
-        "shell.palette.fb_purged_fmt": "%@ 0-Byte 삭제 완료",
         "shell.palette.fb_ran_fmt": "%@ 실행됨",
         "shell.cmd.pure_paste_disable": "Pure Paste 끄기",
         "shell.cmd.pure_paste_enable": "Pure Paste 켜기",
@@ -178,6 +178,7 @@ public enum L10nShellTables {
     ]
 
     public static let enTable: [String: String] = [
+        "shell.hub.backup_warning": "Choose a private folder. The ZIP is unencrypted and includes module data and settings, which may contain clipboard history. Keychain credentials are excluded.",
         "shell.menubar.quit": "Quit Modiv",
         "shell.field.clear": "Clear text",
         "shell.module.empty": "Nothing here yet",
@@ -205,7 +206,6 @@ public enum L10nShellTables {
         "shell.palette.fb_hide_desktop_off": "Desktop icons restored",
         "shell.palette.fb_vault_refreshed": "Vault integrity audit refreshed",
         "shell.palette.fb_installed_fmt": "Installed %@",
-        "shell.palette.fb_purged_fmt": "Purged %@ (0 Bytes)",
         "shell.palette.fb_ran_fmt": "Ran %@",
         "shell.cmd.pure_paste_disable": "Disable Pure Paste",
         "shell.cmd.pure_paste_enable": "Enable Pure Paste",
@@ -338,6 +338,7 @@ public enum L10nShellTables {
     ]
 
     public static let jaTable: [String: String] = [
+        "shell.hub.backup_warning": "非公開のフォルダを選択してください。ZIPは暗号化されず、クリップボード履歴を含む場合があるモジュールのデータと設定が保存されます。キーチェーンの認証情報は含まれません。",
         "shell.menubar.quit": "Modiv を終了",
         "shell.field.clear": "入力を消去",
         "shell.module.empty": "項目はまだありません",
@@ -365,7 +366,6 @@ public enum L10nShellTables {
         "shell.palette.fb_hide_desktop_off": "デスクトップアイコンを再表示しました",
         "shell.palette.fb_vault_refreshed": "ボールト整合性監査を更新しました",
         "shell.palette.fb_installed_fmt": "%@ をインストールしました",
-        "shell.palette.fb_purged_fmt": "%@ を完全削除しました (0 B)",
         "shell.palette.fb_ran_fmt": "%@ を実行しました",
         "shell.cmd.pure_paste_disable": "Pure Paste をオフ",
         "shell.cmd.pure_paste_enable": "Pure Paste をオン",
@@ -498,6 +498,7 @@ public enum L10nShellTables {
     ]
 
     public static let zhHansTable: [String: String] = [
+        "shell.hub.backup_warning": "请选择私密文件夹。ZIP 未加密，包含模块数据和设置，其中可能有剪贴板历史记录。钥匙串凭据不包含在内。",
         "shell.menubar.quit": "退出 Modiv",
         "shell.field.clear": "清除输入",
         "shell.module.empty": "暂无记录",
@@ -525,7 +526,6 @@ public enum L10nShellTables {
         "shell.palette.fb_hide_desktop_off": "已恢复桌面图标",
         "shell.palette.fb_vault_refreshed": "已刷新保险库完整性审计",
         "shell.palette.fb_installed_fmt": "已安装 %@",
-        "shell.palette.fb_purged_fmt": "已彻底清除 %@ (0 B)",
         "shell.palette.fb_ran_fmt": "已运行 %@",
         "shell.cmd.pure_paste_disable": "关闭 Pure Paste",
         "shell.cmd.pure_paste_enable": "开启 Pure Paste",
@@ -658,6 +658,7 @@ public enum L10nShellTables {
     ]
 
     public static let zhHantTable: [String: String] = [
+        "shell.hub.backup_warning": "請選擇私人資料夾。ZIP 未加密，包含模組資料和設定，其中可能有剪貼簿記錄。鑰匙圈憑證不會包含在內。",
         "shell.menubar.quit": "結束 Modiv",
         "shell.field.clear": "清除輸入",
         "shell.module.empty": "尚無記錄",
@@ -685,7 +686,6 @@ public enum L10nShellTables {
         "shell.palette.fb_hide_desktop_off": "已恢復桌面圖示",
         "shell.palette.fb_vault_refreshed": "已重新整理保存庫完整性稽核",
         "shell.palette.fb_installed_fmt": "已安裝 %@",
-        "shell.palette.fb_purged_fmt": "已徹底清除 %@ (0 B)",
         "shell.palette.fb_ran_fmt": "已執行 %@",
         "shell.cmd.pure_paste_disable": "關閉 Pure Paste",
         "shell.cmd.pure_paste_enable": "開啟 Pure Paste",
@@ -818,6 +818,7 @@ public enum L10nShellTables {
     ]
 
     public static let esTable: [String: String] = [
+        "shell.hub.backup_warning": "Elige una carpeta privada. El ZIP no está cifrado e incluye datos y ajustes del módulo que pueden contener el historial del portapapeles. Las credenciales del llavero se excluyen.",
         "shell.menubar.quit": "Salir de Modiv",
         "shell.field.clear": "Borrar texto",
         "shell.module.empty": "Aún no hay elementos",
@@ -845,7 +846,6 @@ public enum L10nShellTables {
         "shell.palette.fb_hide_desktop_off": "Iconos del escritorio restaurados",
         "shell.palette.fb_vault_refreshed": "Auditoría de integridad de la bóveda actualizada",
         "shell.palette.fb_installed_fmt": "Se instaló %@",
-        "shell.palette.fb_purged_fmt": "%@ purgado (0 bytes)",
         "shell.palette.fb_ran_fmt": "Se ejecutó %@",
         "shell.cmd.pure_paste_disable": "Desactivar Pure Paste",
         "shell.cmd.pure_paste_enable": "Activar Pure Paste",
@@ -978,6 +978,7 @@ public enum L10nShellTables {
     ]
 
     public static let deTable: [String: String] = [
+        "shell.hub.backup_warning": "Wähle einen privaten Ordner. Die ZIP-Datei ist unverschlüsselt und enthält Moduldaten und Einstellungen, darunter möglicherweise den Zwischenablageverlauf. Schlüsselbund-Zugangsdaten sind ausgeschlossen.",
         "shell.menubar.quit": "Modiv beenden",
         "shell.field.clear": "Text löschen",
         "shell.module.empty": "Noch keine Einträge",
@@ -1005,7 +1006,6 @@ public enum L10nShellTables {
         "shell.palette.fb_hide_desktop_off": "Schreibtischsymbole wiederhergestellt",
         "shell.palette.fb_vault_refreshed": "Vault-Integritätsprüfung aktualisiert",
         "shell.palette.fb_installed_fmt": "%@ installiert",
-        "shell.palette.fb_purged_fmt": "%@ vollständig entfernt (0 B)",
         "shell.palette.fb_ran_fmt": "%@ ausgeführt",
         "shell.cmd.pure_paste_disable": "Pure Paste deaktivieren",
         "shell.cmd.pure_paste_enable": "Pure Paste aktivieren",
@@ -1138,6 +1138,7 @@ public enum L10nShellTables {
     ]
 
     public static let frTable: [String: String] = [
+        "shell.hub.backup_warning": "Choisissez un dossier privé. Le ZIP n’est pas chiffré et contient les données et réglages du module, qui peuvent inclure l’historique du presse-papiers. Les identifiants du trousseau sont exclus.",
         "shell.menubar.quit": "Quitter Modiv",
         "shell.field.clear": "Effacer le texte",
         "shell.module.empty": "Aucun élément pour le moment",
@@ -1165,7 +1166,6 @@ public enum L10nShellTables {
         "shell.palette.fb_hide_desktop_off": "Icônes du bureau restaurées",
         "shell.palette.fb_vault_refreshed": "Audit d'intégrité du coffre actualisé",
         "shell.palette.fb_installed_fmt": "%@ installé",
-        "shell.palette.fb_purged_fmt": "%@ purgé (0 octet)",
         "shell.palette.fb_ran_fmt": "%@ exécuté",
         "shell.cmd.pure_paste_disable": "Désactiver Pure Paste",
         "shell.cmd.pure_paste_enable": "Activer Pure Paste",
@@ -1298,6 +1298,7 @@ public enum L10nShellTables {
     ]
 
     public static let ptBRTable: [String: String] = [
+        "shell.hub.backup_warning": "Escolha uma pasta privada. O ZIP não é criptografado e inclui dados e configurações do módulo que podem conter o histórico da área de transferência. As credenciais das Chaves são excluídas.",
         "shell.menubar.quit": "Encerrar Modiv",
         "shell.field.clear": "Limpar texto",
         "shell.module.empty": "Nenhum item ainda",
@@ -1325,7 +1326,6 @@ public enum L10nShellTables {
         "shell.palette.fb_hide_desktop_off": "Ícones da mesa restaurados",
         "shell.palette.fb_vault_refreshed": "Auditoria de integridade do cofre atualizada",
         "shell.palette.fb_installed_fmt": "%@ instalado",
-        "shell.palette.fb_purged_fmt": "%@ removido (0 B)",
         "shell.palette.fb_ran_fmt": "%@ executado",
         "shell.cmd.pure_paste_disable": "Desativar Pure Paste",
         "shell.cmd.pure_paste_enable": "Ativar Pure Paste",
@@ -1458,6 +1458,7 @@ public enum L10nShellTables {
     ]
 
     public static let itTable: [String: String] = [
+        "shell.hub.backup_warning": "Scegli una cartella privata. Lo ZIP non è cifrato e include dati e impostazioni del modulo che possono contenere la cronologia degli appunti. Le credenziali del Portachiavi sono escluse.",
         "shell.menubar.quit": "Esci da Modiv",
         "shell.field.clear": "Cancella testo",
         "shell.module.empty": "Ancora nessun elemento",
@@ -1485,7 +1486,6 @@ public enum L10nShellTables {
         "shell.palette.fb_hide_desktop_off": "Icone della Scrivania ripristinate",
         "shell.palette.fb_vault_refreshed": "Audit integrità vault aggiornato",
         "shell.palette.fb_installed_fmt": "%@ installato",
-        "shell.palette.fb_purged_fmt": "%@ eliminato (0 B)",
         "shell.palette.fb_ran_fmt": "%@ eseguito",
         "shell.cmd.pure_paste_disable": "Disattiva Pure Paste",
         "shell.cmd.pure_paste_enable": "Attiva Pure Paste",

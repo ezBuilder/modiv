@@ -483,18 +483,21 @@ public final class ModivCommunityClient: @unchecked Sendable {
             let preferred = assets.first(where: { (($0["name"] as? String) ?? "").lowercased().hasSuffix(".dmg") })
                 ?? assets.first(where: { (($0["name"] as? String) ?? "").lowercased().hasSuffix(".zip") })
             if let asset = preferred,
+               let name = asset["name"] as? String,
                let urlStr = asset["browser_download_url"] as? String,
                let url = URL(string: urlStr) {
                 downloadURL = url
-                assetName = asset["name"] as? String
+                assetName = name
                 assetSize = (asset["size"] as? NSNumber)?.int64Value ?? 0
-            }
-            if let shaAsset = assets.first(where: {
-                let lower = (($0["name"] as? String) ?? "").lowercased()
-                return lower.hasSuffix(".sha256") || lower.contains("checksums")
-            }),
-               let shaStr = shaAsset["browser_download_url"] as? String {
-                sha256URL = URL(string: shaStr)
+
+                let checksum = assets.first { $0["name"] as? String == name + ".sha256" }
+                    ?? assets.first {
+                        let lower = ($0["name"] as? String)?.lowercased() ?? ""
+                        return ["sha256sums", "sha256sums.txt", "checksums.sha256", "checksums", "checksums.txt"].contains(lower)
+                    }
+                if let shaStr = checksum?["browser_download_url"] as? String {
+                    sha256URL = URL(string: shaStr)
+                }
             }
         }
 
@@ -605,6 +608,21 @@ public final class ModivCommunityClient: @unchecked Sendable {
         }
     }
 
+    // shasum -a 256 출력에서 선택한 파일의 레코드 하나만 허용한다.
+    private static func releaseSHA256(in text: String, for filename: String) -> String? {
+        var result: String?
+        for line in text.split(whereSeparator: \.isNewline) {
+            let fields = line.split(maxSplits: 1, whereSeparator: \.isWhitespace)
+            guard fields.count == 2 else { continue }
+            let name = fields[1].drop(while: \.isWhitespace)
+            guard name == filename || name == "*" + filename else { continue }
+            guard result == nil, fields[0].utf8.count == 64,
+                  fields[0].allSatisfy({ $0.isASCII && $0.isHexDigit }) else { return nil }
+            result = fields[0].lowercased()
+        }
+        return result
+    }
+
     /// 릴리스 에셋(.dmg/.zip)을 임시 경로로 내려받고, HTTPS 강제·경로 탈출 차단·SHA-256 무결성(fail-closed)을 검증한다.
     public func downloadReleaseAsset(_ release: ModivAppReleaseInfo) async throws -> (localURL: URL, sha256Verified: Bool) {
         guard let downloadURL = release.downloadURL else {
@@ -613,51 +631,41 @@ public final class ModivCommunityClient: @unchecked Sendable {
         guard downloadURL.scheme?.lowercased() == "https" else {
             throw NSError(domain: "ModivUpdater", code: 403, userInfo: [NSLocalizedDescriptionKey: "Blocked non-HTTPS update download URL."])
         }
+        guard let filename = release.assetName, filename == URL(fileURLWithPath: filename).lastPathComponent,
+              filename.lowercased().hasSuffix(".dmg") || filename.lowercased().hasSuffix(".zip") else {
+            throw NSError(domain: "ModivUpdater", code: 400, userInfo: [NSLocalizedDescriptionKey: "Invalid update asset filename."])
+        }
+        guard let shaURL = release.sha256URL else {
+            throw NSError(domain: "ModivUpdater", code: 422, userInfo: [NSLocalizedDescriptionKey: "No SHA-256 checksum provided for \(filename)."])
+        }
+        guard shaURL.scheme?.lowercased() == "https" else {
+            throw NSError(domain: "ModivUpdater", code: 403, userInfo: [NSLocalizedDescriptionKey: "Blocked non-HTTPS SHA-256 checksum URL."])
+        }
+        let (shaData, shaResp) = try await session.data(from: shaURL)
+        guard let shaHTTP = shaResp as? HTTPURLResponse, shaHTTP.url?.scheme?.lowercased() == "https",
+              (200...299).contains(shaHTTP.statusCode),
+              let shaText = String(data: shaData, encoding: .utf8),
+              let expected = Self.releaseSHA256(in: shaText, for: filename) else {
+            throw NSError(domain: "ModivUpdater", code: 422, userInfo: [NSLocalizedDescriptionKey: "Could not verify the SHA-256 checksum for \(filename)."])
+        }
+
         var req = URLRequest(url: downloadURL)
         req.setValue("Modiv/\(ModivCommunityConfig.currentAppVersion)", forHTTPHeaderField: "User-Agent")
         let (tmpURL, resp) = try await session.download(for: req)
-        guard let http = resp as? HTTPURLResponse, (200...299).contains(http.statusCode) else {
+        let fm = FileManager.default
+        defer { try? fm.removeItem(at: tmpURL) }
+        guard let http = resp as? HTTPURLResponse, http.url?.scheme?.lowercased() == "https",
+              (200...299).contains(http.statusCode) else {
             throw NSError(domain: "ModivUpdater", code: 502, userInfo: [NSLocalizedDescriptionKey: "Failed downloading update package."])
         }
-
-        let fm = FileManager.default
-        let safeVersion = release.version.replacingOccurrences(of: "[^0-9A-Za-z._-]", with: "_", options: .regularExpression)
-        let destDir = fm.temporaryDirectory.appendingPathComponent("ModivUpdate-\(safeVersion)-\(UUID().uuidString.prefix(8))", isDirectory: true)
-        try fm.createDirectory(at: destDir, withIntermediateDirectories: true)
-        // 경로 탈출(../) 방지를 위해 반드시 lastPathComponent만 사용
-        let rawName = release.assetName ?? "Modiv-\(safeVersion).dmg"
-        let safeFilename = URL(fileURLWithPath: rawName).lastPathComponent
-        guard !safeFilename.isEmpty, safeFilename != ".", safeFilename != ".." else {
-            throw NSError(domain: "ModivUpdater", code: 400, userInfo: [NSLocalizedDescriptionKey: "Invalid update asset filename."])
+        guard MarketplaceClient.sha256Hex(of: try Data(contentsOf: tmpURL)) == expected else {
+            throw NSError(domain: "ModivUpdater", code: 422, userInfo: [NSLocalizedDescriptionKey: "SHA-256 integrity mismatch for update package."])
         }
-        let destURL = destDir.appendingPathComponent(safeFilename)
-        try? fm.removeItem(at: destURL)
+
+        let destDir = fm.temporaryDirectory.appendingPathComponent("ModivUpdate-\(UUID().uuidString)", isDirectory: true)
+        try fm.createDirectory(at: destDir, withIntermediateDirectories: false)
+        let destURL = destDir.appendingPathComponent(filename)
         try fm.moveItem(at: tmpURL, to: destURL)
-
-        var verified = false
-        if let shaURL = release.sha256URL {
-            guard shaURL.scheme?.lowercased() == "https" else {
-                try? fm.removeItem(at: destURL)
-                throw NSError(domain: "ModivUpdater", code: 403, userInfo: [NSLocalizedDescriptionKey: "Blocked non-HTTPS SHA-256 checksum URL."])
-            }
-            // .sha256 에셋이 선언된 경우 조회 실패·불일치 모두 fail-closed 차단
-            let (shaData, shaResp) = try await session.data(from: shaURL)
-            guard let shaHTTP = shaResp as? HTTPURLResponse,
-                  (200...299).contains(shaHTTP.statusCode),
-                  let shaText = String(data: shaData, encoding: .utf8) else {
-                try? fm.removeItem(at: destURL)
-                throw NSError(domain: "ModivUpdater", code: 422, userInfo: [NSLocalizedDescriptionKey: "Failed fetching advertised SHA-256 checksum."])
-            }
-            let fileData = try Data(contentsOf: destURL)
-            let actualHash = MarketplaceClient.sha256Hex(of: fileData).lowercased()
-            if shaText.lowercased().contains(actualHash) {
-                verified = true
-            } else {
-                try? fm.removeItem(at: destURL)
-                throw NSError(domain: "ModivUpdater", code: 422, userInfo: [NSLocalizedDescriptionKey: "SHA-256 integrity mismatch for update package."])
-            }
-        }
-
-        return (destURL, verified)
+        return (destURL, true)
     }
 }

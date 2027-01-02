@@ -307,11 +307,7 @@ public final class PluginHost: ObservableObject {
             // 2. 공식 네이티브 플래그십 12종 (구 스크립트/WASM 버전으로 설치돼 있었더라도 네이티브 스튜디오로 승격 복원)
             if manifest.runtimeKind == .nativeFlagship || FlagshipCatalog.isFlagship(manifest.id) {
                 let targetManifest = FlagshipCatalog.manifest(for: manifest.id) ?? manifest
-                let priorStateRaw = try? vault.getKV(pluginID: manifest.id, key: "state")
-                _ = try? installFlagship(manifest: targetManifest, recordDownload: false)
-                if priorStateRaw == PluginState.restricted.rawValue {
-                    toggleRestrictedMode(pluginID: manifest.id)
-                }
+                _ = try? registerFlagship(manifest: targetManifest, recordDownload: false, restoring: true)
                 restoredAny = true
                 continue
             }
@@ -379,7 +375,12 @@ public final class PluginHost: ObservableObject {
     }
 
     /// 상주 코어 데몬이 UI 프로세스의 모듈 설치/삭제/일시정지 및 설정 변경을 Vault에서 실시간 동기화한다.
-    public func reloadInstalledStatesFromVault() {
+    public func reloadInstalledStatesFromVault(refreshing pluginID: String? = nil) {
+        // A settings notification can arrive after the UI has paused the module.
+        if let pluginID, installedPlugins[pluginID]?.manifest.runtimeKind == .nativeFlagship {
+            syncFlagship(pluginID, refreshSettings: true)
+            return
+        }
         let fm = FileManager.default
         let modDirs = (try? fm.contentsOfDirectory(at: vault.modulesRootURL, includingPropertiesForKeys: nil)) ?? []
         var diskIDs = Set<String>()
@@ -390,22 +391,12 @@ public final class PluginHost: ObservableObject {
                   let manifest = try? JSONDecoder().decode(ModivManifest.self, from: mData) else { continue }
             diskIDs.insert(manifest.id)
 
-            let priorStateRaw = try? vault.getKV(pluginID: manifest.id, key: "state")
-            let wantRestricted = (priorStateRaw == PluginState.restricted.rawValue)
-
             if manifest.runtimeKind == .nativeFlagship || FlagshipCatalog.isFlagship(manifest.id) {
-                let targetManifest = FlagshipCatalog.manifest(for: manifest.id) ?? manifest
                 if installedPlugins[manifest.id] == nil {
-                    _ = try? installFlagship(manifest: targetManifest, recordDownload: false)
-                } else if wantRestricted {
-                    installedPlugins[manifest.id]?.state = .restricted
-                    onFlagshipLifecycle?(manifest.id, .suspend)
+                    let target = FlagshipCatalog.manifest(for: manifest.id) ?? manifest
+                    _ = try? registerFlagship(manifest: target, recordDownload: false, restoring: true)
                 } else {
-                    installedPlugins[manifest.id]?.state = .active
-                    onFlagshipLifecycle?(manifest.id, .activate)
-                }
-                if wantRestricted && installedPlugins[manifest.id]?.state == .active {
-                    toggleRestrictedMode(pluginID: manifest.id)
+                    syncFlagship(manifest.id)
                 }
             }
         }
@@ -413,7 +404,39 @@ public final class PluginHost: ObservableObject {
         // UI에서 삭제(0-Byte Purge)된 모듈은 코어 데몬에서도 즉시 teardown
         for existingID in Array(installedPlugins.keys) where !diskIDs.contains(existingID) {
             onFlagshipLifecycle?(existingID, .teardown)
+            if installedPlugins[existingID]?.manifest.runtimeKind == .nativeFlagship {
+                multiplexer.unbindAll(for: existingID)
+            }
             installedPlugins.removeValue(forKey: existingID)
+        }
+    }
+
+    private func savedFlagshipState(_ id: String) -> PluginState {
+        (try? vault.getKV(pluginID: id, key: "state")) == PluginState.active.rawValue ? .active : .restricted
+    }
+
+    private func syncFlagship(_ id: String, refreshSettings: Bool = false) {
+        let state = savedFlagshipState(id)
+        guard installedPlugins[id]?.state != state else {
+            // Active studios reload their preferences through activate(host:).
+            if refreshSettings && state == .active { onFlagshipLifecycle?(id, .activate) }
+            return
+        }
+        installedPlugins[id]?.state = state
+        applyFlagshipState(id, state)
+    }
+
+    private func applyFlagshipState(_ id: String, _ state: PluginState) {
+        if state == .active {
+            if id == FlagshipCatalog.clipboardID {
+                multiplexer.registerHotkey(HotkeyBinding(pluginID: id, shortcut: "cmd+shift+v", actionID: "open_surface"))
+            }
+            onFlagshipLifecycle?(id, .activate)
+        } else {
+            onFlagshipLifecycle?(id, .suspend)
+            GlobalEventTapHub.shared.unregister(owner: id)
+            DemandDrivenScheduler.shared.unregister(owner: id)
+            multiplexer.unbindAll(for: id)
         }
     }
 
@@ -486,6 +509,10 @@ public final class PluginHost: ObservableObject {
 
     @discardableResult
     public func installFlagship(manifest: ModivManifest, recordDownload: Bool = true) throws -> InstalledPluginRecord {
+        try registerFlagship(manifest: manifest, recordDownload: recordDownload, restoring: false)
+    }
+
+    private func registerFlagship(manifest: ModivManifest, recordDownload: Bool, restoring: Bool) throws -> InstalledPluginRecord {
         let pluginID = manifest.id
         guard manifest.isValid() else {
             throw VaultError.invalidPluginID(pluginID)
@@ -527,9 +554,6 @@ public final class PluginHost: ObservableObject {
         let manifestData = try encoder.encode(nativeManifest)
         let sha = MarketplaceClient.sha256Hex(of: manifestData)
 
-        let preserveRestricted = (installedPlugins[pluginID]?.state == .restricted)
-            || ((try? vault.getKV(pluginID: pluginID, key: "state")) == PluginState.restricted.rawValue && installedPlugins[pluginID] != nil)
-
         // 이전 버전 모듈 폴더가 있으면 새 버전 폴더로 교체(볼트 data/cache와 KV는 보존)
         if let oldDirs = try? vault.allModuleDirectories(for: pluginID) {
             for oldDir in oldDirs where oldDir.lastPathComponent != "\(pluginID)@\(String(sha.prefix(16)))" {
@@ -542,19 +566,18 @@ public final class PluginHost: ObservableObject {
         try manifestData.write(to: modDir.appendingPathComponent("modiv.manifest.json"), options: .atomic)
         _ = try vault.ensurePluginVault(pluginID: pluginID)
 
-        let targetState: PluginState = preserveRestricted ? .restricted : .active
         try vault.setKV(pluginID: pluginID, key: "installed_version", value: nativeManifest.version)
         try vault.setKV(pluginID: pluginID, key: "installed_sha256", value: sha)
-        try vault.setKV(pluginID: pluginID, key: "state", value: targetState.rawValue)
+        let previous = installedPlugins[pluginID]?.state
+        // Only a new installation defaults to active. Restore never writes back a stale decision.
+        let freshInstall = !restoring && previous == nil
+        let targetState: PluginState = freshInstall ? .active : savedFlagshipState(pluginID)
+        if freshInstall { try vault.setKV(pluginID: pluginID, key: "state", value: targetState.rawValue) }
 
-        onFlagshipLifecycle?(pluginID, preserveRestricted ? .suspend : .activate)
-        let memBytes = onFlagshipMemoryBytes?(pluginID) ?? 0
-
-        let record = InstalledPluginRecord(
+        var record = InstalledPluginRecord(
             manifest: nativeManifest,
             state: targetState,
             installedSHA256: sha,
-            lastMemoryBytes: memBytes,
             lastFuelConsumed: 0,
             lastLatencyMs: 0.2,
             totalCalls: 1
@@ -562,10 +585,14 @@ public final class PluginHost: ObservableObject {
         installedPlugins[pluginID] = record
         activeTrees.removeValue(forKey: pluginID)
         availableUpdates.removeValue(forKey: pluginID)
-
-        if pluginID == FlagshipCatalog.clipboardID {
-            multiplexer.registerHotkey(HotkeyBinding(pluginID: pluginID, shortcut: "cmd+shift+v", actionID: "open_surface"))
+        if (previous ?? .restricted) != targetState {
+            applyFlagshipState(pluginID, targetState)
         }
+        if targetState == .active, let bytes = onFlagshipMemoryBytes?(pluginID) {
+            record.lastMemoryBytes = bytes
+            installedPlugins[pluginID]?.lastMemoryBytes = bytes
+        }
+
         if recordDownload {
             marketplace.recordInstallDownload(pluginID: pluginID)
             refreshMarketplace()
@@ -796,7 +823,7 @@ public final class PluginHost: ObservableObject {
             rec.state = .active
             switch rec.manifest.runtimeKind {
             case .nativeFlagship:
-                onFlagshipLifecycle?(pluginID, .activate)
+                applyFlagshipState(pluginID, rec.state)
             case .wasm:
                 if let wasmURL = locateBundledWasm(for: pluginID),
                    let wasmData = try? Data(contentsOf: wasmURL) {
@@ -815,25 +842,57 @@ public final class PluginHost: ObservableObject {
     }
 
     @discardableResult
-    public func purgePlugin(pluginID: String, backupBeforeDelete: Bool = false, backupDestinationDir: URL? = nil) throws -> PurgeAuditReport {
-        flushPendingStateWrites(for: pluginID)
-        let report = try purgeEngine.purge(
-            pluginID: pluginID,
-            backupBeforeDelete: backupBeforeDelete,
-            backupDestinationDir: backupDestinationDir,
-            terminateWorker: { [weak self] in
-                self?.onFlagshipLifecycle?(pluginID, .teardown)
-                GlobalEventTapHub.shared.unregister(owner: pluginID)
-                DemandDrivenScheduler.shared.unregister(owner: pluginID)
-                try? self?.bridge.unloadPlugin(pluginID: pluginID)
-                self?.scriptSources.removeValue(forKey: pluginID)
-                self?.scriptStates.removeValue(forKey: pluginID)
-                self?.scriptSandbox.evictCache(pluginID: pluginID)
-            },
-            unbindMultiplexer: { [weak self] in
-                self?.multiplexer.unbindAll(for: pluginID)
+    public func purgePlugin(
+        pluginID: String,
+        backupBeforeDelete: Bool = false,
+        backupDestinationDir: URL? = nil,
+        waitForDaemonPause: ((String) throws -> Void)? = nil
+    ) throws -> PurgeAuditReport {
+        if !backupBeforeDelete { flushPendingStateWrites(for: pluginID) }
+        var resumeOnFailure = false
+        let report: PurgeAuditReport
+        do {
+            report = try purgeEngine.purge(
+                pluginID: pluginID,
+                backupBeforeDelete: backupBeforeDelete,
+                backupDestinationDir: backupDestinationDir,
+                prepareBackup: {
+                    try flushStateWrite(for: pluginID)
+                    guard let record = installedPlugins[pluginID], record.manifest.runtimeKind == .nativeFlagship else { return }
+                    if record.state == .active {
+                        try vault.setKV(pluginID: pluginID, key: "state", value: PluginState.restricted.rawValue)
+                        resumeOnFailure = true
+                        onFlagshipLifecycle?(pluginID, .suspend)
+                    }
+                    try waitForDaemonPause?(pluginID)
+                },
+                terminateWorker: { [weak self] in
+                    resumeOnFailure = false
+                    self?.onFlagshipLifecycle?(pluginID, .teardown)
+                    GlobalEventTapHub.shared.unregister(owner: pluginID)
+                    DemandDrivenScheduler.shared.unregister(owner: pluginID)
+                    try? self?.bridge.unloadPlugin(pluginID: pluginID)
+                    self?.scriptSources.removeValue(forKey: pluginID)
+                    self?.scriptStates.removeValue(forKey: pluginID)
+                    self?.scriptSandbox.evictCache(pluginID: pluginID)
+                },
+                unbindMultiplexer: { [weak self] in
+                    self?.multiplexer.unbindAll(for: pluginID)
+                }
+            )
+        } catch {
+            if resumeOnFailure {
+                do {
+                    try vault.setKV(pluginID: pluginID, key: "state", value: PluginState.active.rawValue)
+                } catch {
+                    installedPlugins[pluginID]?.state = .restricted
+                    multiplexer.unbindAll(for: pluginID)
+                    throw error
+                }
+                onFlagshipLifecycle?(pluginID, .activate)
             }
-        )
+            throw error
+        }
         installedPlugins.removeValue(forKey: pluginID)
         activeTrees.removeValue(forKey: pluginID)
         availableUpdates.removeValue(forKey: pluginID)
@@ -853,6 +912,25 @@ public final class PluginHost: ObservableObject {
     }
 
     // MARK: - Events, Actions & Central Timer
+
+    /// An existing history with no saved choice must stay intact until the user opts in.
+    public func openClipboardHistory(_ broker: ClipboardProBroker, choosing period: Int? = nil) throws -> Int? {
+        let id = FlagshipCatalog.clipboardID
+        let dirs = try vault.ensurePluginVault(pluginID: id)
+        broker.configureVault(dataDirectory: dirs.data, cacheDirectory: dirs.cache)
+        if let period, ClipboardProBroker.retentionPeriods.contains(period) {
+            try vault.setKV(pluginID: id, key: "retention_days", value: String(period))
+        } else if broker.hasNewHistory, try vault.allKV(for: id)["retention_days"] == nil {
+            try vault.setKV(pluginID: id, key: "retention_days", value: "30")
+        }
+        // Both the UI and the daemon may be open when the user changes the period.
+        broker.configureRetention { [vault] in
+            guard let value = try? vault.getKV(pluginID: id, key: "retention_days"),
+                  let days = Int(value), ClipboardProBroker.retentionPeriods.contains(days) else { return nil }
+            return days
+        }
+        return broker.retentionDays
+    }
 
     @discardableResult
     public func deliverClipboardEvent(
@@ -1000,13 +1078,17 @@ public final class PluginHost: ObservableObject {
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.25, execute: work)
     }
 
+    private func flushStateWrite(for pluginID: String) throws {
+        guard let json = pendingStateWrites[pluginID] else { return }
+        _ = try vault.writeVaultData(Data(json.utf8), pluginID: pluginID, bucket: "data", relativePath: "state.json")
+        pendingStateWrites.removeValue(forKey: pluginID)
+    }
+
     public func flushPendingStateWrites(for targetPluginID: String? = nil) {
         stateFlushWorkItem?.cancel()
         stateFlushWorkItem = nil
         if let targetPluginID {
-            if let json = pendingStateWrites.removeValue(forKey: targetPluginID) {
-                _ = try? vault.writeVaultData(Data(json.utf8), pluginID: targetPluginID, bucket: "data", relativePath: "state.json")
-            }
+            try? flushStateWrite(for: targetPluginID)
             return
         }
         let batch = pendingStateWrites

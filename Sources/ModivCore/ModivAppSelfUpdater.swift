@@ -119,9 +119,12 @@ public enum ModivAppSelfUpdater {
         replacing targetAppURL: URL,
         expectedBundleID: String,
         expectedTeamID: String?,
-        sha256Verified: Bool = true,
+        sha256Verified: Bool = false,
         allowDowngrade: Bool = false
     ) throws -> ModivSelfUpdateReceipt {
+        guard sha256Verified else {
+            throw NSError(domain: "ModivUpdater", code: 422, userInfo: [NSLocalizedDescriptionKey: "Update requires a verified SHA-256 checksum."])
+        }
         let fm = FileManager.default
         let parentDir = targetAppURL.deletingLastPathComponent()
         guard fm.isWritableFile(atPath: parentDir.path) else {

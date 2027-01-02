@@ -41,12 +41,30 @@ enum CoreDaemonIPC {
         vaultRootURL.appendingPathComponent("core_daemon.json", isDirectory: false)
     }
 
+    // A queued notification alone cannot guarantee that the daemon has flushed its last writes.
+    static func waitForBackupPause(pluginID: String) throws {
+        guard let previous = try checkedDaemonStatus() else { return }
+        DistributedNotificationCenter.default().postNotificationName(
+            syncNotification, object: "_all", userInfo: nil, deliverImmediately: true
+        )
+        let deadline = ContinuousClock.now + .seconds(1)
+        while ContinuousClock.now < deadline {
+            if let status = probeRunningDaemon(), status != previous, !status.activeModuleIDs.contains(pluginID) { return }
+            Thread.sleep(forTimeInterval: 0.02)
+        }
+        throw POSIXError(.ETIMEDOUT)
+    }
+
     /// `flock` 비블로킹 탐지로 실제 살아있는 코어 데몬 PID를 정밀 판별한다(좀비/스테일 파일 오탐 0%).
     static func probeRunningDaemon() -> ModivCoreDaemonStatus? {
-        let lockPath = lockFileURL.path
-        guard FileManager.default.fileExists(atPath: lockPath) else { return nil }
-        let fd = open(lockPath, O_RDONLY)
-        guard fd >= 0 else { return nil }
+        try? checkedDaemonStatus()
+    }
+
+    // For a backup, distinguish an absent daemon from a busy lock with unreadable status.
+    private static func checkedDaemonStatus() throws -> ModivCoreDaemonStatus? {
+        let fd = open(lockFileURL.path, O_RDONLY)
+        if fd < 0, errno == ENOENT { return nil }
+        guard fd >= 0 else { throw POSIXError(.EACCES) }
         defer { close(fd) }
 
         // LOCK_EX | LOCK_NB가 실패(EWOULDBLOCK)하면 실제 코어 데몬 프로세스가 락을 쥐고 살아있다는 뜻!
@@ -55,12 +73,9 @@ enum CoreDaemonIPC {
             return nil
         }
 
-        guard let data = try? Data(contentsOf: statusFileURL),
-              let status = try? JSONDecoder().decode(ModivCoreDaemonStatus.self, from: data),
-              status.pid > 0,
-              status.pid != getpid(),
-              kill(status.pid, 0) == 0 else {
-            return nil
+        let status = try JSONDecoder().decode(ModivCoreDaemonStatus.self, from: Data(contentsOf: statusFileURL))
+        guard status.pid > 0, status.pid != getpid(), kill(status.pid, 0) == 0 else {
+            throw POSIXError(.ESRCH)
         }
         return status
     }
@@ -78,7 +93,7 @@ final class CoreDaemonController: ObservableObject {
     @Published var coreServiceRequiresApproval: Bool = false
     @Published var runningDaemonStatus: ModivCoreDaemonStatus?
 
-    private var syncDebounceTask: Task<Void, Never>?
+    private var syncDebounceTasks: [String: Task<Void, Never>] = [:]
     private var readyObserver: NSObjectProtocol?
     private weak var wiredHost: PluginHost?
 
@@ -98,6 +113,8 @@ final class CoreDaemonController: ObservableObject {
                 self.refreshServiceStatuses()
                 if let host = self.wiredHost {
                     self.reconcileDelegation(host: host)
+                    // Recheck pauses saved before the daemon installed its observer.
+                    self.scheduleSyncNotification(pluginID: "_all")
                 }
             }
         }
@@ -321,10 +338,12 @@ final class CoreDaemonController: ObservableObject {
     /// Vault 설정/모듈 변경 시 상주 코어 데몬에 실시간 핫리로드 알림을 30ms 디바운스로 전송한다.
     func scheduleSyncNotification(pluginID: String) {
         guard isCoreDaemonAlive || FlagshipStudioRouter.shared.isCoreDelegatedToDaemon else { return }
-        syncDebounceTask?.cancel()
-        syncDebounceTask = Task { @MainActor in
+        // An unrelated preference change must not cancel a pending pause.
+        syncDebounceTasks[pluginID]?.cancel()
+        syncDebounceTasks[pluginID] = Task { @MainActor [weak self] in
             try? await Task.sleep(for: .milliseconds(30))
             guard !Task.isCancelled else { return }
+            self?.syncDebounceTasks[pluginID] = nil
             DistributedNotificationCenter.default().postNotificationName(
                 CoreDaemonIPC.syncNotification,
                 object: pluginID,
@@ -459,16 +478,7 @@ final class ModivCoreDaemonDelegate: NSObject, NSApplicationDelegate {
 
     private func reloadFromVault(pluginID: String?) {
         guard let host else { return }
-        if let pluginID, !pluginID.isEmpty, pluginID != "_host", pluginID != "_all" {
-            // 특정 모듈 KV 변경 시 해당 모듈만 즉시 재동기화 (Zero-Lag Hot Reload)
-            let isInstalledAndActive = host.installedPlugins[pluginID]?.state == .active
-            if isInstalledAndActive {
-                FlagshipStudioRouter.shared.handleLifecycle(pluginID: pluginID, event: .activate, host: host)
-                return
-            }
-        }
-        // 전체 모듈 설치/삭제/상태 변경 반영
-        host.reloadInstalledStatesFromVault()
+        host.reloadInstalledStatesFromVault(refreshing: pluginID)
         reconcileTickTimer()
         writeStatusSnapshot()
     }

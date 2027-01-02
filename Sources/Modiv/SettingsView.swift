@@ -206,7 +206,7 @@ struct SettingsView: View {
                                     Primary(title: L10n.tf("community.update_download", lang: appState.lang, rel.version), icon: "arrow.down.circle") {
                                         appState.downloadAndOpenUpdate(rel)
                                     }
-                                case .downloaded(let fileURL, _):
+                                case .downloaded(let fileURL, true):
                                     Primary(title: appState.t("community.update_open_installer"), icon: "folder.fill") {
                                         NSWorkspace.shared.open(fileURL)
                                     }
@@ -613,8 +613,10 @@ struct SettingsView: View {
             return L10n.tf("community.update_available", lang: appState.lang, rel.version)
         case .downloading:
             return appState.t("community.update_downloading")
-        case .downloaded(_, let verified):
-            return "\(appState.t("community.update_open_installer"))\(verified ? " (SHA-256 OK)" : "")"
+        case .downloaded(_, true):
+            return "\(appState.t("community.update_open_installer")) (SHA-256 OK)"
+        case .downloaded(_, false):
+            return L10n.tf("store.app_update.apply_failed", lang: appState.lang, "SHA-256")
         case .failed(let msg):
             return msg
         }
