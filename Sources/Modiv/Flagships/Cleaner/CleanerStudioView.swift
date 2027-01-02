@@ -127,6 +127,7 @@ final class CleanerViewModel: ObservableObject {
         }
 
         scheduler.unregister(owner: Self.pluginID)
+        guard !FlagshipStudioRouter.shared.isRunningAsCoreDaemon else { return }
         let diskScanner = scanner
         scheduler.register(owner: Self.pluginID, tier: .menuBar, interval: 15.0, tolerance: 2.0) { [weak self] in
             let cap = diskScanner.volumeCapacity(for: "/")

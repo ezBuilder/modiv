@@ -242,6 +242,8 @@ public final class ClipboardProBroker: @unchecked Sendable {
     private let thumbCache = NSCache<NSString, NSImage>()
 
     private var monitorTimer: DispatchSourceTimer?
+    private var idlePollCount: Int = 0
+    private var isIdlePollBackoff: Bool = false
     private var selfWriteTracker = ClipboardSelfWriteTracker()
     private var workspaceObserver: NSObjectProtocol?
     private var lastExternalApp: ClipboardPasteTargetApp?
@@ -372,6 +374,7 @@ public final class ClipboardProBroker: @unchecked Sendable {
             ) { [weak self] note in
                 guard let app = note.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication else { return }
                 self?.recordFrontmostApplication(app)
+                self?.resetPollCadenceToActive()
             }
         }
         lock.unlock()
@@ -394,6 +397,8 @@ public final class ClipboardProBroker: @unchecked Sendable {
     public func stopMonitoring() {
         lock.lock()
         isMonitoring = false
+        idlePollCount = 0
+        isIdlePollBackoff = false
         monitorTimer?.setEventHandler {}
         monitorTimer?.cancel()
         monitorTimer = nil
@@ -664,12 +669,35 @@ public final class ClipboardProBroker: @unchecked Sendable {
 
     // MARK: - Pasteboard Capture & Synthetic Ingest
 
+    private func resetPollCadenceToActive() {
+        lock.lock()
+        idlePollCount = 0
+        if isIdlePollBackoff, let timer = monitorTimer {
+            isIdlePollBackoff = false
+            timer.schedule(deadline: .now() + 0.65, repeating: 0.65, leeway: .milliseconds(250))
+        }
+        lock.unlock()
+    }
+
     private func pollPasteboardIfChanged() {
         let current = NSPasteboard.general.changeCount
         lock.lock()
         let shouldIgnore = selfWriteTracker.shouldIgnoreChange(currentChangeCount: current)
+        if shouldIgnore {
+            idlePollCount += 1
+            if idlePollCount >= 15 && !isIdlePollBackoff, let timer = monitorTimer {
+                isIdlePollBackoff = true
+                timer.schedule(deadline: .now() + 1.5, repeating: 1.5, leeway: .milliseconds(400))
+            }
+            lock.unlock()
+            return
+        }
+        idlePollCount = 0
+        if isIdlePollBackoff, let timer = monitorTimer {
+            isIdlePollBackoff = false
+            timer.schedule(deadline: .now() + 0.65, repeating: 0.65, leeway: .milliseconds(250))
+        }
         lock.unlock()
-        guard !shouldIgnore else { return }
         _ = captureCurrentPasteboard()
     }
 

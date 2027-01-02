@@ -869,10 +869,11 @@ final class StatsViewModel: ObservableObject {
     }
 
     private func reconcileSamplingState() {
-        let pinned = isMenuBarPinned()
+        let isDaemon = FlagshipStudioRouter.shared.isRunningAsCoreDaemon
+        let pinned = isDaemon ? false : isMenuBarPinned()
         let alertsOn = alertConfig.hasAnyEnabledRule
         samplingController.updateState(
-            isUIVisible: isUIVisible,
+            isUIVisible: isDaemon ? false : isUIVisible,
             isMenuBarPinned: pinned,
             hasActiveAlerts: alertsOn
         )
@@ -889,6 +890,9 @@ final class StatsViewModel: ObservableObject {
 
     private func registerSchedulerJobs() {
         scheduler.unregister(owner: Self.pluginID)
+
+        // 헤드리스 코어 데몬(`--core-daemon`)에는 UI·메뉴바가 없으므로 `.foreground`/`.menuBar` 잡을 등록하지 않는다.
+        guard !FlagshipStudioRouter.shared.isRunningAsCoreDaemon else { return }
 
         // Foreground active studio: 1Hz full telemetry snapshot (only runs when foreground owner == modiv.stats)
         scheduler.register(

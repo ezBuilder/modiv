@@ -597,7 +597,7 @@ public final class MachTelemetryBroker: @unchecked Sendable {
         let mem = sampleMemoryBreakdown()
         let now = CFAbsoluteTimeGetCurrent()
         lock.lock()
-        let needDisk = cachedDiskTimestamp == 0 || (now - cachedDiskTimestamp) >= 10.0
+        let needDisk = cachedDiskTimestamp == 0 || (now - cachedDiskTimestamp) >= 30.0
         var freeDisk = cachedDiskResult.freeGB
         var totalDisk = cachedDiskResult.totalGB
         lock.unlock()

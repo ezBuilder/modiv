@@ -577,6 +577,7 @@ final class PowerViewModel: ObservableObject {
 
     private func registerSchedulerJobs() {
         scheduler.unregister(owner: Self.pluginID)
+        guard !FlagshipStudioRouter.shared.isRunningAsCoreDaemon else { return }
 
         scheduler.register(owner: Self.pluginID, tier: .foreground, interval: 1.5, tolerance: 0.2) { [weak self] in
             Task { @MainActor [weak self] in

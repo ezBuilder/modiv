@@ -34,6 +34,10 @@ public final class FlagshipStudioRouter {
     /// true일 때 UI 프로세스는 중복 훅을 띄우지 않고 코어 데몬에 설정 변경만 즉시 IPC 동기화한다.
     public var isCoreDelegatedToDaemon: Bool = false
 
+    /// 현재 프로세스 자체가 헤드리스 코어 데몬(`Modiv --core-daemon`)으로 실행 중인지 여부.
+    /// true일 때 메뉴바 UI/뷰 전용 스케줄러 잡(예: Stats `.menuBar` 3초 폴링)을 등록하지 않는다.
+    public var isRunningAsCoreDaemon: Bool = false
+
     private var modules: [String: any FlagshipStudioModule] = [:]
     private var lastKnownActiveIDs: Set<String> = []
 

@@ -187,6 +187,9 @@ public final class DisplayBrightnessRestoreEngine: @unchecked Sendable {
     private var globalProfileSwitchSuppressUntil: Date?
     private var burstWorkItems: [DispatchWorkItem] = []
     private var watchdogTimer: DispatchSourceTimer?
+    private var consecutiveStableWatchdogPasses: Int = 0
+    private var watchdogBackoffActive: Bool = false
+    private static let stabilizedWatchdogIntervalSeconds: Int = 180
     private var workspaceObservers: [NSObjectProtocol] = []
     private var reconfigRegistered: Bool = false
     private var onPersistConfig: (@Sendable (DisplayAutoRestoreConfig) -> Void)?
@@ -709,6 +712,9 @@ public final class DisplayBrightnessRestoreEngine: @unchecked Sendable {
             lock.unlock()
             return
         }
+        let shouldResetBackoff = watchdogBackoffActive || consecutiveStableWatchdogPasses > 0
+        consecutiveStableWatchdogPasses = 0
+        watchdogBackoffActive = false
         for old in burstWorkItems { old.cancel() }
         burstWorkItems.removeAll()
 
@@ -730,6 +736,9 @@ public final class DisplayBrightnessRestoreEngine: @unchecked Sendable {
         }
         burstWorkItems = scheduled
         lock.unlock()
+        if shouldResetBackoff {
+            rebuildWatchdogTimer()
+        }
     }
 
     private func cancelPendingBurstItems() {
@@ -750,15 +759,39 @@ public final class DisplayBrightnessRestoreEngine: @unchecked Sendable {
         watchdogTimer = nil
 
         guard isStarted && config.globalEnabled && config.watchdogEnabled && hasAnyEnabledTarget() else {
+            consecutiveStableWatchdogPasses = 0
+            watchdogBackoffActive = false
             lock.unlock()
             return
         }
-        let interval = max(5, config.watchdogIntervalSeconds)
+        let baseInterval = max(5, config.watchdogIntervalSeconds)
+        let interval = watchdogBackoffActive ? max(baseInterval, Self.stabilizedWatchdogIntervalSeconds) : baseInterval
+        let leewaySeconds = watchdogBackoffActive ? 30 : 3
         let timer = DispatchSource.makeTimerSource(queue: workQueue)
-        timer.schedule(deadline: .now() + .seconds(interval), repeating: .seconds(interval), leeway: .seconds(3))
+        timer.schedule(deadline: .now() + .seconds(interval), repeating: .seconds(interval), leeway: .seconds(leewaySeconds))
         timer.setEventHandler { [weak self] in
             guard let self else { return }
-            _ = self.performRestorePassSync(reason: "watchdog")
+            let outcomes = self.performRestorePassSync(reason: "watchdog")
+            let isStable = outcomes.isEmpty || outcomes.allSatisfy { $0.skippedAlreadyMatched }
+            var needsRebuild = false
+            self.lock.lock()
+            if isStable {
+                self.consecutiveStableWatchdogPasses += 1
+                if self.consecutiveStableWatchdogPasses >= 2 && !self.watchdogBackoffActive {
+                    self.watchdogBackoffActive = true
+                    needsRebuild = true
+                }
+            } else {
+                self.consecutiveStableWatchdogPasses = 0
+                if self.watchdogBackoffActive {
+                    self.watchdogBackoffActive = false
+                    needsRebuild = true
+                }
+            }
+            self.lock.unlock()
+            if needsRebuild {
+                self.rebuildWatchdogTimer()
+            }
         }
         timer.resume()
         watchdogTimer = timer

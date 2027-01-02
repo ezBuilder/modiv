@@ -1235,6 +1235,15 @@ public final class PluginHost: ObservableObject {
         }
     }
 
+    public var needsPeriodicTick: Bool {
+        if !pinnedMenuBarPluginIDs.isEmpty || !customLiveBadge.isEmpty {
+            return true
+        }
+        return installedPlugins.values.contains { rec in
+            rec.state == .active && rec.manifest.runtimeKind == .script && rec.manifest.capabilities.contains(.schedulerCron)
+        }
+    }
+
     public func tickTimers() {
         for (pluginID, rec) in installedPlugins where rec.state == .active && rec.manifest.runtimeKind == .script && rec.manifest.capabilities.contains(.schedulerCron) {
             if let raw = scriptStates[pluginID], raw.contains("\"running\":false") || raw.contains("\"running\": false") {

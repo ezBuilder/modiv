@@ -534,6 +534,9 @@ public final class CalendarFocusBroker: @unchecked Sendable {
     public var customNowProvider: (() -> Date)?
     public var alertInitialDelaySeconds: TimeInterval = 10.0
     public var alertPollIntervalSeconds: TimeInterval = 15.0
+    private var cachedUpcomingEvents: [CalendarMeetingEvent]?
+    private var cachedUpcomingFetchedAt: Date?
+    private let upcomingCacheTTL: TimeInterval = 300.0
 
     public init(vaultDataURL: URL? = nil) {
         let dir = (vaultDataURL ?? Self.defaultDataDirectory()).standardizedFileURL
@@ -588,6 +591,7 @@ public final class CalendarFocusBroker: @unchecked Sendable {
                 object: store,
                 queue: .main
             ) { [weak self] _ in
+                self?.invalidateUpcomingCache()
                 self?.onEventsChanged?()
             }
         }
@@ -606,6 +610,7 @@ public final class CalendarFocusBroker: @unchecked Sendable {
                 object: nil,
                 queue: nil
             ) { [weak self] _ in
+                self?.invalidateUpcomingCache()
                 self?.recordSystemDidWake()
             }
         }
@@ -652,6 +657,8 @@ public final class CalendarFocusBroker: @unchecked Sendable {
         customAlertEventsProvider = nil
         customNowProvider = nil
         alertEngine.reset()
+        cachedUpcomingEvents = nil
+        cachedUpcomingFetchedAt = nil
         eventStore = nil
         lock.unlock()
     }
@@ -865,6 +872,13 @@ public final class CalendarFocusBroker: @unchecked Sendable {
         checkPreMeetingAlert()
     }
 
+    private func invalidateUpcomingCache() {
+        lock.lock()
+        cachedUpcomingEvents = nil
+        cachedUpcomingFetchedAt = nil
+        lock.unlock()
+    }
+
     private func checkPreMeetingAlert() {
         let now = customNowProvider?() ?? Date()
         let upcoming: [CalendarMeetingEvent]
@@ -872,7 +886,20 @@ public final class CalendarFocusBroker: @unchecked Sendable {
             upcoming = provider(now)
         } else {
             guard isCalendarAuthorized() else { return }
-            upcoming = fetchUpcomingEvents(hoursAhead: 2)
+            lock.lock()
+            let cached = cachedUpcomingEvents
+            let fetchedAt = cachedUpcomingFetchedAt
+            lock.unlock()
+            if let cached, let fetchedAt, now.timeIntervalSince(fetchedAt) < upcomingCacheTTL {
+                upcoming = cached
+            } else {
+                let fresh = fetchUpcomingEvents(hoursAhead: 2)
+                lock.lock()
+                cachedUpcomingEvents = fresh
+                cachedUpcomingFetchedAt = now
+                lock.unlock()
+                upcoming = fresh
+            }
         }
 
         let candidates = evaluateAlertCandidates(events: upcoming, now: now)

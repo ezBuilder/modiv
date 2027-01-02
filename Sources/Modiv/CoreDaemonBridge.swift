@@ -369,6 +369,7 @@ final class ModivCoreDaemonDelegate: NSObject, NSApplicationDelegate {
         do {
             host = try PluginHost(autoRestore: false)
             FlagshipStudioRouter.shared.isCoreDelegatedToDaemon = false
+            FlagshipStudioRouter.shared.isRunningAsCoreDaemon = true
             FlagshipStudioRouter.shared.wireHost(host)
             host.onSystemToggle = { [weak self] key, enabled in
                 _ = self?.systemBroker.handleSystemToggle(key: key, enabled: enabled)
@@ -430,13 +431,7 @@ final class ModivCoreDaemonDelegate: NSObject, NSApplicationDelegate {
         intSrc.resume()
         sigIntSource = intSrc
 
-        let timer = Timer.scheduledTimer(withTimeInterval: 2.0, repeats: true) { [weak self] _ in
-            Task { @MainActor [weak self] in
-                self?.host?.tickTimers()
-            }
-        }
-        timer.tolerance = 0.5
-        tickTimer = timer
+        reconcileTickTimer()
 
         DistributedNotificationCenter.default().postNotificationName(
             CoreDaemonIPC.daemonReadyNotification,
@@ -474,7 +469,25 @@ final class ModivCoreDaemonDelegate: NSObject, NSApplicationDelegate {
         }
         // 전체 모듈 설치/삭제/상태 변경 반영
         host.reloadInstalledStatesFromVault()
+        reconcileTickTimer()
         writeStatusSnapshot()
+    }
+
+    private func reconcileTickTimer() {
+        let needsTick = host?.needsPeriodicTick ?? false
+        if needsTick {
+            guard tickTimer == nil else { return }
+            let timer = Timer.scheduledTimer(withTimeInterval: 2.0, repeats: true) { [weak self] _ in
+                Task { @MainActor [weak self] in
+                    self?.host?.tickTimers()
+                }
+            }
+            timer.tolerance = 0.5
+            tickTimer = timer
+        } else {
+            tickTimer?.invalidate()
+            tickTimer = nil
+        }
     }
 
     private func acquireExclusiveLock() -> Bool {

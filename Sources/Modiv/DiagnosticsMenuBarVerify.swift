@@ -4,7 +4,7 @@ import ModivBrokers
 import ModivCore
 import SwiftUI
 
-/// Headless visual snapshot (Light & Dark) and menu bar latency/CPU/memory benchmark runner.
+/// Headless visual snapshot (Light & Dark) and menu bar hub latency/CPU/memory benchmark runner.
 /// Invoked via `Modiv --menubar-verify <outputDir>`. Never touches real system menu bar settings.
 @MainActor
 enum DiagnosticsMenuBarVerify {
@@ -96,7 +96,7 @@ enum DiagnosticsMenuBarVerify {
         let audio = MenuBarHubAudio()
         audio.isEnabled = false
 
-        // 1. Open latency benchmark on clean process (10 iterations of warm panel open)
+        // 1. Open latency benchmark on clean process (10 iterations of warm panel reuse)
         var warmState = MenuBarHubState(style: .pane)
         let warmHosting = NSHostingView(
             rootView: MenuBarHubPaneView(
@@ -140,7 +140,7 @@ enum DiagnosticsMenuBarVerify {
         let p50 = sortedLat[sortedLat.count / 2]
         let p95 = sortedLat[min(sortedLat.count - 1, Int(Double(sortedLat.count) * 0.95))]
 
-        // 2. open (5s) and closed/idle (6s) CPU & memory measurement on clean process
+        // 2. Open (5s) and closed/idle (6s) CPU & memory measurement on clean process
         var openState = MenuBarHubState(style: .pane)
         let openHosting = NSHostingView(
             rootView: MenuBarHubPaneView(
