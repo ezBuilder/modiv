@@ -74,6 +74,7 @@ struct ActionRingOverlayView: View {
     private var statusBanner: String? { viewModel.statusBanner }
 
     private var diameter: CGFloat { ActionRingGeometry.panelDiameter }
+    private var ringDiameter: CGFloat { ActionRingGeometry.outerRingDiameter }
     private var center: CGPoint { CGPoint(x: diameter / 2, y: diameter / 2) }
     private var activeTool: ActionRingTool? {
         guard let idx = selectedIndex, idx >= 0, idx < context.tools.count else { return nil }
@@ -82,10 +83,10 @@ struct ActionRingOverlayView: View {
 
     var body: some View {
         ZStack {
-            // Outer radial glass halo
+            // Outer radial glass halo (padded inside panelDiameter so shadow never clips)
             Circle()
                 .fill(.ultraThinMaterial)
-                .frame(width: diameter - 16, height: diameter - 16)
+                .frame(width: ringDiameter, height: ringDiameter)
                 .overlay(
                     Circle()
                         .fill(
@@ -96,11 +97,11 @@ struct ActionRingOverlayView: View {
                                 ],
                                 center: .center,
                                 startRadius: 28,
-                                endRadius: (diameter - 16) / 2
+                                endRadius: ringDiameter / 2
                             )
                         )
                 )
-                .shadow(color: .black.opacity(colorScheme == .dark ? 0.42 : 0.16), radius: 22, y: 10)
+                .shadow(color: .black.opacity(colorScheme == .dark ? 0.38 : 0.15), radius: 16, y: 6)
 
             // Active directional wedge highlight
             if let idx = selectedIndex, !context.tools.isEmpty {
@@ -108,7 +109,7 @@ struct ActionRingOverlayView: View {
                     index: idx,
                     count: context.tools.count,
                     innerRadius: 48,
-                    outerRadius: (diameter - 20) / 2
+                    outerRadius: (ringDiameter - 4) / 2
                 )
                 .fill(Color.accentColor.opacity(colorScheme == .dark ? 0.24 : 0.16))
                 .animation(reduceMotion ? nil : .snappy(duration: 0.14), value: idx)
@@ -172,7 +173,7 @@ struct ActionRingOverlayView: View {
     }
 
     private var centerHub: some View {
-        Button(action: onDismiss) {
+        ZStack {
             VStack(spacing: 3) {
                 if let tool = activeTool {
                     Image(systemName: tool.symbolName)
@@ -213,8 +214,12 @@ struct ActionRingOverlayView: View {
                 Circle()
                     .fill(colorScheme == .dark ? Color.black.opacity(0.46) : Color.white.opacity(0.82))
             )
+
+            // Drag (> 3pt) moves the Ring natively; short click dismisses.
+            RingCenterDragOrClickOverlay(onClick: onDismiss)
+                .frame(width: 86, height: 86)
+                .clipShape(Circle())
         }
-        .buttonStyle(.plain)
     }
 
     private var centerHeadline: String {
@@ -246,5 +251,77 @@ private struct ActionRingWedgeShape: Shape {
         path.addArc(center: center, radius: innerRadius, startAngle: endAngle, endAngle: startAngle, clockwise: true)
         path.closeSubpath()
         return path
+    }
+}
+
+/// Center hub overlay: dragging moves the floating panel natively; short click invokes `onClick`.
+private struct RingCenterDragOrClickOverlay: NSViewRepresentable {
+    var onClick: () -> Void
+
+    func makeNSView(context: Context) -> RingDragOrClickNSView {
+        let view = RingDragOrClickNSView()
+        view.onClick = onClick
+        return view
+    }
+
+    func updateNSView(_ nsView: RingDragOrClickNSView, context: Context) {
+        nsView.onClick = onClick
+    }
+}
+
+private final class RingDragOrClickNSView: NSView {
+    var onClick: (() -> Void)?
+    private var mouseDownScreenPoint: CGPoint?
+    private var mouseDownWindowOrigin: CGPoint?
+    private var didDrag: Bool = false
+
+    override var mouseDownCanMoveWindow: Bool { false }
+
+    override func mouseDown(with event: NSEvent) {
+        mouseDownScreenPoint = NSEvent.mouseLocation
+        mouseDownWindowOrigin = window?.frame.origin
+        didDrag = false
+    }
+
+    override func mouseDragged(with event: NSEvent) {
+        guard let startScreen = mouseDownScreenPoint,
+              let startOrigin = mouseDownWindowOrigin,
+              let win = window
+        else { return }
+        let current = NSEvent.mouseLocation
+        let dx = current.x - startScreen.x
+        let dy = current.y - startScreen.y
+        if !didDrag && hypot(dx, dy) < 3.0 {
+            return
+        }
+        didDrag = true
+        let newOrigin = CGPoint(x: startOrigin.x + dx, y: startOrigin.y + dy)
+        win.setFrameOrigin(newOrigin)
+    }
+
+    override func mouseUp(with event: NSEvent) {
+        defer {
+            mouseDownScreenPoint = nil
+            mouseDownWindowOrigin = nil
+            didDrag = false
+        }
+        if didDrag {
+            if let win = window {
+                let center = CGPoint(x: win.frame.midX, y: win.frame.midY)
+                if let screen = NSScreen.modivScreen(containing: center) {
+                    let clamped = FloatingPanelGeometry.clampFrame(
+                        win.frame,
+                        to: screen.visibleFrame,
+                        margin: 12,
+                        scale: screen.backingScaleFactor
+                    )
+                    if clamped != win.frame {
+                        win.setFrame(clamped, display: true)
+                    }
+                }
+            }
+            return
+        }
+        onClick?()
     }
 }

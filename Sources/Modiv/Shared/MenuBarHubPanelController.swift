@@ -52,6 +52,7 @@ final class MenuBarHubPanelController {
     static let shared = MenuBarHubPanelController()
 
     private(set) var isVisible: Bool = false
+    var isSpreadActive: Bool { viewModel.hubState.isSpread }
     private let viewModel = MenuBarHubPanelViewModel()
     private var keyMonitor: Any?
     private var clickOutsideMonitor: Any?
@@ -61,6 +62,21 @@ final class MenuBarHubPanelController {
 
     func configure(host: PluginHost) {
         self.host = host
+    }
+
+    static func defaultPanelSize(for style: MenuBarHubStyle) -> CGSize {
+        switch style {
+        case .pane: return CGSize(width: 600, height: 556)
+        case .deck: return CGSize(width: 600, height: 436)
+        }
+    }
+
+    private func surfaceKind(for style: MenuBarHubStyle) -> FloatingSurfaceKind {
+        style == .pane ? .menuBarPane : .menuBarDeck
+    }
+
+    private func policy(for style: MenuBarHubStyle) -> FloatingPanelPolicy {
+        style == .pane ? .pane : .deck
     }
 
     func show(
@@ -86,28 +102,57 @@ final class MenuBarHubPanelController {
         viewModel.refreshOnDemand(includeNetwork: focusedSuit == .network)
         isVisible = true
 
-        let panelSize = CGSize(width: 580, height: 392)
-        let screen = NSScreen.screens.first(where: { $0.frame.contains(NSEvent.mouseLocation) })
-            ?? NSScreen.main
-            ?? NSScreen.screens.first
-        let visibleFrame = screen?.visibleFrame ?? CGRect(x: 0, y: 0, width: 1440, height: 900)
-        let origin = CGPoint(
-            x: round(visibleFrame.midX - panelSize.width / 2),
-            y: round(visibleFrame.maxY - panelSize.height - 28)
+        let resolvedPolicy = policy(for: style)
+        let surface = surfaceKind(for: style)
+        let defaultSize = Self.defaultPanelSize(for: style)
+        let screen = NSScreen.modivActiveScreen()
+        let descriptor = screen?.modivDescriptor ?? FloatingScreenDescriptor(
+            id: "display-main",
+            frame: CGRect(x: 0, y: 0, width: 1440, height: 900),
+            visibleFrame: CGRect(x: 0, y: 0, width: 1440, height: 900),
+            backingScaleFactor: 2.0
         )
-        let frame = NSRect(origin: origin, size: panelSize)
+
+        let frame = FloatingPanelFrameStore.shared.loadClamped(
+            surface: surface,
+            screen: descriptor,
+            minSize: resolvedPolicy.minSize,
+            maxSize: resolvedPolicy.maxSize,
+            margin: 12
+        ) ?? FloatingPanelGeometry.defaultFrame(
+            for: surface,
+            on: descriptor,
+            preferredSize: defaultSize,
+            margin: 12
+        )
 
         OverlayPanelManager.shared.show(
             slot: .menuBarHub,
             frame: frame,
             activates: true,
             ignoresMouseEvents: false,
+            policy: resolvedPolicy,
             onEscape: { [weak self] in
                 self?.handleEscapeKey()
+            },
+            onFrameChanged: { [weak self] updatedFrame in
+                guard let self, self.isVisible else { return }
+                let activeSurface = self.surfaceKind(for: self.viewModel.hubState.style)
+                let center = CGPoint(x: updatedFrame.midX, y: updatedFrame.midY)
+                if let activeScreen = NSScreen.modivScreen(containing: center) {
+                    FloatingPanelFrameStore.shared.save(
+                        frame: updatedFrame,
+                        surface: activeSurface,
+                        screenID: activeScreen.modivScreenID
+                    )
+                }
             }
         ) {
             MenuBarHubFloatingShellView(
                 viewModel: self.viewModel,
+                onSwitchStyle: { [weak self] nextStyle in
+                    self?.switchStyle(to: nextStyle)
+                },
                 onOpenRing: {
                     self.dismiss()
                     QuickSurfaceRouter.shared.open(.actionRing(urls: nil))
@@ -118,7 +163,48 @@ final class MenuBarHubPanelController {
             )
         }
 
-        installMonitors(panelFrame: frame)
+        installMonitors()
+    }
+
+    private func switchStyle(to nextStyle: MenuBarHubStyle) {
+        guard viewModel.hubState.style != nextStyle else { return }
+        viewModel.hubState.style = nextStyle
+        viewModel.hubState.isSpread = false
+        guard isVisible, let panel = OverlayPanelManager.shared.panel(for: .menuBarHub) else { return }
+        let nextPolicy = policy(for: nextStyle)
+        let nextSurface = surfaceKind(for: nextStyle)
+        let descriptor = panel.currentScreenDescriptor() ?? NSScreen.modivActiveScreen()?.modivDescriptor ?? FloatingScreenDescriptor(
+            id: "display-main",
+            frame: CGRect(x: 0, y: 0, width: 1440, height: 900),
+            visibleFrame: CGRect(x: 0, y: 0, width: 1440, height: 900),
+            backingScaleFactor: 2.0
+        )
+        let nextFrame = FloatingPanelFrameStore.shared.loadClamped(
+            surface: nextSurface,
+            screen: descriptor,
+            minSize: nextPolicy.minSize,
+            maxSize: nextPolicy.maxSize,
+            margin: 12
+        ) ?? {
+            // Preserve current top-left anchor while adopting next style's default height/width
+            let sz = Self.defaultPanelSize(for: nextStyle)
+            let anchored = CGRect(
+                x: panel.frame.origin.x,
+                y: panel.frame.maxY - sz.height,
+                width: sz.width,
+                height: sz.height
+            )
+            return FloatingPanelGeometry.clampFrame(
+                anchored,
+                to: descriptor.visibleFrame,
+                margin: 12,
+                minSize: nextPolicy.minSize,
+                maxSize: nextPolicy.maxSize,
+                scale: descriptor.backingScaleFactor
+            )
+        }()
+        panel.applyPolicy(nextPolicy)
+        OverlayPanelManager.shared.updateFrame(for: .menuBarHub, frame: nextFrame, animate: false)
     }
 
     func toggle(style: MenuBarHubStyle, focusedSuit: MenuBarHubSuit? = nil, spread: Bool = false) {
@@ -146,7 +232,7 @@ final class MenuBarHubPanelController {
         }
     }
 
-    private func installMonitors(panelFrame: NSRect) {
+    private func installMonitors() {
         removeMonitors()
         keyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
             guard let self, self.isVisible else { return event }
@@ -158,8 +244,9 @@ final class MenuBarHubPanelController {
         clickOutsideMonitor = NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown]) { [weak self] _ in
             DispatchQueue.main.async {
                 guard let self, self.isVisible else { return }
+                guard let liveFrame = OverlayPanelManager.shared.currentFrame(for: .menuBarHub) else { return }
                 let pt = NSEvent.mouseLocation
-                if !panelFrame.insetBy(dx: -8, dy: -8).contains(pt) {
+                if !liveFrame.insetBy(dx: -10, dy: -10).contains(pt) {
                     self.dismiss()
                 }
             }
@@ -181,6 +268,11 @@ final class MenuBarHubPanelController {
         // Ignore modifier shortcuts (Cmd/Ctrl/Opt) so system/global hotkeys still work.
         let mods = event.modifierFlags.intersection([.command, .control, .option])
         guard mods.isEmpty else { return false }
+
+        // When a TextField is actively editing, only intercept Escape; let typing go directly to the field.
+        if NSApp.keyWindow?.firstResponder is NSTextView, event.keyCode != 53 {
+            return false
+        }
 
         let filtered = MenuBarHubSearch.filter(viewModel.icons, query: viewModel.hubState.query)
         let keyCode = event.keyCode
@@ -250,6 +342,7 @@ final class MenuBarHubPanelController {
 
 private struct MenuBarHubFloatingShellView: View {
     @ObservedObject var viewModel: MenuBarHubPanelViewModel
+    let onSwitchStyle: (MenuBarHubStyle) -> Void
     let onOpenRing: () -> Void
     let onDismiss: () -> Void
 
@@ -258,25 +351,27 @@ private struct MenuBarHubFloatingShellView: View {
             headerBar
 
             if viewModel.hubState.style == .pane {
-                MenuBarHubPaneView(
-                    state: $viewModel.hubState,
-                    icons: viewModel.icons,
-                    vitals: viewModel.vitals,
-                    lang: viewModel.lang,
-                    audio: viewModel.audio,
-                    onOpenIconMenu: { item in
-                        MenuBarManagerBroker.shared.openHiddenAppMenuOrFallback(bundleID: item.bundleID, pid: item.pid)
-                        onDismiss()
-                    },
-                    onPromoteIcon: { item in
-                        MenuBarManagerBroker.shared.setKeptBundleID(item.bundleID, kept: true)
-                        viewModel.refreshOnDemand(includeNetwork: false)
-                    },
-                    onRefreshVitals: { includeNet in
-                        viewModel.refreshOnDemand(includeNetwork: includeNet)
-                    },
-                    onDismiss: onDismiss
-                )
+                ScrollView(.vertical, showsIndicators: false) {
+                    MenuBarHubPaneView(
+                        state: $viewModel.hubState,
+                        icons: viewModel.icons,
+                        vitals: viewModel.vitals,
+                        lang: viewModel.lang,
+                        audio: viewModel.audio,
+                        onOpenIconMenu: { item in
+                            MenuBarManagerBroker.shared.openHiddenAppMenuOrFallback(bundleID: item.bundleID, pid: item.pid)
+                            onDismiss()
+                        },
+                        onPromoteIcon: { item in
+                            MenuBarManagerBroker.shared.setKeptBundleID(item.bundleID, kept: true)
+                            viewModel.refreshOnDemand(includeNetwork: false)
+                        },
+                        onRefreshVitals: { includeNet in
+                            viewModel.refreshOnDemand(includeNetwork: includeNet)
+                        },
+                        onDismiss: onDismiss
+                    )
+                }
             } else {
                 MenuBarHubDeckView(
                     state: $viewModel.hubState,
@@ -300,20 +395,24 @@ private struct MenuBarHubFloatingShellView: View {
             }
         }
         .padding(14)
-        .frame(width: 580)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         .crystal(.floating, 22)
     }
 
     private var headerBar: some View {
         HStack(spacing: 8) {
-            ModivMark(size: 15)
-            Text(viewModel.hubState.style == .pane
-                 ? L10n.t("menubar.hub.pane", lang: viewModel.lang)
-                 : L10n.t("menubar.hub.deck", lang: viewModel.lang))
-                .font(M.Fonts.title)
-                .foregroundStyle(M.ink)
-
-            Spacer()
+            HStack(spacing: 8) {
+                ModivMark(size: 15)
+                Text(viewModel.hubState.style == .pane
+                     ? L10n.t("menubar.hub.pane", lang: viewModel.lang)
+                     : L10n.t("menubar.hub.deck", lang: viewModel.lang))
+                    .font(M.Fonts.title)
+                    .foregroundStyle(M.ink)
+                Spacer(minLength: 8)
+            }
+            .frame(maxWidth: .infinity, minHeight: 26, alignment: .leading)
+            .contentShape(Rectangle())
+            .overlay(FloatingPanelDragArea())
 
             // Pane / Deck segmented switcher
             HStack(spacing: 3) {
@@ -362,8 +461,7 @@ private struct MenuBarHubFloatingShellView: View {
     private func styleButton(_ style: MenuBarHubStyle, title: String, symbol: String) -> some View {
         let active = viewModel.hubState.style == style
         return Button {
-            viewModel.hubState.style = style
-            viewModel.hubState.isSpread = false
+            onSwitchStyle(style)
         } label: {
             HStack(spacing: 4) {
                 Glyph(symbol, 10)

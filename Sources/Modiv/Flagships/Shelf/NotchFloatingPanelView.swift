@@ -384,7 +384,7 @@ final class NotchOverlayController: ObservableObject {
     private func panelSize(for mode: NotchOverlayMode) -> CGSize {
         switch mode {
         case .iceBar:
-            return CGSize(width: 472, height: 396)
+            return CGSize(width: 540, height: 500)
         case .shelf:
             return CGSize(width: 476, height: 276)
         case .media:
@@ -460,8 +460,9 @@ final class NotchOverlayController: ObservableObject {
             slot: .notchHub,
             frame: frame,
             appearance: mode == .iceBar ? nil : NSAppearance(named: .darkAqua),
-            activates: false,
+            activates: true,
             ignoresMouseEvents: false,
+            policy: .notchExpanded,
             onEscape: { [weak self] in
                 guard let self else { return }
                 self.handleEscapePress()
@@ -509,12 +510,15 @@ final class NotchOverlayController: ObservableObject {
         anchorStyle = placement.anchorStyle
         if let sid = placement.screenID { activeScreenIDs.insert(sid) }
 
+        var hudPolicy = FloatingPanelPolicy.notchPassive
+        hudPolicy.ignoresMouseEvents = transition.ignoresMouseEvents
         OverlayPanelManager.shared.show(
             slot: .notchHub,
             frame: placement.frame,
             appearance: NSAppearance(named: .darkAqua),
             activates: false,
             ignoresMouseEvents: transition.ignoresMouseEvents,
+            policy: hudPolicy,
             onEscape: { [weak self] in self?.hide() }
         ) {
             NotchCompactHUDView(notification: notification, anchorStyle: placement.anchorStyle, lang: lang)

@@ -76,23 +76,57 @@ final class ActionRingController: ObservableObject {
 
         let diameter = ActionRingGeometry.panelDiameter
         let size = CGSize(width: diameter, height: diameter)
-        let screen = NSScreen.screens.first(where: { $0.frame.contains(screenPoint) })
-            ?? NSScreen.main
-            ?? NSScreen.screens.first
-        let visibleFrame = screen?.visibleFrame ?? CGRect(x: 0, y: 0, width: 1440, height: 900)
-        let origin = ActionRingGeometry.clampedPanelOrigin(
-            centeredAt: screenPoint,
-            panelSize: size,
-            visibleFrame: visibleFrame
+        let screen = NSScreen.modivScreen(containing: screenPoint)
+        let descriptor = screen?.modivDescriptor ?? FloatingScreenDescriptor(
+            id: "display-main",
+            frame: CGRect(x: 0, y: 0, width: 1440, height: 900),
+            visibleFrame: CGRect(x: 0, y: 0, width: 1440, height: 900),
+            backingScaleFactor: 2.0
         )
-        anchorCenterScreen = CGPoint(x: origin.x + size.width / 2, y: origin.y + size.height / 2)
+
+        let targetFrame: CGRect
+        if !viaOptionDrag,
+           let saved = FloatingPanelFrameStore.shared.loadClamped(
+               surface: .actionRing,
+               screen: descriptor,
+               minSize: size,
+               maxSize: size,
+               margin: 12
+           ) {
+            targetFrame = saved
+        } else {
+            targetFrame = FloatingPanelGeometry.clampCentered(
+                at: screenPoint,
+                size: size,
+                to: descriptor.visibleFrame,
+                margin: 12,
+                scale: descriptor.backingScaleFactor
+            )
+        }
+        anchorCenterScreen = CGPoint(x: targetFrame.midX, y: targetFrame.midY)
+
+        var ringPolicy = FloatingPanelPolicy.actionRing
+        ringPolicy.activatesAppOnShow = !viaOptionDrag
 
         OverlayPanelManager.shared.show(
             slot: .actionRing,
-            frame: NSRect(origin: origin, size: size),
+            frame: targetFrame,
             activates: !viaOptionDrag,
             ignoresMouseEvents: false,
-            onEscape: { [weak self] in self?.dismiss() }
+            policy: ringPolicy,
+            onEscape: { [weak self] in self?.dismiss() },
+            onFrameChanged: { [weak self] movedFrame in
+                guard let self, self.isVisible else { return }
+                self.anchorCenterScreen = CGPoint(x: movedFrame.midX, y: movedFrame.midY)
+                let center = CGPoint(x: movedFrame.midX, y: movedFrame.midY)
+                if let activeScreen = NSScreen.modivScreen(containing: center) {
+                    FloatingPanelFrameStore.shared.save(
+                        frame: movedFrame,
+                        surface: .actionRing,
+                        screenID: activeScreen.modivScreenID
+                    )
+                }
+            }
         ) {
             ActionRingOverlayView(
                 viewModel: self.viewModel,
@@ -228,10 +262,18 @@ final class ActionRingController: ObservableObject {
         }
     }
 
+    private func liveRingCenter() -> CGPoint {
+        if let frame = OverlayPanelManager.shared.currentFrame(for: .actionRing) {
+            return CGPoint(x: frame.midX, y: frame.midY)
+        }
+        return anchorCenterScreen
+    }
+
     private func updateSelectionFromMouseLocation(_ screenPoint: CGPoint) {
         guard isVisible else { return }
-        let dx = screenPoint.x - anchorCenterScreen.x
-        let dy = -(screenPoint.y - anchorCenterScreen.y)
+        let center = liveRingCenter()
+        let dx = screenPoint.x - center.x
+        let dy = -(screenPoint.y - center.y)
         let idx = ActionRingGeometry.selectedIndex(
             offset: CGVector(dx: dx, dy: dy),
             itemCount: viewModel.context.tools.count
@@ -271,7 +313,8 @@ final class ActionRingController: ObservableObject {
             DispatchQueue.main.async {
                 guard let self, self.isVisible else { return }
                 let pt = NSEvent.mouseLocation
-                let dist = hypot(pt.x - self.anchorCenterScreen.x, pt.y - self.anchorCenterScreen.y)
+                let center = self.liveRingCenter()
+                let dist = hypot(pt.x - center.x, pt.y - center.y)
                 if dist > ActionRingGeometry.panelDiameter / 2 + 8 {
                     self.dismiss()
                 }

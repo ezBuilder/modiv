@@ -63,13 +63,7 @@ import SwiftUI
 }
 
 @MainActor final class MenuBarPopoverController: NSObject, NSWindowDelegate {
-    private final class Panel: NSPanel {
-        override var canBecomeKey: Bool { true }
-        var onCancel: () -> Void = {}
-        override func cancelOperation(_ sender: Any?) { onCancel() }
-    }
-
-    private var panel: Panel?
+    private var panel: ModivFloatingPanel?
     var isShown: Bool { panel?.isVisible == true }
 
     func toggle(
@@ -129,43 +123,39 @@ import SwiftUI
         hosting.layoutSubtreeIfNeeded()
         let fittedHeight = ceil(hosting.fittingSize.height)
         let height: CGFloat = min(maxHeight, max(360, fittedHeight > 0 ? fittedHeight : 480))
-        let rect = CGRect(x: x, y: area.maxY - height - 6, width: width, height: height)
+        let rect = FloatingPanelGeometry.clampFrame(
+            CGRect(x: x, y: area.maxY - height - 6, width: width, height: height),
+            to: area,
+            margin: 6,
+            scale: screen.backingScaleFactor
+        )
 
-        let p: Panel
+        let p: ModivFloatingPanel
         if let existing = panel {
             p = existing
-            p.setFrame(rect, display: true)
         } else {
-            p = Panel(
+            p = ModivFloatingPanel(
                 contentRect: rect,
-                styleMask: [.borderless, .nonactivatingPanel],
-                backing: .buffered,
-                defer: false
+                level: .popUpMenu,
+                policy: .menuBarPopover,
+                title: "Modiv"
             )
-            p.title = "Modiv"
-            p.isReleasedWhenClosed = false
-            p.isMovable = false
-            p.isFloatingPanel = true
-            p.collectionBehavior = [.moveToActiveSpace, .ignoresCycle, .transient]
-            p.level = .popUpMenu
-            p.hidesOnDeactivate = false
             p.animationBehavior = .none
-            p.isOpaque = false
-            p.backgroundColor = .clear
             p.hasShadow = true
-            p.onCancel = { [weak self] in self?.close() }
+            p.onEscape = { [weak self] in self?.close() }
+            p.onResignKey = { [weak self] in self?.close() }
             p.delegate = self
             panel = p
         }
         p.appearance = appState.nsAppearance
 
-        hosting.frame = CGRect(origin: .zero, size: CGSize(width: width, height: height))
+        hosting.frame = CGRect(origin: .zero, size: rect.size)
         p.contentView = hosting
-        p.makeKeyAndOrderFront(nil)
+        p.present(frame: rect, level: .popUpMenu, policy: .menuBarPopover)
     }
 
     func windowDidResignKey(_ notification: Notification) {
-        guard let old = notification.object as? Panel, panel === old else { return }
+        guard let old = notification.object as? ModivFloatingPanel, panel === old else { return }
         close()
     }
 

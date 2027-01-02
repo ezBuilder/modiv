@@ -267,8 +267,14 @@ public enum NotchBoxGeometry {
             } else {
                 isBuiltIn = safeTop > 0
             }
-            // Heuristic: if menu bar is completely hidden on this screen (visibleFrame.maxY == frame.maxY) and no notch, likely fullscreen.
-            let isFullscreen = (screen.visibleFrame.maxY >= screen.frame.maxY - 1) && (safeTop == 0)
+            // Heuristic: avoid false-positive when user enables "Automatically hide and show the menu bar".
+            // Treat as fullscreen only when BOTH top menu bar and bottom dock margins are absent (entire frame occupied)
+            // and auto-hide menu bar preference is not active.
+            let autoHideMenuBar = (UserDefaults.standard.persistentDomain(forName: UserDefaults.globalDomain)?["_HIHideMenuBar"] as? Bool) == true
+            let isFullscreen = !autoHideMenuBar
+                && (screen.visibleFrame.maxY >= screen.frame.maxY - 1)
+                && (screen.visibleFrame.minY <= screen.frame.minY + 1)
+                && (safeTop == 0)
             return NotchBoxScreenInfo(
                 id: ShelfEdgeDockLayout.screenID(for: screen),
                 frame: screen.frame,

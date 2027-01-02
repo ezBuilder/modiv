@@ -216,7 +216,8 @@ public enum ActionRingLogic {
 // MARK: - Radial Geometry & Directional Gesture Math
 
 public enum ActionRingGeometry {
-    public static let panelDiameter: CGFloat = 312
+    public static let panelDiameter: CGFloat = 344
+    public static let outerRingDiameter: CGFloat = 296
     public static let innerDeadzoneRadius: CGFloat = 44
     public static let outerOrbitRadius: CGFloat = 104
 
