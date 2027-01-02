@@ -349,6 +349,119 @@ final class NotchBoxTests: XCTestCase {
         XCTAssertTrue(decoded.notchAutoHideOnFullscreen)
         XCTAssertEqual(decoded.notchHoverDelayMs, 200)
         XCTAssertFalse(decoded.notchPinned)
+        XCTAssertTrue(decoded.notchAlwaysShowIdlePill)
+        XCTAssertEqual(decoded.notchFavoriteActions, ShelfSettings.defaultFavoriteActions)
+    }
+
+    // MARK: - 6. N394 Exact Notch Surface Metrics (GainMesh-Aligned Hardware & Virtual Notch)
+
+    func testHardwareNotchSurfaceMetricsAlignFlushToAuxiliaryCutout() {
+        // MacBook Pro 14" (1512x982, safeAreaTop=37, auxLeft=0..662, auxRight=850..1512 -> notchWidth=188)
+        let notchRect = CGRect(x: 662, y: 945, width: 188, height: 37)
+        let mbp = NotchBoxScreenInfo(
+            id: "mbp-14",
+            frame: CGRect(x: 0, y: 0, width: 1512, height: 982),
+            visibleFrame: CGRect(x: 0, y: 0, width: 1512, height: 945),
+            safeAreaTop: 37,
+            notchWidth: 188,
+            notchRect: notchRect,
+            menuBarHeight: 37,
+            backingScaleFactor: 2.0,
+            isBuiltIn: true
+        )
+
+        let metrics = NotchBoxGeometry.computeSurfaceMetrics(
+            screen: mbp,
+            expandedContentSize: CGSize(width: 528, height: 424)
+        )
+
+        XCTAssertTrue(metrics.isHardwareNotch)
+        // Top edge MUST be flush with screen.frame.maxY (0.0px gap, zero menu-bar clipping)
+        XCTAssertEqual(metrics.canvasFrame.maxY, mbp.frame.maxY, accuracy: 0.5)
+        // Notch rect preserved to 0px accuracy
+        XCTAssertEqual(metrics.notchRect.minX, 662, accuracy: 0.5)
+        XCTAssertEqual(metrics.notchRect.maxX, 850, accuracy: 0.5)
+        XCTAssertEqual(metrics.notchRect.width, 188, accuracy: 0.5)
+        XCTAssertEqual(metrics.notchRect.height, 37, accuracy: 0.5)
+        // Hardware notch inset matches safeAreaTop so expanded content starts cleanly below cutout
+        XCTAssertEqual(metrics.notchInsetHeight, 37, accuracy: 0.5)
+        // Closed notch hugs physical notch width + wings
+        XCTAssertEqual(metrics.idleBody.height, 37, accuracy: 0.5)
+        XCTAssertGreaterThan(metrics.idleWingBody.width, 188)
+        // Canvas centered on exact notch midX (756)
+        XCTAssertEqual(metrics.canvasFrame.midX, notchRect.midX, accuracy: 0.5)
+    }
+
+    func testExternalMonitorVirtualNotchFlushInMenuBarAndAvoidsStatusItems() {
+        let ext = NotchBoxScreenInfo(
+            id: "ext-ultrawide",
+            frame: CGRect(x: 0, y: 0, width: 3840, height: 1620),
+            visibleFrame: CGRect(x: 49, y: 0, width: 3791, height: 1590),
+            safeAreaTop: 0,
+            notchWidth: 0,
+            notchRect: nil,
+            menuBarHeight: 30,
+            backingScaleFactor: 2.0,
+            isBuiltIn: false
+        )
+
+        let centered = NotchBoxGeometry.computeSurfaceMetrics(
+            screen: ext,
+            expandedContentSize: CGSize(width: 528, height: 424),
+            statusAreaMinX: 3200
+        )
+
+        XCTAssertFalse(centered.isHardwareNotch)
+        XCTAssertEqual(centered.canvasFrame.maxY, ext.frame.maxY, accuracy: 0.5)
+        XCTAssertEqual(centered.idleBody.height, 30, accuracy: 0.5)
+        XCTAssertEqual(centered.notchInsetHeight, 0, accuracy: 0.5)
+        XCTAssertEqual(centered.canvasFrame.midX, ext.frame.midX, accuracy: 0.5)
+
+        // When right-side status icons crowd near center, virtual notch shifts left cleanly
+        let narrow = NotchBoxScreenInfo(
+            id: "ext-narrow",
+            frame: CGRect(x: 0, y: 0, width: 1280, height: 800),
+            visibleFrame: CGRect(x: 0, y: 0, width: 1280, height: 774),
+            safeAreaTop: 0,
+            notchWidth: 0,
+            notchRect: nil,
+            menuBarHeight: 26,
+            backingScaleFactor: 1.0,
+            isBuiltIn: false
+        )
+        let shifted = NotchBoxGeometry.computeSurfaceMetrics(
+            screen: narrow,
+            expandedContentSize: CGSize(width: 480, height: 320),
+            statusAreaMinX: 700
+        )
+        XCTAssertLessThan(shifted.notchRect.maxX, 700)
+        XCTAssertEqual(shifted.canvasFrame.maxY, narrow.frame.maxY, accuracy: 0.5)
+    }
+
+    func testLiveActivityProgressClampingAndMediaSnapshotFraction() {
+        let act = NotchLiveActivity(
+            id: "dl-1",
+            kind: .download,
+            title: "Modiv-2.0.dmg",
+            subtitle: "42 MB",
+            progress: 1.45
+        )
+        XCTAssertEqual(act.progress ?? -1, 1.0, accuracy: 0.0001)
+        XCTAssertEqual(act.kind.iconSymbol, "arrow.down.circle.fill")
+
+        let negAct = NotchLiveActivity(id: "conv-1", kind: .conversion, title: "ZIP", progress: -0.2)
+        XCTAssertEqual(negAct.progress ?? -1, 0.0, accuracy: 0.0001)
+
+        let media = NotchMediaSnapshot(
+            title: "Focus Track",
+            artist: "Modiv",
+            isPlaying: true,
+            duration: 200,
+            elapsed: 50,
+            artworkData: Data([0x89, 0x50, 0x4E, 0x47])
+        )
+        XCTAssertEqual(media.progressFraction, 0.25, accuracy: 0.0001)
+        XCTAssertEqual(media.artworkData?.count, 4)
     }
 }
 

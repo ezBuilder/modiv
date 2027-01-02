@@ -1,5 +1,8 @@
 import CoreGraphics
 import Foundation
+#if canImport(AppKit)
+import AppKit
+#endif
 #if canImport(ApplicationServices)
 import ApplicationServices
 #endif
@@ -36,6 +39,17 @@ public struct NotchBoxModifiers: OptionSet, Codable, Sendable, Hashable {
         if cgFlags.contains(.maskShift) { result.insert(.shift) }
         return result
     }
+
+    #if canImport(AppKit)
+    public static func from(nsFlags: NSEvent.ModifierFlags) -> NotchBoxModifiers {
+        var result: NotchBoxModifiers = []
+        if nsFlags.contains(.control) { result.insert(.control) }
+        if nsFlags.contains(.option) { result.insert(.option) }
+        if nsFlags.contains(.command) { result.insert(.command) }
+        if nsFlags.contains(.shift) { result.insert(.shift) }
+        return result
+    }
+    #endif
 }
 
 /// A single key binding (macOS virtual key code + modifier set).
