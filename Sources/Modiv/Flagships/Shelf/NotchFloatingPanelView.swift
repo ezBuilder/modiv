@@ -10,16 +10,18 @@ import UniformTypeIdentifiers
 enum NotchOverlayMode: String, CaseIterable, Identifiable {
     case shelf
     case media
+    case quick
     case iceBar
 
     var id: String { rawValue }
 }
 
-// MARK: - NotchOverlayController (OverlayPanelManager.notchHub)
+// MARK: - NotchOverlayController (Single-Canvas Top-Flush Notch Surface)
 
 @MainActor
 final class NotchOverlayController: ObservableObject {
     static let shared = NotchOverlayController()
+    static let liveActivityNotification = Notification.Name("modiv.notch.liveActivity")
 
     @Published var isOpen: Bool = false {
         didSet {
@@ -29,17 +31,22 @@ final class NotchOverlayController: ObservableObject {
     }
     @Published var boxPhase: NotchBoxPhase = .idlePill
     @Published var anchorStyle: NotchBoxAnchorStyle = .notchAttached
+    @Published var surfaceMetrics: NotchSurfaceMetrics? = nil
     @Published var isPinned: Bool = false
     @Published var activeMode: NotchOverlayMode = .shelf
     @Published var shelves: [ShelfGroup] = NotchShelfBroker.shared.shelvesSnapshot()
     @Published var activeShelfID: UUID = NotchShelfBroker.shared.activeShelfID()
     @Published var items: [NotchShelfItem] = []
     @Published var media: NotchMediaSnapshot = NotchMediaSnapshot()
+    @Published var artworkImage: NSImage? = nil
+    @Published var liveActivities: [NotchLiveActivity] = []
+    @Published var favoriteActionIDs: [String] = NotchShelfBroker.shared.currentSettings().notchFavoriteActions
     @Published var menuBarAnalysis: MenuBarAnalysisSnapshot = MenuBarManagerBroker.shared.analyzeMenuBar()
     @Published var hudNotification: NotchHUDNotification? = nil
     @Published var lanSession: LANShareSession = NotchShelfBroker.shared.currentLANSession()
     @Published var statusNote: String? = nil
     @Published var isEdgeDocked: Bool = false
+    @Published var isLiveNotchActive: Bool = false
     @Published var hubState: MenuBarHubState = MenuBarHubState()
     @Published var hubVitals: MenuBarHubVitalsSnapshot = MenuBarHubVitalsSnapshot()
     @Published var hubIcons: [MenuBarHubIconItem] = []
@@ -52,14 +59,37 @@ final class NotchOverlayController: ObservableObject {
 
     private var stateMachine = NotchBoxStateMachine()
     private let shortcutRouter = NotchBoxShortcutRouter()
+    private let liveMonitor = NotchBoxLiveMonitor()
     nonisolated private let overlayOpenState = OSAllocatedUnfairLock(initialState: false)
+    private var surfacePanel: NotchSurfacePanel?
     private var activeScreenIDs: Set<String> = []
     private var stateTimerTask: Task<Void, Never>?
     private var hudDismissTask: Task<Void, Never>?
+    private var settleRelayoutTask: Task<Void, Never>?
     private var screenObserver: NSObjectProtocol?
+    private var wakeObserver: NSObjectProtocol?
+    private var liveActivityObserver: NSObjectProtocol?
+    private var mediaNotificationTokens: [NSObjectProtocol] = []
     private var keyMonitor: Any?
+    private var localShortcutMonitor: Any?
     private var activeProxyMenu: MenuBarAXProxyMenu?
-    private var currentLang: ResolvedLanguage = AppLanguage.system.resolved()
+    private var lastArtworkCacheKey: String = ""
+    private var artworkFetchTask: Task<Void, Never>?
+    var currentLang: ResolvedLanguage = AppLanguage.system.resolved()
+    var diagnosticHitTargets: [String: CGRect] = [:]
+    var lastMediaCommandTriggered: String? = nil
+
+    /// Exposes the live top-flush NotchSurfacePanel window ID for diagnostic screen/window capture.
+    var surfacePanelWindowNumber: CGWindowID? {
+        guard let panel = surfacePanel, panel.isVisible, panel.windowNumber > 0 else { return nil }
+        return CGWindowID(panel.windowNumber)
+    }
+
+    /// Exposes the live top-flush NotchSurfacePanel frame in global AppKit coordinates.
+    var surfacePanelFrame: CGRect? {
+        guard let panel = surfacePanel, panel.isVisible else { return nil }
+        return panel.frame
+    }
 
     private init() {
         screenObserver = NotificationCenter.default.addObserver(
@@ -68,13 +98,246 @@ final class NotchOverlayController: ObservableObject {
             queue: .main
         ) { [weak self] _ in
             Task { @MainActor in
-                self?.handleScreenParametersChanged()
+                self?.scheduleRelayoutAfterDisplaysSettle()
+            }
+        }
+        wakeObserver = NSWorkspace.shared.notificationCenter.addObserver(
+            forName: NSWorkspace.didWakeNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            Task { @MainActor in
+                self?.scheduleRelayoutAfterDisplaysSettle()
+            }
+        }
+        liveActivityObserver = NotificationCenter.default.addObserver(
+            forName: Self.liveActivityNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] note in
+            guard let activity = note.object as? NotchLiveActivity else { return }
+            Task { @MainActor in
+                self?.upsertLiveActivity(activity)
             }
         }
     }
 
+    /// Starts the persistent top-flush Notch Box (hardware notch or external virtual notch),
+    /// global/local shortcuts, hover/drag monitor, and Now Playing player notifications.
+    func startLiveNotch(lang: ResolvedLanguage) {
+        currentLang = lang
+        isLiveNotchActive = true
+        let settings = NotchShelfBroker.shared.currentSettings()
+        favoriteActionIDs = settings.notchFavoriteActions
+        activateShortcuts(lang: lang)
+        installLocalShortcutMonitor()
+
+        if !mediaNotificationTokens.isEmpty {
+            NotchMediaBridge.shared.stopObservingPlayerNotifications(mediaNotificationTokens)
+        }
+        mediaNotificationTokens = NotchMediaBridge.shared.startObservingPlayerNotifications { [weak self] in
+            Task { @MainActor in
+                guard let self else { return }
+                self.media = NotchShelfBroker.shared.fetchNowPlaying()
+                self.refreshArtworkIfNeeded()
+            }
+        }
+
+        liveMonitor.start(
+            callbacks: NotchBoxLiveMonitor.Callbacks(
+                isEnabled: { [weak self] in
+                    guard let self else { return false }
+                    return self.isLiveNotchActive && NotchShelfBroker.shared.currentSettings().notchHoverEnabled
+                },
+                currentPhase: { [weak self] in
+                    self?.boxPhase ?? .idlePill
+                },
+                currentPanelFrame: { [weak self] in
+                    guard let self else { return nil }
+                    switch self.boxPhase {
+                    case .expanded: return self.surfaceMetrics?.expandedBody
+                    case .hoverPeek, .dragReceive: return self.surfaceMetrics?.peekBody
+                    default: return self.surfaceMetrics?.idleBody
+                    }
+                },
+                displayScope: {
+                    NotchShelfBroker.shared.currentSettings().notchDisplayScope
+                },
+                hoverGuardPt: { 4.0 },
+                onEnterTopBand: { [weak self] depthFromTop, notchHeight, isDragging in
+                    guard let self else { return }
+                    let now = CFAbsoluteTimeGetCurrent()
+                    let res = self.stateMachine.handle(
+                        .pointerEnteredTopBand(
+                            depthFromTop: depthFromTop,
+                            notchHeight: notchHeight,
+                            isDragging: isDragging,
+                            timestamp: now
+                        )
+                    )
+                    self.applyStateMachineResult(res)
+                    if res.phase == .hoverPeek || res.phase == .dragReceive {
+                        self.showCompactPeek(phase: res.phase, lang: self.currentLang)
+                    }
+                },
+                onLeaveHitZone: { [weak self] isDragging in
+                    guard let self else { return }
+                    guard !self.isPinned else { return }
+                    let now = CFAbsoluteTimeGetCurrent()
+                    let res = self.stateMachine.handle(
+                        .pointerLeftHitZone(
+                            isDragging: isDragging,
+                            hasActiveMenuPopup: self.activeProxyMenu != nil,
+                            timestamp: now
+                        )
+                    )
+                    self.applyStateMachineResult(res)
+                },
+                onReenterHitZone: { [weak self] in
+                    guard let self else { return }
+                    self.stateTimerTask?.cancel()
+                    self.stateTimerTask = nil
+                },
+                onDragEnded: { [weak self] in
+                    self?.handleLiveDragEnded()
+                }
+            )
+        )
+
+        syncFromBrokers()
+        if settings.notchAlwaysShowIdlePill {
+            presentIdleSurface(lang: lang)
+        }
+    }
+
+    /// Stops all Notch Box live monitors and closes the surface panel.
+    func stopLiveNotch() {
+        isLiveNotchActive = false
+        liveMonitor.stop()
+        if !mediaNotificationTokens.isEmpty {
+            NotchMediaBridge.shared.stopObservingPlayerNotifications(mediaNotificationTokens)
+            mediaNotificationTokens = []
+        }
+        deactivateShortcuts()
+        removeLocalShortcutMonitor()
+        settleRelayoutTask?.cancel()
+        settleRelayoutTask = nil
+        dismissSurfaceCompletely()
+    }
+
+    /// Feeds a synthetic pointer sample (for automated CGEvent/verification harnesses).
+    func evaluateLivePointer(point: CGPoint, isDragging: Bool = false, isMouseUp: Bool = false) {
+        liveMonitor.evaluate(point: point, isDragging: isDragging, isMouseUp: isMouseUp)
+    }
+
+    private func handleLiveDragEnded() {
+        if boxPhase == .dragReceive {
+            let res = stateMachine.handle(
+                .pointerLeftHitZone(
+                    isDragging: false,
+                    hasActiveMenuPopup: activeProxyMenu != nil,
+                    timestamp: CFAbsoluteTimeGetCurrent()
+                )
+            )
+            applyStateMachineResult(res)
+        }
+    }
+
+    // MARK: - Live Activity Progress API (Downloads / Conversions / Updates / Transfers)
+
+    func upsertLiveActivity(_ activity: NotchLiveActivity) {
+        if let idx = liveActivities.firstIndex(where: { $0.id == activity.id }) {
+            liveActivities[idx] = activity
+        } else {
+            liveActivities.insert(activity, at: 0)
+        }
+        if liveActivities.count > 6 {
+            liveActivities = Array(liveActivities.prefix(6))
+        }
+        if isLiveNotchActive && surfacePanel == nil && NotchShelfBroker.shared.currentSettings().notchAlwaysShowIdlePill {
+            presentIdleSurface(lang: currentLang)
+        }
+    }
+
+    func completeLiveActivity(id: String, detail: String? = nil) {
+        guard let idx = liveActivities.firstIndex(where: { $0.id == id }) else { return }
+        let cur = liveActivities[idx]
+        liveActivities[idx] = NotchLiveActivity(
+            id: cur.id,
+            kind: cur.kind,
+            title: cur.title,
+            subtitle: detail ?? cur.subtitle,
+            progress: 1.0,
+            isCompleted: true,
+            updatedAt: Date()
+        )
+    }
+
+    func dismissLiveActivity(id: String) {
+        liveActivities.removeAll(where: { $0.id == id })
+    }
+
+    // MARK: - Quick Launch & Favorites
+
+    func launchSurface(_ destination: QuickSurfaceDestination) {
+        hide()
+        QuickSurfaceRouter.shared.open(destination)
+    }
+
+    func runFavoriteAction(_ descriptor: NotchFavoriteActionDescriptor) {
+        if descriptor.id == "keep_awake" {
+            toggleKeepAwakeFromNotch()
+            return
+        }
+        statusNote = descriptor.title(lang: currentLang)
+        QuickSurfaceRouter.shared.runInstantAction(descriptor.instantAction)
+        quickPeek = NotchBoxQuickPeekSnapshot.captureOnDemand()
+    }
+
+    func toggleFavoriteAction(id: String) {
+        if let idx = favoriteActionIDs.firstIndex(of: id) {
+            if favoriteActionIDs.count > 1 {
+                favoriteActionIDs.remove(at: idx)
+            }
+        } else {
+            favoriteActionIDs.append(id)
+        }
+        let updated = favoriteActionIDs
+        NotchShelfBroker.shared.updateSettings { $0.notchFavoriteActions = updated }
+    }
+
+    private func refreshArtworkIfNeeded() {
+        if let data = media.artworkData, !data.isEmpty {
+            let key = "data:\(data.count):\(media.title)"
+            if key != lastArtworkCacheKey {
+                lastArtworkCacheKey = key
+                artworkImage = NSImage(data: data)
+            }
+            return
+        }
+        if let urlStr = media.artworkURL, !urlStr.isEmpty, let url = URL(string: urlStr) {
+            let key = "url:\(urlStr)"
+            if key != lastArtworkCacheKey {
+                lastArtworkCacheKey = key
+                artworkFetchTask?.cancel()
+                artworkFetchTask = Task.detached(priority: .utility) { [weak self] in
+                    guard let (data, _) = try? await URLSession.shared.data(from: url),
+                          let img = NSImage(data: data) else { return }
+                    await MainActor.run {
+                        self?.artworkImage = img
+                    }
+                }
+            }
+            return
+        }
+        if !media.hasTrack {
+            lastArtworkCacheKey = ""
+            artworkImage = nil
+        }
+    }
+
     /// Starts global shortcut routing (`⌃⌥N/S/M/O/H`, `Esc`) when Accessibility is granted;
-    /// falls back cleanly to menu-bar and in-app controls otherwise.
+    /// falls back cleanly to local key monitor, menu-bar, and in-app controls otherwise.
     func activateShortcuts(lang: ResolvedLanguage) {
         currentLang = lang
         let settings = NotchShelfBroker.shared.currentSettings()
@@ -98,6 +361,42 @@ final class NotchOverlayController: ObservableObject {
     func deactivateShortcuts() {
         shortcutRouter.stopGlobalListening()
         shortcutsAccessibilityActive = false
+    }
+
+    private func installLocalShortcutMonitor() {
+        guard localShortcutMonitor == nil else { return }
+        localShortcutMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
+            guard let self else { return event }
+            let mods = NotchBoxModifiers.from(nsFlags: event.modifierFlags)
+            if let action = self.shortcutRouter.match(
+                keyCode: event.keyCode,
+                modifiers: mods,
+                isOverlayOpen: self.isOpen
+            ) {
+                self.handleShortcutAction(action)
+                return nil
+            }
+            return event
+        }
+    }
+
+    private func removeLocalShortcutMonitor() {
+        if let monitor = localShortcutMonitor {
+            NSEvent.removeMonitor(monitor)
+            localShortcutMonitor = nil
+        }
+    }
+
+    private func scheduleRelayoutAfterDisplaysSettle() {
+        handleScreenParametersChanged()
+        settleRelayoutTask?.cancel()
+        settleRelayoutTask = Task { @MainActor [weak self] in
+            for delay in [0.6, 2.0, 4.5] {
+                try? await Task.sleep(nanoseconds: UInt64(delay * 1_000_000_000))
+                guard !Task.isCancelled else { return }
+                self?.handleScreenParametersChanged()
+            }
+        }
     }
 
     /// Unified routing entry point shared with N383 Ring/Deck/Pane surfaces.
@@ -191,8 +490,8 @@ final class NotchOverlayController: ObservableObject {
         statusNote = L10n.t("notch.box.quick_clipboard_copied", lang: currentLang)
     }
 
-    /// Reconciles disconnected displays immediately on `didChangeScreenParametersNotification`
-    /// so orphaned panels never remain off-screen.
+    /// Reconciles disconnected displays, resolution, or scale changes immediately so the
+    /// notch surface stays aligned within 1px of the top screen edge / physical cutout.
     func handleScreenParametersChanged() {
         let liveScreens = NotchBoxGeometry.liveScreens()
         let orphans = NotchBoxGeometry.reconcileOrphanedScreens(
@@ -201,21 +500,23 @@ final class NotchOverlayController: ObservableObject {
         )
         if !orphans.isEmpty {
             activeScreenIDs.subtract(orphans)
-            if !isOpen {
+            if !isOpen && !isLiveNotchActive {
                 OverlayPanelManager.shared.hide(slot: .notchHub)
             }
         }
-        repositionIfOpen()
+        if isLiveNotchActive || isOpen || surfacePanel != nil {
+            let target = resolveTargetScreen(from: liveScreens)
+            if let target {
+                rebuildSurfacePanel(for: target)
+            }
+        }
     }
 
     func repositionIfOpen() {
-        guard isOpen else { return }
-        if let note = hudNotification, boxPhase == .compactHUD {
-            showHUD(note, lang: currentLang)
-        } else if boxPhase == .hoverPeek || boxPhase == .dragReceive {
-            showCompactPeek(phase: boxPhase, lang: currentLang)
-        } else {
-            showExpanded(lang: currentLang, mode: activeMode)
+        guard isOpen || surfacePanel != nil else { return }
+        let liveScreens = NotchBoxGeometry.liveScreens()
+        if let target = resolveTargetScreen(from: liveScreens) {
+            rebuildSurfacePanel(for: target)
         }
     }
 
@@ -224,11 +525,160 @@ final class NotchOverlayController: ObservableObject {
         activeShelfID = NotchShelfBroker.shared.activeShelfID()
         items = NotchShelfBroker.shared.itemsSnapshot()
         media = NotchShelfBroker.shared.fetchNowPlaying()
+        refreshArtworkIfNeeded()
         lanSession = NotchShelfBroker.shared.currentLANSession()
         menuBarAnalysis = MenuBarManagerBroker.shared.analyzeMenuBar()
         quickPeek = NotchBoxQuickPeekSnapshot.captureOnDemand()
         recentClipboard = captureRecentClipboardItems(limit: 3)
         syncHubSnapshot(includeNetwork: false)
+    }
+
+    private func resolveTargetScreen(from liveScreens: [NotchBoxScreenInfo]) -> NotchBoxScreenInfo? {
+        guard !liveScreens.isEmpty else { return nil }
+        let settings = NotchShelfBroker.shared.currentSettings()
+        switch settings.notchDisplayScope {
+        case .builtInNotchOnly:
+            if let builtIn = liveScreens.first(where: { $0.hasNotch && $0.isBuiltIn }) ?? liveScreens.first(where: { $0.hasNotch }) {
+                return builtIn
+            }
+            return liveScreens.first(where: { $0.frame.origin == .zero }) ?? liveScreens.first
+        case .pointerScreen, .allDisplays:
+            let pt = NSEvent.mouseLocation
+            if let hit = liveScreens.first(where: { $0.frame.contains(pt) }) {
+                return hit
+            }
+            if let builtIn = liveScreens.first(where: { $0.hasNotch }) {
+                return builtIn
+            }
+            return liveScreens.first(where: { $0.frame.origin == .zero }) ?? liveScreens.first
+        }
+    }
+
+    private func statusAreaMinX(on screenFrame: CGRect) -> CGFloat? {
+        let bandH: CGFloat = 44
+        let band = CGRect(
+            x: screenFrame.minX,
+            y: screenFrame.maxY - bandH,
+            width: screenFrame.width,
+            height: bandH
+        )
+        return NSApp.windows
+            .filter { String(describing: type(of: $0)).contains("StatusBar") }
+            .filter { $0.frame.width > 0 && $0.frame.width < 200 }
+            .filter { band.intersects($0.frame) }
+            .map(\.frame.minX)
+            .min()
+    }
+
+    private func ensureSurfacePanel(for screen: NotchBoxScreenInfo) {
+        let maxExpanded = CGSize(width: 540, height: 500)
+        let statusMinX = statusAreaMinX(on: screen.frame)
+        let metrics = NotchBoxGeometry.computeSurfaceMetrics(
+            screen: screen,
+            expandedContentSize: maxExpanded,
+            statusAreaMinX: statusMinX
+        )
+        surfaceMetrics = metrics
+        anchorStyle = metrics.isHardwareNotch ? .notchAttached : .floatingIsland
+        isEdgeDocked = false
+        activeScreenIDs.insert(screen.id)
+
+        if let panel = surfacePanel {
+            if panel.frame != metrics.canvasFrame {
+                panel.setFrame(metrics.canvasFrame, display: true)
+            }
+            if !panel.isVisible {
+                panel.orderFrontRegardless()
+            }
+            return
+        }
+
+        let panel = NotchSurfacePanel(contentRect: metrics.canvasFrame)
+        panel.onEscape = { [weak self] in
+            self?.handleEscapePress()
+        }
+        let hosting = NotchFirstMouseHostingView(rootView: NotchUnifiedStageView(controller: self))
+        hosting.onFileURLsDropped = { [weak self] urls in
+            guard let self, !urls.isEmpty else { return false }
+            _ = NotchShelfBroker.shared.addFileURLs(urls)
+            self.syncFromBrokers()
+            if self.boxPhase != .expanded {
+                self.showExpanded(lang: self.currentLang, mode: .shelf)
+            } else if self.activeMode != .shelf {
+                self.switchMode(.shelf)
+            }
+            return true
+        }
+        hosting.onDragHoverChanged = { [weak self] entering in
+            guard let self else { return }
+            if entering && self.boxPhase != .expanded {
+                self.showCompactPeek(phase: .dragReceive, lang: self.currentLang)
+            }
+        }
+        hosting.translatesAutoresizingMaskIntoConstraints = true
+        hosting.autoresizingMask = [.width, .height]
+        hosting.sizingOptions = []
+        hosting.safeAreaRegions = []
+        hosting.frame = CGRect(origin: .zero, size: metrics.canvasFrame.size)
+        panel.contentView = hosting
+        panel.setFrame(metrics.canvasFrame, display: true)
+        panel.orderFrontRegardless()
+        surfacePanel = panel
+    }
+
+    private func rebuildSurfacePanel(for screen: NotchBoxScreenInfo) {
+        let maxExpanded = CGSize(width: 540, height: 500)
+        let statusMinX = statusAreaMinX(on: screen.frame)
+        let metrics = NotchBoxGeometry.computeSurfaceMetrics(
+            screen: screen,
+            expandedContentSize: maxExpanded,
+            statusAreaMinX: statusMinX
+        )
+        surfaceMetrics = metrics
+        anchorStyle = metrics.isHardwareNotch ? .notchAttached : .floatingIsland
+        activeScreenIDs.insert(screen.id)
+
+        if let panel = surfacePanel {
+            panel.setFrame(metrics.canvasFrame, display: true)
+            panel.contentView?.frame = CGRect(origin: .zero, size: metrics.canvasFrame.size)
+            panel.orderFrontRegardless()
+        } else {
+            ensureSurfacePanel(for: screen)
+        }
+    }
+
+    /// Presents the persistent top-flush Idle Notch (hardware notch or external virtual notch).
+    func presentIdleSurface(lang: ResolvedLanguage) {
+        currentLang = lang
+        let liveScreens = NotchBoxGeometry.liveScreens()
+        guard let target = resolveTargetScreen(from: liveScreens) else { return }
+        ensureSurfacePanel(for: target)
+        boxPhase = .idlePill
+        hudNotification = nil
+        isOpen = false
+        surfacePanel?.allowBecomeKey = false
+        surfacePanel?.ignoresMouseEvents = false
+        surfacePanel?.orderFrontRegardless()
+    }
+
+    /// Completely closes and releases the Notch surface panel.
+    func dismissSurfaceCompletely() {
+        removeKeyMonitor()
+        hubAudio.rest()
+        activeProxyMenu = nil
+        stateTimerTask?.cancel()
+        stateTimerTask = nil
+        hudDismissTask?.cancel()
+        hudDismissTask = nil
+        hudNotification = nil
+        _ = stateMachine.handle(.dismissRequested)
+        boxPhase = .idlePill
+        isOpen = false
+        surfacePanel?.orderOut(nil)
+        surfacePanel?.contentView = nil
+        surfacePanel = nil
+        OverlayPanelManager.shared.hide(slot: .notchHub)
+        externalRouteDelegate?.notchBoxDidDismiss()
     }
 
     private func captureRecentClipboardItems(limit: Int) -> [NotchQuickClipboardItem] {
@@ -297,60 +747,30 @@ final class NotchOverlayController: ObservableObject {
         }
     }
 
-    /// Shows the compact HoverPeek or DragReceive pill anchored to the notch or Floating Island.
+    /// Shows the compact HoverPeek or DragReceive state inside the single top-flush Notch surface.
     func showCompactPeek(phase: NotchBoxPhase, lang: ResolvedLanguage) {
         currentLang = lang
-        boxPhase = phase
         hudNotification = nil
         hudDismissTask?.cancel()
         quickPeek = NotchBoxQuickPeekSnapshot.captureOnDemand()
         media = NotchShelfBroker.shared.fetchNowPlaying()
+        refreshArtworkIfNeeded()
         items = NotchShelfBroker.shared.itemsSnapshot()
-        isOpen = true
 
         let settings = NotchShelfBroker.shared.currentSettings()
         let screens = NotchBoxGeometry.liveScreens()
-        let size = CGSize(width: phase == .dragReceive ? 316 : 292, height: 38)
-        let placement = NotchBoxGeometry.computePlacement(
-            screens: screens,
-            pointerLocation: NSEvent.mouseLocation,
-            phase: phase,
-            panelSize: size,
-            scope: settings.notchDisplayScope,
-            fallbackStyle: settings.notchFallbackStyle,
-            edgeDockPreferences: settings.edgeDockPreferences,
-            allowInFullscreen: !settings.notchAutoHideOnFullscreen,
-            preferredScreenID: settings.edgeDockPreferredScreenID,
-            activeScreenIDs: activeScreenIDs
-        )
-        if placement.shouldHideForFullscreen {
+        guard let target = resolveTargetScreen(from: screens) else { return }
+        if target.isFullscreenActive && settings.notchAutoHideOnFullscreen && phase != .dragReceive {
             hide()
             return
         }
-        anchorStyle = placement.anchorStyle
-        if let sid = placement.screenID { activeScreenIDs.insert(sid) }
 
-        OverlayPanelManager.shared.show(
-            slot: .notchHub,
-            frame: placement.frame,
-            appearance: NSAppearance(named: .darkAqua),
-            activates: false,
-            ignoresMouseEvents: false,
-            onEscape: { [weak self] in self?.hide() }
-        ) {
-            NotchPeekPillView(
-                phase: phase,
-                anchorStyle: placement.anchorStyle,
-                itemCount: self.items.count,
-                media: self.media,
-                quickPeek: self.quickPeek,
-                lang: lang,
-                onTapOpen: { [weak self] in
-                    guard let self else { return }
-                    self.showExpanded(lang: self.currentLang, mode: self.activeMode)
-                }
-            )
-        }
+        ensureSurfacePanel(for: target)
+        boxPhase = phase
+        isOpen = true
+        surfacePanel?.allowBecomeKey = false
+        surfacePanel?.ignoresMouseEvents = false
+        surfacePanel?.orderFrontRegardless()
     }
 
     func syncHubSnapshot(includeNetwork: Bool) {
@@ -376,21 +796,31 @@ final class NotchOverlayController: ObservableObject {
     func switchMode(_ mode: NotchOverlayMode) {
         activeMode = mode
         syncFromBrokers()
+        if mode == .iceBar {
+            installKeyMonitor()
+        } else {
+            removeKeyMonitor()
+            hubAudio.rest()
+        }
         if isOpen && hudNotification == nil {
-            showExpanded(lang: currentLang, mode: mode)
+            boxPhase = .expanded
         }
     }
 
-    private func panelSize(for mode: NotchOverlayMode) -> CGSize {
+    func expandedContentSize(for mode: NotchOverlayMode) -> CGSize {
         switch mode {
         case .iceBar:
             return CGSize(width: 540, height: 500)
         case .shelf:
-            return CGSize(width: 476, height: 276)
+            return CGSize(width: 484, height: 288)
         case .media:
-            return CGSize(width: 468, height: 248)
+            return CGSize(width: 472, height: 274)
+        case .quick:
+            return CGSize(width: 484, height: liveActivities.isEmpty ? 268 : 332)
         }
     }
+
+    var resolvedLang: ResolvedLanguage { currentLang }
 
     func toggleExpanded(lang: ResolvedLanguage, mode: NotchOverlayMode? = nil) {
         if isOpen && boxPhase == .expanded && (mode == nil || mode == activeMode) {
@@ -407,47 +837,56 @@ final class NotchOverlayController: ObservableObject {
         hudDismissTask?.cancel()
         stateTimerTask?.cancel()
         let transition = stateMachine.handle(.openExpanded(tab: mode.asBoxTab))
-        boxPhase = transition.phase
         syncFromBrokers()
-        isOpen = true
 
-        let geo = MenuBarManagerBroker.shared.measureNotchGeometry()
-        let panelSize = panelSize(for: mode)
         let settings = NotchShelfBroker.shared.currentSettings()
         let liveScreens = NotchBoxGeometry.liveScreens()
-        let fallbackScreens = liveScreens.isEmpty
-            ? [NotchBoxScreenInfo(
-                id: "fallback",
-                frame: CGRect(x: 0, y: 0, width: geo.screenWidth, height: geo.screenHeight),
-                safeAreaTop: geo.hasNotch ? geo.menuBarHeight : 0,
-                notchWidth: geo.notchWidth,
-                menuBarHeight: geo.menuBarHeight,
-                isBuiltIn: geo.hasNotch
-            )]
-            : liveScreens
-        let placement = NotchBoxGeometry.computePlacement(
-            screens: fallbackScreens,
-            pointerLocation: NSEvent.mouseLocation,
-            phase: .expanded,
-            panelSize: panelSize,
-            scope: settings.notchDisplayScope,
-            fallbackStyle: settings.notchFallbackStyle,
-            edgeDockPreferences: settings.edgeDockPreferences,
-            allowInFullscreen: !settings.notchAutoHideOnFullscreen,
-            preferredScreenID: settings.edgeDockPreferredScreenID,
-            activeScreenIDs: activeScreenIDs
-        )
-        if placement.shouldHideForFullscreen {
+        guard let target = resolveTargetScreen(from: liveScreens) else { return }
+
+        if target.isFullscreenActive && settings.notchAutoHideOnFullscreen {
             hide()
             return
         }
-        anchorStyle = placement.anchorStyle
-        isEdgeDocked = (placement.anchorStyle == .edgeDock)
-        if let sid = placement.screenID { activeScreenIDs.insert(sid) }
-        if placement.didFallbackScreen && isEdgeDocked {
-            statusNote = L10n.t("shelf.edge_dock.screen_fallback_note", lang: lang)
+
+        // Preserve explicit Edge Dock preference on non-notch displays via OverlayPanelManager.
+        let useEdgeDock = settings.edgeDockPreferences.enabled || (!target.hasNotch && settings.notchFallbackStyle == .edgeDock)
+        if useEdgeDock {
+            boxPhase = transition.phase
+            isOpen = true
+            let placement = NotchBoxGeometry.computePlacement(
+                screens: liveScreens,
+                pointerLocation: NSEvent.mouseLocation,
+                phase: .expanded,
+                panelSize: expandedContentSize(for: mode),
+                scope: settings.notchDisplayScope,
+                fallbackStyle: settings.notchFallbackStyle,
+                edgeDockPreferences: settings.edgeDockPreferences,
+                allowInFullscreen: !settings.notchAutoHideOnFullscreen,
+                preferredScreenID: settings.edgeDockPreferredScreenID,
+                activeScreenIDs: activeScreenIDs
+            )
+            anchorStyle = .edgeDock
+            isEdgeDocked = true
+            surfacePanel?.orderOut(nil)
+            if mode == .iceBar { installKeyMonitor() } else { removeKeyMonitor(); hubAudio.rest() }
+            OverlayPanelManager.shared.show(
+                slot: .notchHub,
+                frame: placement.frame,
+                appearance: mode == .iceBar ? nil : NSAppearance(named: .darkAqua),
+                activates: true,
+                ignoresMouseEvents: false,
+                policy: .notchExpanded,
+                onEscape: { [weak self] in self?.handleEscapePress() }
+            ) {
+                NotchFloatingPanelView(controller: self, lang: lang)
+            }
+            return
         }
-        let frame = placement.frame
+
+        OverlayPanelManager.shared.hide(slot: .notchHub)
+        ensureSurfacePanel(for: target)
+        boxPhase = transition.phase
+        isOpen = true
 
         if mode == .iceBar {
             installKeyMonitor()
@@ -456,73 +895,26 @@ final class NotchOverlayController: ObservableObject {
             hubAudio.rest()
         }
 
-        OverlayPanelManager.shared.show(
-            slot: .notchHub,
-            frame: frame,
-            appearance: mode == .iceBar ? nil : NSAppearance(named: .darkAqua),
-            activates: true,
-            ignoresMouseEvents: false,
-            policy: .notchExpanded,
-            onEscape: { [weak self] in
-                guard let self else { return }
-                self.handleEscapePress()
-            }
-        ) {
-            NotchFloatingPanelView(controller: self, lang: lang)
-        }
+        surfacePanel?.ignoresMouseEvents = false
+        surfacePanel?.allowBecomeKey = true
+        surfacePanel?.makeKeyAndOrderFront(nil)
     }
 
     func showHUD(_ notification: NotchHUDNotification, lang: ResolvedLanguage) {
         currentLang = lang
         let transition = stateMachine.handle(.hudTriggered(notification, timestamp: CFAbsoluteTimeGetCurrent()))
         guard transition.phase == .compactHUD else { return }
-        boxPhase = .compactHUD
         hudNotification = notification
-        isOpen = true
         hudDismissTask?.cancel()
 
-        let geo = MenuBarManagerBroker.shared.measureNotchGeometry()
-        let panelW: CGFloat = max(316, geo.notchWidth + 132)
-        let panelH: CGFloat = max(50, geo.menuBarHeight + 18)
-        let settings = NotchShelfBroker.shared.currentSettings()
         let screens = NotchBoxGeometry.liveScreens()
-        let placement = NotchBoxGeometry.computePlacement(
-            screens: screens.isEmpty
-                ? [NotchBoxScreenInfo(
-                    id: "fallback",
-                    frame: CGRect(x: 0, y: 0, width: geo.screenWidth, height: geo.screenHeight),
-                    safeAreaTop: geo.hasNotch ? geo.menuBarHeight : 0,
-                    notchWidth: geo.notchWidth,
-                    menuBarHeight: geo.menuBarHeight,
-                    isBuiltIn: geo.hasNotch
-                )]
-                : screens,
-            pointerLocation: NSEvent.mouseLocation,
-            phase: .compactHUD,
-            panelSize: CGSize(width: panelW, height: panelH),
-            scope: settings.notchDisplayScope,
-            fallbackStyle: settings.notchFallbackStyle,
-            edgeDockPreferences: settings.edgeDockPreferences,
-            allowInFullscreen: true,
-            preferredScreenID: settings.edgeDockPreferredScreenID,
-            activeScreenIDs: activeScreenIDs
-        )
-        anchorStyle = placement.anchorStyle
-        if let sid = placement.screenID { activeScreenIDs.insert(sid) }
-
-        var hudPolicy = FloatingPanelPolicy.notchPassive
-        hudPolicy.ignoresMouseEvents = transition.ignoresMouseEvents
-        OverlayPanelManager.shared.show(
-            slot: .notchHub,
-            frame: placement.frame,
-            appearance: NSAppearance(named: .darkAqua),
-            activates: false,
-            ignoresMouseEvents: transition.ignoresMouseEvents,
-            policy: hudPolicy,
-            onEscape: { [weak self] in self?.hide() }
-        ) {
-            NotchCompactHUDView(notification: notification, anchorStyle: placement.anchorStyle, lang: lang)
-        }
+        guard let target = resolveTargetScreen(from: screens) else { return }
+        ensureSurfacePanel(for: target)
+        boxPhase = .compactHUD
+        isOpen = true
+        surfacePanel?.allowBecomeKey = false
+        surfacePanel?.ignoresMouseEvents = transition.ignoresMouseEvents
+        surfacePanel?.orderFrontRegardless()
 
         let dismissDelay = stateMachine.timing.hudAutoDismissDelay
         hudDismissTask = Task { @MainActor [weak self] in
@@ -551,6 +943,15 @@ final class NotchOverlayController: ObservableObject {
         boxPhase = .idlePill
         isOpen = false
         OverlayPanelManager.shared.hide(slot: .notchHub)
+
+        let keepIdle = isLiveNotchActive && NotchShelfBroker.shared.currentSettings().notchAlwaysShowIdlePill
+        if keepIdle, let panel = surfacePanel {
+            panel.allowBecomeKey = false
+            panel.ignoresMouseEvents = false
+            panel.orderFrontRegardless()
+        } else {
+            surfacePanel?.orderOut(nil)
+        }
         externalRouteDelegate?.notchBoxDidDismiss()
     }
 
@@ -778,6 +1179,7 @@ final class NotchOverlayController: ObservableObject {
 struct NotchFloatingPanelView: View {
     @ObservedObject var controller: NotchOverlayController
     let lang: ResolvedLanguage
+    var embeddedInUnifiedSurface: Bool = false
     @State private var isDropTargeted = false
 
     private func t(_ key: String) -> String { L10n.t(key, lang: lang) }
@@ -790,30 +1192,64 @@ struct NotchFloatingPanelView: View {
         lang == .ko
     }
 
+    @ViewBuilder
+    private var activeModeBody: some View {
+        switch controller.activeMode {
+        case .shelf:
+            shelfBody
+        case .media:
+            mediaBody
+        case .quick:
+            NotchQuickLaunchView(
+                favoriteIDs: controller.favoriteActionIDs,
+                liveActivities: controller.liveActivities,
+                keepAwakeActive: controller.quickPeek.keepAwakeActive,
+                lang: lang,
+                onLaunchSurface: { controller.launchSurface($0) },
+                onRunFavorite: { controller.runFavoriteAction($0) },
+                onToggleFavoriteID: { controller.toggleFavoriteAction(id: $0) },
+                onDismissActivity: { controller.dismissLiveActivity(id: $0) }
+            )
+        case .iceBar:
+            iceBarBody
+        }
+    }
+
     var body: some View {
+        let shouldFitContentHeight = embeddedInUnifiedSurface && !isHubAdaptiveMode
         let content = VStack(spacing: 10) {
             topBar
-            Group {
-                switch controller.activeMode {
-                case .shelf:
-                    shelfBody
-                case .media:
-                    mediaBody
-                case .iceBar:
-                    iceBarBody
-                }
-            }
-            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+            activeModeBody
+                .transition(.identity)
+                .animation(nil, value: controller.activeMode)
+                .frame(maxWidth: .infinity, maxHeight: shouldFitContentHeight ? nil : .infinity, alignment: .top)
         }
         .padding(.horizontal, 16)
-        .padding(.top, 14)
+        .padding(.top, embeddedInUnifiedSurface ? 10 : 14)
         .padding(.bottom, 14)
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .frame(maxWidth: .infinity, maxHeight: shouldFitContentHeight ? nil : .infinity, alignment: .top)
+        .background(
+            GeometryReader { geo in
+                Color.clear.preference(
+                    key: NotchExpandedHeightPreferenceKey.self,
+                    value: shouldFitContentHeight ? geo.size.height : 0
+                )
+            }
+        )
         .onDrop(of: [.fileURL, .url, .plainText, .image], isTargeted: $isDropTargeted) { providers in
             controller.handleDroppedProviders(providers)
         }
 
-        if isHubAdaptiveMode {
+        if embeddedInUnifiedSurface {
+            if isHubAdaptiveMode {
+                content
+                    .crystal(.floating, 16)
+                    .padding(6)
+            } else {
+                content
+                    .preferredColorScheme(.dark)
+            }
+        } else if isHubAdaptiveMode {
             content
                 .crystal(.floating, controller.isEdgeDocked ? 20 : 22)
         } else {
@@ -838,6 +1274,7 @@ struct NotchFloatingPanelView: View {
             HStack(spacing: 4) {
                 notchModeChip(.shelf, icon: "tray.and.arrow.down.fill", label: L10n.tf("shelf.notch.tab_shelf", lang: lang, controller.items.count))
                 notchModeChip(.media, icon: "waveform", label: t("shelf.notch.tab_media"))
+                notchModeChip(.quick, icon: "bolt.circle", label: t("notch.box.tab.quick"))
                 notchModeChip(.iceBar, icon: "menubar.rectangle", label: t("shelf.notch.tab_icebar"))
             }
 
@@ -899,6 +1336,7 @@ struct NotchFloatingPanelView: View {
             .background(selected ? M.primaryFill : unselectedBG, in: Capsule())
         }
         .buttonStyle(.plain)
+        .reportNotchHitTarget("tab.\(mode.rawValue)")
     }
 
     private var shelfBody: some View {
@@ -946,11 +1384,14 @@ struct NotchFloatingPanelView: View {
                         .font(M.Fonts.caption)
                         .foregroundStyle(Color.white.opacity(0.58))
                 }
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .frame(maxWidth: .infinity)
+                .frame(height: embeddedInUnifiedSurface ? 108 : nil)
+                .frame(maxHeight: embeddedInUnifiedSurface ? nil : .infinity)
                 .background(
                     (isDropTargeted ? M.ok.opacity(0.20) : Color.white.opacity(0.06)),
                     in: M.shape(14)
                 )
+                .reportNotchHitTarget("shelf.dropzone")
             } else {
                 ScrollView(.horizontal, showsIndicators: false) {
                     HStack(spacing: 8) {
@@ -960,18 +1401,32 @@ struct NotchFloatingPanelView: View {
                     }
                     .padding(.vertical, 2)
                 }
-                .frame(maxHeight: .infinity)
+                .frame(height: embeddedInUnifiedSurface ? 102 : nil)
+                .frame(maxHeight: embeddedInUnifiedSurface ? nil : .infinity)
+                .reportNotchHitTarget("shelf.dropzone")
             }
 
             HStack(spacing: 6) {
                 notchActionButton("doc.zipper", "ZIP") {
+                    let actID = "zip-export"
+                    controller.upsertLiveActivity(
+                        NotchLiveActivity(
+                            id: actID,
+                            kind: .conversion,
+                            title: isKo ? "ZIP 압축 중" : "Compressing ZIP",
+                            subtitle: "\(controller.items.count)",
+                            progress: 0.35
+                        )
+                    )
                     let res = NotchShelfBroker.shared.compressItemsToZIP()
                     switch res {
                     case .success(let zipURL):
                         _ = NotchShelfBroker.shared.addFileURLs([zipURL])
                         controller.syncFromBrokers()
                         controller.statusNote = zipURL.lastPathComponent
+                        controller.completeLiveActivity(id: actID, detail: zipURL.lastPathComponent)
                     case .failure:
+                        controller.dismissLiveActivity(id: actID)
                         controller.statusNote = t("shelf.notch.need_files")
                     }
                 }
@@ -1005,14 +1460,29 @@ struct NotchFloatingPanelView: View {
                 onToggleKeepAwake: { controller.toggleKeepAwakeFromNotch() },
                 onCopyClipboardItem: { controller.copyQuickClipboardItem($0) }
             )
+
+            if !controller.liveActivities.isEmpty {
+                NotchLiveActivityStrip(
+                    activities: controller.liveActivities,
+                    lang: lang,
+                    onDismiss: { controller.dismissLiveActivity(id: $0) }
+                )
+            }
         }
     }
 
     private func notchItemTile(_ item: NotchShelfItem) -> some View {
         VStack(alignment: .leading, spacing: 5) {
             HStack {
-                Glyph(item.iconSymbol, 16)
-                    .foregroundStyle(FlagshipPalette.secondary)
+                if let fileURL = item.fileURL, FileManager.default.fileExists(atPath: fileURL.path) {
+                    Image(nsImage: NSWorkspace.shared.icon(forFile: fileURL.path))
+                        .resizable()
+                        .aspectRatio(contentMode: .fit)
+                        .frame(width: 22, height: 22)
+                } else {
+                    Glyph(item.iconSymbol, 16)
+                        .foregroundStyle(FlagshipPalette.secondary)
+                }
                 Spacer()
                 Button {
                     NotchShelfBroker.shared.removeItem(id: item.id)
@@ -1049,15 +1519,25 @@ struct NotchFloatingPanelView: View {
     }
 
     private var mediaBody: some View {
-        VStack(spacing: 12) {
+        VStack(spacing: 10) {
             HStack(spacing: 12) {
-                ZStack {
-                    M.shape(12)
-                        .fill(LinearGradient(colors: [M.primaryFill.opacity(0.85), FlagshipPalette.indigo.opacity(0.75)], startPoint: .topLeading, endPoint: .bottomTrailing))
-                    Glyph(controller.media.isPlaying ? "music.note" : "play.rectangle.fill", 22)
-                        .foregroundStyle(.white)
+                Group {
+                    if let art = controller.artworkImage {
+                        Image(nsImage: art)
+                            .resizable()
+                            .aspectRatio(contentMode: .fill)
+                            .frame(width: 56, height: 56)
+                            .clipShape(M.shape(12))
+                    } else {
+                        ZStack {
+                            M.shape(12)
+                                .fill(LinearGradient(colors: [M.primaryFill.opacity(0.85), FlagshipPalette.indigo.opacity(0.75)], startPoint: .topLeading, endPoint: .bottomTrailing))
+                            Glyph(controller.media.isPlaying ? "music.note" : "play.rectangle.fill", 22)
+                                .foregroundStyle(.white)
+                        }
+                        .frame(width: 56, height: 56)
+                    }
                 }
-                .frame(width: 56, height: 56)
 
                 VStack(alignment: .leading, spacing: 3) {
                     Text(controller.media.hasTrack ? controller.media.title : t("shelf.notch.media_empty"))
@@ -1068,10 +1548,16 @@ struct NotchFloatingPanelView: View {
                         .font(M.Fonts.caption)
                         .foregroundStyle(Color.white.opacity(0.68))
                         .lineLimit(1)
-                    if !controller.media.album.isEmpty {
-                        Text(controller.media.album)
-                            .font(M.Fonts.caption)
-                            .foregroundStyle(Color.white.opacity(0.48))
+                    HStack(spacing: 6) {
+                        if !controller.media.album.isEmpty {
+                            Text(controller.media.album)
+                                .font(M.Fonts.caption)
+                                .foregroundStyle(Color.white.opacity(0.48))
+                                .lineLimit(1)
+                        }
+                        Text(controller.media.hasTrack ? t("notch.box.media.source_apple_events") : t("notch.box.media.source_fallback"))
+                            .font(M.Fonts.mono(9))
+                            .foregroundStyle(Color.white.opacity(0.42))
                             .lineLimit(1)
                     }
                 }
@@ -1094,16 +1580,42 @@ struct NotchFloatingPanelView: View {
             .padding(12)
             .background(Color.white.opacity(0.07), in: M.shape(14))
 
+            if controller.media.duration > 0 {
+                VStack(spacing: 4) {
+                    GeometryReader { geo in
+                        ZStack(alignment: .leading) {
+                            Capsule().fill(Color.white.opacity(0.14))
+                            Capsule()
+                                .fill(M.accent)
+                                .frame(width: max(4, geo.size.width * controller.media.progressFraction))
+                        }
+                    }
+                    .frame(height: 4)
+
+                    HStack {
+                        Text(formatMediaTime(controller.media.elapsed))
+                        Spacer()
+                        Text(formatMediaTime(controller.media.duration))
+                    }
+                    .font(M.Fonts.mono(9.5))
+                    .foregroundStyle(Color.white.opacity(0.55))
+                }
+                .padding(.horizontal, 4)
+            }
+
             HStack(spacing: 14) {
-                mediaControlButton("backward.fill", label: t("shelf.media.prev")) {
+                mediaControlButton("backward.fill", label: t("shelf.media.prev"), hitTargetID: "media.prev") {
+                    controller.lastMediaCommandTriggered = "previousTrack"
                     _ = NotchShelfBroker.shared.sendMediaCommand(.previousTrack)
                     controller.syncFromBrokers()
                 }
-                mediaControlButton(controller.media.isPlaying ? "pause.fill" : "play.fill", label: t(controller.media.isPlaying ? "shelf.media.pause" : "shelf.media.play"), primary: true) {
+                mediaControlButton(controller.media.isPlaying ? "pause.fill" : "play.fill", label: t(controller.media.isPlaying ? "shelf.media.pause" : "shelf.media.play"), primary: true, hitTargetID: "media.playPause") {
+                    controller.lastMediaCommandTriggered = "togglePlayPause"
                     _ = NotchShelfBroker.shared.sendMediaCommand(.togglePlayPause)
                     controller.syncFromBrokers()
                 }
-                mediaControlButton("forward.fill", label: t("shelf.media.next")) {
+                mediaControlButton("forward.fill", label: t("shelf.media.next"), hitTargetID: "media.next") {
+                    controller.lastMediaCommandTriggered = "nextTrack"
                     _ = NotchShelfBroker.shared.sendMediaCommand(.nextTrack)
                     controller.syncFromBrokers()
                 }
@@ -1111,7 +1623,12 @@ struct NotchFloatingPanelView: View {
         }
     }
 
-    private func mediaControlButton(_ symbol: String, label: String, primary: Bool = false, action: @escaping () -> Void) -> some View {
+    private func formatMediaTime(_ seconds: Double) -> String {
+        let total = max(0, Int(seconds.rounded()))
+        return String(format: "%d:%02d", total / 60, total % 60)
+    }
+
+    private func mediaControlButton(_ symbol: String, label: String, primary: Bool = false, hitTargetID: String? = nil, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             Glyph(symbol, primary ? 16 : 13.5)
                 .foregroundStyle(.white)
@@ -1120,6 +1637,14 @@ struct NotchFloatingPanelView: View {
         }
         .buttonStyle(.plain)
         .accessibilityLabel(label)
+        .background(
+            GeometryReader { geo in
+                Color.clear.preference(
+                    key: NotchHitTargetPreferenceKey.self,
+                    value: hitTargetID.map { [$0: geo.frame(in: .named("notchStage"))] } ?? [:]
+                )
+            }
+        )
     }
 
     private var iceBarBody: some View {

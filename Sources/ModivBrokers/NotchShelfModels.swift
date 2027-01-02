@@ -171,6 +171,65 @@ public enum NotchHUDKind: String, Codable, Sendable, CaseIterable {
     case focusTimer
     case lanShare
     case shelfDrop
+    case download
+    case conversion
+    case update
+}
+
+public enum NotchLiveActivityKind: String, Codable, Sendable, CaseIterable {
+    case download
+    case conversion
+    case update
+    case transfer
+    case notification
+
+    public var iconSymbol: String {
+        switch self {
+        case .download: return "arrow.down.circle.fill"
+        case .conversion: return "arrow.triangle.2.circlepath"
+        case .update: return "arrow.down.app.fill"
+        case .transfer: return "wifi"
+        case .notification: return "bell.badge.fill"
+        }
+    }
+}
+
+/// Live progress / notification item surfaced in both the collapsed Notch Pill and expanded Notch Box.
+public struct NotchLiveActivity: Identifiable, Codable, Sendable, Equatable {
+    public let id: String
+    public var kind: NotchLiveActivityKind
+    public var title: String
+    public var subtitle: String
+    /// Progress in 0.0...1.0 when determinate; nil when indeterminate or pure notification.
+    public var progress: Double?
+    public var isCompleted: Bool
+    public var isFailed: Bool
+    public var updatedAt: Date
+
+    public init(
+        id: String = UUID().uuidString,
+        kind: NotchLiveActivityKind,
+        title: String,
+        subtitle: String = "",
+        progress: Double? = nil,
+        isCompleted: Bool = false,
+        isFailed: Bool = false,
+        updatedAt: Date = Date()
+    ) {
+        self.id = id
+        self.kind = kind
+        self.title = title
+        self.subtitle = subtitle
+        self.progress = progress.map { max(0.0, min(1.0, $0)) }
+        self.isCompleted = isCompleted
+        self.isFailed = isFailed
+        self.updatedAt = updatedAt
+    }
+
+    public var progressPercent: Int? {
+        guard let progress else { return nil }
+        return Int((progress * 100.0).rounded())
+    }
 }
 
 public struct NotchHUDNotification: Sendable, Equatable {
@@ -204,8 +263,15 @@ public struct NotchMediaSnapshot: Sendable, Equatable {
     public let duration: Double
     public let elapsed: Double
     public let source: String
+    public let artworkData: Data?
+    public let artworkURL: String?
 
     public var hasTrack: Bool { !title.isEmpty }
+
+    public var progressFraction: Double {
+        guard duration > 0.5 else { return 0 }
+        return max(0, min(1, elapsed / duration))
+    }
 
     public init(
         title: String = "",
@@ -215,7 +281,9 @@ public struct NotchMediaSnapshot: Sendable, Equatable {
         bundleID: String? = nil,
         duration: Double = 0,
         elapsed: Double = 0,
-        source: String = "none"
+        source: String = "none",
+        artworkData: Data? = nil,
+        artworkURL: String? = nil
     ) {
         self.title = title
         self.artist = artist
@@ -225,6 +293,8 @@ public struct NotchMediaSnapshot: Sendable, Equatable {
         self.duration = duration
         self.elapsed = elapsed
         self.source = source
+        self.artworkData = artworkData
+        self.artworkURL = artworkURL
     }
 }
 
@@ -248,6 +318,16 @@ public struct ShelfSettings: Codable, Sendable, Equatable {
     public var notchAutoHideOnFullscreen: Bool
     public var notchHoverDelayMs: Int
     public var notchPinned: Bool
+    public var notchAlwaysShowIdlePill: Bool
+    public var notchFavoriteActions: [String]
+
+    public static let defaultFavoriteActions: [String] = [
+        "capture_area",
+        "quick_ocr",
+        "keep_awake",
+        "pure_paste",
+        "dark_mode"
+    ]
 
     public var edgeDockPreferences: ShelfEdgeDockPreferences {
         ShelfEdgeDockPreferences(
@@ -284,6 +364,8 @@ public struct ShelfSettings: Codable, Sendable, Equatable {
         case notchAutoHideOnFullscreen
         case notchHoverDelayMs
         case notchPinned
+        case notchAlwaysShowIdlePill
+        case notchFavoriteActions
     }
 
     public init(
@@ -305,7 +387,9 @@ public struct ShelfSettings: Codable, Sendable, Equatable {
         notchFallbackStyle: NotchFallbackStyle = .floatingIsland,
         notchAutoHideOnFullscreen: Bool = true,
         notchHoverDelayMs: Int = 200,
-        notchPinned: Bool = false
+        notchPinned: Bool = false,
+        notchAlwaysShowIdlePill: Bool = true,
+        notchFavoriteActions: [String] = ShelfSettings.defaultFavoriteActions
     ) {
         self.shakeToOpen = shakeToOpen
         self.notchHoverEnabled = notchHoverEnabled
@@ -327,6 +411,8 @@ public struct ShelfSettings: Codable, Sendable, Equatable {
         self.notchAutoHideOnFullscreen = notchAutoHideOnFullscreen
         self.notchHoverDelayMs = max(60, min(300, notchHoverDelayMs))
         self.notchPinned = notchPinned
+        self.notchAlwaysShowIdlePill = notchAlwaysShowIdlePill
+        self.notchFavoriteActions = notchFavoriteActions
     }
 
     public init(from decoder: Decoder) throws {
@@ -355,6 +441,8 @@ public struct ShelfSettings: Codable, Sendable, Equatable {
         let rawDelay = try c.decodeIfPresent(Int.self, forKey: .notchHoverDelayMs) ?? 200
         self.notchHoverDelayMs = max(60, min(300, rawDelay))
         self.notchPinned = try c.decodeIfPresent(Bool.self, forKey: .notchPinned) ?? false
+        self.notchAlwaysShowIdlePill = try c.decodeIfPresent(Bool.self, forKey: .notchAlwaysShowIdlePill) ?? true
+        self.notchFavoriteActions = try c.decodeIfPresent([String].self, forKey: .notchFavoriteActions) ?? ShelfSettings.defaultFavoriteActions
     }
 }
 

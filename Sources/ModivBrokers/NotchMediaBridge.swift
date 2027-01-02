@@ -10,8 +10,12 @@ public protocol NotchMediaProvider: Sendable {
     func sendCommand(_ command: PrivateAPIGuards.MediaRemoteCommand) -> Bool
 }
 
-/// Priority 1: Public Apple Events for Apple Music and Spotify (safe on macOS 15.4+ where MediaRemote is restricted).
-/// Runs strictly on-demand and only inspects already-running players (never launches apps or polls in background).
+/// Priority 1: Public Apple Events for Apple Music and Spotify.
+/// Rationale: macOS 15.4+ `mediaremoted` enforces private entitlements
+/// (`com.apple.mediaremote.now-playing-read-access`) so third-party apps cannot read
+/// `MRMediaRemoteGetNowPlayingInfo` directly. Public Apple Events + DistributedNotificationCenter
+/// (`com.apple.Music.playerInfo`, `com.spotify.client.PlaybackStateChanged`) provide a stable,
+/// zero-polling replacement without spawning external perl/helper processes.
 public final class AppleEventsMediaProvider: NotchMediaProvider, @unchecked Sendable {
     public let sourceTag = "apple_events"
 
@@ -27,6 +31,16 @@ public final class AppleEventsMediaProvider: NotchMediaProvider, @unchecked Send
             guard NSRunningApplication.runningApplications(withBundleIdentifier: player.bundleID).first != nil else {
                 continue
             }
+            let artworkLine = (player.bundleID == "com.spotify.client")
+                ? """
+                set tArtURL to ""
+                try
+                    set tArtURL to artwork url of current track
+                end try
+                """
+                : """
+                set tArtURL to ""
+                """
             let src = """
             tell application "\(player.appName)"
                 if player state is playing or player state is paused then
@@ -40,7 +54,8 @@ public final class AppleEventsMediaProvider: NotchMediaProvider, @unchecked Send
                         set tDuration to duration of current track
                         set tPos to player position
                     end try
-                    return tName & "||" & tArtist & "||" & tAlbum & "||" & (tPlaying as string) & "||" & (tDuration as string) & "||" & (tPos as string)
+                    \(artworkLine)
+                    return tName & "||" & tArtist & "||" & tAlbum & "||" & (tPlaying as string) & "||" & (tDuration as string) & "||" & (tPos as string) & "||" & tArtURL
                 end if
             end tell
             """
@@ -56,6 +71,10 @@ public final class AppleEventsMediaProvider: NotchMediaProvider, @unchecked Send
                             ? (rawDuration / 1000.0)
                             : rawDuration
                         let elapsed = parts.count >= 6 ? (Double(parts[5]) ?? 0) : 0
+                        let artURLRaw = parts.count >= 7 ? parts[6].trimmingCharacters(in: .whitespacesAndNewlines) : ""
+                        let artData: Data? = (player.bundleID == "com.apple.Music")
+                            ? fetchMusicArtworkData()
+                            : nil
                         return NotchMediaSnapshot(
                             title: parts[0],
                             artist: parts[1],
@@ -64,13 +83,31 @@ public final class AppleEventsMediaProvider: NotchMediaProvider, @unchecked Send
                             bundleID: player.bundleID,
                             duration: max(0, duration),
                             elapsed: max(0, elapsed),
-                            source: sourceTag
+                            source: sourceTag,
+                            artworkData: artData,
+                            artworkURL: artURLRaw.isEmpty ? nil : artURLRaw
                         )
                     }
                 }
             }
         }
         return nil
+    }
+
+    private func fetchMusicArtworkData() -> Data? {
+        let src = """
+        tell application "Music"
+            if (count of artworks of current track) > 0 then
+                return raw data of artwork 1 of current track
+            end if
+        end tell
+        """
+        guard let script = NSAppleScript(source: src) else { return nil }
+        var err: NSDictionary?
+        let desc = script.executeAndReturnError(&err)
+        guard err == nil else { return nil }
+        let data = desc.data
+        return data.isEmpty ? nil : data
     }
 
     public func sendCommand(_ command: PrivateAPIGuards.MediaRemoteCommand) -> Bool {
@@ -186,5 +223,28 @@ public final class NotchMediaBridge: @unchecked Sendable {
         lock.lock()
         lastRefreshTime = 0
         lock.unlock()
+    }
+
+    /// Starts event-driven DistributedNotificationCenter observers for Apple Music and Spotify
+    /// so track changes update immediately with 0% background polling CPU.
+    public func startObservingPlayerNotifications(onChange: @escaping @Sendable () -> Void) -> [NSObjectProtocol] {
+        let names: [Notification.Name] = [
+            Notification.Name("com.apple.Music.playerInfo"),
+            Notification.Name("com.spotify.client.PlaybackStateChanged")
+        ]
+        let center = DistributedNotificationCenter.default()
+        return names.map { name in
+            center.addObserver(forName: name, object: nil, queue: nil) { [weak self] _ in
+                self?.invalidateCache()
+                onChange()
+            }
+        }
+    }
+
+    public func stopObservingPlayerNotifications(_ tokens: [NSObjectProtocol]) {
+        let center = DistributedNotificationCenter.default()
+        for token in tokens {
+            center.removeObserver(token)
+        }
     }
 }

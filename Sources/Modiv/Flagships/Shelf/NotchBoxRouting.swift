@@ -89,6 +89,7 @@ extension NotchOverlayMode {
         switch self {
         case .shelf: return .shelf
         case .media: return .media
+        case .quick: return .shelf
         case .iceBar: return .iceBar
         }
     }
