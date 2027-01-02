@@ -95,18 +95,28 @@ final class DaemonLifecycleAndUpdaterTests: XCTestCase {
         try fm.createDirectory(at: execA.deletingLastPathComponent(), withIntermediateDirectories: true)
         try fm.createDirectory(at: execB.deletingLastPathComponent(), withIntermediateDirectories: true)
 
-        // Copy /bin/sleep as a harmless executable inside each fake bundle
-        try fm.copyItem(atPath: "/bin/sleep", toPath: execA.path)
-        try fm.copyItem(atPath: "/bin/sleep", toPath: execB.path)
+        // Copy /bin/bash (not /bin/sh, which execs /bin/bash on macOS) and ad-hoc sign it for Apple Silicon AMFI
+        try fm.copyItem(atPath: "/bin/bash", toPath: execA.path)
+        try fm.copyItem(atPath: "/bin/bash", toPath: execB.path)
+        for target in [execA.path, execB.path] {
+            let sign = Process()
+            sign.executableURL = URL(fileURLWithPath: "/usr/bin/codesign")
+            sign.arguments = ["--force", "--sign", "-", target]
+            sign.standardOutput = Pipe()
+            sign.standardError = Pipe()
+            try sign.run()
+            sign.waitUntilExit()
+            XCTAssertEqual(sign.terminationStatus, 0, "ad-hoc codesign failed for \(target)")
+        }
 
         let procA = Process()
         procA.executableURL = execA
-        procA.arguments = ["30", "--core-daemon"]
+        procA.arguments = ["-c", "trap 'exit 0' TERM; sleep 30 & wait", "Modiv", "--core-daemon"]
         try procA.run()
 
         let procB = Process()
         procB.executableURL = execB
-        procB.arguments = ["30", "--core-daemon"]
+        procB.arguments = ["-c", "trap 'exit 0' TERM; sleep 30 & wait", "Modiv", "--core-daemon"]
         try procB.run()
 
         defer {
