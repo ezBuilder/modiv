@@ -480,7 +480,7 @@ struct ClipboardHubStudioView: View {
                     store.retentionDays = try host.openClipboardHistory(.shared, choosing: days)
                     store.reload()
                 } catch {
-                    appState.showToast(L10nErrorTables.message(error, lang: lang))
+                    appState.showToast(L10nErrorTables.message(error, lang: lang), isError: true)
                 }
             }
         } message: { days in
