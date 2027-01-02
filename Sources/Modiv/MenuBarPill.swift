@@ -8,6 +8,7 @@ import SwiftUI
 @MainActor final class ModivStatusItem {
     let item: NSStatusItem
     private var badgeText: String = ""
+    private var availableUpdateVersion: String?
 
     init(target: AnyObject, action: Selector) {
         item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
@@ -17,7 +18,7 @@ import SwiftUI
         if let button = item.button {
             let lang = AppLanguage.system.resolved()
             let label = L10n.t("shell.menubar.host_label", lang: lang)
-            button.image = ModivMarkRenderer.menuBarTemplateImage(size: 18, accessibilityDescription: label)
+            button.image = ModivMarkRenderer.menuBarTemplateImage(size: 18, hasUpdateDot: false, accessibilityDescription: label)
             button.image?.isTemplate = true
             button.imagePosition = .imageOnly
             button.setAccessibilityIdentifier("modiv.menuBar")
@@ -29,6 +30,29 @@ import SwiftUI
         item.length = 28
     }
 
+    func setUpdateAvailable(_ version: String?, lang: ResolvedLanguage) {
+        let normalized = version?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let next = (normalized?.isEmpty == false) ? normalized : nil
+        guard next != availableUpdateVersion, let button = item.button else { return }
+        availableUpdateVersion = next
+        let hasDot = (next != nil)
+        let label = L10n.t("shell.menubar.host_label", lang: lang)
+        button.image = ModivMarkRenderer.menuBarTemplateImage(
+            size: 18,
+            hasUpdateDot: hasDot,
+            accessibilityDescription: label
+        )
+        button.image?.isTemplate = true
+        if let next {
+            button.toolTip = L10n.tf("shell.menubar.update_tooltip_fmt", lang: lang, next)
+        } else {
+            button.toolTip = L10n.t("shell.menubar.host_tooltip", lang: lang)
+        }
+        refreshLength()
+        button.needsLayout = true
+        button.needsDisplay = true
+    }
+
     func update(badge: String?) {
         let next = (badge ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
         guard next != badgeText, let button = item.button else { return }
@@ -37,7 +61,6 @@ import SwiftUI
             button.attributedTitle = NSAttributedString(string: "")
             button.title = ""
             button.imagePosition = .imageOnly
-            item.length = 28
         } else {
             let clipped = String(next.prefix(24))
             let font = NSFont.monospacedDigitSystemFont(ofSize: 12, weight: .medium)
@@ -50,10 +73,19 @@ import SwiftUI
             )
             button.imagePosition = .imageLeading
             button.attributedTitle = attr
+        }
+        refreshLength()
+        button.needsLayout = true
+        button.needsDisplay = true
+    }
+
+    private func refreshLength() {
+        let extraDotWidth: CGFloat = (availableUpdateVersion != nil) ? 5 : 0
+        if badgeText.isEmpty {
+            item.length = 28 + extraDotWidth
+        } else if let attr = item.button?.attributedTitle {
             let textWidth = ceil(attr.size().width)
-            item.length = max(44, textWidth + 36)
-            button.needsLayout = true
-            button.needsDisplay = true
+            item.length = max(44, textWidth + 36 + extraDotWidth)
         }
     }
 
@@ -196,10 +228,33 @@ struct MenuBarHubPopoverShell<ModuleSurface: View>: View {
     let onOpenHub: () -> Void
     let onOpenSettings: () -> Void
     let onQuit: () -> Void
+    var availableUpdateVersion: String? = nil
+    var onInstallUpdate: (() -> Void)? = nil
     @ViewBuilder let moduleSurface: () -> ModuleSurface
 
     private var popoverContentStack: some View {
         VStack(alignment: .leading, spacing: 14) {
+            if let ver = availableUpdateVersion, let onInstallUpdate {
+                Button(action: onInstallUpdate) {
+                    HStack(spacing: 8) {
+                        Glyph("arrow.down.circle.fill", 14)
+                            .foregroundStyle(M.accent)
+                        Text(L10n.tf("shell.menubar.install_update_fmt", lang: lang, ver))
+                            .font(M.Fonts.label)
+                            .fontWeight(.semibold)
+                            .foregroundStyle(M.ink)
+                            .lineLimit(1)
+                        Spacer(minLength: 4)
+                        Glyph("chevron.right", 11)
+                            .foregroundStyle(M.accent)
+                    }
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 9)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background(M.accent.opacity(0.12), in: M.shape(12))
+                }
+                .buttonStyle(.plain)
+            }
             spatialLauncherSection
             liveVitalsSection
             windowlessQuickActionsSection
@@ -648,7 +703,14 @@ struct MenuBarPopoverView: View {
             },
             onOpenHub: onOpenHub,
             onOpenSettings: onOpenSettings,
-            onQuit: { NSApp.terminate(nil) }
+            onQuit: { NSApp.terminate(nil) },
+            availableUpdateVersion: appState.availableUpdateRelease?.version,
+            onInstallUpdate: appState.availableUpdateRelease.map { rel in
+                {
+                    onClose()
+                    appState.downloadAndOpenUpdate(rel)
+                }
+            }
         ) {
             if let pluginID = effectivePluginID {
                 FlagshipStudioRouter.shared.popoverView(

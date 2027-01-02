@@ -56,6 +56,7 @@ import SwiftUI
     private var titlebarController: ModivTitlebarController?
     private var keyMonitor: Any?
     private var tickTimer: Timer?
+    private var updateCheckTimer: Timer?
     private var memoryPressureSource: DispatchSourceMemoryPressure?
     private var sigTermSource: DispatchSourceSignal?
     private var sigIntSource: DispatchSourceSignal?
@@ -65,7 +66,8 @@ import SwiftUI
     func applicationDidFinishLaunching(_ notification: Notification) {
         do {
             host = try PluginHost(autoRestore: false)
-            // 상주 코어 엔진이 이미 실행 중이면 중복 훅(EventTap/HID/IOPMAssertion)을 만들지 않도록 복원 전에 위임 플래그 선설정
+            // 앱 시작 시 현재 번들 경로에 남은 고아 코어 데몬을 먼저 정리해 중복/잔류를 방지
+            _ = CoreDaemonController.shared.cleanupOrphanDaemonsOnLaunch()
             CoreDaemonController.shared.refreshServiceStatuses()
             FlagshipStudioRouter.shared.isCoreDelegatedToDaemon = CoreDaemonController.shared.isCoreDaemonAlive
             FlagshipStudioRouter.shared.wireHost(host)
@@ -167,8 +169,17 @@ import SwiftUI
         appState.onAppearanceChanged = { [weak self] mode in
             self?.applyAppearance(mode)
         }
+        appState.onUpdateStateChanged = { [weak self] state in
+            guard let self else { return }
+            if case .updateAvailable(let rel) = state {
+                self.statusItem?.setUpdateAvailable(rel.version, lang: self.appState.lang)
+            } else {
+                self.statusItem?.setUpdateAvailable(nil, lang: self.appState.lang)
+            }
+        }
 
         statusItem = ModivStatusItem(target: self, action: #selector(handleStatusClick(_:)))
+        startPeriodicAppUpdateChecks()
 
         QuickSurfaceRouter.shared.configure(
             host: host,
@@ -241,6 +252,9 @@ import SwiftUI
 
     func applicationWillTerminate(_ notification: Notification) {
         tickTimer?.invalidate()
+        tickTimer = nil
+        updateCheckTimer?.invalidate()
+        updateCheckTimer = nil
         memoryPressureSource?.cancel()
         memoryPressureSource = nil
         sigTermSource?.cancel()
@@ -248,20 +262,45 @@ import SwiftUI
         sigIntSource?.cancel()
         sigIntSource = nil
         host?.flushPendingStateWrites()
-        // 상주 코어 데몬이 실행 중일 때는 UI 프로세스만 종료하고 코어 백그라운드(마우스/창스냅/잠자기방지)는 0ms 무중단 유지!
-        if !FlagshipStudioRouter.shared.isCoreDelegatedToDaemon {
-            _ = MenuBarManagerBroker.shared.restoreAllNativeSwitchesSync()
-            FlagshipStudioRouter.shared.teardownAll()
-            ClipboardProBroker.shared.stopMonitoring()
-            systemBroker.releaseAll()
-        } else {
-            WindowBroker.shared.unstashAll()
-        }
+        // 앱 종료(상태바 종료·Cmd-Q·SIGTERM) 시 Modiv가 띄운 코어 데몬·에이전트·후킹을 모두 함께 내린다.
+        CoreDaemonController.shared.shutdownAllOwnedServicesSync()
+        _ = MenuBarManagerBroker.shared.restoreAllNativeSwitchesSync()
+        FlagshipStudioRouter.shared.isCoreDelegatedToDaemon = false
+        FlagshipStudioRouter.shared.teardownAll()
+        WindowBroker.shared.unstashAll()
+        ClipboardProBroker.shared.stopMonitoring()
+        systemBroker.releaseAll()
         QuickSurfaceRouter.shared.teardown()
         OverlayPanelManager.shared.hideAll()
         DemandDrivenScheduler.shared.suspendAll()
         if let keyMonitor { NSEvent.removeMonitor(keyMonitor) }
         statusItem?.remove()
+    }
+
+    private func startPeriodicAppUpdateChecks() {
+        Task { @MainActor [weak self] in
+            guard let self else { return }
+            if self.appState.autoCheckAppUpdates || ModivCommunityConfig.isLocalTestFeedEnabled {
+                await self.appState.checkForAppUpdate(userInitiated: false)
+                if ProcessInfo.processInfo.environment["MODIV_AUTO_TRIGGER_UPDATE"] == "1",
+                   let rel = self.appState.availableUpdateRelease {
+                    self.appState.downloadAndOpenUpdate(rel)
+                }
+            }
+        }
+
+        let jitter = ModivCommunityClient.deterministicCheckJitterSeconds(
+            seed: ModivDaemonLifecycle.currentBundlePath
+        )
+        let interval: TimeInterval = 6 * 3600 + jitter
+        let timer = Timer.scheduledTimer(withTimeInterval: interval, repeats: true) { [weak self] _ in
+            Task { @MainActor [weak self] in
+                guard let self, self.appState.autoCheckAppUpdates else { return }
+                await self.appState.checkForAppUpdate(userInitiated: false)
+            }
+        }
+        timer.tolerance = 300
+        updateCheckTimer = timer
     }
 
     private func installTerminationSignalHandlers() {
@@ -282,6 +321,14 @@ import SwiftUI
         guard let button = statusItem?.item.button else { return }
         if NSApp.currentEvent?.type == .rightMouseUp {
             let menu = NSMenu()
+            if let rel = appState.availableUpdateRelease {
+                menu.addItem(
+                    withTitle: L10n.tf("shell.menubar.install_update_fmt", lang: appState.lang, rel.version),
+                    action: #selector(menuInstallUpdate),
+                    keyEquivalent: ""
+                )
+                menu.addItem(NSMenuItem.separator())
+            }
             menu.addItem(withTitle: L10n.t("menubar.hub.ring", lang: appState.lang), action: #selector(menuOpenRing), keyEquivalent: "")
             menu.addItem(withTitle: L10n.t("menubar.hub.pane", lang: appState.lang), action: #selector(menuOpenPane), keyEquivalent: "")
             menu.addItem(withTitle: L10n.t("menubar.hub.deck", lang: appState.lang), action: #selector(menuOpenDeck), keyEquivalent: "")
@@ -307,6 +354,11 @@ import SwiftUI
         )
     }
 
+    @objc private func menuInstallUpdate() {
+        if let rel = appState.availableUpdateRelease {
+            appState.downloadAndOpenUpdate(rel)
+        }
+    }
     @objc private func menuOpenRing() { QuickSurfaceRouter.shared.open(.actionRing(urls: nil)) }
     @objc private func menuOpenPane() { QuickSurfaceRouter.shared.open(.hubPane(focusedSuit: nil)) }
     @objc private func menuOpenDeck() { QuickSurfaceRouter.shared.open(.hubDeck(frontSuit: nil, spread: false)) }

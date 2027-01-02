@@ -12,9 +12,9 @@
         <string>--core-daemon</string>
     </array>
     <key>KeepAlive</key>
-    <true/>
+    <false/>
     <key>RunAtLoad</key>
-    <true/>
+    <false/>
     <key>ProcessType</key>
     <string>Interactive</string>
     <key>AssociatedBundleIdentifiers</key>

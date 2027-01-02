@@ -23,11 +23,45 @@ public struct ModivCoreDaemonStatus: Codable, Sendable, Equatable {
 
 enum CoreDaemonIPC {
     static let agentPlistName = "app.ezbuilder.modiv.core.plist"
-    static let syncNotification = Notification.Name("app.ezbuilder.modiv.core.sync")
-    static let shutdownNotification = Notification.Name("app.ezbuilder.modiv.core.shutdown")
-    static let daemonReadyNotification = Notification.Name("app.ezbuilder.modiv.core.ready")
+
+    static var isIsolatedVaultMode: Bool {
+        if let raw = ProcessInfo.processInfo.environment["MODIV_VAULT_ROOT"]?.trimmingCharacters(in: .whitespacesAndNewlines),
+           !raw.isEmpty {
+            return true
+        }
+        return false
+    }
+
+    private static var notificationScopeSuffix: String {
+        guard let raw = ProcessInfo.processInfo.environment["MODIV_VAULT_ROOT"]?.trimmingCharacters(in: .whitespacesAndNewlines),
+              !raw.isEmpty else {
+            return ""
+        }
+        var hash: UInt64 = 1469598103934665603
+        for b in raw.utf8 {
+            hash ^= UInt64(b)
+            hash &*= 1099511628211
+        }
+        return ".\(String(hash, radix: 16))"
+    }
+
+    static var syncNotification: Notification.Name {
+        Notification.Name("app.ezbuilder.modiv.core.sync\(notificationScopeSuffix)")
+    }
+
+    static var shutdownNotification: Notification.Name {
+        Notification.Name("app.ezbuilder.modiv.core.shutdown\(notificationScopeSuffix)")
+    }
+
+    static var daemonReadyNotification: Notification.Name {
+        Notification.Name("app.ezbuilder.modiv.core.ready\(notificationScopeSuffix)")
+    }
 
     static var vaultRootURL: URL {
+        if let envRoot = ProcessInfo.processInfo.environment["MODIV_VAULT_ROOT"]?.trimmingCharacters(in: .whitespacesAndNewlines),
+           !envRoot.isEmpty {
+            return URL(fileURLWithPath: envRoot, isDirectory: true)
+        }
         let appSupport = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
             ?? URL(fileURLWithPath: NSHomeDirectory()).appendingPathComponent("Library/Application Support", isDirectory: true)
         return appSupport.appendingPathComponent("app.ezbuilder.modiv", isDirectory: true)
@@ -77,6 +111,9 @@ enum CoreDaemonIPC {
         guard status.pid > 0, status.pid != getpid(), kill(status.pid, 0) == 0 else {
             throw POSIXError(.ESRCH)
         }
+        guard ModivDaemonLifecycle.isPID(status.pid, ownedByBundlePath: ModivDaemonLifecycle.currentBundlePath) else {
+            throw POSIXError(.ESRCH)
+        }
         return status
     }
 }
@@ -96,6 +133,7 @@ final class CoreDaemonController: ObservableObject {
     private var syncDebounceTasks: [String: Task<Void, Never>] = [:]
     private var readyObserver: NSObjectProtocol?
     private weak var wiredHost: PluginHost?
+    private var spawnedDaemonProcess: Process?
 
     var isCoreDaemonAlive: Bool {
         runningDaemonStatus != nil
@@ -125,11 +163,9 @@ final class CoreDaemonController: ObservableObject {
         isLoginItemEnabled = (mainStatus == .enabled)
         loginItemRequiresApproval = (mainStatus == .requiresApproval)
 
-        let agentService = SMAppService.agent(plistName: CoreDaemonIPC.agentPlistName)
-        let agentStatus = agentService.status
         runningDaemonStatus = CoreDaemonIPC.probeRunningDaemon()
-        isCoreServiceEnabled = (agentStatus == .enabled) || (runningDaemonStatus != nil)
-        coreServiceRequiresApproval = (agentStatus == .requiresApproval)
+        isCoreServiceEnabled = (runningDaemonStatus != nil)
+        coreServiceRequiresApproval = false
     }
 
     /// 원클릭 Mac 시작 시 자동 실행 등록/해제 (설정 화면 이동 없이 즉시 처리).
@@ -167,30 +203,19 @@ final class CoreDaemonController: ObservableObject {
         }
     }
 
-    /// 원클릭 상주 코어 엔진 분리 활성화/비활성화 (UI를 닫거나 종료해도 마우스·창스냅·잠자기방지 0ms 무중단 유지).
+    /// 원클릭 상주 코어 엔진 분리 활성화/비활성화 (앱 수명과 연동되어 앱 종료 시 함께 정리됨).
     @discardableResult
     func setCoreServiceEnabled(_ enable: Bool, host: PluginHost) async -> (ok: Bool, messageKo: String, messageEn: String) {
         wiredHost = host
-        try? host.vault.setKV(pluginID: "_host", key: "core_daemon_enabled", value: enable ? "true" : "false")
+        try? host.vault.setKV(pluginID: "modiv.host", key: "core_daemon_enabled", value: enable ? "true" : "false")
 
-        let service = SMAppService.agent(plistName: CoreDaemonIPC.agentPlistName)
+        unregisterLegacyLaunchAgentIfNeeded()
+
         if enable {
-            var registeredViaSM = false
-            do {
-                if service.status != .enabled {
-                    try service.register()
-                }
-                registeredViaSM = true
-            } catch {
-                registeredViaSM = false
-            }
-
-            // SMAppService가 번들 미승인/개발 환경이면 동일 바이너리(--core-daemon) 직접 백그라운드 기동 폴백
-            try? await Task.sleep(for: .milliseconds(450))
             if CoreDaemonIPC.probeRunningDaemon() == nil {
-                launchCoreDaemonProcessFallback()
-                for _ in 0..<12 {
-                    try? await Task.sleep(for: .milliseconds(150))
+                launchCoreDaemonChildProcess()
+                for _ in 0..<15 {
+                    try? await Task.sleep(for: .milliseconds(120))
                     if CoreDaemonIPC.probeRunningDaemon() != nil { break }
                 }
             }
@@ -201,15 +226,8 @@ final class CoreDaemonController: ObservableObject {
             if let alive = runningDaemonStatus {
                 return (
                     true,
-                    "상주 코어 엔진 분리 활성화됨 (PID \(alive.pid)) — 이제 UI 창을 종료해도 모든 기능이 계속 유지됩니다.",
-                    "Core Engine active (PID \(alive.pid)) — background modules stay running even if UI closes."
-                )
-            }
-            if registeredViaSM && service.status == .requiresApproval {
-                return (
-                    true,
-                    "코어 에이전트 등록됨 — 시스템 설정 > 로그인 항목에서 백그라운드 허용 시 자동 상주합니다.",
-                    "Core agent registered — approve background item in System Settings > Login Items."
+                    "코어 엔진 분리 활성화됨 (PID \(alive.pid)) — 앱 종료 시 함께 안전하게 내려갑니다.",
+                    "Core Engine active (PID \(alive.pid)) — exits cleanly with Modiv."
                 )
             }
             return (
@@ -218,95 +236,119 @@ final class CoreDaemonController: ObservableObject {
                 "Core daemon did not start; staying in standalone mode."
             )
         } else {
-            // 1) 코어 데몬에 안전 종료 신호 전송 + SMAppService 해제
-            DistributedNotificationCenter.default().postNotificationName(
-                CoreDaemonIPC.shutdownNotification,
-                object: nil,
-                userInfo: nil,
-                deliverImmediately: true
-            )
-            if service.status == .enabled || service.status == .requiresApproval {
-                try? await service.unregister()
-            }
-            if let pid = runningDaemonStatus?.pid, pid > 0 {
-                kill(pid, SIGTERM)
-            }
-            for _ in 0..<10 {
-                try? await Task.sleep(for: .milliseconds(120))
-                if CoreDaemonIPC.probeRunningDaemon() == nil { break }
-            }
-
-            // 2) UI 프로세스가 모든 모듈을 0ms 끊김 없이 즉시 인수
+            shutdownAllOwnedServicesSync()
             refreshServiceStatuses()
             FlagshipStudioRouter.shared.isCoreDelegatedToDaemon = false
             FlagshipStudioRouter.shared.reactivateAllFromDelegation(host: host)
             _ = MenuBarManagerBroker.shared.reconcileNativeSwitchesOnLaunch(isDaemonOwner: true)
             return (
                 true,
-                "상주 코어 엔진 분리가 해제되었습니다 (단일 앱 모드로 즉시 전환 완료).",
+                "코어 엔진 분리가 해제되었습니다 (단일 앱 모드로 즉시 전환 완료).",
                 "Core Engine separation disabled (switched back to single-app mode)."
             )
         }
     }
 
-    /// 앱 자체 버전 업그레이드 직전, 구버전 바이너리로 실행 중인 코어 데몬을 안전하게 중지한다.
-    func stopDaemonForAppUpgrade() {
-        _ = MenuBarManagerBroker.shared.restoreAllNativeSwitchesSync()
+    /// Returns all currently running `--core-daemon` PIDs strictly belonging to our own app bundle.
+    func ownedDaemonPIDs() -> [pid_t] {
+        let bundlePath = ModivDaemonLifecycle.currentBundlePath
+        var result: [pid_t] = []
+        var seen: Set<pid_t> = []
+        let candidates: [pid_t] = [
+            spawnedDaemonProcess?.isRunning == true ? spawnedDaemonProcess?.processIdentifier : nil,
+            CoreDaemonIPC.probeRunningDaemon()?.pid,
+            runningDaemonStatus?.pid
+        ].compactMap { $0 } + ModivDaemonLifecycle.findOrphanDaemonPIDs(bundlePath: bundlePath)
+
+        for pid in candidates {
+            guard pid > 1, pid != getpid(), !seen.contains(pid) else { continue }
+            guard ModivDaemonLifecycle.isPID(pid, ownedByBundlePath: bundlePath) else { continue }
+            seen.insert(pid)
+            result.append(pid)
+        }
+        return result
+    }
+
+    /// 앱 시작 시 현재 번들 경로에 남은 이전 고아 `--core-daemon`을 단일 PID 단위로 정리한다.
+    @discardableResult
+    func cleanupOrphanDaemonsOnLaunch() -> [pid_t] {
+        unregisterLegacyLaunchAgentIfNeeded()
+        let bundlePath = ModivDaemonLifecycle.currentBundlePath
+        var excluded: Set<pid_t> = [getpid()]
+        if let proc = spawnedDaemonProcess, proc.isRunning {
+            excluded.insert(proc.processIdentifier)
+        }
+        let orphans = ModivDaemonLifecycle.findOrphanDaemonPIDs(
+            bundlePath: bundlePath,
+            excludingPIDs: excluded
+        )
+        guard !orphans.isEmpty else { return [] }
         DistributedNotificationCenter.default().postNotificationName(
             CoreDaemonIPC.shutdownNotification,
-            object: nil,
+            object: bundlePath,
             userInfo: nil,
             deliverImmediately: true
         )
-        if let alive = CoreDaemonIPC.probeRunningDaemon(), alive.pid > 0 {
-            kill(alive.pid, SIGTERM)
+        return ModivDaemonLifecycle.terminatePIDsGracefully(
+            orphans,
+            bundlePath: bundlePath,
+            timeoutSeconds: 1.5
+        )
+    }
+
+    /// 앱 종료(상태바 종료, Cmd-Q, applicationWillTerminate, SIGTERM) 및 업데이트 직전
+    /// Modiv가 띄운 모든 코어 데몬과 레거시 launchd 에이전트를 동기적으로 정리한다.
+    func shutdownAllOwnedServicesSync() {
+        syncDebounceTasks.values.forEach { $0.cancel() }
+        syncDebounceTasks.removeAll()
+        unregisterLegacyLaunchAgentIfNeeded()
+
+        let bundlePath = ModivDaemonLifecycle.currentBundlePath
+        let pids = ownedDaemonPIDs()
+        if !pids.isEmpty {
+            DistributedNotificationCenter.default().postNotificationName(
+                CoreDaemonIPC.shutdownNotification,
+                object: bundlePath,
+                userInfo: nil,
+                deliverImmediately: true
+            )
+            _ = ModivDaemonLifecycle.terminatePIDsGracefully(
+                pids,
+                bundlePath: bundlePath,
+                timeoutSeconds: 1.5
+            )
+        }
+        spawnedDaemonProcess = nil
+        runningDaemonStatus = nil
+        isCoreServiceEnabled = false
+    }
+
+    /// 앱 자체 버전 업그레이드 직전, 구버전 바이너리로 실행 중인 코어 데몬을 안전하게 중지한다.
+    func stopDaemonForAppUpgrade() {
+        _ = MenuBarManagerBroker.shared.restoreAllNativeSwitchesSync()
+        shutdownAllOwnedServicesSync()
+    }
+
+    /// 레거시 `KeepAlive=true` SMAppService 에이전트가 남아 있으면 해제해 종료 후 launchd가 재기동하지 않게 한다.
+    private func unregisterLegacyLaunchAgentIfNeeded() {
+        guard !CoreDaemonIPC.isIsolatedVaultMode else { return }
+        let service = SMAppService.agent(plistName: CoreDaemonIPC.agentPlistName)
+        if service.status == .enabled || service.status == .requiresApproval {
+            try? service.unregister()
         }
     }
 
-    /// UI 시작 시 실행 중인 코어 데몬이 있으면 중복 후킹 없이 즉시 위임 모드로 결합한다.
-    /// 앱 업데이트 직후 구버전 코어 데몬이 남아 있으면 새 바이너리로 자동 무중단 교체한다.
+    /// UI 시작 시 이전 고아 데몬을 정리하고, 코어 분리 옵션이 켜져 있으면 부모 PID와 연동된 자식 데몬을 기동한다.
     func reconcileOnUILaunch(host: PluginHost) {
         wiredHost = host
-        let wantCore = (try? host.vault.getKV(pluginID: "_host", key: "core_daemon_enabled")) == "true"
-        let currentAppVersion = ModivCommunityConfig.currentAppVersion
+        let wantCore = (try? host.vault.getKV(pluginID: "modiv.host", key: "core_daemon_enabled")) == "true"
+
+        // Always clean up any orphan daemons left over from an earlier crash or legacy launchd KeepAlive.
+        _ = cleanupOrphanDaemonsOnLaunch()
         refreshServiceStatuses()
 
-        if let alive = runningDaemonStatus,
-           !alive.bundleVersion.isEmpty,
-           alive.bundleVersion != currentAppVersion {
-            stopDaemonForAppUpgrade()
-            Task { @MainActor [weak self] in
-                guard let self else { return }
-                for _ in 0..<10 {
-                    try? await Task.sleep(for: .milliseconds(120))
-                    if CoreDaemonIPC.probeRunningDaemon() == nil { break }
-                }
-                if wantCore {
-                    let service = SMAppService.agent(plistName: CoreDaemonIPC.agentPlistName)
-                    if service.status == .enabled {
-                        try? await service.unregister()
-                    }
-                    try? service.register()
-                    try? await Task.sleep(for: .milliseconds(350))
-                    if CoreDaemonIPC.probeRunningDaemon() == nil {
-                        self.launchCoreDaemonProcessFallback()
-                    }
-                    try? await Task.sleep(for: .milliseconds(350))
-                }
-                self.refreshServiceStatuses()
-                self.reconcileDelegation(host: host)
-            }
-            return
-        }
-
         if wantCore && runningDaemonStatus == nil {
-            let service = SMAppService.agent(plistName: CoreDaemonIPC.agentPlistName)
-            if service.status != .enabled {
-                try? service.register()
-            }
-            if CoreDaemonIPC.probeRunningDaemon() == nil {
-                launchCoreDaemonProcessFallback()
-            }
+            launchCoreDaemonChildProcess()
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { [weak self] in
                 guard let self else { return }
                 self.refreshServiceStatuses()
@@ -353,16 +395,26 @@ final class CoreDaemonController: ObservableObject {
         }
     }
 
-    private func launchCoreDaemonProcessFallback() {
+    private func launchCoreDaemonChildProcess() {
         let execURL = Bundle.main.executableURL ?? URL(fileURLWithPath: CommandLine.arguments[0])
         guard FileManager.default.isExecutableFile(atPath: execURL.path) else { return }
         let proc = Process()
         proc.executableURL = execURL
-        proc.arguments = ["--core-daemon"]
+        proc.arguments = [ModivDaemonLifecycle.daemonArgument, ModivDaemonLifecycle.parentPIDArgument, "\(getpid())"]
         proc.standardInput = FileHandle.nullDevice
         proc.standardOutput = FileHandle.nullDevice
         proc.standardError = FileHandle.nullDevice
-        try? proc.run()
+        proc.terminationHandler = { [weak self] terminated in
+            Task { @MainActor [weak self] in
+                if self?.spawnedDaemonProcess === terminated {
+                    self?.spawnedDaemonProcess = nil
+                }
+                self?.refreshServiceStatuses()
+            }
+        }
+        if (try? proc.run()) != nil {
+            spawnedDaemonProcess = proc
+        }
     }
 }
 
@@ -377,10 +429,23 @@ final class ModivCoreDaemonDelegate: NSObject, NSApplicationDelegate {
     private var shutdownObserver: NSObjectProtocol?
     private var sigTermSource: DispatchSourceSignal?
     private var sigIntSource: DispatchSourceSignal?
+    private var parentExitWatcher: ModivParentExitWatcher?
     private var tickTimer: Timer?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
+        // Bind daemon lifetime to parent UI app so it can never survive as an orphan (PPID 1).
+        let explicitParentPID = ModivDaemonLifecycle.parseParentPID(from: CommandLine.arguments)
+        let effectiveParentPID = explicitParentPID ?? (getppid() > 1 ? getppid() : nil)
+        if let parentPID = effectiveParentPID {
+            parentExitWatcher = ModivParentExitWatcher(parentPID: parentPID) {
+                DispatchQueue.main.async {
+                    NSApp.terminate(nil)
+                }
+            }
+        }
+
         guard acquireExclusiveLock() else {
+            parentExitWatcher?.cancel()
             NSApp.terminate(nil)
             return
         }
@@ -434,7 +499,11 @@ final class ModivCoreDaemonDelegate: NSObject, NSApplicationDelegate {
             forName: CoreDaemonIPC.shutdownNotification,
             object: nil,
             queue: .main
-        ) { _ in
+        ) { note in
+            if let targetBundle = note.object as? String, !targetBundle.isEmpty,
+               targetBundle != ModivDaemonLifecycle.currentBundlePath {
+                return
+            }
             NSApp.terminate(nil)
         }
 
@@ -461,6 +530,8 @@ final class ModivCoreDaemonDelegate: NSObject, NSApplicationDelegate {
     }
 
     func applicationWillTerminate(_ notification: Notification) {
+        parentExitWatcher?.cancel()
+        parentExitWatcher = nil
         tickTimer?.invalidate()
         sigTermSource?.cancel()
         sigIntSource?.cancel()
