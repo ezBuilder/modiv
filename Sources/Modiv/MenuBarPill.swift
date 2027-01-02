@@ -65,6 +65,8 @@ import SwiftUI
 @MainActor final class MenuBarPopoverController: NSObject, NSWindowDelegate {
     private var panel: ModivFloatingPanel?
     var isShown: Bool { panel?.isVisible == true }
+    var windowNumber: Int? { panel?.windowNumber }
+    var currentFrame: CGRect? { panel?.frame }
 
     func toggle(
         at button: NSView,
@@ -73,7 +75,8 @@ import SwiftUI
         onCopyPlain: @escaping (String) -> Void,
         onOpenHub: @escaping () -> Void,
         onOpenPalette: @escaping () -> Void,
-        onOpenSettings: @escaping () -> Void
+        onOpenSettings: @escaping () -> Void,
+        onQuit: @escaping () -> Void = { NSApp.terminate(nil) }
     ) {
         if isShown {
             close()
@@ -85,7 +88,8 @@ import SwiftUI
                 onCopyPlain: onCopyPlain,
                 onOpenHub: onOpenHub,
                 onOpenPalette: onOpenPalette,
-                onOpenSettings: onOpenSettings
+                onOpenSettings: onOpenSettings,
+                onQuit: onQuit
             )
         }
     }
@@ -97,7 +101,8 @@ import SwiftUI
         onCopyPlain: @escaping (String) -> Void,
         onOpenHub: @escaping () -> Void,
         onOpenPalette: @escaping () -> Void,
-        onOpenSettings: @escaping () -> Void
+        onOpenSettings: @escaping () -> Void,
+        onQuit: @escaping () -> Void = { NSApp.terminate(nil) }
     ) {
         guard let screen = button.window?.screen ?? NSScreen.main ?? NSScreen.screens.first else { return }
         let area = screen.visibleFrame
@@ -113,7 +118,8 @@ import SwiftUI
             onOpenHub: { [weak self] in self?.close(); onOpenHub() },
             onOpenPalette: { [weak self] in self?.close(); onOpenPalette() },
             onOpenSettings: { [weak self] in self?.close(); onOpenSettings() },
-            onClose: { [weak self] in self?.close() }
+            onClose: { [weak self] in self?.close() },
+            onQuit: onQuit
         )
         .frame(width: width)
 
@@ -241,13 +247,13 @@ struct MenuBarHubPopoverShell<ModuleSurface: View>: View {
 
             Spacer(minLength: 4)
 
-            headerIconButton("magnifyingglass", label: L10n.t("menubar.hub.palette", lang: lang)) {
+            headerIconButton("magnifyingglass", label: L10n.t("menubar.hub.palette", lang: lang), id: "popover.header.palette") {
                 onOpenDestination(.commandPalette(initialQuery: ""))
             }
-            headerIconButton("macwindow", label: L10n.t("menubar.hub.open_hub", lang: lang)) {
+            headerIconButton("macwindow", label: L10n.t("menubar.hub.open_hub", lang: lang), id: "popover.header.hub") {
                 onOpenHub()
             }
-            headerIconButton("gearshape", label: L10n.t("shell.menubar.settings", lang: lang)) {
+            headerIconButton("gearshape", label: L10n.t("shell.menubar.settings", lang: lang), id: "popover.header.settings") {
                 onOpenSettings()
             }
         }
@@ -256,7 +262,7 @@ struct MenuBarHubPopoverShell<ModuleSurface: View>: View {
         .padding(.bottom, 9)
     }
 
-    private func headerIconButton(_ symbol: String, label: String, action: @escaping () -> Void) -> some View {
+    private func headerIconButton(_ symbol: String, label: String, id: String, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             Glyph(symbol, 12)
                 .foregroundStyle(M.sub)
@@ -266,6 +272,7 @@ struct MenuBarHubPopoverShell<ModuleSurface: View>: View {
         .buttonStyle(.plain)
         .help(label)
         .accessibilityLabel(label)
+        .accessibilityIdentifier(id)
     }
 
     // MARK: - Spatial Launcher (Ring / Pane / Deck)
@@ -278,7 +285,8 @@ struct MenuBarHubPopoverShell<ModuleSurface: View>: View {
                     title: L10n.t("menubar.hub.ring", lang: lang),
                     shortcut: "⌃⌥R",
                     symbol: "circle.hexagongrid",
-                    tint: M.accent
+                    tint: M.accent,
+                    id: "popover.spatial.ring"
                 ) {
                     onOpenDestination(.actionRing(urls: nil))
                 }
@@ -286,7 +294,8 @@ struct MenuBarHubPopoverShell<ModuleSurface: View>: View {
                     title: L10n.t("menubar.hub.pane", lang: lang),
                     shortcut: "⌃⌥P",
                     symbol: "square.grid.2x2",
-                    tint: M.ok
+                    tint: M.ok,
+                    id: "popover.spatial.pane"
                 ) {
                     onOpenDestination(.hubPane(focusedSuit: nil))
                 }
@@ -294,7 +303,8 @@ struct MenuBarHubPopoverShell<ModuleSurface: View>: View {
                     title: L10n.t("menubar.hub.deck", lang: lang),
                     shortcut: "⌃⌥L",
                     symbol: "rectangle.stack",
-                    tint: M.warn
+                    tint: M.warn,
+                    id: "popover.spatial.deck"
                 ) {
                     onOpenDestination(.hubDeck(frontSuit: nil, spread: false))
                 }
@@ -307,6 +317,7 @@ struct MenuBarHubPopoverShell<ModuleSurface: View>: View {
         shortcut: String,
         symbol: String,
         tint: Color,
+        id: String,
         action: @escaping () -> Void
     ) -> some View {
         Button(action: action) {
@@ -331,6 +342,7 @@ struct MenuBarHubPopoverShell<ModuleSurface: View>: View {
             .background(M.card, in: M.shape(13))
         }
         .buttonStyle(.plain)
+        .accessibilityIdentifier(id)
     }
 
     // MARK: - Live Vitals Strip (On-Demand)
@@ -392,6 +404,7 @@ struct MenuBarHubPopoverShell<ModuleSurface: View>: View {
             .background(M.cell, in: M.shape(11))
         }
         .buttonStyle(.plain)
+        .accessibilityIdentifier("popover.vital.\(suit.rawValue)")
     }
 
     // MARK: - Windowless Quick Actions Grid
@@ -409,37 +422,43 @@ struct MenuBarHubPopoverShell<ModuleSurface: View>: View {
                 quickActionTile(
                     title: L10n.t("menubar.hub.quick.capture", lang: lang),
                     symbol: "viewfinder",
-                    isActive: false
+                    isActive: false,
+                    id: "popover.quick.capture"
                 ) { onRunInstantAction(.captureArea) }
 
                 quickActionTile(
                     title: L10n.t("menubar.hub.quick.ocr", lang: lang),
                     symbol: "text.viewfinder",
-                    isActive: false
+                    isActive: false,
+                    id: "popover.quick.ocr"
                 ) { onRunInstantAction(.quickOCR) }
 
                 quickActionTile(
                     title: L10n.t("menubar.hub.quick.pure_paste", lang: lang),
                     symbol: "doc.plaintext",
-                    isActive: toggles.purePasteOn
+                    isActive: toggles.purePasteOn,
+                    id: "popover.quick.pure_paste"
                 ) { onRunInstantAction(.togglePurePaste) }
 
                 quickActionTile(
                     title: L10n.t("menubar.hub.quick.keep_awake", lang: lang),
                     symbol: "cup.and.saucer.fill",
-                    isActive: toggles.keepAwakeOn
+                    isActive: toggles.keepAwakeOn,
+                    id: "popover.quick.keep_awake"
                 ) { onRunInstantAction(.toggleKeepAwake) }
 
                 quickActionTile(
                     title: L10n.t("menubar.hub.quick.dark_mode", lang: lang),
                     symbol: "circle.lefthalf.filled",
-                    isActive: toggles.darkModeOn
+                    isActive: toggles.darkModeOn,
+                    id: "popover.quick.dark_mode"
                 ) { onRunInstantAction(.toggleDarkMode) }
 
                 quickActionTile(
                     title: L10n.t("menubar.hub.palette", lang: lang),
                     symbol: "command",
-                    isActive: false
+                    isActive: false,
+                    id: "popover.quick.palette"
                 ) { onRunInstantAction(.openPalette) }
             }
         }
@@ -449,6 +468,7 @@ struct MenuBarHubPopoverShell<ModuleSurface: View>: View {
         title: String,
         symbol: String,
         isActive: Bool,
+        id: String,
         action: @escaping () -> Void
     ) -> some View {
         Button(action: action) {
@@ -474,6 +494,7 @@ struct MenuBarHubPopoverShell<ModuleSurface: View>: View {
             .background(isActive ? M.accent.opacity(0.11) : M.cell, in: M.shape(11))
         }
         .buttonStyle(.plain)
+        .accessibilityIdentifier(id)
     }
 
     // MARK: - Module Quick Surface
@@ -489,6 +510,7 @@ struct MenuBarHubPopoverShell<ModuleSurface: View>: View {
                         .foregroundStyle(M.accent)
                 }
                 .buttonStyle(.plain)
+                .accessibilityIdentifier("popover.modules.open_hub")
             }
 
             if !modules.isEmpty {
@@ -511,6 +533,7 @@ struct MenuBarHubPopoverShell<ModuleSurface: View>: View {
                                 .background(selected ? M.selectedRow : M.over, in: Capsule())
                             }
                             .buttonStyle(.plain)
+                            .accessibilityIdentifier("popover.module.\(mod.id)")
                         }
                     }
                 }
@@ -544,6 +567,7 @@ struct MenuBarHubPopoverShell<ModuleSurface: View>: View {
                     .background(M.over, in: Capsule())
             }
             .buttonStyle(.plain)
+            .accessibilityIdentifier("popover.footer.quit")
         }
         .padding(.horizontal, 14)
         .padding(.vertical, 9)
@@ -567,6 +591,7 @@ struct MenuBarPopoverView: View {
     var onOpenPalette: () -> Void = {}
     var onOpenSettings: () -> Void = {}
     var onClose: () -> Void = {}
+    var onQuit: () -> Void = { NSApp.terminate(nil) }
 
     @State private var selectedPluginID: String?
     @State private var vitals: MenuBarHubVitalsSnapshot = MenuBarHubVitalsSnapshot.captureOnDemand(
@@ -632,7 +657,7 @@ struct MenuBarPopoverView: View {
                     onClose()
                     onOpenPalette()
                 case .togglePurePaste:
-                    host.togglePurePaste()
+                    QuickSurfaceRouter.shared.runInstantAction(.togglePurePaste)
                     refreshToggles()
                 case .toggleKeepAwake:
                     QuickSurfaceRouter.shared.runInstantAction(.toggleKeepAwake)
@@ -648,7 +673,7 @@ struct MenuBarPopoverView: View {
             },
             onOpenHub: onOpenHub,
             onOpenSettings: onOpenSettings,
-            onQuit: { NSApp.terminate(nil) }
+            onQuit: onQuit
         ) {
             if let pluginID = effectivePluginID {
                 FlagshipStudioRouter.shared.popoverView(

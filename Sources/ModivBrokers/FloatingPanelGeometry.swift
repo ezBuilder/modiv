@@ -119,8 +119,8 @@ public struct FloatingPanelPolicy: Equatable, Sendable {
         canBecomeKey: true,
         activatesAppOnShow: true,
         ignoresMouseEvents: false,
-        minSize: CGSize(width: 600, height: 440),
-        maxSize: CGSize(width: 600, height: 440)
+        minSize: CGSize(width: 620, height: 420),
+        maxSize: CGSize(width: 620, height: 420)
     )
 
     public static let menuBarPopover = FloatingPanelPolicy(
@@ -130,8 +130,8 @@ public struct FloatingPanelPolicy: Equatable, Sendable {
         canBecomeKey: true,
         activatesAppOnShow: true,
         ignoresMouseEvents: false,
-        minSize: CGSize(width: 340, height: 420),
-        maxSize: CGSize(width: 420, height: 620)
+        minSize: CGSize(width: 340, height: 360),
+        maxSize: CGSize(width: 420, height: 660)
     )
 }
 

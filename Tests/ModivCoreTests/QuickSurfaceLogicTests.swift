@@ -98,4 +98,24 @@ final class QuickSurfaceLogicTests: XCTestCase {
         state.toggleDockCollapsed()
         XCTAssertFalse(state.isDockCollapsed)
     }
+
+    func testCarbonHotKeyIDsAndControlOptionKeyCodesDoNotCollideBetweenQuickSurfaceAndNotchBox() {
+        let quickSurfaceIDs: Set<UInt32> = [1, 2, 3, 4]
+        let notchIDs = Set(NotchBoxShortcutRouter.carbonHotKeyIDs.values)
+        XCTAssertTrue(quickSurfaceIDs.isDisjoint(with: notchIDs), "Carbon hotkey IDs must be disjoint")
+        XCTAssertEqual(notchIDs.count, NotchBoxShortcutRouter.carbonHotKeyIDs.count, "Notch hotkey IDs must be unique")
+
+        let quickKeyCodes: Set<UInt16> = [
+            UInt16(QuickGlobalShortcutMatcher.keyCodeR),
+            UInt16(QuickGlobalShortcutMatcher.keyCodeP),
+            UInt16(QuickGlobalShortcutMatcher.keyCodeL),
+            UInt16(QuickGlobalShortcutMatcher.keyCodeSpace)
+        ]
+        for (action, combo) in NotchBoxShortcutRouter.defaultBindings where action != .escape {
+            XCTAssertFalse(
+                quickKeyCodes.contains(combo.keyCode),
+                "Notch shortcut \(action.rawValue) (\(combo.displayString)) collides with QuickSurface shortcut"
+            )
+        }
+    }
 }

@@ -123,7 +123,6 @@ public struct ShelfFlagshipModule: FlagshipStudioModule {
         NotchShelfBroker.shared.stopWatchFolder()
         NotchShelfBroker.shared.stopLANShare()
         MenuBarManagerBroker.shared.suspend()
-        NotchOverlayController.shared.deactivateShortcuts()
         NotchOverlayController.shared.hide()
         DemandDrivenScheduler.shared.unregister(owner: Self.pluginID)
     }

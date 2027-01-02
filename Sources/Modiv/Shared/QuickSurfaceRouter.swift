@@ -27,6 +27,14 @@ final class QuickSurfaceRouter: ObservableObject {
     private var onToggleStatusBarPopover: (() -> Void)?
 
     private var globalShortcutToken: GlobalEventTapHub.SubscriptionToken?
+    private var carbonHotKeyActions: [UInt32: QuickInstantAction] = [:]
+    private(set) var lastCaptureOutput: CaptureOutput?
+    private(set) var lastOCRResult: [String: Any]?
+    private(set) var lastInstantActionSequence: Int = 0
+
+    var registeredCarbonHotKeyCount: Int {
+        CarbonGlobalHotKeyManager.shared.registeredIDs.count
+    }
 
     private init() {}
 
@@ -46,14 +54,20 @@ final class QuickSurfaceRouter: ObservableObject {
 
         MenuBarHubPanelController.shared.configure(host: host)
         ActionRingController.shared.configure(host: host)
+        NotchOverlayController.shared.activateShortcuts(lang: host.resolvedLanguage)
         installGlobalShortcuts()
     }
 
     func teardown() {
+        for id in carbonHotKeyActions.keys {
+            CarbonGlobalHotKeyManager.shared.unregister(id: id)
+        }
+        carbonHotKeyActions.removeAll()
         if let token = globalShortcutToken {
             GlobalEventTapHub.shared.unregister(token: token)
             globalShortcutToken = nil
         }
+        NotchOverlayController.shared.deactivateShortcuts()
         MenuBarHubPanelController.shared.dismiss()
         ActionRingController.shared.teardown()
     }
@@ -103,21 +117,33 @@ final class QuickSurfaceRouter: ObservableObject {
     // MARK: - Windowless Instant Actions
 
     func runInstantAction(_ action: QuickInstantAction) {
+        lastInstantActionSequence += 1
         switch action {
         case .captureArea:
+            lastCaptureOutput = nil
             Task { @MainActor in
                 try? await Task.sleep(for: .milliseconds(80))
-                _ = await NativeBrokerHub.shared.capture.captureInteractive(mode: .area)
+                let output = await NativeBrokerHub.shared.capture.captureInteractive(mode: .area)
+                self.lastCaptureOutput = output
             }
 
         case .quickOCR:
+            lastOCRResult = nil
             DispatchQueue.global(qos: .userInitiated).asyncAfter(deadline: .now() + 0.08) {
-                _ = NativeBrokerHub.shared.capture.snapAndOCR(hideDesktop: false, joinLines: true)
+                let res = NativeBrokerHub.shared.capture.snapAndOCR(hideDesktop: false, joinLines: true)
+                DispatchQueue.main.async {
+                    self.lastOCRResult = res
+                }
             }
 
         case .togglePurePaste:
-            let next = !NativeBrokerHub.shared.clipboard.purePasteDefault
-            NativeBrokerHub.shared.clipboard.purePasteDefault = next
+            if let host {
+                host.togglePurePaste()
+                NativeBrokerHub.shared.clipboard.purePasteDefault = host.purePasteEnabled
+            } else {
+                let next = !NativeBrokerHub.shared.clipboard.purePasteDefault
+                NativeBrokerHub.shared.clipboard.purePasteDefault = next
+            }
 
         case .toggleKeepAwake:
             _ = NativeBrokerHub.shared.system.toggle(key: "keep_awake")
@@ -145,15 +171,50 @@ final class QuickSurfaceRouter: ObservableObject {
     // MARK: - Global Shortcuts (⌃⌥R / ⌃⌥P / ⌃⌥L / ⌃⌥Space)
 
     private func installGlobalShortcuts() {
-        guard globalShortcutToken == nil else { return }
+        let bindings: [(id: UInt32, keyCode: Int64, action: QuickInstantAction)] = [
+            (1, QuickGlobalShortcutMatcher.keyCodeR, .openRing),
+            (2, QuickGlobalShortcutMatcher.keyCodeP, .openPane),
+            (3, QuickGlobalShortcutMatcher.keyCodeL, .openDeck),
+            (4, QuickGlobalShortcutMatcher.keyCodeSpace, .openPalette)
+        ]
+
+        // Primary: Carbon RegisterEventHotKey (works without Accessibility permission and across all apps).
+        var fallbackActions: Set<QuickInstantAction> = []
+        for binding in bindings {
+            let spec = CarbonHotKeySpec(
+                id: binding.id,
+                keyCode: UInt32(binding.keyCode),
+                carbonModifiers: CarbonHotKeySpec.controlOptionModifiers
+            )
+            let ok = CarbonGlobalHotKeyManager.shared.register(spec) { [weak self] in
+                self?.runInstantAction(binding.action)
+            }
+            if ok {
+                carbonHotKeyActions[binding.id] = binding.action
+            } else {
+                fallbackActions.insert(binding.action)
+            }
+        }
+
+        // Fallback: only intercept via GlobalEventTapHub for shortcuts where Carbon registration failed,
+        // preventing any double-trigger when both Carbon and CGEventTap are active.
+        if let existing = globalShortcutToken {
+            GlobalEventTapHub.shared.unregister(token: existing)
+            globalShortcutToken = nil
+        }
+        guard !fallbackActions.isEmpty else { return }
+
+        let fallbackSnapshot = fallbackActions
         let mask: CGEventMask = (1 << CGEventType.keyDown.rawValue)
         globalShortcutToken = GlobalEventTapHub.shared.register(
             owner: "QuickSurfaceRouter",
-            eventsOfInterest: mask
+            eventsOfInterest: mask,
+            priority: 70
         ) { [weak self] type, event in
             guard type == .keyDown else { return Unmanaged.passUnretained(event) }
             let keyCode = event.getIntegerValueField(.keyboardEventKeycode)
-            guard let action = QuickGlobalShortcutMatcher.match(keyCode: keyCode, flags: event.flags) else {
+            guard let action = QuickGlobalShortcutMatcher.match(keyCode: keyCode, flags: event.flags),
+                  fallbackSnapshot.contains(action) else {
                 return Unmanaged.passUnretained(event)
             }
             DispatchQueue.main.async {

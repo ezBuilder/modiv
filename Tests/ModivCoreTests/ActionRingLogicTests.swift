@@ -12,43 +12,54 @@ final class ActionRingLogicTests: XCTestCase {
         XCTAssertEqual(ActionRingLogic.classify(url: URL(fileURLWithPath: "/tmp/clip.mov")), .video)
         XCTAssertEqual(ActionRingLogic.classify(url: URL(fileURLWithPath: "/tmp/song.flac")), .audio)
         XCTAssertEqual(ActionRingLogic.classify(url: URL(fileURLWithPath: "/tmp/pack.zip")), .archive)
+        XCTAssertEqual(ActionRingLogic.classify(url: URL(fileURLWithPath: "/Applications/Sample.app"), isDirectoryOverride: true), .app)
+        XCTAssertEqual(ActionRingLogic.classify(url: URL(fileURLWithPath: "/tmp/folder"), isDirectoryOverride: true), .folder)
         XCTAssertEqual(ActionRingLogic.classify(url: URL(fileURLWithPath: "/tmp/notes.txt")), .generic)
     }
 
-    func testResolveContextToolsForImages() {
+    func testResolveContextPluginsForImages() {
         let ctx = ActionRingLogic.resolveContext(urls: [URL(fileURLWithPath: "/tmp/photo.png")])
         XCTAssertEqual(ctx.dominantKind, .image)
-        XCTAssertEqual(ctx.tools.count, 6)
-        XCTAssertTrue(ctx.tools.contains(.convertHEIC))
-        XCTAssertTrue(ctx.tools.contains(.convertJPG))
-        XCTAssertTrue(ctx.tools.contains(.stripEXIF))
-        XCTAssertTrue(ctx.tools.contains(.cleanZIP))
-        XCTAssertTrue(ctx.tools.contains(.addToShelf))
+        XCTAssertEqual(ctx.plugins.count, 8)
+        let ids = Set(ctx.plugins.map(\.id))
+        XCTAssertTrue(ids.contains("luma.photo.convert_jpg"))
+        XCTAssertTrue(ids.contains("luma.photo.convert_heic"))
+        XCTAssertTrue(ids.contains("luma.photo.compress"))
+        XCTAssertTrue(ids.contains("luma.photo.remove_bg"))
+        XCTAssertTrue(ids.contains("luma.photo.half_size"))
+        XCTAssertTrue(ids.contains("luma.photo.rotate_right"))
+        XCTAssertTrue(ids.contains("luma.photo.strip_metadata"))
+        XCTAssertTrue(ids.contains("luma.photo.share_safely"))
     }
 
-    func testResolveContextToolsForSingleVsMultiplePDFs() {
+    func testResolveContextPluginsForSingleVsMultiplePDFs() {
         let single = ActionRingLogic.resolveContext(urls: [URL(fileURLWithPath: "/tmp/one.pdf")])
         XCTAssertEqual(single.dominantKind, .pdf)
-        XCTAssertTrue(single.tools.contains(.compressPDF))
-        XCTAssertTrue(single.tools.contains(.watermarkPDF))
-        XCTAssertFalse(single.tools.contains(.mergePDFs))
+        let singleIDs = Set(single.plugins.map(\.id))
+        XCTAssertTrue(singleIDs.contains("luma.pdf.compress"))
+        XCTAssertTrue(singleIDs.contains("luma.pdf.split"))
+        XCTAssertTrue(singleIDs.contains("modiv.pdf.watermark"))
+        XCTAssertFalse(singleIDs.contains("luma.pdf.merge"))
 
         let multi = ActionRingLogic.resolveContext(urls: [
             URL(fileURLWithPath: "/tmp/one.pdf"),
             URL(fileURLWithPath: "/tmp/two.pdf")
         ])
         XCTAssertEqual(multi.dominantKind, .pdf)
-        XCTAssertTrue(multi.tools.contains(.mergePDFs))
+        XCTAssertTrue(multi.plugins.map(\.id).contains("luma.pdf.merge"))
     }
 
-    func testResolveContextToolsWhenEmptyReturnsWindowlessQuickActions() {
+    func testResolveContextPluginsWhenEmptyReturnsStarterRing() {
         let ctx = ActionRingLogic.resolveContext(urls: [])
         XCTAssertEqual(ctx.dominantKind, .none)
-        XCTAssertEqual(ctx.tools.count, 6)
-        XCTAssertTrue(ctx.tools.contains(.captureArea))
-        XCTAssertTrue(ctx.tools.contains(.quickOCR))
-        XCTAssertTrue(ctx.tools.contains(.openPane))
-        XCTAssertTrue(ctx.tools.contains(.openDeck))
+        XCTAssertEqual(ctx.plugins.count, 8)
+        let ids = Set(ctx.plugins.map(\.id))
+        XCTAssertTrue(ids.contains("luma.starter.screenshot"))
+        XCTAssertTrue(ids.contains("luma.starter.clipboard"))
+        XCTAssertTrue(ids.contains("luma.starter.keep_awake"))
+        XCTAssertTrue(ids.contains("luma.starter.dark_mode"))
+        XCTAssertTrue(ids.contains("luma.starter.mute"))
+        XCTAssertTrue(ids.contains("luma.starter.pick_color"))
     }
 
     func testRadialGeometrySelectionAndDeadzone() {
@@ -97,13 +108,28 @@ final class ActionRingLogicTests: XCTestCase {
         let sampleFile = tmpDir.appendingPathComponent("hello.txt")
         try "hello modiv ring".write(to: sampleFile, atomically: true, encoding: .utf8)
 
-        let outcome = ActionRingExecutor.shared.executeFileTool(.cleanZIP, urls: [sampleFile])
+        let outcome = ActionRingExecutor.shared.executePlugin(id: "luma.file.zip", urls: [sampleFile], revealInFinder: false)
         XCTAssertTrue(outcome.succeeded)
         XCTAssertEqual(outcome.outputURLs.count, 1)
         if let zipURL = outcome.outputURLs.first {
             XCTAssertTrue(FileManager.default.fileExists(atPath: zipURL.path))
             XCTAssertEqual(zipURL.pathExtension.lowercased(), "zip")
+            XCTAssertTrue(FileManager.default.fileExists(atPath: sampleFile.path), "Original file must be preserved")
+            if let undoRecord = outcome.undoRecord {
+                XCTAssertTrue(ActionRingExecutor.shared.undo(undoRecord))
+                XCTAssertFalse(FileManager.default.fileExists(atPath: zipURL.path))
+            }
         }
+
+        let revealOutcome = ActionRingExecutor.shared.executePlugin(id: "modiv.file.reveal_finder", urls: [sampleFile], revealInFinder: false)
+        XCTAssertTrue(revealOutcome.succeeded)
+        XCTAssertEqual(revealOutcome.outputURLs, [sampleFile])
+    }
+
+    func testEntryTriggerAndPlacementModeDecoupling() {
+        XCTAssertEqual(ActionRingEntryTrigger.allCases.count, 5)
+        XCTAssertEqual(ActionRingPlacementMode.allCases.count, 2)
+        XCTAssertNotEqual(ActionRingPlacementMode.cursorCentered, ActionRingPlacementMode.rememberedOrCursor)
     }
 
     func testRingAndHubLocalizationCoversAll10Languages() {

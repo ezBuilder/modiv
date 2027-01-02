@@ -73,8 +73,8 @@ final class NotchOverlayController: ObservableObject {
         }
     }
 
-    /// Starts global shortcut routing (`⌃⌥N/S/M/O/H`, `Esc`) when Accessibility is granted;
-    /// falls back cleanly to menu-bar and in-app controls otherwise.
+    /// Starts global shortcut routing (`⌃⌥N/S/M/O/H`, `Esc`) via Carbon HotKeys (no Accessibility required)
+    /// plus `GlobalEventTapHub` fallback when Accessibility is granted.
     func activateShortcuts(lang: ResolvedLanguage) {
         currentLang = lang
         let settings = NotchShelfBroker.shared.currentSettings()
@@ -82,8 +82,14 @@ final class NotchOverlayController: ObservableObject {
         _ = stateMachine.handle(.setPinned(settings.notchPinned))
         isPinned = settings.notchPinned
 
+        let carbonCount = shortcutRouter.registerCarbonHotKeys { [weak self] action in
+            Task { @MainActor in
+                self?.handleShortcutAction(action)
+            }
+        }
+
         let openState = overlayOpenState
-        shortcutsAccessibilityActive = shortcutRouter.startGlobalListening(
+        let tapActive = shortcutRouter.startGlobalListening(
             isOverlayOpen: {
                 openState.withLock { $0 }
             },
@@ -93,6 +99,7 @@ final class NotchOverlayController: ObservableObject {
                 }
             }
         )
+        shortcutsAccessibilityActive = (carbonCount > 0) || tapActive
     }
 
     func deactivateShortcuts() {

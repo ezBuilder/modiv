@@ -6,6 +6,8 @@ import SwiftUI
 @MainActor final class CommandPaletteController: NSObject, NSWindowDelegate {
     private var panel: ModivFloatingPanel?
     var isShown: Bool { panel?.isVisible == true }
+    var windowNumber: Int? { panel?.windowNumber }
+    var currentFrame: CGRect? { panel?.frame }
 
     func toggle(
         host: PluginHost,
