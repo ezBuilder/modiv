@@ -34,8 +34,8 @@ public enum QuickGlobalShortcutMatcher {
     /// Carbon/CGEvent virtual key codes (US ANSI layout).
     public static let keyCodeR: Int64 = 15
     public static let keyCodeP: Int64 = 35
-    public static let keyCodeD: Int64 = 2
-    public static let keyCodeK: Int64 = 40
+    public static let keyCodeL: Int64 = 37
+    public static let keyCodeSpace: Int64 = 49
 
     public static func match(
         keyCode: Int64,
@@ -48,8 +48,8 @@ public enum QuickGlobalShortcutMatcher {
         switch keyCode {
         case keyCodeR: return .openRing
         case keyCodeP: return .openPane
-        case keyCodeD: return .openDeck
-        case keyCodeK: return .openPalette
+        case keyCodeL: return .openDeck
+        case keyCodeSpace: return .openPalette
         default: return nil
         }
     }

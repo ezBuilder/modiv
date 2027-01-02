@@ -73,7 +73,7 @@ final class NotchOverlayController: ObservableObject {
         }
     }
 
-    /// Starts global shortcut routing (`⌃⌥N/S/M/I/H`, `Esc`) when Accessibility is granted;
+    /// Starts global shortcut routing (`⌃⌥N/S/M/O/H`, `Esc`) when Accessibility is granted;
     /// falls back cleanly to menu-bar and in-app controls otherwise.
     func activateShortcuts(lang: ResolvedLanguage) {
         currentLang = lang

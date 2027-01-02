@@ -1309,7 +1309,7 @@ public final class PluginHost: ObservableObject {
             CommandPaletteItem(
                 id: "host.open_hub_deck",
                 title: L10n.t("menubar.hub.deck", lang: lang),
-                subtitle: L10n.t("menubar.hub.spatial", lang: lang) + " (⌃⌥D)",
+                subtitle: L10n.t("menubar.hub.spatial", lang: lang) + " (⌃⌥L)",
                 iconSymbol: "rectangle.stack",
                 actionID: "open_hub_deck",
                 searchKeywords: [

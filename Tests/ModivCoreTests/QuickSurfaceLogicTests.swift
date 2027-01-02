@@ -20,14 +20,14 @@ final class QuickSurfaceLogicTests: XCTestCase {
         )
         XCTAssertEqual(
             QuickGlobalShortcutMatcher.match(
-                keyCode: QuickGlobalShortcutMatcher.keyCodeD,
+                keyCode: QuickGlobalShortcutMatcher.keyCodeL,
                 control: true, option: true, command: false, shift: false
             ),
             .openDeck
         )
         XCTAssertEqual(
             QuickGlobalShortcutMatcher.match(
-                keyCode: QuickGlobalShortcutMatcher.keyCodeK,
+                keyCode: QuickGlobalShortcutMatcher.keyCodeSpace,
                 control: true, option: true, command: false, shift: false
             ),
             .openPalette

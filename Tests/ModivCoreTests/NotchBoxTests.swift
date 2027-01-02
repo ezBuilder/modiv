@@ -302,7 +302,7 @@ final class NotchBoxTests: XCTestCase {
         XCTAssertEqual(router.match(keyCode: 45, modifiers: .controlOption, isOverlayOpen: false), .toggleNotch)
         XCTAssertEqual(router.match(keyCode: 1, modifiers: .controlOption, isOverlayOpen: false), .openShelf)
         XCTAssertEqual(router.match(keyCode: 46, modifiers: .controlOption, isOverlayOpen: false), .openMedia)
-        XCTAssertEqual(router.match(keyCode: 34, modifiers: .controlOption, isOverlayOpen: false), .toggleIceBar)
+        XCTAssertEqual(router.match(keyCode: 31, modifiers: .controlOption, isOverlayOpen: false), .toggleIceBar)
         XCTAssertEqual(router.match(keyCode: 4, modifiers: .controlOption, isOverlayOpen: false), .peekHUD)
 
         // Escape only matches when overlay is open.
@@ -349,5 +349,21 @@ final class NotchBoxTests: XCTestCase {
         XCTAssertTrue(decoded.notchAutoHideOnFullscreen)
         XCTAssertEqual(decoded.notchHoverDelayMs, 200)
         XCTAssertFalse(decoded.notchPinned)
+    }
+}
+
+final class GlobalShortcutConflictTests: XCTestCase {
+    /// Notch box, Quick Surface, and Rectangle snap shortcuts all use ⌃⌥ + key; none may overlap.
+    func testControlOptionShortcutsDoNotOverlapWindowSnap() {
+        let flags: CGEventFlags = [.maskControl, .maskAlternate]
+        let notchKeys: [Int64] = [45, 1, 46, 31, 4]
+        let quickKeys: [Int64] = [
+            QuickGlobalShortcutMatcher.keyCodeR, QuickGlobalShortcutMatcher.keyCodeP,
+            QuickGlobalShortcutMatcher.keyCodeL, QuickGlobalShortcutMatcher.keyCodeSpace,
+        ]
+        for key in notchKeys + quickKeys {
+            XCTAssertNil(WindowSwitcherEngine.resolveGlobalSnapShortcut(keyCode: key, flags: flags), "⌃⌥ keyCode \(key) collides with window snap")
+        }
+        XCTAssertEqual(Set(notchKeys).intersection(quickKeys).count, 0)
     }
 }

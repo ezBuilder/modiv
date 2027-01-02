@@ -7,7 +7,7 @@
 //   - Action Ring (`ActionRingController.swift`)
 //   - Pane / Deck (`MenuBarHubPanelController.swift`)
 //   - Command Palette (`CommandPalette.swift`)
-//   - Global Shortcuts (`⌃⌥R`, `⌃⌥P`, `⌃⌥D`, `⌃⌥K`)
+//   - Global Shortcuts (`⌃⌥R`, `⌃⌥P`, `⌃⌥L`, `⌃⌥Space`)
 //   - Future Notch Box (`NotchFloatingPanelView` / `NotchShelfBroker`, N385)
 // all attach to this single routing surface without duplicating entry logic.
 
@@ -142,7 +142,7 @@ final class QuickSurfaceRouter: ObservableObject {
         }
     }
 
-    // MARK: - Global Shortcuts (⌃⌥R / ⌃⌥P / ⌃⌥D / ⌃⌥K)
+    // MARK: - Global Shortcuts (⌃⌥R / ⌃⌥P / ⌃⌥L / ⌃⌥Space)
 
     private func installGlobalShortcuts() {
         guard globalShortcutToken == nil else { return }

@@ -15,7 +15,7 @@ public enum OverlaySlot: String, CaseIterable, Sendable {
     case caretIndicator
     /// 포인터 추종 방사형 액션 링 (파일 드래그+⌥ / ⌃⌥R)
     case actionRing
-    /// 독립 플로팅 Pane / Deck 공간 허브 (⌃⌥P / ⌃⌥D / 상태바 진입)
+    /// 독립 플로팅 Pane / Deck 공간 허브 (⌃⌥P / ⌃⌥L / 상태바 진입)
     case menuBarHub
 }
 

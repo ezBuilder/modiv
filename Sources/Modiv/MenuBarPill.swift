@@ -302,7 +302,7 @@ struct MenuBarHubPopoverShell<ModuleSurface: View>: View {
                 }
                 spatialCard(
                     title: L10n.t("menubar.hub.deck", lang: lang),
-                    shortcut: "⌃⌥D",
+                    shortcut: "⌃⌥L",
                     symbol: "rectangle.stack",
                     tint: M.warn
                 ) {
@@ -540,7 +540,7 @@ struct MenuBarHubPopoverShell<ModuleSurface: View>: View {
             Circle()
                 .fill(M.ok)
                 .frame(width: 6, height: 6)
-            Text(L10n.t("menubar.hub.status.ready", lang: lang) + " · ⌃⌥R / ⌃⌥P / ⌃⌥D")
+            Text(L10n.t("menubar.hub.status.ready", lang: lang) + " · ⌃⌥R / ⌃⌥P / ⌃⌥L")
                 .font(M.Fonts.caption)
                 .foregroundStyle(M.muted)
                 .lineLimit(1)

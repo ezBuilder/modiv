@@ -11,7 +11,7 @@ public enum NotchBoxShortcutAction: String, Codable, Sendable, CaseIterable {
     case toggleNotch    // ⌃⌥N
     case openShelf      // ⌃⌥S
     case openMedia      // ⌃⌥M
-    case toggleIceBar   // ⌃⌥I
+    case toggleIceBar   // ⌃⌥O
     case peekHUD        // ⌃⌥H
     case escape         // Esc
 }
@@ -69,7 +69,7 @@ public final class NotchBoxShortcutRouter: @unchecked Sendable {
         .toggleNotch:  NotchBoxKeyCombo(keyCode: 45, modifiers: .controlOption, keyLabel: "N"),
         .openShelf:    NotchBoxKeyCombo(keyCode: 1,  modifiers: .controlOption, keyLabel: "S"),
         .openMedia:    NotchBoxKeyCombo(keyCode: 46, modifiers: .controlOption, keyLabel: "M"),
-        .toggleIceBar: NotchBoxKeyCombo(keyCode: 34, modifiers: .controlOption, keyLabel: "I"),
+        .toggleIceBar: NotchBoxKeyCombo(keyCode: 31, modifiers: .controlOption, keyLabel: "O"),
         .peekHUD:      NotchBoxKeyCombo(keyCode: 4,  modifiers: .controlOption, keyLabel: "H"),
         .escape:       NotchBoxKeyCombo(keyCode: 53, modifiers: [],             keyLabel: "Esc")
     ]
