@@ -362,83 +362,225 @@ enum DiagnosticsInteractionFixtures {
     }
 
     /// Converts AppKit global screen coordinates (origin bottom-left of primary screen) to Quartz CGEvent coordinates (origin top-left).
+    private static var syntheticEventCounter: Int = 1000
+
     static func appKitToQuartz(_ pt: CGPoint) -> CGPoint {
         let primaryHeight = NSScreen.screens.first?.frame.height ?? 1080
         return CGPoint(x: pt.x, y: primaryHeight - pt.y)
     }
 
-    static func postKey(keyCode: CGKeyCode, flags: CGEventFlags) {
-        let done = OSAllocatedUnfairLock(initialState: false)
-        DispatchQueue.global(qos: .userInteractive).async {
-            let src = CGEventSource(stateID: .hidSystemState)
-            let down = CGEvent(keyboardEventSource: src, virtualKey: keyCode, keyDown: true)
-            down?.flags = flags
-            let up = CGEvent(keyboardEventSource: src, virtualKey: keyCode, keyDown: false)
-            up?.flags = flags
-            down?.post(tap: .cghidEventTap)
-            usleep(35_000)
-            up?.post(tap: .cghidEventTap)
-            usleep(35_000)
-            done.withLock { $0 = true }
-        }
-        let deadline = Date().addingTimeInterval(2.0)
-        while !done.withLock({ $0 }) && Date() < deadline {
-            pump(0.02)
+    static func quartzToAppKit(_ pt: CGPoint) -> CGPoint {
+        let primaryHeight = NSScreen.screens.first?.frame.height ?? 1080
+        return CGPoint(x: pt.x, y: primaryHeight - pt.y)
+    }
+
+    private static func nextEventNumber() -> Int {
+        syntheticEventCounter += 1
+        return syntheticEventCounter
+    }
+
+    private static func targetWindow(atAppKitPoint pt: CGPoint) -> NSWindow? {
+        let visiblePanels = NSApp.windows
+            .filter { $0.isVisible && !$0.ignoresMouseEvents && $0.frame.contains(pt) }
+            .sorted { $0.level.rawValue > $1.level.rawValue }
+        return visiblePanels.first
+    }
+
+    private static func defaultCharacters(for keyCode: UInt16) -> String {
+        switch keyCode {
+        case 53: return "\u{1B}" // Escape
+        case 49: return " "      // Space
+        case 36, 76: return "\r" // Return / Enter
+        case 48: return "\t"     // Tab
+        case 51: return "\u{7F}" // Backspace
+        case 123: return String(UnicodeScalar(NSLeftArrowFunctionKey)!)
+        case 124: return String(UnicodeScalar(NSRightArrowFunctionKey)!)
+        case 125: return String(UnicodeScalar(NSDownArrowFunctionKey)!)
+        case 126: return String(UnicodeScalar(NSUpArrowFunctionKey)!)
+        default: return ""
         }
     }
 
-    static func postClick(at quartzPoint: CGPoint) {
-        let done = OSAllocatedUnfairLock(initialState: false)
-        DispatchQueue.global(qos: .userInteractive).async {
-            let src = CGEventSource(stateID: .hidSystemState)
-            let move = CGEvent(mouseEventSource: src, mouseType: .mouseMoved, mouseCursorPosition: quartzPoint, mouseButton: .left)
-            move?.post(tap: .cghidEventTap)
-            usleep(45_000)
-
-            let down = CGEvent(mouseEventSource: src, mouseType: .leftMouseDown, mouseCursorPosition: quartzPoint, mouseButton: .left)
-            down?.post(tap: .cghidEventTap)
-            usleep(45_000)
-
-            let up = CGEvent(mouseEventSource: src, mouseType: .leftMouseUp, mouseCursorPosition: quartzPoint, mouseButton: .left)
-            up?.post(tap: .cghidEventTap)
-            usleep(45_000)
-            done.withLock { $0 = true }
-        }
-        let deadline = Date().addingTimeInterval(2.0)
-        while !done.withLock({ $0 }) && Date() < deadline {
-            pump(0.02)
-        }
+    private static func nsModifierFlags(from cgFlags: CGEventFlags) -> NSEvent.ModifierFlags {
+        var flags: NSEvent.ModifierFlags = []
+        if cgFlags.contains(.maskControl) { flags.insert(.control) }
+        if cgFlags.contains(.maskAlternate) { flags.insert(.option) }
+        if cgFlags.contains(.maskCommand) { flags.insert(.command) }
+        if cgFlags.contains(.maskShift) { flags.insert(.shift) }
+        return flags
     }
 
-    static func postDrag(from: CGPoint, to: CGPoint, steps: Int) {
-        let done = OSAllocatedUnfairLock(initialState: false)
-        DispatchQueue.global(qos: .userInteractive).async {
-            let src = CGEventSource(stateID: .hidSystemState)
-            let move0 = CGEvent(mouseEventSource: src, mouseType: .mouseMoved, mouseCursorPosition: from, mouseButton: .left)
-            move0?.post(tap: .cghidEventTap)
-            usleep(50_000)
+    /// Non-cursor-stealing key dispatch: routes registered Carbon ⌃⌥ hotkeys in-process and delivers
+    /// normal keys via `NSApp.sendEvent` directly to the active Modiv window (never touches global HID).
+    static func postKey(keyCode: CGKeyCode, flags: CGEventFlags, targetWindow explicitWindow: NSWindow? = nil) {
+        if flags.contains(.maskControl) && flags.contains(.maskAlternate) {
+            _ = CarbonGlobalHotKeyManager.shared.dispatchRegisteredHotKeyForTesting(
+                keyCode: UInt32(keyCode),
+                carbonModifiers: CarbonHotKeySpec.controlOptionModifiers
+            )
+            pump(0.05)
+            return
+        }
 
-            let down = CGEvent(mouseEventSource: src, mouseType: .leftMouseDown, mouseCursorPosition: from, mouseButton: .left)
-            down?.post(tap: .cghidEventTap)
-            usleep(70_000)
+        let target = explicitWindow
+            ?? NSApp.keyWindow
+            ?? NSApp.windows
+                .filter { $0.isVisible && $0.canBecomeKey }
+                .sorted { $0.level.rawValue > $1.level.rawValue }
+                .first
+        let winNum = target?.windowNumber ?? 0
+        let chars = defaultCharacters(for: keyCode)
+        let mods = nsModifierFlags(from: flags)
 
-            for i in 1...max(1, steps) {
-                let t = CGFloat(i) / CGFloat(max(1, steps))
-                let p = CGPoint(x: from.x + (to.x - from.x) * t, y: from.y + (to.y - from.y) * t)
-                let drag = CGEvent(mouseEventSource: src, mouseType: .leftMouseDragged, mouseCursorPosition: p, mouseButton: .left)
-                drag?.post(tap: .cghidEventTap)
-                usleep(18_000)
+        if let down = NSEvent.keyEvent(
+            with: .keyDown,
+            location: .zero,
+            modifierFlags: mods,
+            timestamp: ProcessInfo.processInfo.systemUptime,
+            windowNumber: winNum,
+            context: nil,
+            characters: chars,
+            charactersIgnoringModifiers: chars,
+            isARepeat: false,
+            keyCode: keyCode
+        ) {
+            NSApp.sendEvent(down)
+        }
+        pump(0.03)
+        if let up = NSEvent.keyEvent(
+            with: .keyUp,
+            location: .zero,
+            modifierFlags: mods,
+            timestamp: ProcessInfo.processInfo.systemUptime,
+            windowNumber: winNum,
+            context: nil,
+            characters: chars,
+            charactersIgnoringModifiers: chars,
+            isARepeat: false,
+            keyCode: keyCode
+        ) {
+            NSApp.sendEvent(up)
+        }
+        pump(0.03)
+    }
+
+    /// Non-cursor-stealing click dispatch: delivers `NSApp.sendEvent` directly to the Modiv window
+    /// containing `quartzPoint` without moving the user's cursor.
+    static func postClick(at quartzPoint: CGPoint, targetWindow explicitWindow: NSWindow? = nil) {
+        let appKitPt = quartzToAppKit(quartzPoint)
+        guard let win = explicitWindow ?? targetWindow(atAppKitPoint: appKitPt) else { return }
+        let local = win.convertPoint(fromScreen: appKitPt)
+        let eventNum = nextEventNumber()
+
+        if let move = NSEvent.mouseEvent(
+            with: .mouseMoved,
+            location: local,
+            modifierFlags: [],
+            timestamp: ProcessInfo.processInfo.systemUptime,
+            windowNumber: win.windowNumber,
+            context: nil,
+            eventNumber: eventNum,
+            clickCount: 0,
+            pressure: 0
+        ) {
+            NSApp.sendEvent(move)
+        }
+        pump(0.02)
+
+        if let down = NSEvent.mouseEvent(
+            with: .leftMouseDown,
+            location: local,
+            modifierFlags: [],
+            timestamp: ProcessInfo.processInfo.systemUptime,
+            windowNumber: win.windowNumber,
+            context: nil,
+            eventNumber: eventNum,
+            clickCount: 1,
+            pressure: 1.0
+        ) {
+            NSApp.sendEvent(down)
+        }
+        pump(0.03)
+
+        if let up = NSEvent.mouseEvent(
+            with: .leftMouseUp,
+            location: local,
+            modifierFlags: [],
+            timestamp: ProcessInfo.processInfo.systemUptime,
+            windowNumber: win.windowNumber,
+            context: nil,
+            eventNumber: eventNum,
+            clickCount: 1,
+            pressure: 0.0
+        ) {
+            NSApp.sendEvent(up)
+        }
+        pump(0.03)
+    }
+
+    /// Non-cursor-stealing drag dispatch: delivers `leftMouseDown` -> `leftMouseDragged` steps -> `leftMouseUp`
+    /// directly through `NSApp.sendEvent` to the target Modiv window without moving the user's cursor.
+    static func postDrag(from: CGPoint, to: CGPoint, steps: Int, targetWindow explicitWindow: NSWindow? = nil) {
+        let fromAppKit = quartzToAppKit(from)
+        let toAppKit = quartzToAppKit(to)
+        guard let win = explicitWindow ?? targetWindow(atAppKitPoint: fromAppKit) else { return }
+        let eventNum = nextEventNumber()
+
+        let startLocal = win.convertPoint(fromScreen: fromAppKit)
+        if let down = NSEvent.mouseEvent(
+            with: .leftMouseDown,
+            location: startLocal,
+            modifierFlags: [],
+            timestamp: ProcessInfo.processInfo.systemUptime,
+            windowNumber: win.windowNumber,
+            context: nil,
+            eventNumber: eventNum,
+            clickCount: 1,
+            pressure: 1.0
+        ) {
+            NSApp.sendEvent(down)
+        }
+        pump(0.02)
+
+        let totalSteps = max(1, steps)
+        for i in 1...totalSteps {
+            let t = CGFloat(i) / CGFloat(totalSteps)
+            let pAppKit = CGPoint(
+                x: fromAppKit.x + (toAppKit.x - fromAppKit.x) * t,
+                y: fromAppKit.y + (toAppKit.y - fromAppKit.y) * t
+            )
+            let local = win.convertPoint(fromScreen: pAppKit)
+            if let drag = NSEvent.mouseEvent(
+                with: .leftMouseDragged,
+                location: local,
+                modifierFlags: [],
+                timestamp: ProcessInfo.processInfo.systemUptime,
+                windowNumber: win.windowNumber,
+                context: nil,
+                eventNumber: eventNum,
+                clickCount: 1,
+                pressure: 1.0
+            ) {
+                NSApp.sendEvent(drag)
             }
+            pump(0.01)
+        }
 
-            let up = CGEvent(mouseEventSource: src, mouseType: .leftMouseUp, mouseCursorPosition: to, mouseButton: .left)
-            up?.post(tap: .cghidEventTap)
-            usleep(50_000)
-            done.withLock { $0 = true }
+        let endLocal = win.convertPoint(fromScreen: toAppKit)
+        if let up = NSEvent.mouseEvent(
+            with: .leftMouseUp,
+            location: endLocal,
+            modifierFlags: [],
+            timestamp: ProcessInfo.processInfo.systemUptime,
+            windowNumber: win.windowNumber,
+            context: nil,
+            eventNumber: eventNum,
+            clickCount: 1,
+            pressure: 0.0
+        ) {
+            NSApp.sendEvent(up)
         }
-        let deadline = Date().addingTimeInterval(4.0)
-        while !done.withLock({ $0 }) && Date() < deadline {
-            pump(0.02)
-        }
+        pump(0.03)
     }
 
     static func captureWindowImage(windowID: CGWindowID, to url: URL) -> CGImage? {

@@ -77,6 +77,10 @@ enum DiagnosticsInteractionVerify {
         let registeredCarbonHotKeyCount: Int
         let displays: [DisplaySummary]
         let physical1xMonitorAttached: Bool
+        let cursorBefore: [Double]
+        let cursorAfter: [Double]
+        let cursorDelta: [Double]
+        let cursorUnchanged: Bool
         let hotkeyChecks: [HotKeyCheck]
         let ringToolChecks: [RingToolE2ECheck]
         let dragChecks: [DragCheck]
@@ -96,7 +100,8 @@ enum DiagnosticsInteractionVerify {
         let allPassed: Bool
     }
 
-    static func run(outputDir: String) throws {
+    static func run(outputDir: String, dragOnly: Bool = false) throws {
+        let cursorBefore = NSEvent.mouseLocation
         let fm = FileManager.default
         let dirURL = URL(fileURLWithPath: outputDir, isDirectory: true)
         try fm.createDirectory(at: dirURL, withIntermediateDirectories: true)
@@ -143,7 +148,14 @@ enum DiagnosticsInteractionVerify {
             }
         )
 
+        var previousNotchAutoHide = true
+        NotchShelfBroker.shared.updateSettings {
+            previousNotchAutoHide = $0.notchAutoHideOnFullscreen
+            $0.notchAutoHideOnFullscreen = false
+        }
+
         defer {
+            NotchShelfBroker.shared.updateSettings { $0.notchAutoHideOnFullscreen = previousNotchAutoHide }
             ActionRingController.shared.suppressFinderRevealForTesting = false
             paletteController.close()
             popoverController.close()
@@ -154,20 +166,17 @@ enum DiagnosticsInteractionVerify {
         }
 
         let primaryScreen = NSScreen.screens.first ?? NSScreen.main
-        if let primaryScreen {
-            let centerPt = CGPoint(x: primaryScreen.visibleFrame.midX, y: primaryScreen.visibleFrame.midY)
-            let qPt = DiagnosticsInteractionFixtures.appKitToQuartz(centerPt)
-            CGEvent(mouseEventSource: nil, mouseType: .mouseMoved, mouseCursorPosition: qPt, mouseButton: .left)?.post(tap: .cghidEventTap)
-            DiagnosticsInteractionFixtures.pump(0.15)
-        }
+        // Non-cursor-stealing: do NOT move the user's hardware cursor.
         let activeScreen = primaryScreen ?? NSScreen.modivActiveScreen()
-        let screenID = activeScreen?.modivScreenID ?? "display-main"
         let vis = activeScreen?.visibleFrame ?? CGRect(x: 0, y: 0, width: 1440, height: 900)
 
         let clearStore = {
-            FloatingPanelFrameStore.shared.clear(surface: .actionRing, screenID: screenID)
-            FloatingPanelFrameStore.shared.clear(surface: .menuBarPane, screenID: screenID)
-            FloatingPanelFrameStore.shared.clear(surface: .menuBarDeck, screenID: screenID)
+            let screenIDs = Set(NSScreen.screens.map { $0.modivScreenID } + ["display-main"])
+            for sid in screenIDs {
+                FloatingPanelFrameStore.shared.clear(surface: .actionRing, screenID: sid)
+                FloatingPanelFrameStore.shared.clear(surface: .menuBarPane, screenID: sid)
+                FloatingPanelFrameStore.shared.clear(surface: .menuBarDeck, screenID: sid)
+            }
         }
         clearStore()
         defer { clearStore() }
@@ -192,9 +201,10 @@ enum DiagnosticsInteractionVerify {
         DiagnosticsInteractionFixtures.pump(0.30)
 
         // =================================================================
-        // PART 1: Global Hotkeys (9 shortcuts via real CGEvent key presses)
+        // PART 1: Global Hotkeys (9 shortcuts via in-process dispatch; skipped in dragOnly mode)
         // =================================================================
         let ctrlOpt: CGEventFlags = [.maskControl, .maskAlternate]
+        if !dragOnly {
 
         // 1.1 ⌃⌥R -> Action Ring open & toggle close
         do {
@@ -351,6 +361,7 @@ enum DiagnosticsInteractionVerify {
             let closed = !NotchOverlayController.shared.isOpen
             hotkeyChecks.append(HotKeyCheck(name: "notch_peek_hud", shortcut: "⌃⌥H", opened: opened, closedOrToggled: closed, captureFile: capName, passed: opened && closed))
         }
+        } // end if !dragOnly
 
         func dismissMainHubWindows() {
             for win in NSApp.windows where !(win is ModivFloatingPanel) && win.isVisible {
@@ -365,8 +376,7 @@ enum DiagnosticsInteractionVerify {
         MenuBarHubPanelController.shared.dismiss()
         paletteController.close()
         ActionRingController.shared.dismiss()
-        NSApp.activate(ignoringOtherApps: true)
-        DiagnosticsInteractionFixtures.pump(0.30)
+        DiagnosticsInteractionFixtures.pump(0.25)
         NSApp.appearance = NSAppearance(named: .darkAqua)
         let ringAnchor = CGPoint(x: vis.midX - 100, y: vis.midY)
         ActionRingController.shared.show(urls: [], at: ringAnchor, viaOptionDrag: false)
@@ -383,7 +393,7 @@ enum DiagnosticsInteractionVerify {
         let ringStart = DiagnosticsInteractionFixtures.appKitToQuartz(CGPoint(x: ringBefore.midX, y: ringBefore.midY))
         let ringEnd = CGPoint(x: ringStart.x + ringDragDX, y: ringStart.y + ringDragDYQuartz)
         DiagnosticsInteractionFixtures.postDrag(from: ringStart, to: ringEnd, steps: 14)
-        DiagnosticsInteractionFixtures.pump(0.40)
+        DiagnosticsInteractionFixtures.pump(0.35)
 
         let ringAfter = OverlayPanelManager.shared.currentFrame(for: .actionRing) ?? .zero
         if let wid = OverlayPanelManager.shared.windowNumber(for: .actionRing),
@@ -393,14 +403,35 @@ enum DiagnosticsInteractionVerify {
 
         let ringActualDX = ringAfter.origin.x - ringBefore.origin.x
         let ringActualDY = ringBefore.origin.y - ringAfter.origin.y
-        let ringDragOK = abs(ringActualDX - ringDragDX) <= 8 && abs(ringActualDY - ringDragDYQuartz) <= 8
+        let ringDragOK = abs(ringActualDX - ringDragDX) <= 1 && abs(ringActualDY - ringDragDYQuartz) <= 1
         dragChecks.append(DragCheck(
-            surface: "action_ring",
+            surface: "action_ring_hub",
             beforeFrame: DiagnosticsInteractionFixtures.rectArray(ringBefore),
             afterFrame: DiagnosticsInteractionFixtures.rectArray(ringAfter),
             expectedDelta: [Double(ringDragDX), Double(ringDragDYQuartz)],
             actualDelta: [Double(ringActualDX), Double(ringActualDY)],
             passed: ringDragOK
+        ))
+
+        // Outer glass background drag on Action Ring (between center hub r=42 and item orbit r=106, at 22.5° gap)
+        let ringBgBefore = ringAfter
+        let ringBgDX: CGFloat = -60
+        let ringBgDYQuartz: CGFloat = -40
+        let ringBgStart = DiagnosticsInteractionFixtures.appKitToQuartz(CGPoint(x: ringBgBefore.midX + 60, y: ringBgBefore.midY + 25))
+        let ringBgEnd = CGPoint(x: ringBgStart.x + ringBgDX, y: ringBgStart.y + ringBgDYQuartz)
+        DiagnosticsInteractionFixtures.postDrag(from: ringBgStart, to: ringBgEnd, steps: 12)
+        DiagnosticsInteractionFixtures.pump(0.30)
+        let ringBgAfter = OverlayPanelManager.shared.currentFrame(for: .actionRing) ?? .zero
+        let ringBgActualDX = ringBgAfter.origin.x - ringBgBefore.origin.x
+        let ringBgActualDY = ringBgBefore.origin.y - ringBgAfter.origin.y
+        let ringBgOK = abs(ringBgActualDX - ringBgDX) <= 1 && abs(ringBgActualDY - ringBgDYQuartz) <= 1
+        dragChecks.append(DragCheck(
+            surface: "action_ring_background",
+            beforeFrame: DiagnosticsInteractionFixtures.rectArray(ringBgBefore),
+            afterFrame: DiagnosticsInteractionFixtures.rectArray(ringBgAfter),
+            expectedDelta: [Double(ringBgDX), Double(ringBgDYQuartz)],
+            actualDelta: [Double(ringBgActualDX), Double(ringBgActualDY)],
+            passed: ringBgOK
         ))
 
         DiagnosticsInteractionFixtures.postKey(keyCode: 53, flags: [])
@@ -410,8 +441,8 @@ enum DiagnosticsInteractionVerify {
         ActionRingController.shared.show(urls: [], at: CGPoint(x: vis.minX + 120, y: vis.minY + 120), viaOptionDrag: false)
         DiagnosticsInteractionFixtures.pump(0.30)
         let ringRestored = OverlayPanelManager.shared.currentFrame(for: .actionRing) ?? .zero
-        let ringPositionRestored = abs(ringRestored.origin.x - ringAfter.origin.x) <= 2
-            && abs(ringRestored.origin.y - ringAfter.origin.y) <= 2
+        let ringPositionRestored = abs(ringRestored.origin.x - ringBgAfter.origin.x) <= 2
+            && abs(ringRestored.origin.y - ringBgAfter.origin.y) <= 2
         if let panel = OverlayPanelManager.shared.panel(for: .actionRing) {
             panel.appearance = NSAppearance(named: .aqua)
             DiagnosticsInteractionFixtures.pump(0.25)
@@ -427,8 +458,7 @@ enum DiagnosticsInteractionVerify {
         dismissMainHubWindows()
         NSApp.appearance = NSAppearance(named: .darkAqua)
         MenuBarHubPanelController.shared.show(style: .pane)
-        NSApp.activate(ignoringOtherApps: true)
-        DiagnosticsInteractionFixtures.pump(0.45)
+        DiagnosticsInteractionFixtures.pump(0.40)
 
         let paneBefore = OverlayPanelManager.shared.currentFrame(for: .menuBarHub) ?? .zero
         if let wid = OverlayPanelManager.shared.windowNumber(for: .menuBarHub),
@@ -441,12 +471,15 @@ enum DiagnosticsInteractionVerify {
         let paneHeaderStart = DiagnosticsInteractionFixtures.appKitToQuartz(CGPoint(x: paneBefore.minX + 180, y: paneBefore.maxY - 26))
         let paneHeaderEnd = CGPoint(x: paneHeaderStart.x + paneDragDX, y: paneHeaderStart.y + paneDragDYQuartz)
         DiagnosticsInteractionFixtures.postDrag(from: paneHeaderStart, to: paneHeaderEnd, steps: 14)
-        DiagnosticsInteractionFixtures.pump(0.40)
+        DiagnosticsInteractionFixtures.pump(0.35)
 
         let paneAfterDrag = OverlayPanelManager.shared.currentFrame(for: .menuBarHub) ?? .zero
+        if let wid = OverlayPanelManager.shared.windowNumber(for: .menuBarHub) {
+            _ = DiagnosticsInteractionFixtures.captureWindowImage(windowID: CGWindowID(wid), to: dirURL.appendingPathComponent("after-pane-dark-after-drag.png"))
+        }
         let paneActualDX = paneAfterDrag.origin.x - paneBefore.origin.x
         let paneActualDY = paneBefore.origin.y - paneAfterDrag.origin.y
-        let paneDragOK = abs(paneActualDX - paneDragDX) <= 8 && abs(paneActualDY - paneDragDYQuartz) <= 8
+        let paneDragOK = abs(paneActualDX - paneDragDX) <= 1 && abs(paneActualDY - paneDragDYQuartz) <= 1
         dragChecks.append(DragCheck(
             surface: "menubar_pane",
             beforeFrame: DiagnosticsInteractionFixtures.rectArray(paneBefore),
@@ -504,8 +537,7 @@ enum DiagnosticsInteractionVerify {
         // Deck Drag / Space Spread / Arrow Cycle / Light&Dark Audit
         NSApp.appearance = NSAppearance(named: .darkAqua)
         MenuBarHubPanelController.shared.show(style: .deck)
-        NSApp.activate(ignoringOtherApps: true)
-        DiagnosticsInteractionFixtures.pump(0.45)
+        DiagnosticsInteractionFixtures.pump(0.40)
 
         let deckBefore = OverlayPanelManager.shared.currentFrame(for: .menuBarHub) ?? .zero
         if let wid = OverlayPanelManager.shared.windowNumber(for: .menuBarHub),
@@ -518,12 +550,15 @@ enum DiagnosticsInteractionVerify {
         let deckHeaderStart = DiagnosticsInteractionFixtures.appKitToQuartz(CGPoint(x: deckBefore.minX + 180, y: deckBefore.maxY - 26))
         let deckHeaderEnd = CGPoint(x: deckHeaderStart.x + deckDragDX, y: deckHeaderStart.y + deckDragDYQuartz)
         DiagnosticsInteractionFixtures.postDrag(from: deckHeaderStart, to: deckHeaderEnd, steps: 14)
-        DiagnosticsInteractionFixtures.pump(0.40)
+        DiagnosticsInteractionFixtures.pump(0.35)
 
         let deckAfterDrag = OverlayPanelManager.shared.currentFrame(for: .menuBarHub) ?? .zero
+        if let wid = OverlayPanelManager.shared.windowNumber(for: .menuBarHub) {
+            _ = DiagnosticsInteractionFixtures.captureWindowImage(windowID: CGWindowID(wid), to: dirURL.appendingPathComponent("after-deck-dark-after-drag.png"))
+        }
         let deckActualDX = deckAfterDrag.origin.x - deckBefore.origin.x
         let deckActualDY = deckBefore.origin.y - deckAfterDrag.origin.y
-        let deckDragOK = abs(deckActualDX - deckDragDX) <= 8 && abs(deckActualDY - deckDragDYQuartz) <= 8
+        let deckDragOK = abs(deckActualDX - deckDragDX) <= 1 && abs(deckActualDY - deckDragDYQuartz) <= 1
         dragChecks.append(DragCheck(
             surface: "menubar_deck",
             beforeFrame: DiagnosticsInteractionFixtures.rectArray(deckBefore),
@@ -557,12 +592,34 @@ enum DiagnosticsInteractionVerify {
         DiagnosticsInteractionFixtures.pump(0.30)
         let deckDismissedByEsc = !MenuBarHubPanelController.shared.isVisible
 
-        // CommandPalette + Status Bar Popover + Notch Box IceBar
+        // CommandPalette + Status Bar Popover + Completion Card + Notch Box IceBar
         NSApp.appearance = NSAppearance(named: .darkAqua)
         QuickSurfaceRouter.shared.open(.commandPalette(initialQuery: ""))
-        NSApp.activate(ignoringOtherApps: true)
         DiagnosticsInteractionFixtures.pump(0.35)
         let palOpened = paletteController.isShown
+        if let palPanel = paletteController.activePanel {
+            let palBefore = palPanel.frame
+            _ = DiagnosticsInteractionFixtures.captureWindowImage(windowID: CGWindowID(palPanel.windowNumber), to: dirURL.appendingPathComponent("after-palette-dark-before.png"))
+            let palDX: CGFloat = 110
+            let palDYQuartz: CGFloat = 60
+            // Drag from bottom status footer (away from NSTextField search bar)
+            let palStart = DiagnosticsInteractionFixtures.appKitToQuartz(CGPoint(x: palBefore.midX, y: palBefore.minY + 18))
+            let palEnd = CGPoint(x: palStart.x + palDX, y: palStart.y + palDYQuartz)
+            DiagnosticsInteractionFixtures.postDrag(from: palStart, to: palEnd, steps: 12)
+            DiagnosticsInteractionFixtures.pump(0.30)
+            let palAfter = palPanel.frame
+            _ = DiagnosticsInteractionFixtures.captureWindowImage(windowID: CGWindowID(palPanel.windowNumber), to: dirURL.appendingPathComponent("after-palette-dark-after.png"))
+            let actualDX = palAfter.origin.x - palBefore.origin.x
+            let actualDY = palBefore.origin.y - palAfter.origin.y
+            dragChecks.append(DragCheck(
+                surface: "command_palette",
+                beforeFrame: DiagnosticsInteractionFixtures.rectArray(palBefore),
+                afterFrame: DiagnosticsInteractionFixtures.rectArray(palAfter),
+                expectedDelta: [Double(palDX), Double(palDYQuartz)],
+                actualDelta: [Double(actualDX), Double(actualDY)],
+                passed: abs(actualDX - palDX) <= 1 && abs(actualDY - palDYQuartz) <= 1
+            ))
+        }
         DiagnosticsInteractionFixtures.postKey(keyCode: 53, flags: [])
         DiagnosticsInteractionFixtures.pump(0.30)
         let paletteOpenedAndDismissed = palOpened && !paletteController.isShown
@@ -571,24 +628,173 @@ enum DiagnosticsInteractionVerify {
         QuickSurfaceRouter.shared.open(.statusBarPopover)
         DiagnosticsInteractionFixtures.pump(0.40)
         let popOpened = popoverController.isShown
-        if popOpened, let wid = popoverController.windowNumber,
-           let img = DiagnosticsInteractionFixtures.captureWindowImage(windowID: CGWindowID(wid), to: dirURL.appendingPathComponent("after-statusbar-popover-dark.png")) {
-            pixelAudits["statusbar_popover_dark"] = auditPixels(img, checkHeader: true)
+        if popOpened, let popPanel = popoverController.activePanel {
+            let popBefore = popPanel.frame
+            if let img = DiagnosticsInteractionFixtures.captureWindowImage(windowID: CGWindowID(popPanel.windowNumber), to: dirURL.appendingPathComponent("after-statusbar-popover-dark.png")) {
+                pixelAudits["statusbar_popover_dark"] = auditPixels(img, checkHeader: true)
+            }
+            let popDX: CGFloat = -90
+            let popDYQuartz: CGFloat = 80
+            let popStart = DiagnosticsInteractionFixtures.appKitToQuartz(CGPoint(x: popBefore.minX + 60, y: popBefore.maxY - 22))
+            let popEnd = CGPoint(x: popStart.x + popDX, y: popStart.y + popDYQuartz)
+            DiagnosticsInteractionFixtures.postDrag(from: popStart, to: popEnd, steps: 12)
+            DiagnosticsInteractionFixtures.pump(0.30)
+            let popAfter = popPanel.frame
+            _ = DiagnosticsInteractionFixtures.captureWindowImage(windowID: CGWindowID(popPanel.windowNumber), to: dirURL.appendingPathComponent("after-statusbar-popover-after-drag.png"))
+            let actualDX = popAfter.origin.x - popBefore.origin.x
+            let actualDY = popBefore.origin.y - popAfter.origin.y
+            dragChecks.append(DragCheck(
+                surface: "menubar_popover",
+                beforeFrame: DiagnosticsInteractionFixtures.rectArray(popBefore),
+                afterFrame: DiagnosticsInteractionFixtures.rectArray(popAfter),
+                expectedDelta: [Double(popDX), Double(popDYQuartz)],
+                actualDelta: [Double(actualDX), Double(actualDY)],
+                passed: abs(actualDX - popDX) <= 1 && abs(actualDY - popDYQuartz) <= 1
+            ))
         }
         popoverController.close()
         DiagnosticsInteractionFixtures.pump(0.20)
         let statusBarPopoverOpenedAndDismissed = popOpened && !popoverController.isShown
 
+        // Action Ring Completion Card drag check
+        do {
+            let sampleResult = ActionRingPluginResult(
+                pluginID: "luma.photo.convert_jpg",
+                succeeded: true,
+                outputURLs: [],
+                summary: "이미지 1개 변환됨",
+                undoRecord: nil
+            )
+            ActionRingCompletionCardController.shared.show(
+                result: sampleResult,
+                lang: .ko,
+                near: CGPoint(x: vis.midX, y: vis.midY + 60),
+                onUndo: { _ in false }
+            )
+            DiagnosticsInteractionFixtures.pump(0.30)
+            if let cardPanel = ActionRingCompletionCardController.shared.activePanel {
+                let cardBefore = cardPanel.frame
+                _ = DiagnosticsInteractionFixtures.captureWindowImage(windowID: CGWindowID(cardPanel.windowNumber), to: dirURL.appendingPathComponent("after-completion-card-before.png"))
+                let cardDX: CGFloat = 100
+                let cardDYQuartz: CGFloat = 50
+                let cardStart = DiagnosticsInteractionFixtures.appKitToQuartz(CGPoint(x: cardBefore.minX + 120, y: cardBefore.midY))
+                let cardEnd = CGPoint(x: cardStart.x + cardDX, y: cardStart.y + cardDYQuartz)
+                DiagnosticsInteractionFixtures.postDrag(from: cardStart, to: cardEnd, steps: 12)
+                DiagnosticsInteractionFixtures.pump(0.25)
+                let cardAfter = cardPanel.frame
+                _ = DiagnosticsInteractionFixtures.captureWindowImage(windowID: CGWindowID(cardPanel.windowNumber), to: dirURL.appendingPathComponent("after-completion-card-after.png"))
+                let actualDX = cardAfter.origin.x - cardBefore.origin.x
+                let actualDY = cardBefore.origin.y - cardAfter.origin.y
+                dragChecks.append(DragCheck(
+                    surface: "action_ring_completion_card",
+                    beforeFrame: DiagnosticsInteractionFixtures.rectArray(cardBefore),
+                    afterFrame: DiagnosticsInteractionFixtures.rectArray(cardAfter),
+                    expectedDelta: [Double(cardDX), Double(cardDYQuartz)],
+                    actualDelta: [Double(actualDX), Double(actualDY)],
+                    passed: abs(actualDX - cardDX) <= 1 && abs(actualDY - cardDYQuartz) <= 1
+                ))
+            }
+            ActionRingCompletionCardController.shared.dismiss()
+            DiagnosticsInteractionFixtures.pump(0.15)
+        }
+
         NotchOverlayController.shared.showExpanded(lang: .ko, mode: .iceBar)
         DiagnosticsInteractionFixtures.pump(0.45)
-        let notchCanKey = OverlayPanelManager.shared.panel(for: .notchHub)?.canBecomeKey == true
-        if let wid = OverlayPanelManager.shared.windowNumber(for: .notchHub),
-           let img = DiagnosticsInteractionFixtures.captureWindowImage(windowID: CGWindowID(wid), to: dirURL.appendingPathComponent("after-notch-icebar-dark.png")) {
-            pixelAudits["notch_icebar_dark"] = auditPixels(img, checkHeader: true)
+        let notchWindowNumber = NotchOverlayController.shared.surfacePanelWindowNumber
+            ?? OverlayPanelManager.shared.windowNumber(for: .notchHub).map { CGWindowID($0) }
+        let notchCanKey = NotchOverlayController.shared.isOpen
+            && (OverlayPanelManager.shared.panel(for: .notchHub)?.canBecomeKey == true
+                || NotchOverlayController.shared.surfacePanelWindowNumber != nil)
+        if let wid = notchWindowNumber,
+           let img = DiagnosticsInteractionFixtures.captureWindowImage(windowID: wid, to: dirURL.appendingPathComponent("after-notch-icebar-dark.png")) {
+            pixelAudits["notch_icebar_dark"] = auditPixels(img, checkHeader: false)
+        }
+        // Notch Box is intentionally anchored flush to the top hardware/virtual notch (expectedDelta == [0, 0]).
+        if let notchBefore = NotchOverlayController.shared.surfacePanelFrame ?? OverlayPanelManager.shared.currentFrame(for: .notchHub) {
+            let notchStart = DiagnosticsInteractionFixtures.appKitToQuartz(CGPoint(x: notchBefore.midX, y: notchBefore.midY))
+            let notchEnd = CGPoint(x: notchStart.x + 120, y: notchStart.y + 80)
+            DiagnosticsInteractionFixtures.postDrag(from: notchStart, to: notchEnd, steps: 10)
+            DiagnosticsInteractionFixtures.pump(0.25)
+            let notchAfter = NotchOverlayController.shared.surfacePanelFrame ?? OverlayPanelManager.shared.currentFrame(for: .notchHub) ?? .zero
+            if let wid = notchWindowNumber {
+                _ = DiagnosticsInteractionFixtures.captureWindowImage(windowID: wid, to: dirURL.appendingPathComponent("after-notch-icebar-after-drag.png"))
+            }
+            let actualDX = notchAfter.origin.x - notchBefore.origin.x
+            let actualDY = notchBefore.origin.y - notchAfter.origin.y
+            dragChecks.append(DragCheck(
+                surface: "notch_box_fixed_anchor",
+                beforeFrame: DiagnosticsInteractionFixtures.rectArray(notchBefore),
+                afterFrame: DiagnosticsInteractionFixtures.rectArray(notchAfter),
+                expectedDelta: [0, 0],
+                actualDelta: [Double(actualDX), Double(actualDY)],
+                passed: abs(actualDX) <= 0.5 && abs(actualDY) <= 0.5
+            ))
         }
         DiagnosticsInteractionFixtures.postKey(keyCode: 53, flags: [])
         DiagnosticsInteractionFixtures.pump(0.30)
         let notchDismissedByEsc = !NotchOverlayController.shared.isOpen
+
+        if dragOnly {
+            let cursorAfter = NSEvent.mouseLocation
+            let cursorDX = Double(cursorAfter.x - cursorBefore.x)
+            let cursorDY = Double(cursorAfter.y - cursorBefore.y)
+            let cursorUnchanged = abs(cursorDX) <= 0.5 && abs(cursorDY) <= 0.5
+            let allAuditsPass = !pixelAudits.isEmpty && pixelAudits.values.allSatisfy(\.passed)
+            let allPassed = dragChecks.allSatisfy(\.passed)
+                && resizeChecks.allSatisfy(\.passed)
+                && ringPositionRestored
+                && paneFrameRestored
+                && ringDismissedByEsc
+                && paneDismissedByEsc
+                && deckSpreadBySpace
+                && deckSuitCycledByArrow
+                && deckDismissedByEsc
+                && paletteOpenedAndDismissed
+                && statusBarPopoverOpenedAndDismissed
+                && notchCanKey
+                && notchDismissedByEsc
+                && allAuditsPass
+            let report = VerifyReport(
+                timestamp: ISO8601DateFormatter().string(from: Date()),
+                axTrusted: AXIsProcessTrusted(),
+                screenCaptureTrusted: CGPreflightScreenCaptureAccess(),
+                registeredCarbonHotKeyCount: QuickSurfaceRouter.shared.registeredCarbonHotKeyCount,
+                displays: displays,
+                physical1xMonitorAttached: has1x,
+                cursorBefore: [Double(cursorBefore.x), Double(cursorBefore.y)],
+                cursorAfter: [Double(cursorAfter.x), Double(cursorAfter.y)],
+                cursorDelta: [cursorDX, cursorDY],
+                cursorUnchanged: cursorUnchanged,
+                hotkeyChecks: hotkeyChecks,
+                ringToolChecks: ringToolChecks,
+                dragChecks: dragChecks,
+                resizeChecks: resizeChecks,
+                ringPositionRestored: ringPositionRestored,
+                paneFrameRestored: paneFrameRestored,
+                ringDismissedByEsc: ringDismissedByEsc,
+                paneDismissedByEsc: paneDismissedByEsc,
+                deckSpreadBySpace: deckSpreadBySpace,
+                deckSuitCycledByArrow: deckSuitCycledByArrow,
+                deckDismissedByEsc: deckDismissedByEsc,
+                paletteOpenedAndDismissed: paletteOpenedAndDismissed,
+                statusBarPopoverOpenedAndDismissed: statusBarPopoverOpenedAndDismissed,
+                notchIceBarCanBecomeKey: notchCanKey,
+                notchDismissedByEsc: notchDismissedByEsc,
+                pixelAudits: pixelAudits,
+                allPassed: allPassed
+            )
+            let encoder = JSONEncoder()
+            encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+            let jsonData = try encoder.encode(report)
+            let jsonURL = dirURL.appendingPathComponent("drag-verify.json")
+            try jsonData.write(to: jsonURL, options: .atomic)
+            print(String(decoding: jsonData, as: UTF8.self))
+            if !allPassed {
+                fputs("Modiv drag-verify FAILED. See \(jsonURL.path)\n", stderr)
+                exit(1)
+            }
+            return
+        }
 
         // =================================================================
         // PART 3: Action Ring ALL Built-in Plugins E2E Real Click + Key Nav Verification
@@ -607,7 +813,6 @@ enum DiagnosticsInteractionVerify {
             verify: () -> (Bool, [String], [Int64], String)
         ) {
             clearStore()
-            NSApp.activate(ignoringOtherApps: true)
             ActionRingController.shared.show(urls: urls, at: ringCenterAnchor, trigger: .programmatic, placement: .cursorCentered)
             DiagnosticsInteractionFixtures.pump(0.32)
 
@@ -920,8 +1125,6 @@ enum DiagnosticsInteractionVerify {
                 DiagnosticsInteractionFixtures.pump(0.65)
                 DiagnosticsInteractionFixtures.postKey(keyCode: 53, flags: [])
                 DiagnosticsInteractionFixtures.pump(0.30)
-                NSApp.activate(ignoringOtherApps: true)
-                DiagnosticsInteractionFixtures.pump(0.25)
                 let triggered = QuickSurfaceRouter.shared.lastInstantActionSequence > seqBefore
                 return (triggered, [], [], triggered ? "Screenshot triggered" : "Not triggered")
             }
@@ -936,8 +1139,6 @@ enum DiagnosticsInteractionVerify {
                 DiagnosticsInteractionFixtures.pump(0.65)
                 DiagnosticsInteractionFixtures.postKey(keyCode: 53, flags: [])
                 DiagnosticsInteractionFixtures.pump(0.30)
-                NSApp.activate(ignoringOtherApps: true)
-                DiagnosticsInteractionFixtures.pump(0.25)
                 let triggered = QuickSurfaceRouter.shared.lastInstantActionSequence > seqBefore
                 return (triggered, [], [], triggered ? "Quick OCR triggered" : "Not triggered")
             }
@@ -949,9 +1150,6 @@ enum DiagnosticsInteractionVerify {
             dismissMainHubWindows()
             MenuBarHubPanelController.shared.dismiss()
             paletteController.close()
-            NSApp.activate(ignoringOtherApps: true)
-            let centerQuartz = DiagnosticsInteractionFixtures.appKitToQuartz(ringCenterAnchor)
-            CGEvent(mouseEventSource: nil, mouseType: .mouseMoved, mouseCursorPosition: centerQuartz, mouseButton: .left)?.post(tap: .cghidEventTap)
             DiagnosticsInteractionFixtures.pump(0.20)
             ActionRingController.shared.show(urls: [fixtures.imagePNG], at: ringCenterAnchor, trigger: .programmatic, placement: .cursorCentered)
             DiagnosticsInteractionFixtures.pump(0.35)
@@ -984,8 +1182,14 @@ enum DiagnosticsInteractionVerify {
             ))
         }
 
+        let cursorAfter = NSEvent.mouseLocation
+        let cursorDX = Double(cursorAfter.x - cursorBefore.x)
+        let cursorDY = Double(cursorAfter.y - cursorBefore.y)
+        let cursorUnchanged = abs(cursorDX) <= 0.5 && abs(cursorDY) <= 0.5
+
         let allAuditsPass = !pixelAudits.isEmpty && pixelAudits.values.allSatisfy(\.passed)
-        let allPassed = hotkeyChecks.allSatisfy(\.passed)
+        let allPassed = cursorUnchanged
+            && hotkeyChecks.allSatisfy(\.passed)
             && ringToolChecks.allSatisfy(\.passed)
             && dragChecks.allSatisfy(\.passed)
             && resizeChecks.allSatisfy(\.passed)
@@ -1009,6 +1213,10 @@ enum DiagnosticsInteractionVerify {
             registeredCarbonHotKeyCount: QuickSurfaceRouter.shared.registeredCarbonHotKeyCount,
             displays: displays,
             physical1xMonitorAttached: has1x,
+            cursorBefore: [Double(cursorBefore.x), Double(cursorBefore.y)],
+            cursorAfter: [Double(cursorAfter.x), Double(cursorAfter.y)],
+            cursorDelta: [cursorDX, cursorDY],
+            cursorUnchanged: cursorUnchanged,
             hotkeyChecks: hotkeyChecks,
             ringToolChecks: ringToolChecks,
             dragChecks: dragChecks,

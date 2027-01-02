@@ -123,6 +123,7 @@ final class ActionRingCompletionCardController {
     static let shared = ActionRingCompletionCardController()
 
     private var panel: ModivFloatingPanel?
+    var activePanel: ModivFloatingPanel? { panel }
     private var dismissWorkItem: DispatchWorkItem?
     private(set) var currentResult: ActionRingPluginResult?
     private(set) var isVisible: Bool = false
@@ -184,8 +185,8 @@ final class ActionRingCompletionCardController {
                 contentRect: frame,
                 level: .floating,
                 policy: FloatingPanelPolicy(
-                    isMovable: false,
-                    isMovableByWindowBackground: false,
+                    isMovable: true,
+                    isMovableByWindowBackground: true,
                     isResizable: false,
                     canBecomeKey: false,
                     activatesAppOnShow: false,

@@ -27,6 +27,7 @@ public final class CarbonGlobalHotKeyManager {
 
     private var eventHandlerRef: EventHandlerRef?
     private var hotKeyRefs: [UInt32: EventHotKeyRef] = [:]
+    private var specs: [UInt32: CarbonHotKeySpec] = [:]
     private var handlers: [UInt32: () -> Void] = [:]
 
     public private(set) var registeredIDs: Set<UInt32> = []
@@ -54,6 +55,7 @@ public final class CarbonGlobalHotKeyManager {
         }
         hotKeyRefs[spec.id] = ref
         handlers[spec.id] = handler
+        specs[spec.id] = spec
         registeredIDs.insert(spec.id)
         return true
     }
@@ -64,6 +66,7 @@ public final class CarbonGlobalHotKeyManager {
             UnregisterEventHotKey(ref)
         }
         handlers.removeValue(forKey: id)
+        specs.removeValue(forKey: id)
         registeredIDs.remove(id)
     }
 
@@ -74,7 +77,21 @@ public final class CarbonGlobalHotKeyManager {
         }
         hotKeyRefs.removeAll()
         handlers.removeAll()
+        specs.removeAll()
         registeredIDs.removeAll()
+    }
+
+    /// In-process verification hook: dispatches a registered hotkey handler matching
+    /// `(keyCode, carbonModifiers)` without posting global HID events.
+    @discardableResult
+    public func dispatchRegisteredHotKeyForTesting(keyCode: UInt32, carbonModifiers: UInt32) -> Bool {
+        guard let matched = specs.values.first(where: {
+            $0.keyCode == keyCode && $0.carbonModifiers == carbonModifiers
+        }), let handler = handlers[matched.id] else {
+            return false
+        }
+        handler()
+        return true
     }
 
     private func installEventHandlerIfNeeded() {

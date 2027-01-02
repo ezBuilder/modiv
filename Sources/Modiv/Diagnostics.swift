@@ -87,7 +87,10 @@ import SwiftUI
             try DiagnosticsNotchVerify.run(outputDir: outDir)
         case "--interaction-verify":
             let outDir = args.count >= 3 ? args[2] : ".ai/outputs/n390"
-            try DiagnosticsInteractionVerify.run(outputDir: outDir)
+            try DiagnosticsInteractionVerify.run(outputDir: outDir, dragOnly: false)
+        case "--drag-verify":
+            let outDir = args.count >= 3 ? args[2] : ".ai/outputs/n397"
+            try DiagnosticsInteractionVerify.run(outputDir: outDir, dragOnly: true)
         case "--cli":
             try runCLI(Array(args.dropFirst(2)))
         default:

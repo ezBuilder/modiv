@@ -40,7 +40,17 @@ final class ModivFloatingPanel: NSPanel {
     var onResignKey: (() -> Void)?
     var onEscape: (() -> Void)?
 
+    private struct DragSession {
+        let startScreenPoint: CGPoint
+        let startWindowOrigin: CGPoint
+        let explicitHandle: Bool
+        var isDraggingWindow: Bool
+    }
+
     private var observers: [NSObjectProtocol] = []
+    private var activeDrag: DragSession?
+    private let dragThresholdPt: CGFloat = 4.0
+    private let resizeBorderInsetPt: CGFloat = 7.0
 
     init(
         contentRect: CGRect,
@@ -101,21 +111,195 @@ final class ModivFloatingPanel: NSPanel {
             styleMask = mask
         }
         isMovable = newPolicy.isMovable
-        isMovableByWindowBackground = newPolicy.isMovableByWindowBackground
+        // Keep AppKit's implicit window-background drag loop disabled so `sendEvent`
+        // handles both real HID and synthetic mouse drags uniformly without stalling
+        // on non-activating borderless panels. `policy.isMovableByWindowBackground`
+        // remains the single source of truth.
+        isMovableByWindowBackground = false
         ignoresMouseEvents = newPolicy.ignoresMouseEvents
         minSize = newPolicy.minSize
         maxSize = newPolicy.maxSize
     }
 
-    /// SwiftUI 루트 뷰를 리사이즈 가능한 호스팅 뷰로 부착한다 (고정 frame 래핑 금지).
+    /// SwiftUI 루트 뷰를 리사이즈·첫클릭·배경드래그 가능한 공통 호스팅 뷰로 부착한다 (고정 frame 래핑 금지).
     func setHostingContent<Content: View>(_ content: Content) {
-        let hosting = NSHostingView(rootView: content)
+        let hosting = ModivFloatingHostingView(rootView: content)
         hosting.translatesAutoresizingMaskIntoConstraints = true
         hosting.autoresizingMask = [.width, .height]
         hosting.sizingOptions = []
         hosting.safeAreaRegions = []
+        hosting.appearance = appearance
         hosting.frame = CGRect(origin: .zero, size: frame.size)
         contentView = hosting
+    }
+
+    override func sendEvent(_ event: NSEvent) {
+        switch event.type {
+        case .leftMouseDown:
+            if handleWindowDragMouseDown(event) {
+                return
+            }
+        case .leftMouseDragged:
+            if handleWindowDragMouseDragged(event) {
+                return
+            }
+        case .leftMouseUp:
+            if handleWindowDragMouseUp(event) {
+                return
+            }
+        default:
+            break
+        }
+        super.sendEvent(event)
+    }
+
+    private func isInteractiveNonDragView(_ view: NSView?) -> Bool {
+        var current = view
+        while let v = current {
+            if v === contentView {
+                break
+            }
+            if v is FloatingPanelDragNSView {
+                return false
+            }
+            if v is NSTextView
+                || v is NSTextField
+                || v is NSSlider
+                || v is NSScroller
+                || v is NSSegmentedControl {
+                return true
+            }
+            current = v.superview
+        }
+        return false
+    }
+
+    private func isExplicitDragHandle(_ view: NSView?) -> Bool {
+        var current = view
+        while let v = current {
+            if v is FloatingPanelDragNSView {
+                return true
+            }
+            if v === contentView {
+                break
+            }
+            current = v.superview
+        }
+        return false
+    }
+
+    private func handleWindowDragMouseDown(_ event: NSEvent) -> Bool {
+        activeDrag = nil
+        guard policy.isMovable, policy.isMovableByWindowBackground else {
+            return false
+        }
+        // Keep native edge/corner resize intact for resizable panels.
+        if policy.isResizable {
+            let inner = contentLayoutRect.insetBy(dx: resizeBorderInsetPt, dy: resizeBorderInsetPt)
+            if !inner.contains(event.locationInWindow) {
+                return false
+            }
+        }
+
+        let hitView = contentView?.hitTest(event.locationInWindow)
+        let screenPoint = convertPoint(toScreen: event.locationInWindow)
+
+        if isExplicitDragHandle(hitView) {
+            activeDrag = DragSession(
+                startScreenPoint: screenPoint,
+                startWindowOrigin: frame.origin,
+                explicitHandle: true,
+                isDraggingWindow: true
+            )
+            return true
+        }
+
+        if isInteractiveNonDragView(hitView) {
+            return false
+        }
+
+        let wasTextResponder = firstResponder is NSTextView
+        activeDrag = DragSession(
+            startScreenPoint: screenPoint,
+            startWindowOrigin: frame.origin,
+            explicitHandle: false,
+            isDraggingWindow: false
+        )
+        super.sendEvent(event)
+        // If clicking into a SwiftUI TextField newly activated an NSTextView editor,
+        // cancel window drag so text cursor/selection works normally.
+        if !wasTextResponder, firstResponder is NSTextView {
+            activeDrag = nil
+        }
+        return true
+    }
+
+    private func handleWindowDragMouseDragged(_ event: NSEvent) -> Bool {
+        guard var session = activeDrag, policy.isMovable else {
+            return false
+        }
+
+        let currentScreen = convertPoint(toScreen: event.locationInWindow)
+        let dx = currentScreen.x - session.startScreenPoint.x
+        let dy = currentScreen.y - session.startScreenPoint.y
+
+        if !session.isDraggingWindow {
+            if hypot(dx, dy) < dragThresholdPt {
+                return false
+            }
+            session.isDraggingWindow = true
+            activeDrag = session
+        }
+
+        let targetOrigin = CGPoint(
+            x: session.startWindowOrigin.x + dx,
+            y: session.startWindowOrigin.y + dy
+        )
+        let scale = (screen ?? NSScreen.modivScreen(containing: currentScreen))?.backingScaleFactor ?? backingScaleFactor
+        let aligned = FloatingPanelGeometry.pixelAligned(
+            CGRect(origin: targetOrigin, size: frame.size),
+            scale: scale
+        )
+        setFrameOrigin(aligned.origin)
+        return true
+    }
+
+    private func handleWindowDragMouseUp(_ event: NSEvent) -> Bool {
+        guard let session = activeDrag else {
+            return false
+        }
+        activeDrag = nil
+        guard session.isDraggingWindow else {
+            return false
+        }
+        let center = CGPoint(x: frame.midX, y: frame.midY)
+        if let activeScreen = NSScreen.modivScreen(containing: center) {
+            let clamped = FloatingPanelGeometry.clampFrame(
+                frame,
+                to: activeScreen.visibleFrame,
+                margin: 6,
+                scale: activeScreen.backingScaleFactor
+            )
+            if clamped.origin != frame.origin {
+                setFrameOrigin(clamped.origin)
+            }
+        }
+        onFrameChanged?(frame)
+        if !session.explicitHandle,
+           let cancelUp = NSEvent.mouseEvent(
+               with: .leftMouseUp,
+               location: CGPoint(x: -10_000, y: -10_000),
+               modifierFlags: event.modifierFlags,
+               timestamp: event.timestamp,
+               windowNumber: windowNumber,
+               context: nil,
+               eventNumber: event.eventNumber,
+               clickCount: 1,
+               pressure: 0
+           ) {
+            super.sendEvent(cancelUp)
+        }
+        return true
     }
 
     /// 화면 배율에 맞춘 픽셀 정렬 프레임으로 패널을 표시하고 포커스를 정합화한다.
@@ -189,6 +373,20 @@ final class ModivFloatingPanel: NSPanel {
     }
 }
 
+/// 비활성 플로팅 패널에서 첫 클릭 즉시 응답 + 배경 창 이동을 지원하는 공통 NSHostingView 기반.
+@MainActor
+final class ModivFloatingHostingView<Content: View>: NSHostingView<Content> {
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool {
+        true
+    }
+
+    override var mouseDownCanMoveWindow: Bool {
+        // Window dragging is handled centrally in `ModivFloatingPanel.sendEvent(_:)`
+        // so AppKit's private `_moveWithEvent` loop never steals `leftMouseDragged`.
+        false
+    }
+}
+
 /// 보더리스 플로팅 패널의 헤더/빈 영역에 배치해 네이티브 WindowServer 드래그를 제공하는 공통 핸들.
 struct FloatingPanelDragArea: NSViewRepresentable {
     func makeNSView(context: Context) -> FloatingPanelDragNSView {
@@ -204,6 +402,9 @@ final class FloatingPanelDragNSView: NSView {
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
 
     override func mouseDown(with event: NSEvent) {
+        if let panel = window as? ModivFloatingPanel, panel.policy.isMovable {
+            return
+        }
         window?.performDrag(with: event)
     }
 }

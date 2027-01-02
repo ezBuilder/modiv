@@ -115,6 +115,7 @@ final class MenuBarPopoverKeyboardBridge: ObservableObject {
     var isShown: Bool { panel?.isVisible == true }
     var windowNumber: Int? { panel?.windowNumber }
     var currentFrame: CGRect? { panel?.frame }
+    var activePanel: ModivFloatingPanel? { panel }
 
     func toggle(
         at button: NSView,
@@ -181,10 +182,6 @@ final class MenuBarPopoverKeyboardBridge: ObservableObject {
         let fittedHeight = ceil(probe.fittingSize.height)
         let height: CGFloat = min(maxHeight, max(360, fittedHeight > 0 ? fittedHeight : 580))
 
-        let hosting = NSHostingView(rootView: root.frame(maxHeight: .infinity, alignment: .top))
-        hosting.sizingOptions = []
-        hosting.safeAreaRegions = []
-        hosting.appearance = appState.nsAppearance
         let rect = FloatingPanelGeometry.clampFrame(
             CGRect(x: x, y: area.maxY - height - 6, width: width, height: height),
             to: area,
@@ -216,9 +213,7 @@ final class MenuBarPopoverKeyboardBridge: ObservableObject {
             panel = p
         }
         p.appearance = appState.nsAppearance
-
-        hosting.frame = CGRect(origin: .zero, size: rect.size)
-        p.contentView = hosting
+        p.setHostingContent(root.frame(maxHeight: .infinity, alignment: .top))
 
         let reduceMotion = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
         if !reduceMotion {

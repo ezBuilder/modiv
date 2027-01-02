@@ -281,57 +281,18 @@ private struct RingCenterDragOrClickOverlay: NSViewRepresentable {
 
 private final class RingDragOrClickNSView: NSView {
     var onClick: (() -> Void)?
-    private var mouseDownScreenPoint: CGPoint?
-    private var mouseDownWindowOrigin: CGPoint?
-    private var didDrag: Bool = false
 
     override var mouseDownCanMoveWindow: Bool { false }
 
-    override func mouseDown(with event: NSEvent) {
-        mouseDownScreenPoint = NSEvent.mouseLocation
-        mouseDownWindowOrigin = window?.frame.origin
-        didDrag = false
-    }
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
 
-    override func mouseDragged(with event: NSEvent) {
-        guard let startScreen = mouseDownScreenPoint,
-              let startOrigin = mouseDownWindowOrigin,
-              let win = window
-        else { return }
-        let current = NSEvent.mouseLocation
-        let dx = current.x - startScreen.x
-        let dy = current.y - startScreen.y
-        if !didDrag && hypot(dx, dy) < 3.0 {
-            return
-        }
-        didDrag = true
-        let newOrigin = CGPoint(x: startOrigin.x + dx, y: startOrigin.y + dy)
-        win.setFrameOrigin(newOrigin)
+    override func mouseDown(with event: NSEvent) {
+        // Window drag (>= 4pt) is handled centrally by ModivFloatingPanel.sendEvent(_:).
     }
 
     override func mouseUp(with event: NSEvent) {
-        defer {
-            mouseDownScreenPoint = nil
-            mouseDownWindowOrigin = nil
-            didDrag = false
-        }
-        if didDrag {
-            if let win = window {
-                let center = CGPoint(x: win.frame.midX, y: win.frame.midY)
-                if let screen = NSScreen.modivScreen(containing: center) {
-                    let clamped = FloatingPanelGeometry.clampFrame(
-                        win.frame,
-                        to: screen.visibleFrame,
-                        margin: 12,
-                        scale: screen.backingScaleFactor
-                    )
-                    if clamped != win.frame {
-                        win.setFrame(clamped, display: true)
-                    }
-                }
-            }
-            return
-        }
+        let local = convert(event.locationInWindow, from: nil)
+        guard bounds.contains(local) else { return }
         onClick?()
     }
 }

@@ -124,8 +124,8 @@ public struct FloatingPanelPolicy: Equatable, Sendable {
     )
 
     public static let menuBarPopover = FloatingPanelPolicy(
-        isMovable: false,
-        isMovableByWindowBackground: false,
+        isMovable: true,
+        isMovableByWindowBackground: true,
         isResizable: false,
         canBecomeKey: true,
         activatesAppOnShow: true,

@@ -8,6 +8,7 @@ import SwiftUI
     var isShown: Bool { panel?.isVisible == true }
     var windowNumber: Int? { panel?.windowNumber }
     var currentFrame: CGRect? { panel?.frame }
+    var activePanel: ModivFloatingPanel? { panel }
 
     func toggle(
         host: PluginHost,
