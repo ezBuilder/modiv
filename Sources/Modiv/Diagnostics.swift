@@ -79,6 +79,9 @@ import SwiftUI
         case "--github-showcase":
             let outDir = args.count >= 3 ? args[2] : "docs/assets"
             try GitHubShowcaseExporter.export(to: outDir)
+        case "--menubar-verify":
+            let outDir = args.count >= 3 ? args[2] : ".ai/tmp/menubar-verify"
+            try DiagnosticsMenuBarVerify.run(outputDir: outDir)
         case "--cli":
             try runCLI(Array(args.dropFirst(2)))
         default:

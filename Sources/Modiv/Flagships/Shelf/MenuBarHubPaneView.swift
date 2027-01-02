@@ -468,7 +468,7 @@ struct MenuBarHubPaneView: View {
                 onRefreshVitals(true)
             }
         } label: {
-            VStack(alignment: .leading, spacing: 6) {
+            VStack(alignment: .leading, spacing: 5) {
                 HStack(spacing: 5) {
                     Glyph(suit.symbolName, 12)
                         .foregroundStyle(tint)
@@ -499,7 +499,7 @@ struct MenuBarHubPaneView: View {
                 StatusPill(label: verdict, tone: tone)
             }
             .padding(10)
-            .frame(maxWidth: .infinity, minHeight: tall ? 132 : 62, maxHeight: tall ? 132 : 66, alignment: .topLeading)
+            .frame(maxWidth: .infinity, minHeight: tall ? 188 : 90, maxHeight: tall ? 192 : 92, alignment: .topLeading)
             .background(M.card, in: M.shape(14))
         }
         .buttonStyle(.plain)
