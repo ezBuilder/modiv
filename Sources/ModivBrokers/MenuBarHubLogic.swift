@@ -622,3 +622,76 @@ public struct MenuBarHubState: Equatable, Sendable, Codable {
         }
     }
 }
+
+// MARK: - Status Bar Popover Filter, Prioritization & Keyboard Navigation
+
+public enum MenuBarPopoverModuleBadge: String, Equatable, Sendable {
+    case none
+    case pinned
+    case recent
+}
+
+public struct MenuBarPopoverSearchEntry: Identifiable, Equatable, Sendable {
+    public let id: String
+    public let title: String
+    public let keywords: String
+
+    public init(id: String, title: String, keywords: String = "") {
+        self.id = id
+        self.title = title
+        self.keywords = keywords
+    }
+}
+
+public enum MenuBarPopoverLogic {
+    /// Returns true if `entry` matches `query` via Korean Choseong, English initials, or substring.
+    public static func matches(_ entry: MenuBarPopoverSearchEntry, query: String) -> Bool {
+        let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return true }
+        if MenuBarHubSearch.matches(name: entry.title, bundleID: entry.id, query: trimmed) {
+            return true
+        }
+        if !entry.keywords.isEmpty,
+           MenuBarHubSearch.matches(name: entry.keywords, bundleID: "", query: trimmed) {
+            return true
+        }
+        return false
+    }
+
+    /// Moves keyboard selection index by `delta` (`+1` down, `-1` up) across `count` visible items.
+    /// Wraps around at boundaries so keyboard-only operation feels seamless.
+    public static func moveSelection(current: Int?, delta: Int, count: Int) -> Int? {
+        guard count > 0 else { return nil }
+        guard let current else {
+            return delta >= 0 ? 0 : (count - 1)
+        }
+        let next = (current + delta) % count
+        return next < 0 ? (next + count) : next
+    }
+
+    /// Prioritizes module IDs: pinned first, then recent/active, then favorites, then remaining order.
+    public static func prioritizeModuleIDs(
+        allIDs: [String],
+        pinnedIDs: [String],
+        recentID: String?,
+        favoriteIDs: Set<String>
+    ) -> [(id: String, badge: MenuBarPopoverModuleBadge)] {
+        let pinnedSet = Set(pinnedIDs)
+        var seen = Set<String>()
+        var result: [(id: String, badge: MenuBarPopoverModuleBadge)] = []
+
+        for id in pinnedIDs where allIDs.contains(id) && seen.insert(id).inserted {
+            result.append((id, .pinned))
+        }
+        if let recentID, !recentID.isEmpty, allIDs.contains(recentID), seen.insert(recentID).inserted {
+            result.append((recentID, .recent))
+        }
+        for id in allIDs where favoriteIDs.contains(id) && !pinnedSet.contains(id) && seen.insert(id).inserted {
+            result.append((id, .none))
+        }
+        for id in allIDs where seen.insert(id).inserted {
+            result.append((id, .none))
+        }
+        return result
+    }
+}

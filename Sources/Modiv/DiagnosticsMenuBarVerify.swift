@@ -43,7 +43,8 @@ enum DiagnosticsMenuBarVerify {
         _ view: V,
         to url: URL,
         size: CGSize,
-        light: Bool
+        light: Bool,
+        scale: Int? = nil
     ) throws {
         let appearance = NSAppearance(named: light ? .aqua : .darkAqua)
         let resolvedHeight: CGFloat
@@ -85,9 +86,31 @@ enum DiagnosticsMenuBarVerify {
         RunLoop.main.run(until: Date().addingTimeInterval(0.08))
         hosting.displayIfNeeded()
 
-        guard let rep = hosting.bitmapImageRepForCachingDisplay(in: hosting.bounds) else {
-            window.close()
-            throw NSError(domain: "ModivMenuBarVerify", code: 1, userInfo: [NSLocalizedDescriptionKey: "Failed to allocate bitmap rep"])
+        let rep: NSBitmapImageRep
+        if let scale, scale > 0 {
+            guard let scaledRep = NSBitmapImageRep(
+                bitmapDataPlanes: nil,
+                pixelsWide: Int(finalSize.width) * scale,
+                pixelsHigh: Int(finalSize.height) * scale,
+                bitsPerSample: 8,
+                samplesPerPixel: 4,
+                hasAlpha: true,
+                isPlanar: false,
+                colorSpaceName: .deviceRGB,
+                bytesPerRow: 0,
+                bitsPerPixel: 0
+            ) else {
+                window.close()
+                throw NSError(domain: "ModivMenuBarVerify", code: 1, userInfo: [NSLocalizedDescriptionKey: "Failed to allocate scaled bitmap rep"])
+            }
+            scaledRep.size = finalSize
+            rep = scaledRep
+        } else {
+            guard let nativeRep = hosting.bitmapImageRepForCachingDisplay(in: hosting.bounds) else {
+                window.close()
+                throw NSError(domain: "ModivMenuBarVerify", code: 1, userInfo: [NSLocalizedDescriptionKey: "Failed to allocate bitmap rep"])
+            }
+            rep = nativeRep
         }
         hosting.cacheDisplay(in: hosting.bounds, to: rep)
         guard let data = rep.representation(using: .png, properties: [:]) else {
@@ -279,10 +302,10 @@ enum DiagnosticsMenuBarVerify {
             ]
         )
         let sampleQuickModules: [MenuBarPopoverQuickModuleItem] = [
-            MenuBarPopoverQuickModuleItem(id: "clipboard", name: "클립보드", iconSymbol: "doc.on.clipboard"),
-            MenuBarPopoverQuickModuleItem(id: "capture", name: "캡처", iconSymbol: "viewfinder"),
-            MenuBarPopoverQuickModuleItem(id: "mediaconv", name: "미디어 변환", iconSymbol: "photo.on.rectangle"),
-            MenuBarPopoverQuickModuleItem(id: "pdf", name: "PDF 스튜디오", iconSymbol: "doc.richtext")
+            MenuBarPopoverQuickModuleItem(id: "mxmouse", name: "MX 마우스 프로", iconSymbol: "computermouse", badge: .pinned),
+            MenuBarPopoverQuickModuleItem(id: "cleaner", name: "Mac 클리너·디스크 맵", iconSymbol: "internaldrive", badge: .recent),
+            MenuBarPopoverQuickModuleItem(id: "display", name: "디스플레이 DDC", iconSymbol: "display"),
+            MenuBarPopoverQuickModuleItem(id: "clipboard", name: "클립보드", iconSymbol: "doc.on.clipboard")
         ]
 
         for light in [false, true] {
@@ -342,7 +365,7 @@ enum DiagnosticsMenuBarVerify {
                 vitals: vitals,
                 toggles: MenuBarPopoverToggleStates(purePasteOn: true, keepAwakeOn: false, darkModeOn: !light),
                 modules: sampleQuickModules,
-                selectedModuleID: "clipboard",
+                selectedModuleID: "cleaner",
                 onSelectModule: { _ in },
                 onOpenDestination: { _ in },
                 onRunInstantAction: { _ in },
@@ -350,22 +373,55 @@ enum DiagnosticsMenuBarVerify {
                 onOpenSettings: {},
                 onQuit: {}
             ) {
-                VStack(alignment: .leading, spacing: 6) {
-                    Text("최근 클립보드 항목 3건")
-                        .font(M.Fonts.small)
-                        .foregroundStyle(M.ink)
-                    Text("https://github.com/ezBuilder/modiv")
-                        .font(M.Fonts.caption)
-                        .foregroundStyle(M.sub)
-                        .lineLimit(1)
-                }
+                EmptyView()
             }
             .padding(12)
             try renderViewPNG(
                 statusPopoverView,
                 to: outURL.appendingPathComponent("statusbar-popover-\(suffix).png"),
-                size: CGSize(width: 420, height: 0),
-                light: light
+                size: CGSize(width: 400, height: 0),
+                light: light,
+                scale: 2
+            )
+            try renderViewPNG(
+                statusPopoverView,
+                to: outURL.appendingPathComponent("statusbar-popover-\(suffix)-1x.png"),
+                size: CGSize(width: 400, height: 0),
+                light: light,
+                scale: 1
+            )
+            try renderViewPNG(
+                statusPopoverView,
+                to: outURL.appendingPathComponent("statusbar-popover-\(suffix)-2x.png"),
+                size: CGSize(width: 400, height: 0),
+                light: light,
+                scale: 2
+            )
+
+            let updateBannerPopoverView = MenuBarHubPopoverShell(
+                lang: .ko,
+                vitals: vitals,
+                toggles: MenuBarPopoverToggleStates(purePasteOn: true, keepAwakeOn: true, darkModeOn: !light),
+                modules: sampleQuickModules,
+                selectedModuleID: "mxmouse",
+                onSelectModule: { _ in },
+                onOpenDestination: { _ in },
+                onRunInstantAction: { _ in },
+                onOpenHub: {},
+                onOpenSettings: {},
+                onQuit: {},
+                availableUpdateVersion: "2.4.0",
+                onInstallUpdate: {}
+            ) {
+                EmptyView()
+            }
+            .padding(12)
+            try renderViewPNG(
+                updateBannerPopoverView,
+                to: outURL.appendingPathComponent("statusbar-popover-update-\(suffix)-2x.png"),
+                size: CGSize(width: 400, height: 0),
+                light: light,
+                scale: 2
             )
 
             try renderMenuBarIconPNG(
@@ -408,6 +464,12 @@ enum DiagnosticsMenuBarVerify {
                 "action-ring-light.png",
                 "statusbar-popover-dark.png",
                 "statusbar-popover-light.png",
+                "statusbar-popover-dark-1x.png",
+                "statusbar-popover-dark-2x.png",
+                "statusbar-popover-light-1x.png",
+                "statusbar-popover-light-2x.png",
+                "statusbar-popover-update-dark-2x.png",
+                "statusbar-popover-update-light-2x.png",
                 "menubar-icon-dark-1x.png",
                 "menubar-icon-dark-2x.png",
                 "menubar-icon-light-1x.png",
