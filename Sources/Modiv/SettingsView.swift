@@ -184,15 +184,26 @@ struct SettingsView: View {
                             StatusPill(label: "v\(ModivCommunityConfig.currentAppVersion)", tone: appState.hasAvailableAppUpdate ? .warn : .neutral)
                         }
 
-                        // 앱 버전 · GitHub Releases 자동 업데이트 확인/다운로드 상태 행
+                        // 앱 버전 · 자동 업데이트 확인/설치 상태 행 (현재·최신 버전 + 원클릭 지금 업데이트)
                         VStack(alignment: .leading, spacing: 8) {
                             HStack(spacing: 8) {
-                                VStack(alignment: .leading, spacing: 1.5) {
+                                VStack(alignment: .leading, spacing: 2.5) {
                                     Text(appState.t("community.app_update_title"))
                                         .font(M.Fonts.label)
                                         .fontWeight(.semibold)
                                         .foregroundStyle(M.ink)
                                         .lineLimit(1)
+                                    HStack(spacing: 10) {
+                                        Text("\(appState.t("shell.update_current_version")) v\(ModivCommunityConfig.currentAppVersion)")
+                                            .font(M.Fonts.metric)
+                                            .foregroundStyle(M.sub)
+                                        if let rel = appState.availableUpdateRelease {
+                                            Text("\(appState.t("shell.update_latest_version")) v\(rel.version)")
+                                                .font(M.Fonts.metric)
+                                                .fontWeight(.semibold)
+                                                .foregroundStyle(M.accent)
+                                        }
+                                    }
                                     Text(appUpdateStatusLine)
                                         .font(.system(size: 10.5))
                                         .foregroundStyle(M.sub)
@@ -203,7 +214,7 @@ struct SettingsView: View {
                                 case .checking, .downloading:
                                     ProgressView().controlSize(.small)
                                 case .updateAvailable(let rel):
-                                    Primary(title: L10n.tf("community.update_download", lang: appState.lang, rel.version), icon: "arrow.down.circle") {
+                                    Primary(title: appState.t("shell.update_now"), icon: "arrow.down.circle.fill") {
                                         appState.downloadAndOpenUpdate(rel)
                                     }
                                 case .downloaded(let fileURL, true):
@@ -612,7 +623,7 @@ struct SettingsView: View {
         case .updateAvailable(let rel):
             return L10n.tf("community.update_available", lang: appState.lang, rel.version)
         case .downloading:
-            return appState.t("community.update_downloading")
+            return appState.t("shell.update_installing")
         case .downloaded(_, true):
             return "\(appState.t("community.update_open_installer")) (SHA-256 OK)"
         case .downloaded(_, false):

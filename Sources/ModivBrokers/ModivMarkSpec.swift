@@ -136,21 +136,35 @@ public struct ModivMarkSpec: Sendable, Equatable {
 
 public enum ModivMarkRenderer {
     /// 메뉴바 상태 아이콘용 단색 벡터 NSImage (`isTemplate = true`, 기본 18pt).
+    /// `hasUpdateDot`가 참이면 우상단에 단색 업데이트 알림 점을 함께 그린다.
     /// `NSImage(size:flipped:drawingHandler:)`를 사용해 1x/2x 디스플레이 모두에서 벡터로 선명하게 그려진다.
     public static func menuBarTemplateImage(
         size: CGFloat = 18,
+        hasUpdateDot: Bool = false,
         accessibilityDescription: String = "Modiv 모듈 호스트"
     ) -> NSImage {
         let spec = ModivMarkSpec.separated
-        let image = NSImage(size: NSSize(width: size, height: size), flipped: true) { rect in
+        let totalWidth = hasUpdateDot ? size + 5 : size
+        let image = NSImage(size: NSSize(width: totalWidth, height: size), flipped: true) { _ in
             NSColor.black.setFill()
-            for piece in spec.pieces(in: rect) {
+            let markRect = CGRect(x: 0, y: 0, width: size, height: size)
+            for piece in spec.pieces(in: markRect) {
                 let path = NSBezierPath(
                     roundedRect: piece.rect,
                     xRadius: piece.cornerRadius,
                     yRadius: piece.cornerRadius
                 )
                 path.fill()
+            }
+            if hasUpdateDot {
+                let dotSize = max(3.5, (size * 0.22).rounded())
+                let dotRect = CGRect(
+                    x: size + 0.5,
+                    y: max(1.0, (size * 0.08).rounded()),
+                    width: dotSize,
+                    height: dotSize
+                )
+                NSBezierPath(ovalIn: dotRect).fill()
             }
             return true
         }
