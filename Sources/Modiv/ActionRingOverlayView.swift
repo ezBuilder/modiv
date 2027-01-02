@@ -28,18 +28,18 @@ final class ActionRingViewModel: ObservableObject {
 /// Supports both live interactive mode (`ActionRingViewModel`) and deterministic headless preview rendering.
 struct ActionRingOverlayView: View {
     @ObservedObject var viewModel: ActionRingViewModel
-    var onSelectTool: (ActionRingTool) -> Void
+    var onSelectPlugin: (ActionRingPluginDescriptor) -> Void
     var onHoverIndex: (Int?) -> Void
     var onDismiss: () -> Void
 
     init(
         viewModel: ActionRingViewModel,
-        onSelectTool: @escaping (ActionRingTool) -> Void,
+        onSelectPlugin: @escaping (ActionRingPluginDescriptor) -> Void,
         onHoverIndex: @escaping (Int?) -> Void,
         onDismiss: @escaping () -> Void
     ) {
         self.viewModel = viewModel
-        self.onSelectTool = onSelectTool
+        self.onSelectPlugin = onSelectPlugin
         self.onHoverIndex = onHoverIndex
         self.onDismiss = onDismiss
     }
@@ -50,7 +50,7 @@ struct ActionRingOverlayView: View {
         selectedIndex: Int?,
         lang: ResolvedLanguage,
         statusBanner: String? = nil,
-        onSelectTool: @escaping (ActionRingTool) -> Void = { _ in },
+        onSelectPlugin: @escaping (ActionRingPluginDescriptor) -> Void = { _ in },
         onHoverIndex: @escaping (Int?) -> Void = { _ in },
         onDismiss: @escaping () -> Void = {}
     ) {
@@ -60,7 +60,7 @@ struct ActionRingOverlayView: View {
             lang: lang,
             statusBanner: statusBanner
         )
-        self.onSelectTool = onSelectTool
+        self.onSelectPlugin = onSelectPlugin
         self.onHoverIndex = onHoverIndex
         self.onDismiss = onDismiss
     }
@@ -76,9 +76,14 @@ struct ActionRingOverlayView: View {
     private var diameter: CGFloat { ActionRingGeometry.panelDiameter }
     private var ringDiameter: CGFloat { ActionRingGeometry.outerRingDiameter }
     private var center: CGPoint { CGPoint(x: diameter / 2, y: diameter / 2) }
-    private var activeTool: ActionRingTool? {
-        guard let idx = selectedIndex, idx >= 0, idx < context.tools.count else { return nil }
-        return context.tools[idx]
+    private var activePlugin: ActionRingPluginDescriptor? {
+        guard let idx = selectedIndex, idx >= 0, idx < context.plugins.count else { return nil }
+        return context.plugins[idx]
+    }
+
+    private func localizedTitle(for plugin: ActionRingPluginDescriptor) -> String {
+        let translated = L10n.t(plugin.titleKey, lang: lang)
+        return translated == plugin.titleKey ? plugin.fallbackTitle : translated
     }
 
     var body: some View {
@@ -104,10 +109,10 @@ struct ActionRingOverlayView: View {
                 .shadow(color: .black.opacity(colorScheme == .dark ? 0.38 : 0.15), radius: 16, y: 6)
 
             // Active directional wedge highlight
-            if let idx = selectedIndex, !context.tools.isEmpty {
+            if let idx = selectedIndex, !context.plugins.isEmpty {
                 ActionRingWedgeShape(
                     index: idx,
-                    count: context.tools.count,
+                    count: context.plugins.count,
                     innerRadius: 48,
                     outerRadius: (ringDiameter - 4) / 2
                 )
@@ -115,19 +120,22 @@ struct ActionRingOverlayView: View {
                 .animation(reduceMotion ? nil : .snappy(duration: 0.14), value: idx)
             }
 
-            // Orbiting tool nodes
-            ForEach(Array(context.tools.enumerated()), id: \.element.id) { index, tool in
+            // Orbiting plugin nodes (up to 8 slices)
+            ForEach(Array(context.plugins.enumerated()), id: \.element.id) { index, plugin in
+                let count = context.plugins.count
+                let orbitRadius: CGFloat = count >= 7 ? 106 : ActionRingGeometry.outerOrbitRadius
                 let offset = ActionRingGeometry.itemOffset(
                     index: index,
-                    count: context.tools.count,
-                    radius: ActionRingGeometry.outerOrbitRadius
+                    count: count,
+                    radius: orbitRadius
                 )
                 let isSelected = selectedIndex == index
+                let circleSize: CGFloat = isSelected ? 40 : (count >= 7 ? 33 : 36)
 
                 Button {
-                    onSelectTool(tool)
+                    onSelectPlugin(plugin)
                 } label: {
-                    VStack(spacing: 4) {
+                    VStack(spacing: 3) {
                         ZStack {
                             Circle()
                                 .fill(
@@ -135,23 +143,25 @@ struct ActionRingOverlayView: View {
                                         ? Color.accentColor
                                         : (colorScheme == .dark ? Color.white.opacity(0.11) : Color.black.opacity(0.07))
                                 )
-                                .frame(width: isSelected ? 42 : 36, height: isSelected ? 42 : 36)
+                                .frame(width: circleSize, height: circleSize)
 
-                            Image(systemName: tool.symbolName)
-                                .font(.system(size: isSelected ? 16 : 14, weight: .semibold))
+                            Image(systemName: plugin.symbolName)
+                                .font(.system(size: isSelected ? 15 : 13.5, weight: .semibold))
                                 .foregroundStyle(isSelected ? Color.white : Color.primary)
                         }
 
-                        Text(L10n.t(tool.l10nKey, lang: lang))
-                            .font(.system(size: 10, weight: isSelected ? .semibold : .medium))
+                        Text(localizedTitle(for: plugin))
+                            .font(.system(size: count >= 7 ? 9.5 : 10, weight: isSelected ? .semibold : .medium))
                             .foregroundStyle(isSelected ? Color.primary : Color.secondary)
                             .lineLimit(1)
-                            .frame(maxWidth: 74)
+                            .frame(maxWidth: count >= 7 ? 66 : 74)
                     }
                     .scaleEffect(isSelected && !reduceMotion ? 1.07 : 1.0)
                     .animation(reduceMotion ? nil : .snappy(duration: 0.14), value: isSelected)
+                    .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
+                .accessibilityIdentifier("ring.plugin.\(plugin.id)")
                 .offset(x: offset.x, y: offset.y)
             }
 
@@ -164,7 +174,7 @@ struct ActionRingOverlayView: View {
             switch phase {
             case .active(let location):
                 let vec = CGVector(dx: location.x - center.x, dy: location.y - center.y)
-                let idx = ActionRingGeometry.selectedIndex(offset: vec, itemCount: context.tools.count)
+                let idx = ActionRingGeometry.selectedIndex(offset: vec, itemCount: context.plugins.count)
                 onHoverIndex(idx)
             case .ended:
                 onHoverIndex(nil)
@@ -175,11 +185,11 @@ struct ActionRingOverlayView: View {
     private var centerHub: some View {
         ZStack {
             VStack(spacing: 3) {
-                if let tool = activeTool {
-                    Image(systemName: tool.symbolName)
+                if let plugin = activePlugin {
+                    Image(systemName: plugin.symbolName)
                         .font(.system(size: 15, weight: .semibold))
                         .foregroundStyle(Color.accentColor)
-                    Text(L10n.t(tool.l10nKey, lang: lang))
+                    Text(localizedTitle(for: plugin))
                         .font(.system(size: 10, weight: .semibold))
                         .foregroundStyle(.primary)
                         .lineLimit(1)
@@ -271,57 +281,18 @@ private struct RingCenterDragOrClickOverlay: NSViewRepresentable {
 
 private final class RingDragOrClickNSView: NSView {
     var onClick: (() -> Void)?
-    private var mouseDownScreenPoint: CGPoint?
-    private var mouseDownWindowOrigin: CGPoint?
-    private var didDrag: Bool = false
 
     override var mouseDownCanMoveWindow: Bool { false }
 
-    override func mouseDown(with event: NSEvent) {
-        mouseDownScreenPoint = NSEvent.mouseLocation
-        mouseDownWindowOrigin = window?.frame.origin
-        didDrag = false
-    }
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
 
-    override func mouseDragged(with event: NSEvent) {
-        guard let startScreen = mouseDownScreenPoint,
-              let startOrigin = mouseDownWindowOrigin,
-              let win = window
-        else { return }
-        let current = NSEvent.mouseLocation
-        let dx = current.x - startScreen.x
-        let dy = current.y - startScreen.y
-        if !didDrag && hypot(dx, dy) < 3.0 {
-            return
-        }
-        didDrag = true
-        let newOrigin = CGPoint(x: startOrigin.x + dx, y: startOrigin.y + dy)
-        win.setFrameOrigin(newOrigin)
+    override func mouseDown(with event: NSEvent) {
+        // Window drag (>= 4pt) is handled centrally by ModivFloatingPanel.sendEvent(_:).
     }
 
     override func mouseUp(with event: NSEvent) {
-        defer {
-            mouseDownScreenPoint = nil
-            mouseDownWindowOrigin = nil
-            didDrag = false
-        }
-        if didDrag {
-            if let win = window {
-                let center = CGPoint(x: win.frame.midX, y: win.frame.midY)
-                if let screen = NSScreen.modivScreen(containing: center) {
-                    let clamped = FloatingPanelGeometry.clampFrame(
-                        win.frame,
-                        to: screen.visibleFrame,
-                        margin: 12,
-                        scale: screen.backingScaleFactor
-                    )
-                    if clamped != win.frame {
-                        win.setFrame(clamped, display: true)
-                    }
-                }
-            }
-            return
-        }
+        let local = convert(event.locationInWindow, from: nil)
+        guard bounds.contains(local) else { return }
         onClick?()
     }
 }

@@ -53,6 +53,12 @@ final class MenuBarHubPanelController {
 
     private(set) var isVisible: Bool = false
     var isSpreadActive: Bool { viewModel.hubState.isSpread }
+    var currentStyle: MenuBarHubStyle { viewModel.hubState.style }
+    var focusedSuit: MenuBarHubSuit? { viewModel.hubState.focusedSuit }
+    var frontSuit: MenuBarHubSuit { viewModel.hubState.frontSuit }
+    var isDockCollapsed: Bool { viewModel.hubState.isDockCollapsed }
+    var searchQuery: String { viewModel.hubState.query }
+    var isAudioEnabled: Bool { viewModel.audio.isEnabled }
     private let viewModel = MenuBarHubPanelViewModel()
     private var keyMonitor: Any?
     private var clickOutsideMonitor: Any?
@@ -435,6 +441,7 @@ private struct MenuBarHubFloatingShellView: View {
                 .background(M.over, in: Capsule())
             }
             .buttonStyle(.plain)
+            .accessibilityIdentifier("hub.header.ring")
 
             // Audio toggle
             Button {
@@ -446,6 +453,7 @@ private struct MenuBarHubFloatingShellView: View {
                     .background(M.over, in: Circle())
             }
             .buttonStyle(.plain)
+            .accessibilityIdentifier("hub.header.audio")
 
             // Close
             Button(action: onDismiss) {
@@ -455,6 +463,7 @@ private struct MenuBarHubFloatingShellView: View {
                     .background(M.over, in: Circle())
             }
             .buttonStyle(.plain)
+            .accessibilityIdentifier("hub.header.close")
         }
     }
 
@@ -474,5 +483,6 @@ private struct MenuBarHubFloatingShellView: View {
             .background(active ? M.selectedRow : Color.clear, in: Capsule())
         }
         .buttonStyle(.plain)
+        .accessibilityIdentifier("hub.header.style.\(style.rawValue)")
     }
 }

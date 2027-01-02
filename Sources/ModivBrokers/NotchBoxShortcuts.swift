@@ -75,9 +75,18 @@ public struct NotchBoxKeyCombo: Codable, Sendable, Equatable, Hashable {
     }
 }
 
-/// Pure shortcut matcher + `GlobalEventTapHub` registration with Accessibility fallback.
+/// Pure shortcut matcher + Carbon `RegisterEventHotKey` (Primary) with `GlobalEventTapHub` fallback.
 public final class NotchBoxShortcutRouter: @unchecked Sendable {
     public static let ownerID = "modiv.shelf.shortcuts"
+
+    /// Carbon HotKey IDs reserved for Notch Box (disjoint from QuickSurfaceRouter IDs 1...4).
+    public static let carbonHotKeyIDs: [NotchBoxShortcutAction: UInt32] = [
+        .toggleNotch: 101,
+        .openShelf: 102,
+        .openMedia: 103,
+        .toggleIceBar: 104,
+        .peekHUD: 105
+    ]
 
     public static let defaultBindings: [NotchBoxShortcutAction: NotchBoxKeyCombo] = [
         .toggleNotch:  NotchBoxKeyCombo(keyCode: 45, modifiers: .controlOption, keyLabel: "N"),
@@ -91,6 +100,8 @@ public final class NotchBoxShortcutRouter: @unchecked Sendable {
     private let lock = NSLock()
     private var bindings: [NotchBoxShortcutAction: NotchBoxKeyCombo]
     private var tapToken: GlobalEventTapHub.SubscriptionToken?
+    private var registeredCarbonActions: Set<NotchBoxShortcutAction> = []
+    private var registeredCarbonIDs: [UInt32] = []
     private var onAction: (@Sendable (NotchBoxShortcutAction) -> Void)?
     private var isOverlayOpenProvider: (@Sendable () -> Bool)?
 
@@ -143,8 +154,54 @@ public final class NotchBoxShortcutRouter: @unchecked Sendable {
         #endif
     }
 
+    /// Registers Notch Box global shortcuts via Carbon `RegisterEventHotKey` (works without Accessibility).
+    /// Must be called on MainActor. Returns the number of registered Carbon hotkeys.
+    @MainActor
+    @discardableResult
+    public func registerCarbonHotKeys(
+        onAction: @escaping @Sendable (NotchBoxShortcutAction) -> Void
+    ) -> Int {
+        lock.lock()
+        self.onAction = onAction
+        let copy = bindings
+        let oldIDs = registeredCarbonIDs
+        registeredCarbonActions.removeAll()
+        registeredCarbonIDs.removeAll()
+        lock.unlock()
+
+        for id in oldIDs {
+            CarbonGlobalHotKeyManager.shared.unregister(id: id)
+        }
+
+        var succeededActions: Set<NotchBoxShortcutAction> = []
+        var succeededIDs: [UInt32] = []
+        for (action, id) in Self.carbonHotKeyIDs {
+            guard let combo = copy[action] else { continue }
+            var carbonMods: UInt32 = 0
+            if combo.modifiers.contains(.control) { carbonMods |= UInt32(0x1000) } // controlKey
+            if combo.modifiers.contains(.option)  { carbonMods |= UInt32(0x0800) } // optionKey
+            if combo.modifiers.contains(.shift)   { carbonMods |= UInt32(0x0200) } // shiftKey
+            if combo.modifiers.contains(.command) { carbonMods |= UInt32(0x0100) } // cmdKey
+            let spec = CarbonHotKeySpec(id: id, keyCode: UInt32(combo.keyCode), carbonModifiers: carbonMods)
+            let ok = CarbonGlobalHotKeyManager.shared.register(spec) {
+                onAction(action)
+            }
+            if ok {
+                succeededActions.insert(action)
+                succeededIDs.append(id)
+            }
+        }
+
+        lock.lock()
+        registeredCarbonActions = succeededActions
+        registeredCarbonIDs = succeededIDs
+        lock.unlock()
+        return succeededIDs.count
+    }
+
     /// Starts global shortcut listening via `GlobalEventTapHub` if Accessibility is granted.
-    /// Returns `false` when Accessibility is unavailable (app/menu-bar controls remain active as fallback).
+    /// Actions already registered via Carbon are skipped in the event tap to prevent double-triggering.
+    /// Returns `false` when Accessibility is unavailable (Carbon hotkeys + menu-bar controls remain active).
     @discardableResult
     public func startGlobalListening(
         accessibilityCheck: () -> Bool = NotchBoxShortcutRouter.isAccessibilityTrusted,
@@ -181,6 +238,13 @@ public final class NotchBoxShortcutRouter: @unchecked Sendable {
             let mods = NotchBoxModifiers.from(cgFlags: event.flags)
             let open = self.isOverlayOpenProvider?() ?? false
             if let action = self.match(keyCode: keyCode, modifiers: mods, isOverlayOpen: open) {
+                self.lock.lock()
+                let handledByCarbon = self.registeredCarbonActions.contains(action)
+                self.lock.unlock()
+                if handledByCarbon {
+                    // Let Carbon hotkey handle it without double-firing.
+                    return Unmanaged.passUnretained(event)
+                }
                 let cb = self.onAction
                 DispatchQueue.main.async {
                     cb?(action)
@@ -200,9 +264,27 @@ public final class NotchBoxShortcutRouter: @unchecked Sendable {
         lock.lock()
         let token = tapToken
         tapToken = nil
+        let idsToUnregister = registeredCarbonIDs
+        registeredCarbonActions.removeAll()
+        registeredCarbonIDs.removeAll()
         lock.unlock()
         if let token {
             GlobalEventTapHub.shared.unregister(token: token)
+        }
+        if !idsToUnregister.isEmpty {
+            if Thread.isMainThread {
+                MainActor.assumeIsolated {
+                    for id in idsToUnregister {
+                        CarbonGlobalHotKeyManager.shared.unregister(id: id)
+                    }
+                }
+            } else {
+                Task { @MainActor in
+                    for id in idsToUnregister {
+                        CarbonGlobalHotKeyManager.shared.unregister(id: id)
+                    }
+                }
+            }
         }
     }
 }

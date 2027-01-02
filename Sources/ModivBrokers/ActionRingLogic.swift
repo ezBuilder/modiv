@@ -9,101 +9,10 @@ public enum ActionRingFileKind: String, Sendable, Equatable, Hashable, CaseItera
     case video
     case audio
     case archive
+    case app
     case folder
     case generic
     case none
-}
-
-// MARK: - Radial Tool Definitions
-
-public enum ActionRingTool: String, Sendable, Equatable, Hashable, CaseIterable, Identifiable {
-    // Image tools (MediaConv)
-    case convertHEIC
-    case convertJPG
-    case stripEXIF
-
-    // PDF tools (PDF Studio)
-    case compressPDF
-    case watermarkPDF
-    case mergePDFs
-    case pdfToPNG
-
-    // Video / Audio tools (MediaConv)
-    case extractAudioM4A
-    case transcodeMP4
-
-    // Archive & File tools (Clean Archive / Shelf)
-    case cleanZIP
-    case safeExtractZIP
-    case addToShelf
-    case quickLook
-
-    // Windowless Instant tools (no file required)
-    case captureArea
-    case quickOCR
-    case purePaste
-    case openPane
-    case openDeck
-    case openPalette
-
-    public var id: String { rawValue }
-
-    public var l10nKey: String {
-        switch self {
-        case .convertHEIC: return "ring.tool.convert_heic"
-        case .convertJPG: return "ring.tool.convert_jpg"
-        case .stripEXIF: return "ring.tool.strip_exif"
-        case .compressPDF: return "ring.tool.compress_pdf"
-        case .watermarkPDF: return "ring.tool.watermark_pdf"
-        case .mergePDFs: return "ring.tool.merge_pdf"
-        case .pdfToPNG: return "ring.tool.pdf_to_png"
-        case .extractAudioM4A: return "ring.tool.extract_audio"
-        case .transcodeMP4: return "ring.tool.transcode_mp4"
-        case .cleanZIP: return "ring.tool.clean_zip"
-        case .safeExtractZIP: return "ring.tool.safe_extract"
-        case .addToShelf: return "ring.tool.add_shelf"
-        case .quickLook: return "ring.tool.quick_look"
-        case .captureArea: return "ring.tool.capture_area"
-        case .quickOCR: return "ring.tool.quick_ocr"
-        case .purePaste: return "ring.tool.pure_paste"
-        case .openPane: return "ring.tool.open_pane"
-        case .openDeck: return "ring.tool.open_deck"
-        case .openPalette: return "ring.tool.open_palette"
-        }
-    }
-
-    public var symbolName: String {
-        switch self {
-        case .convertHEIC: return "photo.badge.arrow.down"
-        case .convertJPG: return "photo"
-        case .stripEXIF: return "eye.slash"
-        case .compressPDF: return "arrow.down.right.and.arrow.up.left"
-        case .watermarkPDF: return "signature"
-        case .mergePDFs: return "doc.on.doc"
-        case .pdfToPNG: return "photo.on.rectangle.angled"
-        case .extractAudioM4A: return "waveform"
-        case .transcodeMP4: return "film"
-        case .cleanZIP: return "archivebox"
-        case .safeExtractZIP: return "tray.and.arrow.up"
-        case .addToShelf: return "tray.and.arrow.down"
-        case .quickLook: return "eye"
-        case .captureArea: return "viewfinder"
-        case .quickOCR: return "text.viewfinder"
-        case .purePaste: return "doc.plaintext"
-        case .openPane: return "square.grid.2x2"
-        case .openDeck: return "rectangle.stack"
-        case .openPalette: return "command"
-        }
-    }
-
-    public var requiresFiles: Bool {
-        switch self {
-        case .captureArea, .quickOCR, .purePaste, .openPane, .openDeck, .openPalette:
-            return false
-        default:
-            return true
-        }
-    }
 }
 
 // MARK: - Context Resolution
@@ -111,12 +20,12 @@ public enum ActionRingTool: String, Sendable, Equatable, Hashable, CaseIterable,
 public struct ActionRingContext: Sendable, Equatable {
     public let urls: [URL]
     public let dominantKind: ActionRingFileKind
-    public let tools: [ActionRingTool]
+    public let plugins: [ActionRingPluginDescriptor]
 
-    public init(urls: [URL], dominantKind: ActionRingFileKind, tools: [ActionRingTool]) {
+    public init(urls: [URL], dominantKind: ActionRingFileKind, plugins: [ActionRingPluginDescriptor]) {
         self.urls = urls
         self.dominantKind = dominantKind
-        self.tools = tools
+        self.plugins = plugins
     }
 }
 
@@ -134,7 +43,17 @@ public enum ActionRingLogic {
         "zip", "cbz", "jar", "ipa", "apk"
     ]
 
+    public static func classify(_ url: URL) -> ActionRingFileKind {
+        classify(url: url, isDirectoryOverride: nil)
+    }
+
     public static func classify(url: URL, isDirectoryOverride: Bool? = nil) -> ActionRingFileKind {
+        let ext = url.pathExtension.lowercased()
+        // macOS .app bundles are directories on disk; classify as .app before .folder.
+        if ext == "app" {
+            return .app
+        }
+
         let isDir: Bool
         if let override = isDirectoryOverride {
             isDir = override
@@ -150,7 +69,6 @@ public enum ActionRingLogic {
             return .folder
         }
 
-        let ext = url.pathExtension.lowercased()
         if ext == "pdf" { return .pdf }
         if imageExtensions.contains(ext) { return .image }
         if videoExtensions.contains(ext) { return .video }
@@ -161,14 +79,15 @@ public enum ActionRingLogic {
 
     public static func resolveContext(
         urls: [URL],
+        registry: ActionRingPluginRegistry = .shared,
+        maxSlices: Int = 8,
         directoryDetector: ((URL) -> Bool)? = nil
     ) -> ActionRingContext {
         guard !urls.isEmpty else {
-            return ActionRingContext(
-                urls: [],
-                dominantKind: .none,
-                tools: [.captureArea, .quickOCR, .purePaste, .openPane, .openDeck, .openPalette]
-            )
+            let starterPlugins = registry
+                .resolvePlugins(for: [], dominantKind: .none, maxSlices: maxSlices)
+                .map(ActionRingPluginDescriptor.init(plugin:))
+            return ActionRingContext(urls: [], dominantKind: .none, plugins: starterPlugins)
         }
 
         let kinds = urls.map { url -> ActionRingFileKind in
@@ -185,31 +104,10 @@ public enum ActionRingLogic {
             dominant = .generic
         }
 
-        let tools: [ActionRingTool]
-        switch dominant {
-        case .image:
-            tools = [.convertHEIC, .convertJPG, .stripEXIF, .addToShelf, .cleanZIP, .quickLook]
-        case .pdf:
-            if urls.count >= 2 && kinds.allSatisfy({ $0 == .pdf }) {
-                tools = [.mergePDFs, .compressPDF, .watermarkPDF, .pdfToPNG, .addToShelf, .cleanZIP]
-            } else {
-                tools = [.compressPDF, .watermarkPDF, .pdfToPNG, .addToShelf, .cleanZIP, .quickLook]
-            }
-        case .video:
-            tools = [.extractAudioM4A, .transcodeMP4, .addToShelf, .cleanZIP, .quickLook]
-        case .audio:
-            tools = [.extractAudioM4A, .addToShelf, .cleanZIP, .quickLook]
-        case .archive:
-            tools = [.safeExtractZIP, .addToShelf, .quickLook, .captureArea]
-        case .folder:
-            tools = [.cleanZIP, .addToShelf, .quickLook, .captureArea]
-        case .generic:
-            tools = [.addToShelf, .cleanZIP, .quickLook, .captureArea, .openPane]
-        case .none:
-            tools = [.captureArea, .quickOCR, .purePaste, .openPane, .openDeck, .openPalette]
-        }
-
-        return ActionRingContext(urls: urls, dominantKind: dominant, tools: tools)
+        let resolved = registry
+            .resolvePlugins(for: urls, dominantKind: dominant, maxSlices: maxSlices)
+            .map(ActionRingPluginDescriptor.init(plugin:))
+        return ActionRingContext(urls: urls, dominantKind: dominant, plugins: resolved)
     }
 }
 
@@ -278,6 +176,25 @@ public enum ActionRingGeometry {
             y: min(max(rawY, minY), maxY)
         )
     }
+}
+
+// MARK: - Entry Trigger & Placement Policy (Decoupled for future Ring layouts)
+
+/// How the Action Ring was invoked, kept separate from tool resolution and placement.
+public enum ActionRingEntryTrigger: String, Sendable, Equatable, Hashable, CaseIterable {
+    case shortcut
+    case optionDrag
+    case menuBar
+    case palette
+    case programmatic
+}
+
+/// How the Action Ring chooses its on-screen origin when opened.
+public enum ActionRingPlacementMode: String, Sendable, Equatable, Hashable, CaseIterable {
+    /// Always open centered around the cursor/anchor point (clamped to screen visibleFrame).
+    case cursorCentered
+    /// Restore the last dragged position on this display if present; otherwise open at the cursor.
+    case rememberedOrCursor
 }
 
 // MARK: - Safe Activation Policy

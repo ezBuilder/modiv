@@ -28,7 +28,17 @@ final class FloatingPanelGeometryTests: XCTestCase {
         XCTAssertTrue(FloatingPanelPolicy.deck.canBecomeKey)
         XCTAssertTrue(FloatingPanelPolicy.deck.activatesAppOnShow)
 
-        // Notch expanded vs passive
+        // Command Palette & Menu Bar Popover: freely movable by background
+        XCTAssertTrue(FloatingPanelPolicy.commandPalette.isMovable)
+        XCTAssertTrue(FloatingPanelPolicy.commandPalette.isMovableByWindowBackground)
+        XCTAssertTrue(FloatingPanelPolicy.menuBarPopover.isMovable)
+        XCTAssertTrue(FloatingPanelPolicy.menuBarPopover.isMovableByWindowBackground)
+
+        // Notch expanded vs passive: intentionally anchored to top notch (isMovable == false)
+        XCTAssertFalse(FloatingPanelPolicy.notchExpanded.isMovable)
+        XCTAssertFalse(FloatingPanelPolicy.notchExpanded.isMovableByWindowBackground)
+        XCTAssertFalse(FloatingPanelPolicy.notchPassive.isMovable)
+        XCTAssertFalse(FloatingPanelPolicy.notchPassive.isMovableByWindowBackground)
         XCTAssertTrue(FloatingPanelPolicy.notchExpanded.canBecomeKey)
         XCTAssertTrue(FloatingPanelPolicy.notchExpanded.activatesAppOnShow)
         XCTAssertFalse(FloatingPanelPolicy.notchPassive.canBecomeKey)
@@ -136,5 +146,42 @@ final class FloatingPanelGeometryTests: XCTestCase {
     func testActionRingShadowPaddingInvariant() {
         let padding = ActionRingGeometry.panelDiameter - ActionRingGeometry.outerRingDiameter
         XCTAssertGreaterThanOrEqual(padding, 32, "Action Ring panel must leave enough shadow padding to prevent edge clipping")
+    }
+
+    func testVerificationHarnessesNeverHijackHardwareCursor() throws {
+        let repoRoot = URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+        let modivDir = repoRoot.appendingPathComponent("Sources/Modiv", isDirectory: true)
+        let files = try FileManager.default.contentsOfDirectory(at: modivDir, includingPropertiesForKeys: nil)
+            .filter { url in
+                let name = url.lastPathComponent
+                return name.hasPrefix("Diagnostics") && name.hasSuffix(".swift")
+            }
+        XCTAssertFalse(files.isEmpty, "Expected Diagnostics*.swift verification files in Sources/Modiv")
+
+        let forbiddenTokens = [
+            ".cghidEventTap",
+            ".cgSessionEventTap",
+            "CGWarpMouseCursorPosition",
+            "cliclick",
+            "/usr/bin/osascript"
+        ]
+        var violations: [String] = []
+        for file in files {
+            let content = try String(contentsOf: file, encoding: .utf8)
+            for (idx, line) in content.components(separatedBy: .newlines).enumerated() {
+                let trimmed = line.trimmingCharacters(in: .whitespaces)
+                if trimmed.hasPrefix("//") { continue }
+                for token in forbiddenTokens where line.contains(token) {
+                    violations.append("\(file.lastPathComponent):\(idx + 1) contains forbidden cursor-hijacking token '\(token)'")
+                }
+            }
+        }
+        XCTAssertTrue(
+            violations.isEmpty,
+            "Verification harnesses must never hijack the owner's cursor or post global HID events:\n" + violations.joined(separator: "\n")
+        )
     }
 }

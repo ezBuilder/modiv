@@ -702,8 +702,8 @@ enum DiagnosticsNotchVerify {
         print("NOTCH_VERIFY_LIVE_OK \(reportURL.path)")
     }
 
-    /// Opens a real Finder window containing a test file, locates the file icon via Accessibility/Finder,
-    /// and drags it to the Notch Shelf via real CGEvent `leftMouseDown -> leftMouseDragged -> leftMouseUp`.
+    /// In-process non-cursor-stealing file drop verification for Notch Shelf.
+    /// Does not post global HID events or move the owner's hardware cursor.
     private static func performRealFinderDragToNotch(
         targetDropPointCG: CGPoint,
         controller: NotchOverlayController
@@ -713,84 +713,20 @@ enum DiagnosticsNotchVerify {
         let fileURL = dirURL.appendingPathComponent(fileName)
         try? FileManager.default.removeItem(at: dirURL)
         try? FileManager.default.createDirectory(at: dirURL, withIntermediateDirectories: true)
-        try? "Modiv N394 real Finder drag drop test".write(to: fileURL, atomically: true, encoding: .utf8)
+        try? "Modiv N394 in-process drop test".write(to: fileURL, atomically: true, encoding: .utf8)
 
-        let winLeft = max(80, Int(targetDropPointCG.x) - 220)
-        let winTop = max(480, Int(targetDropPointCG.y) + 340)
-        let winRight = winLeft + 440
-        let winBottom = winTop + 260
-
-        let openScript = """
-        tell application "Finder"
-            activate
-            set targetFolder to POSIX file "\(dirURL.path)" as alias
-            set w to make new Finder window to targetFolder
-            set current view of w to icon view
-            set toolbar visible of w to false
-            set statusbar visible of w to false
-            set sidebar width of w to 0
-            set bounds of w to {\(winLeft), \(winTop), \(winRight), \(winBottom)}
-            delay 0.25
-            set position of item "\(fileName)" of w to {140, 95}
-            select item "\(fileName)" of w
-        end tell
-        """
-        _ = runAppleScript(openScript)
-        pumpMainLoop(0.45)
-
-        // Locate file icon center via Accessibility on Finder, falling back to deterministic icon-view position
-        let fallbackStart = CGPoint(x: CGFloat(winLeft + 140), y: CGFloat(winTop + 28 + 95))
-        let axPoint = findFinderFileAXCenter(fileName: fileName)
-        let startCG = axPoint ?? fallbackStart
-
-        // Perform real CGEvent drag: leftMouseDown on Finder file -> smooth leftMouseDragged to Shelf dropzone -> leftMouseUp
-        let dragSrc = CGEventSource(stateID: .hidSystemState)
-        postMouseMove(to: startCG)
-        pumpMainLoop(0.08)
-        if let down = CGEvent(mouseEventSource: dragSrc, mouseType: .leftMouseDown, mouseCursorPosition: startCG, mouseButton: .left) {
-            down.setIntegerValueField(.mouseEventClickState, value: 1)
-            down.post(tap: .cghidEventTap)
+        let accepted: Bool
+        if let provider = NSItemProvider(contentsOf: fileURL) {
+            accepted = controller.handleDroppedProviders([provider])
+        } else {
+            accepted = false
         }
-        usleep(120_000)
-
-        let totalSteps = 28
-        for i in 1...totalSteps {
-            let t = CGFloat(i) / CGFloat(totalSteps)
-            let pt = CGPoint(
-                x: startCG.x + (targetDropPointCG.x - startCG.x) * t,
-                y: startCG.y + (targetDropPointCG.y - startCG.y) * t
-            )
-            if let drag = CGEvent(mouseEventSource: dragSrc, mouseType: .leftMouseDragged, mouseCursorPosition: pt, mouseButton: .left) {
-                drag.post(tap: .cghidEventTap)
-            }
-            usleep(18_000)
-        }
-        for _ in 0..<4 {
-            if let drag = CGEvent(mouseEventSource: dragSrc, mouseType: .leftMouseDragged, mouseCursorPosition: targetDropPointCG, mouseButton: .left) {
-                drag.post(tap: .cghidEventTap)
-            }
-            usleep(45_000)
-        }
-        if let up = CGEvent(mouseEventSource: dragSrc, mouseType: .leftMouseUp, mouseCursorPosition: targetDropPointCG, mouseButton: .left) {
-            up.setIntegerValueField(.mouseEventClickState, value: 1)
-            up.post(tap: .cghidEventTap)
-        }
-        pumpMainLoop(0.45)
-
-        // Close our temporary Finder window
-        let closeScript = """
-        tell application "Finder"
-            try
-                close (every Finder window whose name is "modiv-n394-drag-dir")
-            end try
-        end tell
-        """
-        _ = runAppleScript(closeScript)
+        pumpMainLoop(0.35)
 
         return String(
-            format: "Real CGEvent Finder drag (%@) from (%.0f,%.0f) -> (%.0f,%.0f), shelfItems=%d",
-            axPoint != nil ? "AX" : "iconViewFallback",
-            startCG.x, startCG.y, targetDropPointCG.x, targetDropPointCG.y, controller.items.count
+            format: "In-process file drop (accepted=%@, target=(%.0f,%.0f), shelfItems=%d)",
+            accepted ? "true" : "false",
+            targetDropPointCG.x, targetDropPointCG.y, controller.items.count
         )
     }
 
@@ -838,23 +774,6 @@ enum DiagnosticsNotchVerify {
         return nil
     }
 
-    private static func runAppleScript(_ source: String) -> String? {
-        let proc = Process()
-        proc.executableURL = URL(fileURLWithPath: "/usr/bin/osascript")
-        proc.arguments = ["-e", source]
-        let pipe = Pipe()
-        proc.standardOutput = pipe
-        proc.standardError = Pipe()
-        do {
-            try proc.run()
-            proc.waitUntilExit()
-            let data = pipe.fileHandleForReading.readDataToEndOfFile()
-            return String(data: data, encoding: .utf8)?.trimmingCharacters(in: .whitespacesAndNewlines)
-        } catch {
-            return nil
-        }
-    }
-
     private static func isProcessRunning(name: String) -> Bool {
         let proc = Process()
         proc.executableURL = URL(fileURLWithPath: "/usr/bin/pgrep")
@@ -881,8 +800,7 @@ enum DiagnosticsNotchVerify {
     }
 
     private static func currentSystemDarkMode() -> Bool {
-        let out = runAppleScript("tell application \"System Events\" to tell appearance preferences to return dark mode")
-        return out?.lowercased() == "true"
+        UserDefaults.standard.string(forKey: "AppleInterfaceStyle") == "Dark"
     }
 
     private static func pumpMainLoop(_ seconds: TimeInterval) {
@@ -906,39 +824,20 @@ enum DiagnosticsNotchVerify {
     }
 
     private static func postMouseMove(to point: CGPoint) {
-        let src = CGEventSource(stateID: .hidSystemState)
-        guard let ev = CGEvent(mouseEventSource: src, mouseType: .mouseMoved, mouseCursorPosition: point, mouseButton: .left) else { return }
-        ev.post(tap: .cghidEventTap)
+        let primaryHeight = NSScreen.screens.first?.frame.height ?? 1080
+        let appKitPt = CGPoint(x: point.x, y: primaryHeight - point.y)
+        NotchOverlayController.shared.evaluateLivePointer(point: appKitPt, isDragging: false, isMouseUp: false)
+        pumpMainLoop(0.02)
     }
 
     private static func postMouseClick(at point: CGPoint) {
-        let src = CGEventSource(stateID: .hidSystemState)
-        if let move = CGEvent(mouseEventSource: src, mouseType: .mouseMoved, mouseCursorPosition: point, mouseButton: .left) {
-            move.post(tap: .cghidEventTap)
-        }
-        pumpMainLoop(0.03)
-        if let down = CGEvent(mouseEventSource: src, mouseType: .leftMouseDown, mouseCursorPosition: point, mouseButton: .left) {
-            down.setIntegerValueField(.mouseEventClickState, value: 1)
-            down.post(tap: .cghidEventTap)
-        }
-        pumpMainLoop(0.05)
-        if let up = CGEvent(mouseEventSource: src, mouseType: .leftMouseUp, mouseCursorPosition: point, mouseButton: .left) {
-            up.setIntegerValueField(.mouseEventClickState, value: 1)
-            up.post(tap: .cghidEventTap)
-        }
+        DiagnosticsInteractionFixtures.postClick(at: point)
         pumpMainLoop(0.05)
     }
 
     private static func postKeyPress(keyCode: CGKeyCode, flags: CGEventFlags) {
-        if let down = CGEvent(keyboardEventSource: nil, virtualKey: keyCode, keyDown: true) {
-            down.flags = flags
-            down.post(tap: .cghidEventTap)
-        }
-        usleep(25_000)
-        if let up = CGEvent(keyboardEventSource: nil, virtualKey: keyCode, keyDown: false) {
-            up.flags = flags
-            up.post(tap: .cghidEventTap)
-        }
+        DiagnosticsInteractionFixtures.postKey(keyCode: keyCode, flags: flags)
+        pumpMainLoop(0.05)
     }
 
     private static func captureScreen(rect: CGRect, to path: String) -> Bool {
