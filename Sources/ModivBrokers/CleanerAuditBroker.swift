@@ -349,7 +349,6 @@ public final class CleanerAuditBroker: @unchecked Sendable {
     // MARK: - 1. Installed Applications & 8-Area Leftovers
 
     public func scanApplications(limit: Int = 80) -> [InstalledAppSummary] {
-        let fm = FileManager.default
         let userApps = libraryDir.deletingLastPathComponent().appendingPathComponent("Applications")
         let searchDirs = applicationsDir.path == "/Applications" ? [applicationsDir, userApps] : [applicationsDir]
 
@@ -357,13 +356,7 @@ public final class CleanerAuditBroker: @unchecked Sendable {
         var results: [InstalledAppSummary] = []
 
         for dir in searchDirs {
-            guard let urls = try? fm.contentsOfDirectory(
-                at: dir,
-                includingPropertiesForKeys: [.isDirectoryKey],
-                options: [.skipsHiddenFiles]
-            ) else { continue }
-
-            for url in urls where url.pathExtension == "app" {
+            for url in Self.appBundleURLs(in: dir) {
                 let bundle = Bundle(url: url)
                 let bundleID = bundle?.bundleIdentifier ?? ""
                 guard !bundleID.isEmpty, !seenIDs.contains(bundleID) else { continue }
@@ -415,6 +408,19 @@ public final class CleanerAuditBroker: @unchecked Sendable {
         // 0. 앱 본체 (.app)
         if let appPath, !appPath.isEmpty, lowerID != "app.ezbuilder.modiv" {
             appendIfValid(category: AppArtifactEntry.categoryAppBundle, url: URL(fileURLWithPath: appPath))
+
+            // 이름이 번들 ID와 달라도 이 앱의 실행 파일을 띄우는 launchd 등록은 함께 지운다.
+            let launchDirs: [(label: String, url: URL)] = [
+                ("LaunchAgents", libraryDir.appendingPathComponent("LaunchAgents")),
+                (AppArtifactEntry.categorySystemLaunchAgents, URL(fileURLWithPath: "/Library/LaunchAgents")),
+                (AppArtifactEntry.categorySystemLaunchDaemons, URL(fileURLWithPath: "/Library/LaunchDaemons"))
+            ]
+            for launchDir in launchDirs {
+                let items = (try? fm.contentsOfDirectory(at: launchDir.url, includingPropertiesForKeys: nil, options: [.skipsHiddenFiles])) ?? []
+                for item in items where Self.launchdPlist(at: item, runsInside: appPath) {
+                    appendIfValid(category: launchDir.label, url: item)
+                }
+            }
         }
 
         // 1. 사용자 ~/Library 8개 영역 + LaunchAgents
@@ -739,7 +745,10 @@ public final class CleanerAuditBroker: @unchecked Sendable {
         var reclaimed: UInt64 = 0
         let uid = getuid()
 
-        for item in plan.items {
+        // launchd 등록을 먼저 해제·삭제한다(앱을 먼저 옮기면 앱 안을 가리키는 plist 링크가 끊긴다).
+        let orderedItems = plan.items.filter { Self.isLaunchdPlistPath($0.path) }
+            + plan.items.filter { !Self.isLaunchdPlistPath($0.path) }
+        for item in orderedItems {
             if let presetSkip = item.skipReason {
                 skipped.append(CleanerSkippedOutcome(
                     path: item.path,
@@ -926,6 +935,12 @@ public final class CleanerAuditBroker: @unchecked Sendable {
                 }
             }
         }
+
+        // KeepAlive 로 되살아난 프로세스를 launchd 해제 뒤에 한 번 더 종료한다.
+        if needsAdmin.isEmpty, trashed.contains(where: { Self.isLaunchdPlistPath($0.originalPath) }) {
+            appTerminator.terminateAppAndHelpers(bundleID: bundleID, targetPaths: trashed.map(\.originalPath))
+        }
+        removeEmptyVendorFolders(after: trashed.map(\.originalPath))
 
         if !trashed.isEmpty {
             trashEngine.undoStore.append(trashed)
@@ -1184,8 +1199,61 @@ public final class CleanerAuditBroker: @unchecked Sendable {
         return Array(orphans.prefix(limit))
     }
 
-    private func collectAllInstalledBundleIDs() -> Set<String> {
+    /// 폴더 바로 아래와 한 단계 하위 폴더(제작사 폴더 등)의 .app. 숨김 폴더(백업·롤백)는 제외한다.
+    private static func appBundleURLs(in dir: URL) -> [URL] {
+        func children(_ url: URL) -> [URL] {
+            (try? FileManager.default.contentsOfDirectory(
+                at: url,
+                includingPropertiesForKeys: [.isDirectoryKey],
+                options: [.skipsHiddenFiles]
+            )) ?? []
+        }
+        let top = children(dir)
+        let nested = top
+            .filter { $0.pathExtension != "app" && (try? $0.resourceValues(forKeys: [.isDirectoryKey]))?.isDirectory == true }
+            .flatMap(children)
+        return (top + nested).filter { $0.pathExtension == "app" }
+    }
+
+    private static func launchdPlist(at url: URL, runsInside appPath: String) -> Bool {
+        guard url.pathExtension == "plist",
+              let data = try? Data(contentsOf: url),
+              let plist = try? PropertyListSerialization.propertyList(from: data, format: nil) as? [String: Any]
+        else { return false }
+        let program = (plist["Program"] as? String) ?? (plist["ProgramArguments"] as? [String])?.first ?? ""
+        guard !program.isEmpty else { return false }
+        let root = URL(fileURLWithPath: appPath).standardizedFileURL.path + "/"
+        if URL(fileURLWithPath: program).standardizedFileURL.path.hasPrefix(root) {
+            return true
+        }
+        let resolvedRoot = URL(fileURLWithPath: appPath).resolvingSymlinksInPath().standardizedFileURL.path + "/"
+        return URL(fileURLWithPath: program).resolvingSymlinksInPath().standardizedFileURL.path.hasPrefix(resolvedRoot)
+    }
+
+    private static func isLaunchdPlistPath(_ path: String) -> Bool {
+        path.hasSuffix(".plist") && (path.contains("/LaunchAgents/") || path.contains("/LaunchDaemons/"))
+    }
+
+    /// 삭제로 비게 된 제작사 폴더를 치운다(Applications 바로 아래 한 단계만, 비어 있을 때만).
+    private func removeEmptyVendorFolders(after trashedPaths: [String]) {
         let fm = FileManager.default
+        let roots = [
+            applicationsDir.standardizedFileURL.path,
+            libraryDir.deletingLastPathComponent().appendingPathComponent("Applications").standardizedFileURL.path
+        ]
+        for path in trashedPaths where path.hasSuffix(".app") {
+            let folder = URL(fileURLWithPath: path).deletingLastPathComponent().standardizedFileURL
+            guard roots.contains(folder.deletingLastPathComponent().path),
+                  folder.lastPathComponent != "Utilities",
+                  let rest = try? fm.contentsOfDirectory(atPath: folder.path),
+                  rest.allSatisfy({ $0 == ".DS_Store" || $0 == ".localized" })
+            else { continue }
+            for name in rest { try? fm.removeItem(at: folder.appendingPathComponent(name)) }
+            _ = Darwin.rmdir(folder.path)
+        }
+    }
+
+    private func collectAllInstalledBundleIDs() -> Set<String> {
         let home = libraryDir.deletingLastPathComponent()
         let dirs = [
             applicationsDir,
@@ -1195,10 +1263,7 @@ public final class CleanerAuditBroker: @unchecked Sendable {
         ]
         var ids = Set<String>()
         for dir in dirs {
-            guard let urls = try? fm.contentsOfDirectory(at: dir, includingPropertiesForKeys: nil, options: [.skipsHiddenFiles]) else {
-                continue
-            }
-            for url in urls where url.pathExtension == "app" {
+            for url in Self.appBundleURLs(in: dir) {
                 if let bid = Bundle(url: url)?.bundleIdentifier?.lowercased() {
                     ids.insert(bid)
                 }

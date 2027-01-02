@@ -284,8 +284,8 @@ struct CleanerRound9UninstallTests {
         #expect(FileManager.default.fileExists(atPath: otherCache.path))
         #expect(FileManager.default.fileExists(atPath: userDoc.path))
 
-        // Injected launchctl & terminator were used (no real system calls)
-        #expect(sb.terminator.calls.count == 1)
+        // Injected launchctl & terminator were used (no real system calls; launchd plist triggers post-bootout pass)
+        #expect(sb.terminator.calls.count >= 1)
         #expect(sb.launchctl.calls.contains(where: { $0.first == "bootout" && $0.last == agentPlist.path }))
         #expect(sb.adminPerformer.receivedBatches.isEmpty)
 

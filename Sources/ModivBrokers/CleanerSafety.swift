@@ -352,8 +352,11 @@ public struct AppleScriptAdminTrashPerformer: CleanerAdminTrashPerformer {
             ?? (err?[NSAppleScript.errorMessage] as? String)
 
         return items.map { item in
-            let sourceGone = !fm.fileExists(atPath: item.sourcePath)
-            let destExists = fm.fileExists(atPath: item.destinationPath)
+            // 끊어진 심볼릭 링크도 남아 있는 것으로 본다.
+            var sourceStat = Darwin.stat()
+            let sourceGone = Darwin.lstat(item.sourcePath, &sourceStat) != 0
+            var destStat = Darwin.stat()
+            let destExists = Darwin.lstat(item.destinationPath, &destStat) == 0
             if sourceGone {
                 let actualTrashPath = destExists ? item.destinationPath : nil
                 let parentPath = URL(fileURLWithPath: item.sourcePath).deletingLastPathComponent().path
