@@ -27,7 +27,7 @@ import SwiftUI
             withExtendedLifetime(daemon) { app.run() }
             return
         }
-        if args.count > 1 && ["--smoke", "--screens", "--shell-screens", "--studio-screens", "--icon", "--ram-check", "--live-capture", "--github-showcase", "--menubar-verify", "--notch-verify", "--cli"].contains(args[1]) {
+        if args.count > 1 && ["--smoke", "--screens", "--shell-screens", "--studio-screens", "--icon", "--ram-check", "--live-capture", "--github-showcase", "--menubar-verify", "--notch-verify", "--interaction-verify", "--cli"].contains(args[1]) {
             do {
                 try Diagnostics.run(args)
             } catch {
@@ -395,7 +395,10 @@ import SwiftUI
         DemandDrivenScheduler.shared.setActiveForegroundOwner(nil)
         AppArtwork.shared.purge()
         Wallpaper.discard()
-        QuickSurfaceRouter.shared.teardown()
+        // Keep QuickSurfaceRouter global shortcuts & ActionRing event tap alive when main Hub closes;
+        // only dismiss any currently visible transient overlays.
+        ActionRingController.shared.dismiss()
+        MenuBarHubPanelController.shared.dismiss()
         OverlayPanelManager.shared.hideAll()
         host?.reclaimIdleMemory()
         if releaseWindow {

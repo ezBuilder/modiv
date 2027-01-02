@@ -85,6 +85,9 @@ import SwiftUI
         case "--notch-verify":
             let outDir = args.count >= 3 ? args[2] : ".ai/tmp/notch-verify"
             try DiagnosticsNotchVerify.run(outputDir: outDir)
+        case "--interaction-verify":
+            let outDir = args.count >= 3 ? args[2] : ".ai/outputs/n390"
+            try DiagnosticsInteractionVerify.run(outputDir: outDir)
         case "--cli":
             try runCLI(Array(args.dropFirst(2)))
         default:

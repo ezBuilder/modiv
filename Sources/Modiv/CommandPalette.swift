@@ -4,13 +4,7 @@ import ModivCore
 import SwiftUI
 
 @MainActor final class CommandPaletteController: NSObject, NSWindowDelegate {
-    private final class Panel: NSPanel {
-        override var canBecomeKey: Bool { true }
-        var onCancel: () -> Void = {}
-        override func cancelOperation(_ sender: Any?) { onCancel() }
-    }
-
-    private var panel: Panel?
+    private var panel: ModivFloatingPanel?
     var isShown: Bool { panel?.isVisible == true }
 
     func toggle(
@@ -30,39 +24,37 @@ import SwiftUI
         appState: ModivAppState,
         onCopyPlain: @escaping (String) -> Void
     ) {
-        guard let screen = NSScreen.main ?? NSScreen.screens.first else { return }
+        guard let screen = NSScreen.modivActiveScreen() else { return }
         let area = screen.visibleFrame
         let width: CGFloat = 620
         let height: CGFloat = 420
-        let rect = CGRect(
-            x: (area.midX - width / 2).rounded(),
-            y: (area.midY - height / 2 + 60).rounded(),
+        let rawRect = CGRect(
+            x: area.midX - width / 2,
+            y: area.midY - height / 2 + 60,
             width: width,
             height: height
         )
+        let rect = FloatingPanelGeometry.clampFrame(
+            rawRect,
+            to: area,
+            margin: 12,
+            scale: screen.backingScaleFactor
+        )
 
-        let p: Panel
+        let p: ModivFloatingPanel
         if let existing = panel {
             p = existing
-            p.setFrame(rect, display: true)
         } else {
-            p = Panel(
+            p = ModivFloatingPanel(
                 contentRect: rect,
-                styleMask: [.borderless, .nonactivatingPanel],
-                backing: .buffered,
-                defer: false
+                level: .floating,
+                policy: .commandPalette,
+                title: "Modiv Command Palette"
             )
-            p.title = "Modiv Command Palette"
-            p.isReleasedWhenClosed = false
-            p.isFloatingPanel = true
-            p.level = .floating
-            p.collectionBehavior = [.moveToActiveSpace, .ignoresCycle, .transient]
-            p.hidesOnDeactivate = false
             p.animationBehavior = .none
-            p.isOpaque = false
-            p.backgroundColor = .clear
             p.hasShadow = true
-            p.onCancel = { [weak self] in self?.close() }
+            p.onEscape = { [weak self] in self?.close() }
+            p.onResignKey = { [weak self] in self?.close() }
             p.delegate = self
             panel = p
         }
@@ -75,16 +67,14 @@ import SwiftUI
             onCopyPlain: onCopyPlain,
             onClose: { [weak self] in self?.close() }
         )
-        .frame(width: width, height: height)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
 
-        let hosting = NSHostingView(rootView: view)
-        hosting.sizingOptions = []
-        p.contentView = hosting
-        p.makeKeyAndOrderFront(nil)
+        p.setHostingContent(view)
+        p.present(frame: rect, level: .floating, policy: .commandPalette)
     }
 
     func windowDidResignKey(_ notification: Notification) {
-        guard let old = notification.object as? Panel, panel === old else { return }
+        guard let old = notification.object as? ModivFloatingPanel, panel === old else { return }
         close()
     }
 

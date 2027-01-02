@@ -544,7 +544,7 @@ struct MenuBarHubDeckView: View {
         }
         .padding(.horizontal, 8)
         .padding(.vertical, 5)
-        .crystal(.floating, 16)
+        .background(M.over, in: M.shape(16))
     }
 
     private func deckStat(_ label: String, _ value: String) -> some View {
